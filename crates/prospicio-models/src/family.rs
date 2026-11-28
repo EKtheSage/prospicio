@@ -182,6 +182,19 @@ impl Family {
     /// gives the same quasi-likelihood estimates, but no saturated model
     /// exists and it can be negative; it is not a distance.
     pub fn unit_deviance(&self, y: f64, mu: f64) -> f64 {
+        // At a boundary, a count or proportion can have a degenerate prediction.
+        let supported = match self {
+            Self::Binomial => (0.0..=1.0).contains(&mu),
+            Self::Poisson | Self::NegativeBinomial { .. } | Self::Tweedie { .. } => mu >= 0.0,
+            Self::Gamma | Self::InverseGaussian => mu > 0.0,
+            Self::Gaussian => true,
+        };
+        if !mu.is_finite() || !supported {
+            return f64::NAN;
+        }
+        if matches!(self, Self::Tweedie { .. }) && mu == 0.0 && y >= 0.0 {
+            return if y == 0.0 { 0.0 } else { f64::INFINITY };
+        }
         if matches!(self, Self::Poisson) && y < 0.0 {
             return 2.0 * (y * (-y / mu).ln() - (y - mu));
         }
@@ -205,7 +218,7 @@ impl Family {
                 2.0 * (first - y * mu.powf(1.0 - p) / (1.0 - p) + mu.powf(2.0 - p) / (2.0 - p))
             }
         };
-        d.max(0.0)
+        d.clamp(0.0, f64::INFINITY)
     }
 
     /// Log-likelihood of one observation with prior weight `w` and
