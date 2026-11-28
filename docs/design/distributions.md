@@ -63,7 +63,9 @@ conversion reports the error it introduces.
   (`knowledge/findings/inverse-gaussian-mills-ratio.md`).
 - `prospicio_prob::Truncated` conditions any severity on
   `lower < X <= upper` (`aggregate`'s `sev_lb`, `sev_ub`), with layer
-  moments from the inner severity's; `Truncated::splice` is a `Mixture` of
+  moments from the inner severity's. For narrow bands, variance integrates
+  the first two moments on either side of the conditional median. Expanding
+  panels follow the tails when most mass occupies only part of the window. `Truncated::splice` is a `Mixture` of
   such pieces with consecutive windows. Parity for all five: SciPy for
   the cdf, survival, quantile and moments, and 30-digit integration of the
   survival for layer means and second moments
