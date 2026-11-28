@@ -45,3 +45,5 @@ sources:
 [^bernegger]: Bernegger (1997)
 [^code]: prospicio_pricing::exposure
 [^parity]: mpmath_mbbefd.py
+
+For a layer of 10 excess of 10 on an MPL of 100, the Swiss Re expected loss share peaks near c = 2.45343266 at 0.14625638275182046. Both c = 2 and a larger c yield 0.1443005054724928. Endpoint shares alone do not bound interior-layer shares. See `validation/tests/pricing_swiss_re_interior.rs`.
