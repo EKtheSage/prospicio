@@ -13,6 +13,6 @@ sources:
 
 # A uniform band's variance depends only on its width
 
-Conditioning a uniform loss on (a, a + w] gives variance w² / 12 at every admissible a. Subtracting second raw moments of order a² can overwhelm this variance. On a finite band, the conditional distribution and survival functions give centered lower and upper partial moments in units of the band width.
+Conditioning a uniform loss on (a, a + w] gives variance w² / 12 at every admissible a. Subtracting second raw moments of order a² can overwhelm this variance. On a finite band, the conditional distribution and survival functions give centered lower and upper partial moments around the median, in units of distance from it.
 
 The regression test is in `validation/tests/prob_truncated_variance.rs`.

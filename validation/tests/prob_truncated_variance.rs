@@ -1,4 +1,4 @@
-use prospicio_prob::{Beta, Dist, Distribution, Pareto, SeverityDist, Truncated};
+use prospicio_prob::{Affine, Beta, Dist, Distribution, Gamma, Pareto, SeverityDist, Truncated};
 
 #[test]
 fn narrow_uniform_variance_is_translation_invariant() {
@@ -22,4 +22,19 @@ fn lower_truncation_preserves_divergent_variance() {
     let pareto = SeverityDist::try_from(Dist::from(Pareto::new(100.0, 1.5).unwrap())).unwrap();
     let band = Truncated::new(pareto, 500.0, f64::INFINITY).unwrap();
     assert_eq!(band.variance(), f64::INFINITY);
+}
+
+#[test]
+fn a_window_can_be_wide_relative_to_the_conditional_loss() {
+    let exponential = SeverityDist::try_from(Dist::from(Gamma::new(1.0, 1.0).unwrap())).unwrap();
+    let shifted = Affine::new(exponential, 1.0, 1_000_000.0).unwrap();
+    let band = Truncated::new(
+        SeverityDist::try_from(Dist::from(shifted)).unwrap(),
+        1_000_000.0,
+        1_100_000.0,
+    )
+    .unwrap();
+    // The excluded probability exp(-100000) and its first two moments
+    // are below floating-point range. Translation preserves variance 1.
+    assert!((band.variance() - 1.0).abs() < 1e-8);
 }

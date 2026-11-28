@@ -64,8 +64,8 @@ conversion reports the error it introduces.
 - `prospicio_prob::Truncated` conditions any severity on
   `lower < X <= upper` (`aggregate`'s `sev_lb`, `sev_ub`), with layer
   moments from the inner severity's. For narrow bands, variance integrates
-  the two partial second moments around the conditional mean on the unit
-  interval, then rescales by the squared width. `Truncated::splice` is a `Mixture` of
+  the first two moments on either side of the conditional median. Expanding
+  panels follow the tails when most mass occupies only part of the window. `Truncated::splice` is a `Mixture` of
   such pieces with consecutive windows. Parity for all five: SciPy for
   the cdf, survival, quantile and moments, and 30-digit integration of the
   survival for layer means and second moments

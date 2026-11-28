@@ -179,25 +179,46 @@ impl Distribution for Truncated {
     fn variance(&self) -> f64 {
         let width = self.upper - self.lower;
         if width <= self.lower || self.p <= self.s_upper {
-            // A narrow window loses precision both in raw moments about zero
-            // and when the upper-tail rectangle is removed from a layer.
-            // Work in units of the window width. Integrating on either side
-            // of the conditional mean gives two non-negative partial moments.
-            let integrate = |f: &dyn Fn(f64) -> f64, lo, hi| {
-                prospicio_math::integrate::adaptive_gauss_legendre(f, lo, hi, 1e-10, 32)
-            };
-            let cdf = |u| self.cdf(self.lower + width * u);
-            let survival = |u| {
-                if self.s_upper >= 0.5 {
-                    1.0 - cdf(u)
-                } else {
-                    self.survival(self.lower + width * u)
+            // Center at the median: the squared mean displacement from a
+            // median is at most the variance, so the final subtraction is
+            // well-conditioned. Integrate the two tails in distance from it.
+            let quantile = |p| self.quantile(p).expect("a valid probability");
+            let center = quantile(0.5);
+            let moments = |extent: f64, quartile: f64, tail: &dyn Fn(f64) -> f64| {
+                let (mut first, mut second) = (0.0, 0.0);
+                let mut lo = 0.0;
+                let step = (quartile - center).abs().max(center.next_up() - center);
+                let mut hi = step.min(extent);
+                // Expanding panels resolve a loss concentrated in just one
+                // corner of the window. On each panel u = distance / hi.
+                while lo < extent {
+                    let integrate = |f: &dyn Fn(f64) -> f64| {
+                        prospicio_math::integrate::adaptive_gauss_legendre(
+                            f,
+                            lo / hi,
+                            1.0,
+                            1e-10,
+                            32,
+                        )
+                    };
+                    first += integrate(&|u| tail(hi * u)) * hi;
+                    second += (integrate(&|u| 2.0 * u * tail(hi * u)) * hi) * hi;
+                    lo = hi;
+                    hi = (2.0 * hi).min(extent);
                 }
+                (first, second)
             };
-            let center = integrate(&survival, 0.0, 1.0);
-            let left = integrate(&|u| (center - u) * cdf(u), 0.0, center);
-            let right = integrate(&|u| (u - center) * survival(u), center, 1.0);
-            return (2.0 * (left + right) * width) * width;
+            let (left, left2) = moments(center - self.lower, quantile(0.25), &|d| {
+                self.cdf(center - d)
+            });
+            let (right, right2) = moments(self.upper - center, quantile(0.75), &|d| {
+                if self.s_upper >= 0.5 {
+                    1.0 - self.cdf(center + d)
+                } else {
+                    self.survival(center + d)
+                }
+            });
+            return left2 + right2 - (right - left).powi(2);
         }
         // Subtracting the lower endpoint leaves variance unchanged.
         let second = self.layer_second_moment(width, self.lower);
