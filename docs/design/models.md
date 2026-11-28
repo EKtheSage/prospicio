@@ -1580,6 +1580,8 @@ A Poisson prediction of -1 and a missing Gaussian prediction have undefined devi
 
 Gini, normalized Gini and ROC require every ranking score to be present. Equal scores enter a single group, including signed zero. Two tied scores for opposite outcomes give Gini zero and ROC AUC 0.5.
 
+The probability of zero for Poisson mean 1000 rounds to zero in binary64, while the negative log probability is exactly 1000. Binomial and negative binomial tails likewise require evaluation in log space. Counts off the predictive lattice have infinite negative log score.
+
 ## Open questions
 
 - (Decided 2026-10-15: model artifacts are versioned JSON; see "Model
