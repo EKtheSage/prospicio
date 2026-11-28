@@ -25,6 +25,7 @@
 //! distribution class. ASTIN Bulletin 27(1), 99–111.
 
 use prospicio_core::{Error, Result};
+use prospicio_math::optimize::golden_section;
 use prospicio_math::roots::{Stop, try_bisect};
 use prospicio_prob::Severity;
 use std::convert::Infallible;
@@ -151,15 +152,15 @@ impl Mbbefd {
     ///
     /// A rate outside what `c` in `[0, 10]` reaches.
     pub fn swiss_re_for_mean_rate(rate: f64) -> Result<(Self, f64)> {
-        Self::fit_swiss_re("mean rate", rate, |m| m.mean_rate())
+        Self::fit_swiss_re("mean rate", rate, 10.0, |m| m.mean_rate())
     }
 
     /// The Swiss Re curve whose share of a risk's expected loss in `limit`
     /// xs `attachment`, for a risk of MPL `mpl`, is `share`: the `c` that
     /// matches a cedant's experience in one layer, by bisection on `c` in
-    /// `[0, 10]` (a share above the layer's straight-line share needs a
-    /// layer at the bottom, one below it a layer higher up). Returns the
-    /// curve and its `c`.
+    /// `[0, 10]`. An interior layer can reach its target on both sides of
+    /// a turning point. In that case the fit uses the branch from zero
+    /// to the turning point and returns the smaller `c`.
     ///
     /// ```
     /// use prospicio_pricing::exposure::{ExposureCurve, Mbbefd};
@@ -178,31 +179,62 @@ impl Mbbefd {
         mpl: f64,
         share: f64,
     ) -> Result<(Self, f64)> {
-        Self::swiss_re(1.0)?.layer_share(limit, attachment, mpl)?;
-        Self::fit_swiss_re("layer share", share, |m| {
-            m.layer_share(limit, attachment, mpl).unwrap_or(f64::NAN)
-        })
+        let straight = Self::swiss_re(0.0)?.layer_share(limit, attachment, mpl)?;
+        if !(0.0..=1.0).contains(&share) {
+            return Err(invalid("layer share", share, "must be in [0, 1]"));
+        }
+        if share == straight {
+            return Ok((Self::swiss_re(0.0)?, 0.0));
+        }
+        let lower = (attachment / mpl).min(1.0);
+        let upper = ((attachment + limit) / mpl).min(1.0);
+        let layer = |m: &Self| m.g(upper) - m.g(lower);
+        // Follow the branch from zero toward the required extremum. A
+        // monotone layer reaches it at 10; an interior layer can turn earlier.
+        let direction = if share > straight { -1.0 } else { 1.0 };
+        let extremum = golden_section(0.0, 10.0, |c| {
+            direction * layer(&Self::swiss_re(c).expect("c in [0, 10]"))
+        });
+        let curve = Self::swiss_re(extremum)?;
+        let best = layer(&curve);
+        let hi = if direction * best < direction * layer(&Self::swiss_re(10.0)?) {
+            if (best - share).abs() <= 4.0 * f64::EPSILON * share {
+                return Ok((curve, extremum));
+            }
+            extremum
+        } else {
+            10.0
+        };
+        Self::fit_swiss_re("layer share", share, hi, layer)
     }
 
-    /// Bisection on `c` in `[0, 10]` for `f(swiss_re(c)) = target`, with
-    /// `f` monotone in `c`.
-    fn fit_swiss_re(what: &str, target: f64, f: impl Fn(&Self) -> f64) -> Result<(Self, f64)> {
+    /// Bisection on a bracket with the straight-line curve at its lower end.
+    fn fit_swiss_re(
+        what: &str,
+        target: f64,
+        hi: f64,
+        f: impl Fn(&Self) -> f64,
+    ) -> Result<(Self, f64)> {
         let at = |c: f64| -> f64 { f(&Self::swiss_re(c).expect("c in [0, 10]")) - target };
-        let (lo, hi) = (0.0, 10.0);
+        let lo = 0.0;
         let (flo, fhi) = (at(lo), at(hi));
-        if !(target.is_finite() && flo.is_finite() && fhi.is_finite()) || flo * fhi > 0.0 {
+        if !(target.is_finite() && flo.is_finite() && fhi.is_finite())
+            || (flo > 0.0 && fhi > 0.0)
+            || (flo < 0.0 && fhi < 0.0)
+        {
             return Err(Error::Data(format!(
-                "a {what} of {target} is outside what the Swiss Re curves reach (c from 0 to \
-                 10 gives {} to {})",
-                flo + target,
-                fhi + target
+                "a {what} of {target} is outside what the Swiss Re curves reach on c in [0, 10]"
             )));
         }
         if flo == 0.0 {
             return Ok((Self::swiss_re(0.0)?, 0.0));
         }
+        if fhi == 0.0 {
+            return Ok((Self::swiss_re(hi)?, hi));
+        }
         let Ok((lo, hi)) = try_bisect(lo, hi, Stop::absolute(1e-13).with_steps(200), |mid| {
-            Ok::<_, Infallible>(at(mid) * flo > 0.0)
+            let fm = at(mid);
+            Ok::<_, Infallible>(fm != 0.0 && fm.is_sign_positive() == flo.is_sign_positive())
         });
         let c = 0.5 * (lo + hi);
         Ok((Self::swiss_re(c)?, c))
@@ -297,11 +329,20 @@ impl ExposureCurve for Mbbefd {
 
     fn g(&self, x: f64) -> f64 {
         let x = x.clamp(0.0, 1.0);
+        if x == 0.0 || x == 1.0 {
+            return x;
+        }
         let (b, g) = (self.b, self.g);
         match self.case() {
             Case::Linear => x,
             Case::BOne => (1.0 + (g - 1.0) * x).ln() / g.ln(),
             Case::BgOne => (1.0 - b.powf(x)) / (1.0 - b),
+            Case::General if g * b > 1.0 => {
+                // The log's argument is 1 + (gb-1)(b^x-1)/(b-1). This
+                // remains accurate as the inverse search crosses b = 1.
+                let ratio = (x * b.ln()).exp_m1() / (b - 1.0);
+                ((g * b - 1.0) * ratio).ln_1p() / (g * b).ln()
+            }
             Case::General => {
                 (((g - 1.0) * b + (1.0 - g * b) * b.powf(x)) / (1.0 - b)).ln() / (g * b).ln()
             }

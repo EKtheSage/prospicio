@@ -324,8 +324,10 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   geometric from `1e-6` (the first chord sets the mean rate), half where
   `G` takes equal steps, so the curve's bend is sampled where the loss
   is. `Mbbefd::swiss_re_for_mean_rate` and `swiss_re_for_layer_share`
-  calibrate the Swiss Re `c` on `[0, 10]` by bisection (both targets are
-  monotone in `c`) and refuse a target outside that range. `layer_cv` is
+  calibrate the Swiss Re `c` on `[0, 10]`. The mean is monotone. For an
+  interior-layer share beyond both endpoint shares, bisection uses the
+  branch from zero to the extremum, choosing the smaller solution when
+  two curves fit. Both calibrations refuse unattainable targets. `layer_cv` is
   the CV of a layer's loss given a loss above the attachment, for
   `LimitedFluctuation`. A band may start at 0 (`with_bounds` takes
   `lower ≥ 0`, `upper > 0`). `Band::with_spread_bounds` tilts when the SI
