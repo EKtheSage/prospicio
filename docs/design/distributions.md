@@ -261,7 +261,8 @@ conversion reports the error it introduces.
   probability `weights[j]` (normalized to 1; infinity for an unlimited
   policy), independent of `X`. It is a `Dist` variant of its own, not a
   `Mixture` of one-limit pieces, so a limits profile is one object that
-  saves as JSON with its limits. Every quantity is a weighted sum of the
+  saves as JSON with its limits. Zero-weight bands remain in the profile
+  and contribute no mass, moments or quantile endpoints. Every quantity is a weighted sum of the
   base severity's limited moments (`lev(min(d, L_j))`, and
   `layer(min(l, L_j − a), a)` over the limits above `a`), so it is exact
   and never forms `mean − lev`. The distribution function has an atom

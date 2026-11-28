@@ -179,5 +179,6 @@
 * [Boundary behavior of model scores](model-scoring-boundaries.md) - Deviance scoring reports an error for a non-finite or out-of-domain prediction.
 * [A wide layer over a bounded severity ends at the support endpoint](bounded-layer-moment.md) - Wide reinsurance layers integrate the third moment up to the severity's upper endpoint.
 * [A uniform band's variance depends only on its width](truncated-variance.md) - Truncated severity variance retains precision on narrow bands far from zero.
+* [Zero-weight policy limits contribute no loss exposure](zero-weight-limits.md) - Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
 * [Same-grain triangles retain the observed development pairs](same-grain.md) - Requesting the current triangle grains preserves the observation mask and fitted reserves.
 * [A shared paid pattern requires common segment maturities](shared-pattern-ages.md) - Incurred-basis discounting checks the development ages before sharing a paid pattern across segments.
