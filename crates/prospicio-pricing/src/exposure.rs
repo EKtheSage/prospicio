@@ -8,7 +8,7 @@
 //! `G(min((a + l)/M, 1)) − G(min(a/M, 1))` of the risk's expected loss.
 //!
 //! - [`Mbbefd`]: Bernegger's (1997) MBBEFD class, two parameters `b` and
-//!   `g` (`1/g` is the probability of a total loss), and the Swiss Re
+//!   `g` (`1/g` is the probability of a total loss when `b > 0`), and the Swiss Re
 //!   curves `c = 1.5, 2, 3, 4` (and Lloyd's `c = 5`) as
 //!   [`Mbbefd::swiss_re`].
 //! - [`SeverityCurve`]: the exposure curve of any [`Severity`] capped at
@@ -87,7 +87,7 @@ pub trait ExposureCurve {
 /// | `bg = 1` | `(1 − bˣ)/(1 − b)` | `1 − bˣ` |
 /// | otherwise | `ln(((g − 1)b + (1 − gb)bˣ)/(1 − b)) / ln(gb)` | `1 − (1 − b)/((g − 1)b¹⁻ˣ + 1 − gb)` |
 ///
-/// `F(1) = 1`, so a total loss has probability `1/g`.
+/// `F(1) = 1`. The total-loss atom is 1 when `b = 0` and `1/g` otherwise.
 ///
 /// ```
 /// use prospicio_pricing::exposure::{ExposureCurve, Mbbefd};
@@ -248,9 +248,9 @@ impl Mbbefd {
         self.g
     }
 
-    /// Probability of a total loss, `1/g`.
+    /// Probability of a total loss, 1 for `b = 0` and `1/g` otherwise.
     pub fn total_loss_probability(&self) -> f64 {
-        1.0 / self.g
+        if self.b == 0.0 { 1.0 } else { 1.0 / self.g }
     }
 
     fn case(&self) -> Case {

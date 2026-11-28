@@ -22,7 +22,7 @@ sources:
 # The class
 
 * Destruction rate `X = loss / MPL` on `[0, 1]`; `b ≥ 0`, `g ≥ 1`; a total
-  loss has probability `1/g`.[^bernegger]
+  loss has probability `1/g` for `b > 0` and probability one for `b = 0`.[^bernegger]
 * Exposure curve `G(x) = E[min(X, x)] / E[X]`, with four closed forms:
   linear (`g = 1` or `b = 0`), `b = 1`, `bg = 1`, and the general
   `ln(((g − 1)b + (1 − gb)bˣ)/(1 − b)) / ln(gb)`.
@@ -47,3 +47,5 @@ sources:
 [^parity]: mpmath_mbbefd.py
 
 For a layer of 10 excess of 10 on an MPL of 100, the Swiss Re expected loss share peaks near c = 2.45343266 at 0.14625638275182046. Both c = 2 and a larger c yield 0.1443005054724928. Endpoint shares alone do not bound interior-layer shares. See `validation/tests/pricing_swiss_re_interior.rs`.
+
+When b = 0 the destruction rate equals one almost surely for every g. The CDF jump at one therefore has mass one. For b > 0 the total-loss probability is 1/g. See `validation/tests/pricing_mbbefd_total_loss.rs`.
