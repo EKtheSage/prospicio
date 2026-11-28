@@ -101,12 +101,13 @@ impl PolicyLimits {
         &self.weights
     }
 
-    /// `(w_j, L_j)` for each limit.
+    /// Bands that contribute to the loss distribution.
     fn each(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.weights
             .iter()
             .copied()
             .zip(self.limits.iter().copied())
+            .filter(|&(w, _)| w > 0.0)
     }
 }
 
@@ -151,12 +152,12 @@ impl Distribution for PolicyLimits {
 
     fn quantile(&self, p: f64) -> Result<f64> {
         check_probability(p)?;
-        let top = self.limits.iter().copied().fold(0.0, f64::max);
+        let top = self.each().map(|(_, l)| l).fold(0.0, f64::max);
         if p == 0.0 {
             return self.base.quantile(0.0);
         }
-        if p == 1.0 && top.is_finite() {
-            return Ok(top);
+        if p == 1.0 {
+            return Ok(top.min(self.base.quantile(1.0)?));
         }
         let start = if top.is_finite() {
             top
@@ -167,9 +168,8 @@ impl Distribution for PolicyLimits {
         // In an atom's range the answer is the limit itself; bisection
         // lands within its tolerance above it.
         Ok(self
-            .limits
-            .iter()
-            .copied()
+            .each()
+            .map(|(_, l)| l)
             .filter(|&l| l.is_finite() && l <= x && self.cdf(l) >= p)
             .fold(x, f64::min))
     }

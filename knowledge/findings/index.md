@@ -178,3 +178,4 @@
 * [StreamRng::next_open01 can return exactly 1.0](stream-rng-open01-can-return-one.md) - (k + 0.5) 2^-53 rounds to 1.0 at k = 2^53 - 1 (probability 2^-53 a draw) and loses its half step above k = 2^52; never 0.0; Panel caps it (#980).
 * [A wide layer over a bounded severity ends at the support endpoint](bounded-layer-moment.md) - Wide reinsurance layers integrate the third moment up to the severity's upper endpoint.
 * [A uniform band's variance depends only on its width](truncated-variance.md) - Truncated severity variance retains precision on narrow bands far from zero.
+* [Zero-weight policy limits contribute no loss exposure](zero-weight-limits.md) - Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
