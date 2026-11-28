@@ -35,13 +35,22 @@ fn incurred_pattern_is_shared_only_on_the_same_ages() {
             }
         }
         let triangle = Triangle::from_long(&Long {
-            keys: &[("line", &labels)], origin: &origins,
+            keys: &[("line", &labels)],
+            origin: &origins,
             development: DevelopmentColumn::Age(&ages),
-            values: &[("incurred", &losses)], origin_grain: Grain::Year,
-            development_grain: Grain::Year, cumulative: true,
-        }).unwrap();
-        let fit = MackBootstrap { n_sims: 12, seed: 11, ..Default::default() }
-            .fit_segments(&triangle, "incurred").unwrap();
+            values: &[("incurred", &losses)],
+            origin_grain: Grain::Year,
+            development_grain: Grain::Year,
+            cumulative: true,
+        })
+        .unwrap();
+        let fit = MackBootstrap {
+            n_sims: 12,
+            seed: 11,
+            ..Default::default()
+        }
+        .fit_segments(&triangle, "incurred")
+        .unwrap();
         let joint = discounted_reserves(&fit, &discounting, &basis(2));
         if shift == 0 {
             let joint = joint.unwrap();
@@ -49,7 +58,10 @@ fn incurred_pattern_is_shared_only_on_the_same_ages() {
             assert!((joint.best_estimate - fit.reserves.total().mean() - 80.0).abs() < 1e-9);
         } else {
             let err = joint.unwrap_err().to_string();
-            assert!(err.contains("[12, 24, 36, 48]") && err.contains("[24, 36, 48, 60]"), "{err}");
+            assert!(
+                err.contains("[12, 24, 36, 48]") && err.contains("[24, 36, 48, 60]"),
+                "{err}"
+            );
             assert!(err.contains("discount each segment separately"), "{err}");
             assert!(discounted_reserves(&fit, &discounting, &PaymentBasis::Paid).is_ok());
         }
