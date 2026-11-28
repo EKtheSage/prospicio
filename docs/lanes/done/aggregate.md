@@ -144,3 +144,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - #1167 Swiss Re calibration finds attainable shares of interior layers. See `validation/tests/pricing_swiss_re_interior.rs`.
 - #1171 MBBEFD reports unit total-loss probability at b = 0. See `validation/tests/pricing_mbbefd_total_loss.rs`.
 - #1172 IRR retains its roots when cash flows are scaled down. See `validation/tests/pricing_irr_scale.rs`.
+- #1173 Vasicek bond prices remain accurate near zero mean reversion. See `validation/tests/aggregate_esg_vasicek_bonds.rs`.
