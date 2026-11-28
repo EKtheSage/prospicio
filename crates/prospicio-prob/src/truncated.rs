@@ -177,8 +177,35 @@ impl Distribution for Truncated {
     }
 
     fn variance(&self) -> f64 {
-        let m = self.mean();
-        self.layer_second_moment(f64::INFINITY, 0.0) - m * m
+        let width = self.upper - self.lower;
+        if width <= self.lower || self.p <= self.s_upper {
+            // A narrow window loses precision both in raw moments about zero
+            // and when the upper-tail rectangle is removed from a layer.
+            // Work in units of the window width. Integrating on either side
+            // of the conditional mean gives two non-negative partial moments.
+            let integrate = |f: &dyn Fn(f64) -> f64, lo, hi| {
+                prospicio_math::integrate::adaptive_gauss_legendre(f, lo, hi, 1e-10, 32)
+            };
+            let cdf = |u| self.cdf(self.lower + width * u);
+            let survival = |u| {
+                if self.s_upper >= 0.5 {
+                    1.0 - cdf(u)
+                } else {
+                    self.survival(self.lower + width * u)
+                }
+            };
+            let center = integrate(&survival, 0.0, 1.0);
+            let left = integrate(&|u| (center - u) * cdf(u), 0.0, center);
+            let right = integrate(&|u| (u - center) * survival(u), center, 1.0);
+            return (2.0 * (left + right) * width) * width;
+        }
+        // Subtracting the lower endpoint leaves variance unchanged.
+        let second = self.layer_second_moment(width, self.lower);
+        if second.is_infinite() {
+            return second;
+        }
+        let mean = self.layer(width, self.lower);
+        second - mean * mean
     }
 
     fn cdf(&self, x: f64) -> f64 {
