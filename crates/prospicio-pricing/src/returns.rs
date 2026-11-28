@@ -265,6 +265,11 @@ fn limit_signs(flows: &[f64], times: &[f64]) -> (f64, f64) {
     (latest, earliest)
 }
 
+// Multiplying two small NPVs can round opposite signs to a signed zero.
+fn opposite_signs(a: f64, b: f64) -> bool {
+    (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)
+}
+
 /// The first bracket of a root beyond the range, stepping away from the
 /// end at `edge` (whose value is `v_edge`) by `step(k)`; `None` when there
 /// is none within 60 steps or the value stops being finite.
@@ -282,7 +287,7 @@ fn bracket_beyond(
         if !v.is_finite() {
             return None;
         }
-        if v == 0.0 || v * v_edge < 0.0 {
+        if v == 0.0 || opposite_signs(v, v_edge) {
             return Some(if r < prev { (r, prev) } else { (prev, r) });
         }
         prev = r;
@@ -314,7 +319,7 @@ fn irr_checked(flows: &[f64], times: &[f64], options: &IrrOptions, grid: &[f64])
     for k in 0..grid.len() {
         if values[k] == 0.0 {
             brackets.push((grid[k], grid[k]));
-        } else if k + 1 < grid.len() && values[k] * values[k + 1] < 0.0 {
+        } else if k + 1 < grid.len() && opposite_signs(values[k], values[k + 1]) {
             brackets.push((grid[k], grid[k + 1]));
         }
     }
@@ -362,7 +367,7 @@ fn irr_checked(flows: &[f64], times: &[f64], options: &IrrOptions, grid: &[f64])
         for _ in 0..options.bisections {
             let mid = 0.5 * (lo + hi);
             let v_mid = value(flows, times, mid);
-            if v_lo * v_mid <= 0.0 {
+            if v_lo == 0.0 || v_mid == 0.0 || opposite_signs(v_lo, v_mid) {
                 hi = mid;
             } else {
                 lo = mid;
