@@ -11,8 +11,10 @@ branch `claude/project-thread-n5mttf-esg-dfa`) and PR 4 (the cycle, tax and
 capital rules, branch `claude/project-thread-n5mttf-esg-rules`), and
 decision 7's copula (branch
 `claude/project-thread-n5mttf-esg-loss-dependence`), and PR 5's Python
-bindings (branch `claude/project-thread-n5mttf-esg-bindings`); PR 5's R
-bindings and PR 6 are to come. Lane: Aggregate (a new
+bindings (branch `claude/project-thread-n5mttf-esg-bindings`), and PR 6's
+Python guide (`docs/guides/esg-multi-year-projection.md`, branch
+`claude/project-thread-n5mttf-guides-ifrs17-esg`, the user's go-ahead of 2026-11-28); PR 5's R
+bindings and the guide's R twin are to come. Lane: Aggregate (a new
 crate, decision 1; the lane table's Owns column changes in a small PR of
 its own) · Depends on: `aggregate.md` (`EventSet`, `Tower::apply_term`,
 `EventSet::correlated_years`, `ruin`), `reserving-inflation.md` (Reserving
@@ -442,7 +444,11 @@ matrix of simulations by steps) and the projection's inputs as columns.
    * `Step`, `Index`, `Line` and `CapitalBasis` gain `NAMES`, `from_name`
      and `name` (#990), which the parsers use.
 6. A guide: a five-year projection of the guides' treaty book (Guides
-   lane, with the user's go-ahead or as an issue).
+   lane, with the user's go-ahead or as an issue). Built in Python with the
+   user's go-ahead of 2026-11-28 as `docs/guides/esg-multi-year-projection.md`
+   on a book of its own (a lognormal annual loss, a plan of premiums and
+   reserves) rather than the treaty book, so that it runs in a second; its
+   R twin follows the R bindings.
 
 Each PR appends its Done bullet to `docs/lanes/done/aggregate.md`, adds a
 knowledge fragment, and a changelog fragment under "Aggregate".
