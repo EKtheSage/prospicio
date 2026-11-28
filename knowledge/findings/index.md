@@ -178,3 +178,4 @@
 * [StreamRng::next_open01 can return exactly 1.0](stream-rng-open01-can-return-one.md) - (k + 0.5) 2^-53 rounds to 1.0 at k = 2^53 - 1 (probability 2^-53 a draw) and loses its half step above k = 2^52; never 0.0; Panel caps it (#980).
 * [A wide layer over a bounded severity ends at the support endpoint](bounded-layer-moment.md) - Wide reinsurance layers integrate the third moment up to the severity's upper endpoint.
 * [Same-grain triangles retain the observed development pairs](same-grain.md) - Requesting the current triangle grains preserves the observation mask and fitted reserves.
+* [A shared paid pattern requires common segment maturities](shared-pattern-ages.md) - Incurred-basis discounting checks the development ages before sharing a paid pattern across segments.

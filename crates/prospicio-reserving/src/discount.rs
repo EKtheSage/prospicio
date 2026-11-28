@@ -685,6 +685,18 @@ fn over_segments<'a, T: ReserveFit>(
     for (s, (label, fit)) in segments.iter().enumerate() {
         let p = segment_patterns(patterns, label)?;
         spread_segment(s, fit.chain_ladder(), p, basis, &mut components)?;
+        if matches!(basis, PaymentBasis::Incurred { .. })
+            && let Some(first) = patterns.segments().first()
+            && p.ages() != first.ages()
+        {
+            return Err(Error::PatternDraws(format!(
+                "a shared paid pattern requires identical development ages: {:?} has {:?}, {:?} has {:?}; discount each segment separately",
+                first.label(),
+                first.ages(),
+                p.label(),
+                p.ages()
+            )));
+        }
         labels.push(label_parts(label));
     }
     // A fit over one segment (a triangle without keys) reports no segments,
