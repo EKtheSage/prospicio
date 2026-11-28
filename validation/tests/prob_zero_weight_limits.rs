@@ -25,4 +25,9 @@ fn zero_weight_uncapped_policies_do_not_change_the_capped_loss() {
     let uncapped = profile(vec![1000.0, f64::INFINITY], vec![0.9, 0.1]);
     assert_eq!(uncapped.variance(), f64::INFINITY);
     assert_eq!(uncapped.quantile(1.0).unwrap(), f64::INFINITY);
+
+    let heavy = SeverityDist::try_from(Dist::from(Pareto::new(100.0, 0.5).unwrap())).unwrap();
+    let heavy = PolicyLimits::new(heavy, vec![1000.0, f64::INFINITY], vec![0.9, 0.1]).unwrap();
+    assert_eq!(heavy.mean(), f64::INFINITY);
+    assert_eq!(heavy.variance(), f64::INFINITY);
 }

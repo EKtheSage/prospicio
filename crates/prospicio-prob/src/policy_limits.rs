@@ -124,6 +124,9 @@ impl Distribution for PolicyLimits {
 
     fn variance(&self) -> f64 {
         let m = self.mean();
+        if m.is_infinite() {
+            return f64::INFINITY;
+        }
         self.layer_second_moment(f64::INFINITY, 0.0) - m * m
     }
 
