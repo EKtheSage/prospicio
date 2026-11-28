@@ -65,10 +65,10 @@ pub trait Severity: Distribution {
             return 0.0;
         }
         let integrand = |x: f64| 3.0 * (x - a) * (x - a) * self.survival(x);
-        // Beyond the support the integrand is zero. A panel far wider than
-        // the support can miss it with every quadrature node.
-        let end = (a + limit).min(self.quantile(1.0).unwrap_or(f64::INFINITY));
-        if end.is_finite() {
+        if limit.is_finite() {
+            // Beyond the support the integrand is zero. A panel far wider
+            // than the support can miss it with every quadrature node.
+            let end = (a + limit).min(self.quantile(1.0).unwrap_or(f64::INFINITY));
             return adaptive(&integrand, a, end);
         }
         if self.third_moment() == Some(f64::INFINITY) || self.mean().is_infinite() {
