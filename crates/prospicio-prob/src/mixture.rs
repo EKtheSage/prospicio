@@ -140,9 +140,6 @@ impl Distribution for Mixture {
     /// quantiles and bisected (on the survival function above the median).
     fn quantile(&self, p: f64) -> Result<f64> {
         check_probability(p)?;
-        if p == 1.0 {
-            return Ok(f64::INFINITY);
-        }
         let qs = self
             .components
             .iter()
@@ -150,6 +147,9 @@ impl Distribution for Mixture {
             .collect::<Result<Vec<_>>>()?;
         let lo = qs.iter().copied().fold(f64::INFINITY, f64::min);
         let hi = qs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if p == 1.0 {
+            return Ok(hi);
+        }
         if lo == hi {
             return Ok(lo);
         }

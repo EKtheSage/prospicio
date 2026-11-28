@@ -38,7 +38,8 @@ conversion reports the error it introduces.
   moments through the incomplete gamma, and `prospicio_prob::Mixture`, a finite
   mixture of any severities (attritional plus large losses): linear
   quantities as weighted sums, variance by the law of total variance,
-  quantiles by bisection. Parity for the Weibull: SciPy and the mpmath
+  interior quantiles by bisection. Its probability-one quantile is the
+  largest component endpoint, including infinity. Parity for the Weibull: SciPy and the mpmath
   integrals.
 - `prospicio_prob::Loglogistic` (shape `α`, scale `θ` = the median; SciPy's
   `fisk`), Pareto-tailed: the mean is infinite for `α <= 1`, the variance

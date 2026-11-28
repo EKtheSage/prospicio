@@ -89,3 +89,4 @@ The lane's finished items, oldest first, from [../probability.md](../probability
 - #1163 Wide reinsurance layers integrate the third moment up to the severity's upper endpoint.
 - #1164 Truncated severity variance retains precision on narrow bands far from zero.
 - #1168 Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
+- #1170 The probability-one quantile of a bounded severity mixture returns the largest component endpoint.
