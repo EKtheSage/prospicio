@@ -1574,6 +1574,10 @@ indicators (0.317480 against 0.317189 after 15 epochs).
   log-likelihood once per distinct weight; `tweedie_profile` fits its
   grid in parallel and reports the first failure in grid order.
 
+## Scoring boundaries
+
+A Poisson prediction of -1 and a missing Gaussian prediction have undefined deviance. At a zero Poisson mean the deviance is zero for a zero response and infinite for a positive response. Negative quasi-Poisson increments retain their signed quasi-deviance.
+
 ## Open questions
 
 - (Decided 2026-10-15: model artifacts are versioned JSON; see "Model
