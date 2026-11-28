@@ -1215,6 +1215,9 @@ impl Triangle {
                 "development grain must be a multiple of the current development grain",
             ));
         }
+        if (origin_grain, development_grain) == (self.origin_grain, self.development_grain) {
+            return Ok(self.clone());
+        }
         let inc = self.to_incremental();
         let [ni, nc, no, nd] = self.shape;
         let dev_step = development_grain.months() as i64;
