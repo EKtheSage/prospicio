@@ -60,7 +60,8 @@ pub struct Triangle {
   the diagonal exact.
 - **Grain changes:** `grain(origin = Y, development = Y)` aggregates
   monthly or quarterly data. Development ages are recomputed from the new
-  grain and valuation date, matching chainladder-python's `grain()`.
+  grain and valuation date, matching chainladder-python's `grain()`. Requesting
+  the current grains preserves each observed value and missing cell.
 
 ## Transformations
 

@@ -400,8 +400,9 @@ against the English text), currency, the LRC. The LRC, the CSM, onerous groups, 
    cumulative paid share at each of the fit's pattern ages (the triangle's
    development ages, plus the tail's age when the fit has a tail), finite
    and ending at 1 within 1e-9, applied to every simulation and every
-   segment; a pattern of another length is `Error::LengthMismatch`, so
-   segments with different ages need their own fits discounted one by one.
+   segment. A pattern of another length gives `Error::LengthMismatch`.
+   Equal-length grids with different ages give `Error::PatternDraws`;
+   discount those segments separately with their own patterns.
    `latest_paid` (decision 18) is one finite value per component of the
    fit's reserves, segment-major for a fit over segments; another length
    is `Error::LengthMismatch`, a value that is not finite
