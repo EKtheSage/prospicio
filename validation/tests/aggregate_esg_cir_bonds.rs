@@ -3,7 +3,7 @@ use prospicio_esg::Cir;
 #[test]
 fn cir_prices_retain_the_long_maturity_limit() {
     let fast = Cir::new(25.0, 0.03, 0.1, 0.03).unwrap();
-    assert!((fast.bond_price(0.03, 30.0) - 0.40657258115137265).abs() < 2e-15);
+    assert!((fast.bond_price(0.03, 30.0) - 0.406_572_581_151_372_6).abs() < 2e-15);
     assert_eq!(fast.bond_price(0.03, 0.0), 1.0);
     let instant = Cir::new(1e308, 0.03, 0.1, 0.03).unwrap();
     assert!((instant.bond_price(0.03, 30.0) - (-0.9_f64).exp()).abs() < 2e-15);
