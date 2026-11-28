@@ -146,3 +146,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - #1172 IRR retains its roots when cash flows are scaled down. See `validation/tests/pricing_irr_scale.rs`.
 - #1173 Vasicek bond prices remain accurate near zero mean reversion. See `validation/tests/aggregate_esg_vasicek_bonds.rs`.
 - #1174 CIR zero-coupon bond prices stay finite at long maturities. See `validation/tests/aggregate_esg_cir_bonds.rs`.
+- #1175 Scenario simulation rejects output shapes whose element counts or byte layouts cannot be represented. See `validation/tests/aggregate_esg_scenario_dimensions.rs`.
