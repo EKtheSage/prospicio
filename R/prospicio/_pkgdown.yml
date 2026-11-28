@@ -218,6 +218,22 @@ reference:
       - solvency2_probability_by_step
       - solvency2_reinsurance_lgd
       - solvency2_type1
+  - title: Economic scenarios
+    desc: Short rates (Vasicek, CIR, Hull-White), the Svensson curve, and economic and superimposed inflation with correlated shocks, simulated by path and step.
+    contents:
+      - esg
+      - esg_inflation
+      - esg_scenarios
+      - spot_rate
+      - stationary_variance
+      - svensson
+      - vasicek
+  - title: Multi-year projection
+    desc: A company rolled forward along economic scenarios, with an underwriting cycle, tax, dividends and injections, the losses' dependence on inflation, and finite-time ruin and capital breach.
+    contents:
+      - dfa_projection
+      - projection_paths
+      - underwriting_cycle
   - title: Pricing
     contents:
       - collective_model

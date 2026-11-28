@@ -40,6 +40,17 @@ sources:
   allowlist belongs to an environment, and a session on another one does
   not have it. R binding work then waits for an environment that allows
   CRAN, and CI checks the R side.
+  Later that day the user moved the project to a default environment
+  that allows `cloud.r-project.org` and `packagemanager.posit.co`. R is
+  not preinstalled there: `apt-get install r-base-dev` (Ubuntu's archive,
+  R 4.3.3) works, then `S7`, `testthat`, `roxygen2`, `pkgload` and
+  `pkgdown` from `cloud.r-project.org` source, after
+  `libuv1-dev libharfbuzz-dev libfribidi-dev libfontconfig1-dev
+  libfreetype6-dev libpng-dev libtiff5-dev libjpeg-dev` for `fs`,
+  `textshaping` and `ragg`; `cargo xtask generated` then runs whole.
+* `www.ifrs.org` is refused (CONNECT 403, 2026-11-28), so the IFRS 17
+  Illustrative Examples cannot be fetched from a cloud session; the user
+  uploads the HTML instead.
 * `www.federalreserve.gov` is refused (CONNECT 403, 2026-11-27), so the
   Federal Reserve's published Svensson curve (Gürkaynak, Sack and Wright,
   `feds200628.csv`), the parity target of `esg-dfa.md` validation 3, cannot
