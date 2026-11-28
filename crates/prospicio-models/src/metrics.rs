@@ -24,11 +24,18 @@ pub fn deviance(family: Family, y: &[f64], mu: &[f64], weights: Option<&[f64]>) 
     if let Some(w) = weights {
         same_length(y.len(), w.len(), "weights")?;
     }
-    Ok(y.iter()
-        .zip(mu)
-        .enumerate()
-        .map(|(i, (&y, &m))| weights.map_or(1.0, |w| w[i]) * family.unit_deviance(y, m))
-        .sum())
+    let mut total = 0.0;
+    for (i, (&response, &mean)) in y.iter().zip(mu).enumerate() {
+        let d = family.unit_deviance(response, mean);
+        if d.is_nan() {
+            return Err(Error::Data(format!(
+                "undefined {} deviance at row {i} for response {response} and mean {mean}",
+                family.name()
+            )));
+        }
+        total += weights.map_or(1.0, |w| w[i]) * d;
+    }
+    Ok(total)
 }
 
 /// Weighted mean deviance, `Σ w d / Σ w`: the score to compare models on
