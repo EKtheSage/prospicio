@@ -1694,12 +1694,16 @@ compare_models <- function(models, data, splits, scores) {
   se <- function(v) stats::sd(v) / sqrt(length(v))
   rows <- expand.grid(metric = names(scores), model = names(models), stringsAsFactors = FALSE)
   rows <- rows[, c("model", "metric")]
-  rows$mean <- mapply(function(m, sc) mean(s[m, sc, ]), rows$model, rows$metric)
-  rows$std_error <- mapply(function(m, sc) se(s[m, sc, ]), rows$model, rows$metric)
+  # Each model's mean and standard error on each metric, and each metric's
+  # best model, once for the table rather than once per row (#1195).
+  means <- apply(s, c(1, 2), mean)
+  std_errors <- apply(s, c(1, 2), se)
+  best <- lapply(stats::setNames(names(scores), names(scores)),
+                 function(sc) names(models)[which.min(means[, sc])])
+  rows$mean <- mapply(function(m, sc) means[m, sc], rows$model, rows$metric)
+  rows$std_error <- mapply(function(m, sc) std_errors[m, sc], rows$model, rows$metric)
   rows$difference_std_error <- mapply(function(m, sc) {
-    means <- apply(s[, sc, , drop = FALSE], 1, mean)
-    best <- names(models)[which.min(means)]
-    se(s[m, sc, ] - s[best, sc, ])
+    se(s[m, sc, ] - s[best[[sc]], sc, ])
   }, rows$model, rows$metric)
   rownames(rows) <- NULL
   attr(rows, "split_scores") <- s
