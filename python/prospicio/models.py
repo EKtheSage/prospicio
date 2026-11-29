@@ -807,6 +807,9 @@ class Comparison:
         # Each model's mean and standard error on each metric, and each
         # metric's best model, once for the call rather than once per row
         # (#1195). They are not kept: split_scores may change between calls.
+        if not self.models:
+            # No rows, so no best model to search for.
+            return []
         summary = {
             (m, k): _mean_se(self.split_scores[(m, k)])
             for m in self.models

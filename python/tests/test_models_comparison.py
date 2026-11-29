@@ -84,6 +84,14 @@ def test_a_changed_score_is_seen_by_the_next_call():
     assert same(rows, rows_by_methods(c))
 
 
+def test_no_models_gives_an_empty_table():
+    assert Comparison([], ["loss"], {}).table() == []
+    c = Comparison(["a"], ["loss"], {("a", "loss"): [1.0, 2.0]})
+    c.models.clear()
+    assert c.table() == []
+    assert Comparison(["a"], [], {}).table() == []
+
+
 def test_each_summary_and_winner_is_computed_once(monkeypatch):
     c = ten_models()
     calls = []
