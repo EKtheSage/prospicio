@@ -244,20 +244,18 @@ impl Family {
                     + (phi * y * y * y / w).ln()
                     + (2.0 * std::f64::consts::PI).ln())
             }
-            Self::Binomial => {
-                let k = w * y;
-                let ln_choose = ln_gamma(w + 1.0) - ln_gamma(k + 1.0) - ln_gamma(w - k + 1.0);
-                let term = |x: f64, p: f64| if x == 0.0 { 0.0 } else { x * p.ln() };
-                ln_choose + term(k, mu) + term(w - k, 1.0 - mu)
-            }
+            Self::Binomial => binomial_log_mass(w, w * y, mu),
             Self::NegativeBinomial { theta } => {
+                let beta = mu / theta;
+                let ln_p = -beta.ln_1p();
+                let ln_q = if beta <= 1.0 {
+                    beta.ln() + ln_p
+                } else {
+                    -(1.0 / beta).ln_1p()
+                };
                 let ll = ln_gamma(y + theta) - ln_gamma(theta) - ln_gamma(y + 1.0)
-                    + theta * (theta / (theta + mu)).ln()
-                    + if y == 0.0 {
-                        0.0
-                    } else {
-                        y * (mu / (theta + mu)).ln()
-                    };
+                    + theta * ln_p
+                    + if y == 0.0 { 0.0 } else { y * ln_q };
                 w / phi * ll
             }
             Self::Tweedie { power } => match Tweedie::new(mu, phi / w, power) {
@@ -447,13 +445,7 @@ impl Family {
     /// negative `y` has log density `-∞`.
     pub fn log_density(&self, y: f64, mu: f64, dispersion: f64, weight: f64) -> Result<f64> {
         let (w, phi) = (weight, dispersion);
-        let ln_pmf = |c: &dyn Counting, k: f64| -> f64 {
-            if k < 0.0 || k.fract() != 0.0 {
-                f64::NEG_INFINITY
-            } else {
-                c.pmf(k as u64).ln()
-            }
-        };
+        let on_lattice = |k: f64| k >= 0.0 && k.fract() == 0.0;
         Ok(match *self {
             Self::Poisson if phi != 1.0 => {
                 let lambda = mu * w / phi;
@@ -469,17 +461,52 @@ impl Family {
                         + (w / phi).ln()
                 }
             }
-            Self::Poisson => ln_pmf(&Poisson::new(mu * w / phi)?, snap(y * w / phi)),
+            Self::Poisson => {
+                let lambda = Poisson::new(mu * w)?.lambda();
+                let k = snap(y * w);
+                if !on_lattice(k) {
+                    f64::NEG_INFINITY
+                } else if k == 0.0 {
+                    -lambda
+                } else {
+                    self.log_likelihood(k, lambda, 1.0, 1.0)
+                }
+            }
             Self::Binomial => {
                 let trials = w.round().max(1.0);
-                ln_pmf(&Binomial::new(trials as u64, mu)?, snap(y * trials))
+                let binomial = Binomial::new(trials as u64, mu)?;
+                let k = snap(y * trials);
+                if on_lattice(k) && k <= binomial.n() as f64 {
+                    binomial_log_mass(binomial.n() as f64, k, mu)
+                } else {
+                    f64::NEG_INFINITY
+                }
             }
             Self::NegativeBinomial { theta } => {
-                ln_pmf(&NegativeBinomial::new(theta, mu / theta)?, snap(y))
+                NegativeBinomial::new(theta, mu / theta)?;
+                let k = snap(y);
+                if on_lattice(k) {
+                    self.log_likelihood(k, mu, 1.0, 1.0)
+                } else {
+                    f64::NEG_INFINITY
+                }
             }
             _ => self.log_likelihood(y, mu, w, phi),
         })
     }
+}
+
+// Log binomial coefficient plus successes and failures; zero counts contribute zero.
+fn binomial_log_mass(n: f64, k: f64, p: f64) -> f64 {
+    let failures = n - k;
+    let choose = ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(failures + 1.0);
+    let successes = if k == 0.0 { 0.0 } else { k * p.ln() };
+    let misses = if failures == 0.0 {
+        0.0
+    } else {
+        failures * (-p).ln_1p()
+    };
+    choose + successes + misses
 }
 
 /// `C(λ) = ∫₀^∞ λˣ e^(-λ) / Γ(x + 1) dx`, the mass of the Poisson

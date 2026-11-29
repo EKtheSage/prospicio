@@ -14,3 +14,4 @@ Finished items are in [done/guides.md](done/guides.md), which agents read when t
 
 - [guides-open] open, waiting on the user
 - [guides-current-next] keep the guides and notebooks current as the library changes
+- [guides-ifrs17-esg-r-twins] R twins `ifrs17-measurement.qmd` and `esg-multi-year-projection.qmd` of the two Python guides, after the R bindings of #982 and #983 (`[ifrs17-r-bindings]`, `[esg-r-bindings]`)
