@@ -4,15 +4,17 @@
 //! on the ultimate itself (`docs/design/reserving-bayes.md`, decision 23).
 
 use prospicio_bayes::elpd::Loo;
-use prospicio_bayes::nuts::{ParamSummary, PosteriorDraws, Sampler, sample};
+use prospicio_bayes::nuts::{ParamSummary, PosteriorDraws, Sampler};
 use prospicio_core::StreamRng;
 use prospicio_models::Family;
 use prospicio_prob::{InputHasher, PredictiveDistribution, Provenance};
 use rayon::prelude::*;
 use std::convert::Infallible;
 
-use super::bf::{PlugIn, input_hasher, push_posterior_ultimate};
-use super::laplace::{Posterior, Whitened, mode};
+use super::bf::{
+    NaturalScale, PlugIn, input_hasher, push_posterior_ultimate, sample_natural, validate_settings,
+};
+use super::laplace::Posterior;
 use super::new_year::{self, NewYear};
 use super::one_year::{self, BayesOneYear, BayesOneYearFit, OdpCells, OdpYear};
 use super::{Diagnostics, Stream, derive_seed, one_year_seed, psis_loo};
@@ -428,8 +430,12 @@ impl BayesBfNormalised {
         pattern: Option<&PatternPrior>,
     ) -> Result<BayesBfNormalisedFit> {
         let (chain_ladder, model, start) = self.prepare_with(segment, &exposures, pattern)?;
-        let (posterior, diagnostics) =
-            self.sample(&model, start, derive_seed(self.seed, Stream::Chains))?;
+        let (posterior, diagnostics) = sample_natural(
+            &model,
+            start,
+            self.sampler,
+            derive_seed(self.seed, Stream::Chains),
+        )?;
 
         let hasher = input_hasher(column, exposure, segment, &chain_ladder, &exposures);
         let latest = &chain_ladder.latest_position;
@@ -468,66 +474,8 @@ impl BayesBfNormalised {
         })
     }
 
-    /// NUTS on `model` whitened at its mode (found from `start`, on the
-    /// sampling scale `(u, beta)`), with the chains' `seed`; the draws on
-    /// the natural scale `(alpha, beta)` and their diagnostics.
-    fn sample(
-        &self,
-        model: &Model,
-        start: Vec<f64>,
-        seed: u64,
-    ) -> Result<(PosteriorDraws, Diagnostics)> {
-        let p = model.dim();
-        let mode = mode(model, start)?;
-        let whitened = Whitened::new(model, &mode)?;
-        let draws = sample(
-            &whitened,
-            &vec![0.0; p],
-            Sampler {
-                seed,
-                ..self.sampler
-            },
-        )?;
-        let posterior = draws.transform(model.names(), |z| model.natural(&whitened.theta(z)))?;
-        let summary = posterior.summary()?;
-        let diagnostics = Diagnostics::new(
-            &summary,
-            posterior.chains(),
-            posterior.divergences().iter().sum(),
-        );
-        Ok((posterior, diagnostics))
-    }
-
     fn validate(&self) -> Result<()> {
-        if !(self.apriori.is_finite() && self.apriori > 0.0) {
-            return Err(Error::InvalidSetting {
-                name: "apriori",
-                value: self.apriori,
-                expected: "a finite, positive loss ratio",
-            });
-        }
-        // Infinity is the flat prior; NaN, zero and negatives are not.
-        if self.cv.is_nan() || self.cv <= 0.0 {
-            return Err(Error::InvalidSetting {
-                name: "cv",
-                value: self.cv,
-                expected: "a positive coefficient of variation (infinity for a flat prior)",
-            });
-        }
-        if !(self.development_sd.is_finite() && self.development_sd > 0.0) {
-            return Err(Error::InvalidSetting {
-                name: "development_sd",
-                value: self.development_sd,
-                expected: "a finite, positive prior standard deviation",
-            });
-        }
-        if self.n_sims == 0 {
-            return Err(Error::InvalidSetting {
-                name: "n_sims",
-                value: 0.0,
-                expected: "a positive number of simulations",
-            });
-        }
+        validate_settings(self.apriori, self.cv, self.development_sd, self.n_sims)?;
         if let Some(c) = self.common_cv {
             if !(c.is_finite() && c > 0.0) {
                 return Err(Error::InvalidSetting {
@@ -1019,17 +967,6 @@ pub(super) struct Model {
 }
 
 impl Model {
-    fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = (1..=self.n_origins)
-            .map(|w| format!("alpha[{w}]"))
-            .collect();
-        names.extend((2..=self.n_dev).map(|d| format!("beta[{d}]")));
-        if self.common_shape.is_some() {
-            names.push("log_share".into());
-        }
-        names
-    }
-
     /// The index of `t = log s` (the last parameter), if there is a common
     /// multiplier.
     fn t_index(&self) -> Option<usize> {
@@ -1060,15 +997,6 @@ impl Model {
         theta[w] + self.log_prior[w] + beta - log_sum
     }
 
-    /// `(alpha, beta)` from the sampling scale's `(u, beta)`.
-    fn natural(&self, theta: &[f64]) -> Vec<f64> {
-        let mut natural = theta.to_vec();
-        for (a, l) in natural.iter_mut().zip(&self.log_prior) {
-            *a += l;
-        }
-        natural
-    }
-
     /// `(u, beta)` from the natural scale's `(alpha, beta)`.
     fn sampling(&self, natural: &[f64]) -> Vec<f64> {
         let mut theta = natural.to_vec();
@@ -1076,6 +1004,28 @@ impl Model {
             *u -= l;
         }
         theta
+    }
+}
+
+impl NaturalScale for Model {
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = (1..=self.n_origins)
+            .map(|w| format!("alpha[{w}]"))
+            .collect();
+        names.extend((2..=self.n_dev).map(|d| format!("beta[{d}]")));
+        if self.common_shape.is_some() {
+            names.push("log_share".into());
+        }
+        names
+    }
+
+    /// `(alpha, beta)` from the sampling scale's `(u, beta)`.
+    fn natural(&self, theta: &[f64]) -> Vec<f64> {
+        let mut natural = theta.to_vec();
+        for (a, l) in natural.iter_mut().zip(&self.log_prior) {
+            *a += l;
+        }
+        natural
     }
 }
 
@@ -1322,9 +1272,12 @@ impl OdpCells for NormalisedRefit<'_> {
 
     /// Sampled as [`BayesBfNormalised::fit`] samples.
     fn refit(&self, extra: &[(usize, usize, f64)], seed: u64) -> Result<(PosteriorDraws, bool)> {
-        let (posterior, diagnostics) =
-            self.bf
-                .sample(&self.extended(extra), self.start.clone(), seed)?;
+        let (posterior, diagnostics) = sample_natural(
+            &self.extended(extra),
+            self.start.clone(),
+            self.bf.sampler,
+            seed,
+        )?;
         Ok((posterior, !diagnostics.warnings.is_empty()))
     }
 }
@@ -1500,6 +1453,7 @@ impl super::autodiff::GenericDensity for Model {
 mod tests {
     use super::*;
     use crate::bayes::laplace::tests::assert_gradient;
+    use crate::bayes::laplace::{Whitened, mode};
     use crate::bayes::{BayesBf, BayesOdp};
     use crate::triangle::tests::{GENINS, annual};
     use crate::{BornhuetterFerguson, ChainLadder, Lag, Mack};
@@ -2041,6 +1995,64 @@ mod tests {
         );
     }
 
+    /// Both Bornhuetter-Ferguson models check the settings they share with
+    /// the one [`validate_settings`], in the same order and with the same
+    /// errors, and the normalised model checks its `common_cv` only after
+    /// them (#1197).
+    #[test]
+    fn both_models_check_their_shared_settings_alike() {
+        let tri = genins();
+        let cases = [
+            (0.0, 0.2, 1.0, 10),
+            (f64::NAN, f64::NAN, 0.0, 0),
+            (0.5, 0.0, 1.0, 10),
+            (0.5, f64::NAN, f64::NAN, 10),
+            (0.5, -1.0, 1.0, 0),
+            (0.5, f64::INFINITY, 0.0, 10),
+            (0.5, 0.2, f64::INFINITY, 0),
+            (0.5, 0.2, 1.0, 0),
+        ];
+        for (apriori, cv, development_sd, n_sims) in cases {
+            let shared = format!(
+                "{:?}",
+                validate_settings(apriori, cv, development_sd, n_sims)
+            );
+            assert!(shared.starts_with("Err(InvalidSetting"), "{shared}");
+            let bf = BayesBf {
+                apriori,
+                cv,
+                development_sd,
+                n_sims,
+                ..BayesBf::default()
+            };
+            let bf = format!("{:?}", bf.fit(&tri, "values", "premium").map(|_| ()));
+            assert_eq!(bf, shared);
+            // A bad common_cv is reported only once the shared settings pass.
+            let normalised = BayesBfNormalised {
+                apriori,
+                cv,
+                development_sd,
+                n_sims,
+                common_cv: Some(f64::NAN),
+                ..BayesBfNormalised::default()
+            };
+            let normalised = format!("{:?}", normalised.validate());
+            assert_eq!(normalised, shared);
+        }
+        assert!(validate_settings(0.5, f64::INFINITY, 1.0, 1).is_ok());
+        let common = BayesBfNormalised {
+            common_cv: Some(f64::NAN),
+            ..BayesBfNormalised::default()
+        };
+        assert!(matches!(
+            common.validate(),
+            Err(Error::InvalidSetting {
+                name: "common_cv",
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn errors() {
         let tri = genins();
@@ -2406,6 +2418,40 @@ mod tests {
         assert_eq!(fit.chain_ladder.latest, vec![160.0, 180.0, 175.0, 130.0]);
         let total = fit.reserves.total().mean();
         assert!(total.is_finite() && total > 0.0, "{total}");
+    }
+
+    /// The fit samples with the shared [`sample_natural`] on its chains'
+    /// stream (#1197): given the model, its start and the derived seed, the
+    /// shared step replays the fit's draws and diagnostics, under the
+    /// model's natural names; the seed it is given overrides the sampler's.
+    #[test]
+    fn the_fit_samples_on_its_chains_stream() {
+        let model = BayesBfNormalised {
+            sampler: Sampler {
+                chains: 2,
+                tune: 100,
+                draws: 50,
+                ..quick(5).sampler
+            },
+            n_sims: 100,
+            common_cv: Some(0.3),
+            ..quick(5)
+        };
+        let fit = model.fit(&genins(), "values", "premium").unwrap();
+        let (_, m, start) = prepared(&genins(), &model);
+        let seed = derive_seed(model.seed, Stream::Chains);
+        let (posterior, diagnostics) =
+            sample_natural(&m, start.clone(), model.sampler, seed).unwrap();
+        assert_eq!(posterior, fit.posterior);
+        assert_eq!(diagnostics, fit.diagnostics);
+        assert_eq!(posterior.names()[0], "alpha[1]");
+        assert_eq!(posterior.names().last().unwrap(), "log_share");
+        let other = Sampler {
+            seed: model.sampler.seed + 1,
+            ..model.sampler
+        };
+        let (again, _) = sample_natural(&m, start, other, seed).unwrap();
+        assert_eq!(again, fit.posterior);
     }
 
     #[test]

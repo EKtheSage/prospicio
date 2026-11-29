@@ -134,3 +134,4 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - #1161 Requesting the current triangle grains preserves the observation mask and fitted reserves.
 - #1162 Incurred-basis discounting checks the development ages before sharing a paid pattern across segments.
 - #1196 The one-year tables of a single Bayesian fit borrow the fit and ask it only for the columns each table shows, instead of cloning its chain ladder, opening ultimates and exposure and building both column sets; columns, order and values are unchanged.
+- #1197 The standard and normalised Bayesian Bornhuetter-Ferguson models sample and refit through one shared `sample_natural`, each model supplying its natural-scale names and transform through `NaturalScale`, and check their shared settings with one `validate_settings` before the normalised model's `common_cv`; seeds, draws, diagnostics and errors are unchanged.
