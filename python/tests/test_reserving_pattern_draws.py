@@ -60,8 +60,11 @@ def odp(raa):
 
 @pytest.fixture(scope="module", params=["odp", "mack"])
 def fit(request, raa):
-    cls = OdpBootstrap if request.param == "odp" else MackBootstrap
-    return cls(n_sims=N, seed=600).fit(raa, "paid")
+    # The ODP arm is the `odp` fixture's fit, so the module fits the seeded
+    # baseline once (#1198); the Mack arm is a fit of its own.
+    if request.param == "odp":
+        return request.getfixturevalue("odp")
+    return MackBootstrap(n_sims=N, seed=600).fit(raa, "paid")
 
 
 def test_each_simulation_ends_at_one_and_the_mean_follows_the_chain_ladder(fit):
@@ -81,8 +84,8 @@ def test_each_simulation_ends_at_one_and_the_mean_follows_the_chain_ladder(fit):
     assert mean == pytest.approx(want, abs=0.03)
 
 
-def test_a_tail_adds_one_age_at_one(raa):
-    plain = OdpBootstrap(n_sims=N, seed=600).fit(raa, "paid").patterns
+def test_a_tail_adds_one_age_at_one(raa, odp):
+    plain = odp.patterns
     tailed = OdpBootstrap(n_sims=N, seed=600, tail=TailConstant(1.05)).fit(raa, "paid").patterns
     assert len(tailed.ages()) == len(plain.ages()) + 1
     assert tailed.ages()[-1] == plain.ages()[-1] + 12
