@@ -525,6 +525,7 @@ reference:
     desc: A group of contracts under the general model or the premium allocation approach, and reinsurance contracts held, rolled forward period by period with a saved state.
     contents:
       - as_expected
+      - ifrs17_add_contracts
       - ifrs17_group
       - ifrs17_to_json
       - paa_group

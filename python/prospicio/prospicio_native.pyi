@@ -19679,6 +19679,41 @@ class Ifrs17Group:
     """
     def __new__(cls, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, coverage_units: Sequence[float] |None = None, discount_coverage_units: bool = False, period_years: float = 1.0, oci: bool = False, accretion_curve: DiscountCurve |None = None, allocation: str = "locked_in", crediting_rates: Sequence[float] |None = None) -> Ifrs17Group: ...
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
+    def add_contracts(self, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, coverage_units: Sequence[float]) -> None:
+        """
+        Add contracts sold within the cohort's year, at the current period
+        end (at recognition before the first period).
+        
+        The contracts are measured at their own ``curve`` (maturities from
+        the period end): a net inflow adds to the CSM, a net outflow to the
+        loss component, both on the next period's ``new_contracts`` line.
+        The group's locked-in curve becomes the weighted average of its own
+        and ``curve``, weighted by the present values of the claims and
+        expenses (B72(b), B73); the change in the locked-in present value is
+        finance income or expense of the next period.
+        
+        Parameters
+        ----------
+        expected : dict
+            The contracts' expected cash flows from the next period, as for
+            the constructor, with the group's timings.
+        risk_adjustment : float
+        curve : DiscountCurve
+        coverage_units : list of float
+            The contracts' coverage units by future period, added to the
+            group's.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import DiscountCurve, Ifrs17Group
+        >>> flat = DiscountCurve.flat(0.0)
+        >>> g = Ifrs17Group({"premiums": [900.0, 0.0], "claims": [400.0] * 2}, 30.0, flat,
+        ...                 coverage_units=[1.0, 1.0])
+        >>> g.add_contracts({"premiums": [450.0, 0.0], "claims": [200.0] * 2}, 15.0, flat,
+        ...                 [0.5, 0.5])
+        >>> round(g.balances["csm"])
+        105
+        """
     @property
     def allocation_rates(self, /) -> list[float]:
         """
@@ -19705,6 +19740,12 @@ class Ifrs17Group:
     def from_json(text: str) -> Ifrs17Group:
         """
         The group a :meth:`to_json` document describes.
+        """
+    @property
+    def locked_in_curve(self, /) -> DiscountCurve:
+        """
+        The locked-in curve: the curve at recognition, or the weighted
+        average after :meth:`add_contracts`.
         """
     @property
     def period(self, /) -> int:

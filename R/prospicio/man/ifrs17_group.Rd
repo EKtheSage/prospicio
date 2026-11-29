@@ -60,7 +60,9 @@ An \code{ifrs17_group}, with properties \code{balances} (a list:
 \code{accumulated_oci}), \code{period} (the periods rolled forward) and
 \code{allocation_rates} (the rates per period at which profit or loss
 accretes the present value under an effective yield or projected
-crediting, the next first; empty under \code{"locked_in"}).
+crediting, the next first; empty under \code{"locked_in"}) and
+\code{locked_in_curve} (the \code{\link[=discount_curve]{discount_curve()}} at recognition, or the
+weighted average after \code{\link[=ifrs17_add_contracts]{ifrs17_add_contracts()}}).
 }
 \description{
 A group of insurance contracts under IFRS 17's general measurement
