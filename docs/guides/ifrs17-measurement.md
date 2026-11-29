@@ -301,7 +301,6 @@ it reduces the asset, and every change in it goes to profit.
 - Contracts added to a group within its year at a weighted-average rate
   (`[ifrs17-add-contracts]`).
 - Direct participation contracts (the variable fee approach).
-- The R versions of these classes, which follow the Python ones.
 - Parity with Examples 10, 11, 12 and 15, whose text the library's tests
   have not read yet.
 
