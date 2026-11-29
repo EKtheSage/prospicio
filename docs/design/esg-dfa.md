@@ -281,6 +281,8 @@ For Vasicek bond pricing near zero mean reversion, the integrated short rate has
 
 For CIR, scaling the affine denominator by `exp(-h*t)` keeps the bond price finite after `exp(h*t)` would overflow. The normalized logarithm also has a finite deterministic-volatility limit.
 
+Scenario output capacity is checked before reserving the path vectors. The step count includes the initial time point when computing path observations, and each observation contributes one price per reported maturity.
+
 ## Validation targets
 
 1. **Vasicek and CIR**: the Monte Carlo mean of the stochastic discount
