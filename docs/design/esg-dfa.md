@@ -337,9 +337,13 @@ Scenario output capacity is checked before reserving the path vectors. The step 
    * `Svensson::fit` searches the decay times on a log grid of 0.25 to 30
      years with the betas linear, then refines them by Nelder-Mead; it
      recovers a curve from its yields to a basis point. The Federal
-     Reserve's published parameters (validation 3) could not be fetched
-     from a cloud session (`knowledge/environment/cloud-network.md`): that
-     parity waits for a local session, as a Next item;
+     Reserve's published parameters (validation 3), first out of reach of
+     a cloud session, were transcribed on 2026-11-29 for 38 days from 1990
+     to 2026-11-20 (`validation/reference/svensson_gsw_feds200628.csv`,
+     `validation/tests/aggregate_esg_svensson_gsw.rs`): they give the
+     published zero yields to 5e-7, and a fit to the 30 yields recovers
+     each day's curve to a basis point, though on 10 days the published
+     parameters are ill-conditioned (two nearly equal decay times);
    * paths are drawn one after another, each from its own stream
      (`StreamRng::new(seed, path)`), with no threads, so the crate is in
      the WASM scope and a later parallel split keeps the numbers;

@@ -54,8 +54,10 @@ sources:
 * `www.federalreserve.gov` is refused (CONNECT 403, 2026-11-27), so the
   Federal Reserve's published Svensson curve (Gürkaynak, Sack and Wright,
   `feds200628.csv`), the parity target of `esg-dfa.md` validation 3, cannot
-  be fetched from a cloud session; it waits for a local session or an
-  allowlist entry.
+  be fetched from a cloud session. On 2026-11-29 a cloud session linked to
+  the user's computer read it through the built-in browser there (a
+  `fetch` of the CSV from the Board's own page) and transcribed the rows it
+  needed, checked by their SHA-256 ([the dataset](/datasets/fed-svensson-gsw.md)).
 * pkgdown's site build (`cargo xtask r`, last step) fails with CONNECT 403
   on a host it fetches; the R tests before it are unaffected.
 
