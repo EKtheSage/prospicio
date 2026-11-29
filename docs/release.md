@@ -289,8 +289,8 @@ release: the rest of #978 (pickling the reserving fits), #990 and #991.
 | Performance | #1126 (profiled: no scratch buffers needed) |
 | Actuarial | #981 (the workers compensation split plan and the general liability experience ratio plan), #982 (IFRS 17 measurement: the GMM, OCI with the B132(a) allocations, the PAA, reinsurance held, contracts added within the cohort's year), #983 (the economic scenario generator `prospicio-esg` and the multi-year DFA projection) |
 
-Status on 2026-11-29: the release PR sets 0.4.0, with every item merged or
-in its last PR (#1205 for #983, #1206 for #982).
+Status on 2026-11-29: every item is merged, the last ones in #1205 (#983)
+and #1206 (#982), and the release PR sets 0.4.0.
 `prospicio-esg` is a new crate, so it is published once by hand before the
 tag and then added as a trusted publisher on crates.io (one-time setup,
 step 2).

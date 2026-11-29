@@ -92,6 +92,12 @@ under "Unreleased" until then.
   message now lists the names in the same order as Python's and R's (#990, #1130).
 - Requesting the current triangle grains preserves the observation mask and fitted reserves (#1161, #1176).
 - Incurred-basis discounting checks the development ages before sharing a paid pattern across segments (#1162, #1178).
+- `ifrs17::Group::add_contracts` adds contracts sold within the cohort's
+  year to a group at a period end: they are measured at their own curve,
+  and the group's locked-in curve becomes a weighted average of the two
+  (B72(b), B73), read back with `Group::locked_in_curve`. In Python
+  `Ifrs17Group.add_contracts` and `Ifrs17Group.locked_in_curve`, in R
+  `ifrs17_add_contracts()` and the `locked_in_curve` property (#982, #1206).
 
 ### Examples
 
@@ -166,6 +172,10 @@ under "Unreleased" until then.
 - Vasicek bond prices remain accurate near zero mean reversion (#1173, #1188).
 - CIR zero-coupon bond prices stay finite at long maturities (#1174, #1189).
 - Scenario simulation rejects output shapes whose element counts or byte layouts cannot be represented (#1175, #1190).
+- The Svensson curve is checked against the Federal Reserve's published
+  US Treasury curve (Gurkaynak, Sack and Wright): 38 days from 1990 to
+  2026, whose parameters give the published zero yields and whose yields
+  `Svensson::fit` recovers to a basis point (#983, #1205).
 
 ### Distributions and probability
 

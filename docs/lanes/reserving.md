@@ -8,6 +8,3 @@ Finished items are in [done/reserving.md](done/reserving.md), which agents read 
 
 ## Next
 
-- [ifrs17-measurement] #982 IFRS 17 measurement of a group of contracts: the GMM with the CSM and the loss component, the OCI option, the PAA, reinsurance held (`reserving-ifrs17-measurement.md`, PRs 1 to 6); waits for the user's decisions on the note
-- [ifrs17-add-contracts] #982 `Group::add_contracts`: contracts added within the cohort's year at a weighted-average locked-in rate (B72(b), decision 6) (`reserving-ifrs17-measurement.md`)
-- [ifrs17-group-bindings] #982 IFRS 17 PR 5, the Python and R bindings of `ifrs17::Group`, `paa::PaaGroup` and `reinsurance::ReinsuranceHeld` with their JSON state, then the guide (PR 6) (`reserving-ifrs17-measurement.md`)
