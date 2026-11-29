@@ -76,3 +76,4 @@ The lane's finished items, oldest first, from [../models.md](../models.md). Appe
 - #761 (branch `claude/project-thread-n5mttf-761`): R `cross_validate()` and `grid_search()` take `map` and `seed`; tasks are one per split (or candidate and split), forced arguments so worker processes get values, scores in order, seeds drawn in the caller; the help's "Parallel fits" section on models staying in the worker, `RAYON_NUM_THREADS=1` and fresh processes; `test-models-parallel.R` checks a PSOCK run against the serial one; finding `r-worker-process-closures.md`
 - #1165 Deviance scoring reports an error for a non-finite or out-of-domain prediction. See `validation/tests/models_invalid_deviance.rs`.
 - #1166 Gini, normalized Gini and ROC reject missing ranking scores. See `validation/tests/models_missing_rank_scores.rs`.
+- #1169 Discrete log scores remain finite when a positive count probability underflows. See `validation/tests/models_discrete_log_scores.rs`.
