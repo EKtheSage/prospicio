@@ -279,6 +279,8 @@ matrix of simulations by steps) and the projection's inputs as columns.
 
 For Vasicek bond pricing near zero mean reversion, the integrated short rate has mean approaching `r*t` and variance approaching `sigma^2*t^3/3`. The price uses those moments directly when `a*t` is small.
 
+For CIR, scaling the affine denominator by `exp(-h*t)` keeps the bond price finite after `exp(h*t)` would overflow. The normalized logarithm also has a finite deterministic-volatility limit.
+
 ## Validation targets
 
 1. **Vasicek and CIR**: the Monte Carlo mean of the stochastic discount
