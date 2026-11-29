@@ -177,8 +177,56 @@ impl Distribution for Truncated {
     }
 
     fn variance(&self) -> f64 {
-        let m = self.mean();
-        self.layer_second_moment(f64::INFINITY, 0.0) - m * m
+        let width = self.upper - self.lower;
+        if width <= self.lower || self.p <= self.s_upper {
+            // Center at the median: the squared mean displacement from a
+            // median is at most the variance, so the final subtraction is
+            // well-conditioned. Integrate the two tails in distance from it.
+            let quantile = |p| self.quantile(p).expect("a valid probability");
+            let center = quantile(0.5);
+            let moments = |extent: f64, quartile: f64, tail: &dyn Fn(f64) -> f64| {
+                let (mut first, mut second) = (0.0, 0.0);
+                let mut lo = 0.0;
+                let step = (quartile - center).abs().max(center.next_up() - center);
+                let mut hi = step.min(extent);
+                // Expanding panels resolve a loss concentrated in just one
+                // corner of the window. On each panel u = distance / hi.
+                while lo < extent {
+                    let integrate = |f: &dyn Fn(f64) -> f64| {
+                        prospicio_math::integrate::adaptive_gauss_legendre(
+                            f,
+                            lo / hi,
+                            1.0,
+                            1e-10,
+                            32,
+                        )
+                    };
+                    first += integrate(&|u| tail(hi * u)) * hi;
+                    second += (integrate(&|u| 2.0 * u * tail(hi * u)) * hi) * hi;
+                    lo = hi;
+                    hi = (2.0 * hi).min(extent);
+                }
+                (first, second)
+            };
+            let (left, left2) = moments(center - self.lower, quantile(0.25), &|d| {
+                self.cdf(center - d)
+            });
+            let (right, right2) = moments(self.upper - center, quantile(0.75), &|d| {
+                if self.s_upper >= 0.5 {
+                    1.0 - self.cdf(center + d)
+                } else {
+                    self.survival(center + d)
+                }
+            });
+            return left2 + right2 - (right - left).powi(2);
+        }
+        // Subtracting the lower endpoint leaves variance unchanged.
+        let second = self.layer_second_moment(width, self.lower);
+        if second.is_infinite() {
+            return second;
+        }
+        let mean = self.layer(width, self.lower);
+        second - mean * mean
     }
 
     fn cdf(&self, x: f64) -> f64 {
