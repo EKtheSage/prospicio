@@ -40,8 +40,8 @@
 //! to the asset; profit or loss lines are positive amounts with the sign of
 //! their name.
 //!
-//! No IASB example could be read from a cloud session (Examples 11 and 12
-//! are beyond the reachable text), so the tests are worked by hand.
+//! IFRS 17 Examples 11 and 12A to 12C (IE124 to IE138O) are its parity
+//! tests, to the unit (`validation/tests/reserving_ifrs17_examples_11_12.rs`).
 //!
 //! ```
 //! use prospicio_reserving::DiscountCurve;

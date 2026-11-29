@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: IFRS 17's Illustrative Examples
-description: The IFRS Foundation's worked examples accompanying IFRS 17, the parity targets of the measurement of a group of contracts (GMM, PAA, reinsurance held); Examples 1, 2, 3, 6, 7 and 8 were read, round to whole units at each step, and ifrs17::Group matches 1, 2, 3A, 6, 7 and 8 in CI; Example 15's text could not be reached from a cloud session.
+description: The IFRS Foundation's worked examples accompanying IFRS 17, the parity targets of the measurement of a group of contracts (GMM, PAA, reinsurance held); Examples 1 to 3, 6 to 8, 10 to 12C and 15 were read, round to whole units at each step; ifrs17::Group matches 1, 2, 3A, 6, 7 and 8, ifrs17::paa 10 and ifrs17::reinsurance 11 and 12A to 12C in CI, and Example 15's effective yield and projected crediting allocations are not built.
 resource: https://www.ifrs.org/content/dam/ifrs/publications/html-standards/english/2025/issued/ifrs17-ie.html
 tags: [reserving, ifrs17, csm, loss-component, parity]
 status: stable
@@ -10,7 +10,7 @@ generated: { by: claude-code/cloud-session, at: 2026-11-27T15:00:00Z }
 sources:
   - id: ie
     resource: https://www.ifrs.org/content/dam/ifrs/publications/html-standards/english/2025/issued/ifrs17-ie.html
-    title: IFRS Foundation, IFRS 17 Insurance Contracts, Illustrative Examples (2025 HTML edition), read on 2026-11-27 up to IE98
+    title: IFRS Foundation, IFRS 17 Insurance Contracts, Illustrative Examples (2025 HTML edition), read on 2026-11-27 up to IE98 and on 2026-11-29 from IE113 to IE172 (a copy the user supplied)
   - id: note
     resource: ../docs/design/reserving-ifrs17-measurement.md
     title: The design note that proposes them as parity targets (#982)
@@ -57,16 +57,49 @@ insurance finance income or expense (IE152 to IE172), 16 underlying items,
   closing 3,044 / 10 / 106 / 3,160. `ifrs17::Group` matches it with a
   financial revision of the opening view, the current curve and an
   accretion curve.
-* **Example 10** (the premium allocation approach): not read, out of
-  reach for the same reason as Example 15; `ifrs17::paa` is tested on
-  cases worked by hand until a local session reads it.
-* **Examples 11 and 12A to 12C** (reinsurance held): not read, out of
-  reach for the same reason; `ifrs17::reinsurance` is tested on cases
-  worked by hand until a local session reads them.
+* **Example 10** (IE113 to IE123, the premium allocation approach): a
+  10-month cover from 1 July, premium 1,220 and acquisition 20 at once,
+  the acquisition expensed (59(a)), nothing discounted, half-year periods
+  (60% and 40% of the coverage, then none). Revenue 732 and 488; expenses
+  656 (636 of claims with their RA and the 20), 424, and 10 in the half
+  year the claims settle for 1,070 (a loss of 70 on the estimate of 1,000
+  less the RA of 60 released); profit 76, 64 and (10); liability 1,124,
+  1,060 and nil. `ifrs17::paa` matches it exactly, with the pattern 6, 4,
+  0 and the claims incurred given with their RA.
+* **Example 11** (IE124 to IE129): a 30% cover of a group with outflows of
+  900 and an RA of 60: recoveries 270, RA 18, premium 260 (11A: CSM a net
+  gain of 28) or 300 (11B: a net cost of 12); the asset nil at recognition.
+* **Examples 12A and 12B** (IE130 to IE138): just before the end of year 1
+  the underlying group has fulfilment cash flows of 300 and a CSM of 100,
+  the 30% cover 90 and a net-cost CSM of 25 (an asset of 115). The
+  underlying outflows rise by 50 (12A: the cover's CSM 25 to 10, nothing in
+  profit or loss) or by 160 (12B: the underlying CSM to nil and a loss of
+  60; the cover's CSM moves by 30 to a net gain of 5 and 18 is income, an
+  asset of 133).
+* **Example 12C** (IE138A to IE138O): a 30% cover, premium 315, of a
+  profitable group (900 in, 200 a year out) and an onerous one (210 in, 100
+  a year out, a loss of 90) over three years; at the end of year 2 the
+  remaining outflows rise 10%. Recognition: fulfilment cash flows 45 of net
+  outflows, the CSM 45 plus the loss recovery of 27 = 72, an asset of 27
+  and income of 27. Asset 228 (CSM 48, loss-recovery component 18) after
+  year 1 and 120 (CSM 21, component 12) after year 2; the allocation of
+  premiums paid 105, 102 and 108, the amounts recovered 108, 84 and 87.
+  `ifrs17::reinsurance` matches 11 and 12A to 12C exactly, 12A and 12B set
+  up as two periods with every coverage unit in the second, so nothing is
+  released before the revision.
 * **Example 15** (IE152 to IE172, the allocation of finance income or
-  expense under the OCI option): not read. The fetched page's text stops at
-  IE70 and `www.ifrs.org` is refused to a cloud session's shell, so its
-  parity waits for a local session.
+  expense under the OCI option for cash flows that vary with financial
+  risk, B132(a)): a single premium of 1,500, 1,890 due after three years
+  (1,420 at 10%); the rate falls to 5% after year 1 and the payment is
+  revised to 1,802. At current rates the present value is 1,635, 1,716 and
+  1,802, a total finance expense of 215, 81 and 86. 15A's effective yield
+  (revised to 7.42%) puts 142, 116 and 124 in profit or loss and (73), 35
+  and 38 in OCI; 15B's projected crediting rates (8%, 8%, 3% times K =
+  1.0184) put 142, 156 and 84 in profit or loss and (73), 75 and (2) in
+  OCI. `ifrs17::Group` matches the totals and the OCI's recycling to nil,
+  but `GroupOptions::oci` allocates at the locked-in 10% on the revised
+  cash flows (B131), which matches neither 15A nor 15B: the B132(a)
+  allocations are not built.
 * **Example 7**: acquisition cash flows recovered at 30 a year beside a CSM
   release of 65 a year; revenue 300 a year.
 * **Example 8**, year 1 (premium 800, outflows of 400 a year, 5%, RA 240):
@@ -76,10 +109,10 @@ insurance finance income or expense (IE152 to IE172), 16 underlying items,
   component of 359 and a liability of 903 at the end of the year.
 
 Every figure rounds to whole units, and the examples chain on the rounded
-values, so a test matches them to the unit. Examples 8's later years, 9 to
-18 were not read; a summary of them was not reliable (its Example 10
-figures contradicted each other), so read the page itself before using
-them.[^note]
+values, so a test matches them to the unit. Examples 10 to 12C and 15 were
+read on 2026-11-29 from a copy of the page the user supplied, since
+`www.ifrs.org` is refused to cloud sessions; Example 8's later years, 9,
+13, 14 and 16 to 18 were not read.[^note]
 
 [^ie]: IFRS Foundation, *IFRS 17 Illustrative Examples*, 2025 edition.
 [^note]: `docs/design/reserving-ifrs17-measurement.md`, decision 11.
