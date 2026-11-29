@@ -11,10 +11,11 @@ branch `claude/project-thread-n5mttf-esg-dfa`) and PR 4 (the cycle, tax and
 capital rules, branch `claude/project-thread-n5mttf-esg-rules`), and
 decision 7's copula (branch
 `claude/project-thread-n5mttf-esg-loss-dependence`), and PR 5's Python
-bindings (branch `claude/project-thread-n5mttf-esg-bindings`), and PR 6's
-Python guide (`docs/guides/esg-multi-year-projection.md`, branch
-`claude/project-thread-n5mttf-guides-ifrs17-esg`, the user's go-ahead of 2026-11-28); PR 5's R
-bindings and the guide's R twin are to come. Lane: Aggregate (a new
+bindings (branch `claude/project-thread-n5mttf-esg-bindings`) and its R
+bindings (branch `claude/project-thread-mcbtjp`), and PR 6's Python guide
+(`docs/guides/esg-multi-year-projection.md`, branch
+`claude/project-thread-n5mttf-guides-ifrs17-esg`, the user's go-ahead of
+2026-11-28); the guide's R twin is to come. Lane: Aggregate (a new
 crate, decision 1; the lane table's Owns column changes in a small PR of
 its own) · Depends on: `aggregate.md` (`EventSet`, `Tower::apply_term`,
 `EventSet::correlated_years`, `ruin`), `reserving-inflation.md` (Reserving
@@ -449,6 +450,21 @@ Scenario output capacity is checked before reserving the path vectors. The step 
      or `(basis, ratio)`;
    * `Step`, `Index`, `Line` and `CapitalBasis` gain `NAMES`, `from_name`
      and `name` (#990), which the parsers use.
+   * **R done** (branch `claude/project-thread-mcbtjp`,
+     `R/prospicio/tests/test-aggregate-esg.R`, the same checks as the
+     Python tests): S7 classes `vasicek`, `cir`, `hull_white`,
+     `svensson` (with `svensson_fit()`), `esg_inflation`,
+     `superimposed_inflation`, `underwriting_cycle`, `esg`,
+     `esg_scenarios`, `dfa_projection` and `projection_paths`; the models'
+     moments through `mean()`, `variance()` and `stationary_variance()`;
+     `esg_simulate()`, then `short_rates()`, `deflators()`,
+     `bond_prices()`, `inflation_rates()`, `index_levels()`,
+     `superimposed_excess()` and `scenario_curve()` as matrices of paths by
+     steps; `run_projection()`, then `projection_values()`,
+     `ruin_probability()` and `capital_breach()` (an amount, amounts by
+     year, or a ratio with `basis`). Paths and maturities count from 1 and
+     steps from 0 (today), so column `k + 1` is step `k`; an absent
+     shortfall is `NA`.
 6. A guide: a five-year projection of the guides' treaty book (Guides
    lane, with the user's go-ahead or as an issue). Built in Python with the
    user's go-ahead of 2026-11-28 as `docs/guides/esg-multi-year-projection.md`

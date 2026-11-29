@@ -1,6 +1,5 @@
-//! IFRS 17's premium allocation approach (`ifrs17::paa`), worked by hand:
-//! IFRS 17 Example 10 is beyond the text a cloud session could read, so its
-//! parity waits (`reserving-ifrs17-measurement.md`, PR 3). The cases cover
+//! IFRS 17's premium allocation approach (`ifrs17::paa`), worked by hand;
+//! IFRS 17 Example 10 is in `reserving_ifrs17_example_10.rs`. The cases cover
 //! the LRC and revenue on the pattern, amortised and expensed acquisition
 //! cash flows, the LIC with its unwind and changes for past service, the
 //! onerous test and its run-off, a revision of the expected premiums, and

@@ -29,8 +29,8 @@
 //! a year (paragraph 59(b)). Its present value and RA can come from a
 //! reserving fit: [`Lic::from_reserves`].
 //!
-//! No IASB example could be read for it from a cloud session (Example 10
-//! is beyond the reachable text), so the tests are worked by hand.
+//! IFRS 17 Example 10 (IE113 to IE123) is its parity test, to the unit
+//! (`validation/tests/reserving_ifrs17_example_10.rs`).
 //!
 //! ```
 //! use prospicio_reserving::ifrs17::paa::{Lic, PaaGroup, PaaInputs, PaaOptions};

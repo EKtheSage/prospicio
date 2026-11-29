@@ -23,6 +23,7 @@ mod discrete;
 mod distributions;
 mod earned;
 mod emod;
+mod esg;
 mod excess;
 mod models;
 mod multivariate;
@@ -106,6 +107,7 @@ extendr_module! {
     use distributions;
     use earned;
     use emod;
+    use esg;
     use excess;
     use models;
     use multivariate;

@@ -1,7 +1,6 @@
 //! IFRS 17 reinsurance contracts held (`ifrs17::reinsurance`), worked by
-//! hand: IFRS 17 Examples 11 and 12 are beyond the text a cloud session
-//! could read, so their parity waits (`reserving-ifrs17-measurement.md`,
-//! PR 4). The cases cover the CSM as a net cost and a net gain, its
+//! hand; IFRS 17 Examples 11 and 12A to 12C are in
+//! `reserving_ifrs17_examples_11_12.rs`. The cases cover the CSM as a net cost and a net gain, its
 //! accretion and release, a proportional cover of an onerous group with its
 //! loss-recovery component at recognition and after a later loss, the
 //! reinsurer's non-performance, a retroactive cover, a current curve, and
