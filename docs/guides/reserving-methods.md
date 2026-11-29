@@ -1279,6 +1279,8 @@ lifetime one, so the margin is too.
 
 ## See also
 
+- [`ifrs17-measurement.md`](ifrs17-measurement.md): the group of contracts
+  that the LIC belongs to, its CSM and loss component, period by period
 - [`choosing-a-method.md`](choosing-a-method.md): how to select from all the
   methods in prospicio
 - [`risk-loads-and-distortions.md`](risk-loads-and-distortions.md): a load on
