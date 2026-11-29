@@ -13,7 +13,7 @@ Suggests: arrow, ggplot2, gt, lightgbm, MASS, posterior, svglite, xgboost
 Config/rextendr/version: 0.9.0
 Config/build/bootstrap: TRUE
 Roxygen: list(markdown = TRUE)
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
 Collate: 
     'distributions.R'
     'aggregate.R'
@@ -30,6 +30,7 @@ Collate:
     'discrete.R'
     'earned.R'
     'emod.R'
+    'esg.R'
     'reserving.R'
     'excess.R'
     'extendr-wrappers.R'

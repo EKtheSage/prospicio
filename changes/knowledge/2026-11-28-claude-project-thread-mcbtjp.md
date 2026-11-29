@@ -1,0 +1,1 @@
+* **Update**: [Cloud session network access](/environment/cloud-network.md), from the ESG R bindings (branch claude/project-thread-mcbtjp): the project's default environment now allows CRAN; R comes from `apt-get install r-base-dev` and the R packages build from `cloud.r-project.org` source once `libuv1-dev` and the font libraries are installed. `www.ifrs.org` is refused.
