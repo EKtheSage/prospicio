@@ -40,9 +40,10 @@
 //! or expense (B97(a)). With [`GroupOptions::oci`] profit or loss takes the
 //! finance expense at the locked-in curve on the cash flows as revised
 //! (B131) and OCI the rest, so that the accumulated OCI is the locked-in
-//! present value less the current one; the allocations of B132(a) for cash
-//! flows that vary with financial risk, an effective yield or projected
-//! crediting rates (IFRS 17 Example 15), are not built. The
+//! present value less the current one; for cash flows that vary with
+//! financial risk [`GroupOptions::allocation`] takes instead an effective
+//! yield or projected crediting rates (B132(a), IFRS 17 Example 15,
+//! [`FinanceAllocation`]). The
 //! CSM accretes at [`GroupOptions::accretion_curve`] when the rates for
 //! nominal cash flows differ (B72(b)). The loss component's share of the
 //! finance expense is taken at the locked-in curve.
@@ -248,6 +249,31 @@ impl ExpectedCashFlows {
     fn at(stream: &[f64], k: usize) -> f64 {
         stream.get(k).copied().unwrap_or(0.0)
     }
+
+    /// The view one period on: the periods after the first.
+    fn after_first(&self) -> Self {
+        let tail = |v: &[f64]| v.get(1..).unwrap_or(&[]).to_vec();
+        Self {
+            premiums: tail(&self.premiums),
+            claims: tail(&self.claims),
+            expenses: tail(&self.expenses),
+            acquisition: tail(&self.acquisition),
+            investment_component: tail(&self.investment_component),
+            ..self.clone()
+        }
+    }
+
+    /// Whether any cash flow is not nil.
+    fn has_flows(&self) -> bool {
+        [
+            &self.premiums,
+            &self.claims,
+            &self.expenses,
+            &self.acquisition,
+        ]
+        .iter()
+        .any(|v| v.iter().any(|&x| x != 0.0))
+    }
 }
 
 /// The cash flows of one period as they happened.
@@ -304,6 +330,11 @@ pub struct PeriodInputs {
     /// change for future service (B97(a), B128); the period's expected cash
     /// flows are read from it. `None` keeps the opening view.
     pub financial_revision: Option<ExpectedCashFlows>,
+    /// Under [`FinanceAllocation::ProjectedCrediting`], the rate credited in
+    /// this period, then those expected for the periods after it as at its
+    /// end, as fractions per period: one more than the periods of
+    /// `expected`. `None` keeps the rates expected at the start.
+    pub crediting_rates: Option<Vec<f64>>,
 }
 
 impl PeriodInputs {
@@ -320,6 +351,7 @@ impl PeriodInputs {
             acquisition_recovered: None,
             current_curve: None,
             financial_revision: None,
+            crediting_rates: None,
         }
     }
 
@@ -333,6 +365,13 @@ impl PeriodInputs {
     /// assumptions.
     pub fn with_financial_revision(mut self, revised: ExpectedCashFlows) -> Self {
         self.financial_revision = Some(revised);
+        self
+    }
+
+    /// With the rate credited in the period and the rates expected after
+    /// it, for the projected crediting allocation (B132(a)(ii)).
+    pub fn with_crediting_rates(mut self, rates: Vec<f64>) -> Self {
+        self.crediting_rates = Some(rates);
         self
     }
 
@@ -380,6 +419,16 @@ pub struct GroupOptions {
     /// differs from the locked-in curve that measures the changes adjusting
     /// the CSM (B72(c)); `None` uses the locked-in curve.
     pub accretion_curve: Option<DiscountCurve>,
+    /// How profit or loss takes the finance expense under [`oci`](Self::oci):
+    /// at the locked-in curve (B131, the default), or for cash flows that
+    /// vary with financial risk at an effective yield or at projected
+    /// crediting rates (B132(a)). Anything but
+    /// [`FinanceAllocation::LockedIn`] needs `oci`.
+    pub allocation: FinanceAllocation,
+    /// The crediting rates expected at recognition, one per period of the
+    /// expected cash flows, as fractions per period, for
+    /// [`FinanceAllocation::ProjectedCrediting`] (and only for it).
+    pub crediting_rates: Option<Vec<f64>>,
 }
 
 impl Default for GroupOptions {
@@ -390,6 +439,70 @@ impl Default for GroupOptions {
             period_years: 1.0,
             oci: false,
             accretion_curve: None,
+            allocation: FinanceAllocation::LockedIn,
+            crediting_rates: None,
+        }
+    }
+}
+
+/// The systematic allocation that puts insurance finance income or expense
+/// in profit or loss under the OCI option (paragraph 88(b), B130 to B132),
+/// the rest going to OCI. Each measures the present value of the future
+/// cash flows at its own rates; profit or loss takes that present value's
+/// change, and the accumulated OCI is it less the present value at the
+/// current curve, nil once the cash flows are paid (B130(b)).
+///
+/// The two allocations of B132(a), for cash flows that vary with financial
+/// risk, set their rates afresh at each period end so that the carrying
+/// amount at the old rates accretes to the revised cash flows (IFRS 17
+/// Example 15): a change in financial assumptions changes the rates of the
+/// periods to come, not the amount in profit or loss of the period it is
+/// made in. The rates are per period and fall on a flow within a period
+/// by its offset, as the curve does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FinanceAllocation {
+    /// The locked-in curve, on the cash flows as revised (B131): for cash
+    /// flows that financial risk does not affect.
+    #[default]
+    LockedIn,
+    /// One constant rate over the remaining duration (B132(a)(i), IFRS 17
+    /// Example 15A): at recognition the rate whose present value of the
+    /// cash flows is that at the locked-in curve, then revised at each
+    /// period end to accrete the carrying amount to the revised cash flows.
+    EffectiveYield,
+    /// The crediting rates of each period times a constant (B132(a)(ii),
+    /// IFRS 17 Example 15B): each period accretes at `(1 + c) K - 1`, `c`
+    /// its rate credited or expected to be credited
+    /// ([`GroupOptions::crediting_rates`],
+    /// [`PeriodInputs::with_crediting_rates`]), `K` set as the effective
+    /// yield is, from the carrying amount at each period end.
+    ProjectedCrediting,
+}
+
+impl FinanceAllocation {
+    /// Every name the Python, R and Excel front ends accept, with its
+    /// allocation, the canonical name of each first.
+    pub const NAMES: &'static [(&'static str, Self)] = &[
+        ("locked_in", Self::LockedIn),
+        ("effective_yield", Self::EffectiveYield),
+        ("projected_crediting", Self::ProjectedCrediting),
+    ];
+
+    /// The allocation named `name` ([`NAMES`](Self::NAMES)), or `None`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|&(_, a)| a)
+    }
+
+    /// The canonical name: `"locked_in"`, `"effective_yield"` or
+    /// `"projected_crediting"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LockedIn => "locked_in",
+            Self::EffectiveYield => "effective_yield",
+            Self::ProjectedCrediting => "projected_crediting",
         }
     }
 }
@@ -402,6 +515,10 @@ pub struct Balances {
     pub present_value: f64,
     /// The same present value at the locked-in curve.
     pub present_value_locked_in: f64,
+    /// The same present value at the rates of the group's
+    /// [`FinanceAllocation`], whose change profit or loss takes under the
+    /// OCI option: `present_value_locked_in` under the locked-in allocation.
+    pub present_value_allocated: f64,
     /// The RA for non-financial risk.
     pub risk_adjustment: f64,
     /// The contractual service margin.
@@ -428,11 +545,12 @@ impl Balances {
         self.liability() - self.loss_component
     }
 
-    /// The effect of the current curve on the present value, the locked-in
-    /// present value less the current one: the accumulated OCI of a group
-    /// that takes the OCI option (paragraph 88(b)).
+    /// The effect of the current curve on the present value, the present
+    /// value at the allocation's rates (the locked-in curve by default) less
+    /// the current one: the accumulated OCI of a group that takes the OCI
+    /// option (paragraph 88(b)), with the sign of an expense.
     pub fn accumulated_oci(&self) -> f64 {
-        self.present_value_locked_in - self.present_value
+        self.present_value_allocated - self.present_value
     }
 }
 
@@ -716,6 +834,12 @@ pub struct Group {
     acquisition_recovered: f64,
     /// The balances recognised, reported in the first period.
     recognised: Option<Balances>,
+    /// The allocation's crediting rates of the remaining periods, the next
+    /// first (nil under the effective yield, empty under the locked-in
+    /// curve), and its constant factor `K`: period `k` accretes at
+    /// `(1 + crediting[k]) K - 1`.
+    crediting: Vec<f64>,
+    allocation_factor: f64,
 }
 
 impl Group {
@@ -749,6 +873,30 @@ impl Group {
         if coverage_units.iter().sum::<f64>() <= 0.0 {
             return Err(invalid("the group provides no coverage units"));
         }
+        let crediting = match (options.allocation, &options.crediting_rates) {
+            (FinanceAllocation::LockedIn, None) => Vec::new(),
+            (FinanceAllocation::EffectiveYield, None) => vec![0.0; expected.periods()],
+            (FinanceAllocation::ProjectedCrediting, Some(rates)) => {
+                check_crediting(rates, expected.periods())?;
+                rates.clone()
+            }
+            (FinanceAllocation::ProjectedCrediting, None) => {
+                return Err(invalid(
+                    "the projected crediting allocation needs crediting rates",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(invalid(
+                    "crediting rates apply to the projected crediting allocation only",
+                ));
+            }
+        };
+        if options.allocation != FinanceAllocation::LockedIn && !options.oci {
+            return Err(invalid(format!(
+                "the {} allocation applies under the OCI option",
+                options.allocation.name()
+            )));
+        }
         let mut group = Self {
             curve,
             options,
@@ -759,12 +907,21 @@ impl Group {
             acquisition_paid: 0.0,
             acquisition_recovered: 0.0,
             recognised: None,
+            crediting,
+            allocation_factor: 1.0,
         };
         let pv = group.present_value(&group.view, 0.0);
+        if group.options.allocation != FinanceAllocation::LockedIn {
+            // The rates whose present value is that at the locked-in curve
+            // (IE160, IE169), from the locked-in rate of the first period.
+            let guess = group.factor(0.0) / group.factor(group.options.period_years);
+            group.allocation_factor = solve_factor(&group.view, &group.crediting, pv, guess)?;
+        }
         let fcf = pv + risk_adjustment;
         let balances = Balances {
             present_value: pv,
             present_value_locked_in: pv,
+            present_value_allocated: pv,
             risk_adjustment,
             csm: (-fcf).max(0.0),
             loss_component: fcf.max(0.0),
@@ -857,6 +1014,76 @@ impl Group {
                 (s + ta * l, view.acquisition[k]),
             ]
         })
+    }
+
+    /// The rates per period at which the allocation of
+    /// [`GroupOptions::allocation`] accretes the present value in profit or
+    /// loss over the remaining periods, the next first: the effective yield
+    /// in each (IFRS 17 Example 15A's 7.42% after the change), or the
+    /// crediting rates times the constant, `(1 + c) K - 1`. Empty under the
+    /// locked-in allocation.
+    pub fn allocation_rates(&self) -> Vec<f64> {
+        self.crediting
+            .iter()
+            .map(|c| (1.0 + c) * self.allocation_factor - 1.0)
+            .collect()
+    }
+
+    /// The period's allocation under B132(a): the carrying amount at the
+    /// opening rates carried to the period end, the constant set afresh so
+    /// that it accretes to the cash flows as revised for the period's
+    /// financial assumptions (IE162, IE169), and the closing view's present
+    /// value at the new rates; with the new crediting rates and constant.
+    fn allocate(
+        &self,
+        allocation: FinanceAllocation,
+        view: &ExpectedCashFlows,
+        inputs: &PeriodInputs,
+        start: f64,
+    ) -> Result<(f64, Vec<f64>, f64)> {
+        let rates = match (&inputs.crediting_rates, allocation) {
+            (None, _) => self.crediting.clone(),
+            (Some(rates), FinanceAllocation::ProjectedCrediting) => {
+                check_crediting(rates, inputs.expected.periods() + 1)?;
+                rates.clone()
+            }
+            (Some(_), _) => {
+                return Err(invalid(
+                    "crediting rates apply to the projected crediting allocation only",
+                ));
+            }
+        };
+        let (&now, later) = rates
+            .split_first()
+            .ok_or_else(|| invalid("the allocation has no rate for the period"))?;
+        let mut later = later.to_vec();
+        let periods = inputs
+            .expected
+            .periods()
+            .max(view.periods().saturating_sub(1));
+        if allocation == FinanceAllocation::EffectiveYield {
+            later.resize(periods, 0.0);
+        } else if later.len() < periods {
+            return Err(invalid(format!(
+                "the crediting rates cover {} periods after this one, the cash flows {periods}",
+                later.len()
+            )));
+        }
+        let g = (1.0 + now) * self.allocation_factor;
+        let carried = start * g
+            - self
+                .flows(view, 0.0)
+                .take(3)
+                .map(|(u, cf)| cf * g.powf(1.0 - u / self.options.period_years))
+                .sum::<f64>();
+        let remaining = view.after_first();
+        let factor = if remaining.has_flows() {
+            solve_factor(&remaining, &later, carried, self.allocation_factor)?
+        } else {
+            self.allocation_factor
+        };
+        let closing = present_value_allocated(&inputs.expected, &later, factor);
+        Ok((closing, later, factor))
     }
 
     /// Roll the group forward over one period: what happened in it and the
@@ -1011,8 +1238,20 @@ impl Group {
             None => closing_locked_in,
         };
         let finance_pv = closing_pv - (start.present_value + future_pv + cash + experience);
+        // The present value at the allocation's rates, whose change less
+        // the changes for future service and the cash flows is the finance
+        // expense in profit or loss (B131, B132(a)).
+        let (closing_allocated, crediting, allocation_factor) = match self.options.allocation {
+            FinanceAllocation::LockedIn => (closing_locked_in, Vec::new(), 1.0),
+            allocation => self.allocate(allocation, view, inputs, start.present_value_allocated)?,
+        };
         let finance_pv_in_oci = if self.options.oci {
-            finance_pv - (finance_locked_in + revision)
+            finance_pv
+                - (closing_allocated
+                    - start.present_value_allocated
+                    - future_pv
+                    - cash
+                    - experience)
         } else {
             0.0
         };
@@ -1064,6 +1303,7 @@ impl Group {
         let closing = Balances {
             present_value: closing_pv,
             present_value_locked_in: closing_locked_in,
+            present_value_allocated: closing_allocated,
             risk_adjustment: inputs.risk_adjustment,
             csm,
             loss_component: if lc > NIL { lc } else { 0.0 },
@@ -1178,6 +1418,8 @@ impl Group {
         self.coverage_units = future_units;
         self.acquisition_paid += actual.acquisition;
         self.acquisition_recovered += acquisition_recovered;
+        self.crediting = crediting;
+        self.allocation_factor = allocation_factor;
 
         Ok(GroupPeriod {
             period: self.period,
@@ -1242,3 +1484,72 @@ pub mod reinsurance;
 
 #[cfg(test)]
 mod tests;
+
+/// The present value of a view at its valuation date at the allocation's
+/// rates: period `k` grows by `(1 + crediting[k]) factor`, and a flow
+/// within it is discounted by its offset.
+fn present_value_allocated(view: &ExpectedCashFlows, crediting: &[f64], factor: f64) -> f64 {
+    debug_assert!(crediting.len() >= view.periods());
+    let mut accumulated = 1.0;
+    let mut pv = 0.0;
+    for (k, c) in crediting.iter().enumerate().take(view.periods()) {
+        let g = (1.0 + c) * factor;
+        let at = |off: f64| accumulated * g.powf(-off);
+        pv += -view.premiums[k] * at(view.premium_timing.offset())
+            + (view.claims[k] + view.expenses[k]) * at(view.claim_timing.offset())
+            + view.acquisition[k] * at(view.acquisition_timing.offset());
+        accumulated /= g;
+    }
+    pv
+}
+
+/// The constant `K` whose present value of a view at the allocation's rates
+/// is `target`: the root nearest `guess` on a grid of growth factors from
+/// a fall of 90% to a rise of 900% a period, refined by bisection.
+fn solve_factor(
+    view: &ExpectedCashFlows,
+    crediting: &[f64],
+    target: f64,
+    guess: f64,
+) -> Result<f64> {
+    let f = |k: f64| present_value_allocated(view, crediting, k) - target;
+    let grid: Vec<f64> = (0..=400)
+        .map(|i| (0.1f64.ln() + i as f64 * 100f64.ln() / 400.0).exp())
+        .collect();
+    let mut best: Option<(f64, f64, f64)> = None;
+    for w in grid.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (fa, fb) = (f(a), f(b));
+        if fa == 0.0 {
+            return Ok(a);
+        }
+        if fa.signum() != fb.signum() {
+            let distance = (a.ln() - guess.ln()).abs().min((b.ln() - guess.ln()).abs());
+            if best.is_none_or(|(d, _, _)| distance < d) {
+                best = Some((distance, a, b));
+            }
+        }
+    }
+    let Some((_, a, b)) = best else {
+        return Err(invalid(format!(
+            "no allocation rate gives the carrying amount {target} for the remaining cash flows"
+        )));
+    };
+    let rising = f(b) > f(a);
+    Ok(prospicio_math::roots::bisect(a, b, |k| {
+        (f(k) < 0.0) == rising
+    }))
+}
+
+fn check_crediting(rates: &[f64], periods: usize) -> Result<()> {
+    if rates.len() < periods {
+        return Err(invalid(format!(
+            "the crediting rates cover {} periods, the cash flows {periods}",
+            rates.len()
+        )));
+    }
+    if rates.iter().any(|r| !(r.is_finite() && *r > -1.0)) {
+        return Err(invalid("the crediting rates must be finite and above -1"));
+    }
+    Ok(())
+}

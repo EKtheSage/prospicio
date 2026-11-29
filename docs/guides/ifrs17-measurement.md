@@ -56,6 +56,7 @@ for name, value in group.balances.items():
 ```text
 present_value             -355.4
 present_value_locked_in   -355.4
+present_value_allocated   -355.4
 risk_adjustment            120.0
 csm                        235.4
 loss_component               0.0
@@ -208,6 +209,49 @@ goes to OCI, where it is accumulated and recycled as the group runs off.
 A change in the cash flows themselves caused by a financial assumption
 (Example 6's crediting rate) is given as `financial_revision`.
 
+When financial risk changes the cash flows themselves, IFRS 17 allows two
+other allocations to profit (B132(a)): an effective yield, one constant rate
+revised at each period end so that the carrying amount accretes to the
+revised cash flows (`allocation="effective_yield"`), and the crediting rates of each period times
+a constant (`allocation="projected_crediting"`, with `crediting_rates` at recognition and, in each period, the rate
+credited and those expected after it). Example 15: a single premium of
+1,500 and 1,890 due after three years at 10%; after year 1 the rate falls to
+5% and the payment is revised to 1,802. The profit is the finance expense on
+the cash flows, the CSM's accretion left out, as the example leaves it:
+
+```python
+example_15 = {"premiums": [1500.0, 0.0, 0.0], "claims": [0.0, 0.0, 1890.0]}
+revised = {"premiums": [1500.0, 0.0, 0.0], "claims": [0.0, 0.0, 1802.0]}
+for allocation, credited in [("locked_in", None), ("effective_yield", None),
+                             ("projected_crediting", [0.08, 0.08, 0.03])]:
+    g = Ifrs17Group(example_15, 0.0, DiscountCurve.flat(0.10), oci=True, allocation=allocation,
+                    crediting_rates=None if credited is None else [0.08] * 3)
+    years = [g.roll_forward({"premiums": 1500.0}, {"claims": [0.0, 1802.0]}, 0.0,
+                            current_curve=DiscountCurve.flat(0.05), financial_revision=revised,
+                            crediting_rates=credited),
+             g.roll_forward({}, {"claims": [1802.0]}, 0.0, current_curve=DiscountCurve.flat(0.05)),
+             g.roll_forward({"claims": 1802.0}, {"claims": []}, 0.0)]
+    csm = [y["by_component"]["csm"][y["by_component"]["line"].index("finance_expenses")]
+           for y in years]
+    profit = [y["finance_expenses_in_profit"] - a for y, a in zip(years, csm)]
+    oci = [y["finance_expenses_in_oci"] for y in years]
+    print(f"{allocation:20} profit {' '.join(f'{x:6.1f}' for x in profit)}"
+          f"   OCI {' '.join(f'{x:6.1f}' for x in oci)}")
+```
+
+```text
+locked_in            profit   69.3  148.9  163.8   OCI  145.2  -67.2  -78.0
+effective_yield      profit  142.0  115.7  124.3   OCI   72.5  -34.0  -38.5
+projected_crediting  profit  142.0  156.0   84.1   OCI   72.5  -74.2    1.8
+```
+
+The total is the same in each, 214.5, 81.7 and 85.8 (the example, rounding
+each present value first, prints 215, 81 and 86, and 142, 116 and 124 for
+15A and 142, 156 and 84 for 15B), and the OCI sums to nil over the three
+years. The locked-in curve puts the revision to 1,802 in year 1's
+profit; the other two move the rates of the years to come instead, 7.41% a
+year for the effective yield (`allocation_rates`).
+
 ## 6. The premium allocation approach
 
 Under the PAA the LRC is the premium received less the revenue recognised,
@@ -302,9 +346,6 @@ it reduces the asset, and every change in it goes to profit.
 - Contracts added to a group within its year at a weighted-average rate
   (`[ifrs17-add-contracts]`).
 - Direct participation contracts (the variable fee approach).
-- The allocations of finance income or expense for cash flows that vary
-  with financial risk (an effective yield or projected crediting rates,
-  Example 15; `[ifrs17-effective-yield]`).
 
 ## See also
 

@@ -17,7 +17,7 @@ example_1a <- function() {
 g <- example_1a()
 stopifnot(g@period == 0, near(g@balances$csm, 235.35, abs = 0.01))
 stopifnot(identical(names(g@balances), c("present_value", "present_value_locked_in",
-                                         "risk_adjustment", "csm", "loss_component",
+                                         "present_value_allocated", "risk_adjustment", "csm", "loss_component",
                                          "liability", "accumulated_oci")))
 expected_now <- as_expected(g)
 stopifnot(expected_now$premiums == 900, expected_now$claims == 200)

@@ -24,7 +24,8 @@ use prospicio_reserving::ifrs17::reinsurance::{
 };
 use prospicio_reserving::ifrs17::{
     ActualCashFlows, Balances, CashFlowTiming, ComponentLine, ComponentRow, CoverageLine,
-    CoverageRow, ExpectedCashFlows, Group, GroupOptions, GroupPeriod, PeriodInputs, Revenue,
+    CoverageRow, ExpectedCashFlows, FinanceAllocation, Group, GroupOptions, GroupPeriod,
+    PeriodInputs, Revenue,
 };
 
 fn err(e: prospicio_reserving::Error) -> Error {
@@ -200,6 +201,7 @@ fn balances_list(b: Balances) -> List {
     named(vec![
         ("present_value", b.present_value.into()),
         ("present_value_locked_in", b.present_value_locked_in.into()),
+        ("present_value_allocated", b.present_value_allocated.into()),
         ("risk_adjustment", b.risk_adjustment.into()),
         ("csm", b.csm.into()),
         ("loss_component", b.loss_component.into()),
@@ -337,7 +339,7 @@ pub(crate) struct Ifrs17GroupR {
 #[extendr]
 impl Ifrs17GroupR {
     /// `coverage_units` empty for equal units; `accretion_curve` `NULL` or
-    /// `list(maturities, rates)`.
+    /// `list(maturities, rates)`; `crediting_rates` empty when not given.
     #[allow(clippy::too_many_arguments)]
     fn new(
         expected: List,
@@ -349,13 +351,20 @@ impl Ifrs17GroupR {
         period_years: f64,
         oci: bool,
         accretion_curve: Robj,
+        allocation: &str,
+        crediting_rates: Vec<f64>,
     ) -> Result<Self> {
+        let allocation = FinanceAllocation::from_name(allocation).ok_or_else(|| {
+            crate::unknown_name("allocation", allocation, FinanceAllocation::NAMES)
+        })?;
         let options = GroupOptions {
             coverage_units: some_vec(coverage_units),
             discount_coverage_units,
             period_years,
             oci,
             accretion_curve: optional_curve(&accretion_curve)?,
+            allocation,
+            crediting_rates: some_vec(crediting_rates),
         };
         Ok(Self {
             inner: Group::recognise(
@@ -377,6 +386,10 @@ impl Ifrs17GroupR {
         self.inner.period() as f64
     }
 
+    fn allocation_rates(&self) -> Vec<f64> {
+        self.inner.allocation_rates()
+    }
+
     fn as_expected(&self) -> List {
         actual_list(self.inner.as_expected())
     }
@@ -394,6 +407,7 @@ impl Ifrs17GroupR {
         future_coverage_units: Vec<f64>,
         current_curve: Robj,
         financial_revision: Robj,
+        crediting_rates: Vec<f64>,
     ) -> Result<List> {
         let mut inputs = PeriodInputs::new(
             self::actual(&actual)?,
@@ -415,6 +429,9 @@ impl Ifrs17GroupR {
         if !financial_revision.is_null() {
             let l = List::try_from(financial_revision)?;
             inputs = inputs.with_financial_revision(self::expected(&l)?);
+        }
+        if let Some(r) = some_vec(crediting_rates) {
+            inputs = inputs.with_crediting_rates(r);
         }
         let p = self.inner.roll_forward(&inputs).map_err(err)?;
         let out = group_period_list(&p);

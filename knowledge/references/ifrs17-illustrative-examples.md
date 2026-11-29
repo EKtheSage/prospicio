@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: IFRS 17's Illustrative Examples
-description: The IFRS Foundation's worked examples accompanying IFRS 17, the parity targets of the measurement of a group of contracts (GMM, PAA, reinsurance held); Examples 1 to 3, 6 to 8, 10 to 12C and 15 were read, round to whole units at each step; ifrs17::Group matches 1, 2, 3A, 6, 7 and 8, ifrs17::paa 10 and ifrs17::reinsurance 11 and 12A to 12C in CI, and Example 15's effective yield and projected crediting allocations are not built.
+description: The IFRS Foundation's worked examples accompanying IFRS 17, the parity targets of the measurement of a group of contracts (GMM, PAA, reinsurance held); Examples 1 to 3, 6 to 8, 10 to 12C and 15 were read, round to whole units at each step; ifrs17::Group matches 1, 2, 3A, 6, 7 and 8, ifrs17::paa 10 and ifrs17::reinsurance 11 and 12A to 12C in CI, and ifrs17::Group's effective yield and projected crediting allocations Example 15A and 15B.
 resource: https://www.ifrs.org/content/dam/ifrs/publications/html-standards/english/2025/issued/ifrs17-ie.html
 tags: [reserving, ifrs17, csm, loss-component, parity]
 status: stable
@@ -96,10 +96,18 @@ insurance finance income or expense (IE152 to IE172), 16 underlying items,
   (revised to 7.42%) puts 142, 116 and 124 in profit or loss and (73), 35
   and 38 in OCI; 15B's projected crediting rates (8%, 8%, 3% times K =
   1.0184) put 142, 156 and 84 in profit or loss and (73), 75 and (2) in
-  OCI. `ifrs17::Group` matches the totals and the OCI's recycling to nil,
-  but `GroupOptions::oci` allocates at the locked-in 10% on the revised
-  cash flows (B131), which matches neither 15A nor 15B: the B132(a)
-  allocations are not built.
+  OCI. `ifrs17::Group` matches both to the unit with
+  `FinanceAllocation::EffectiveYield` and `ProjectedCrediting`
+  (`validation/tests/reserving_ifrs17_example_15.rs`); the locked-in
+  allocation of B131 gives 69, 149 and 164 on the same cash flows. IE169
+  sets 15B's K from the initial carrying amount over the whole duration
+  (1.0184 printed, 1.01844 unrounded); the engine sets it from the carrying
+  amount at the period end over the periods left (1.01837), as 15A sets its
+  rate, and both round to every printed figure. 15A's printed rate of
+  7.42% is not its own formula's: (1,802 / 1,562)^(1/2) - 1 is 7.408%, as
+  is the unrounded (1,802 / (1,890 / 1.21))^(1/2) - 1, so the test holds
+  the rate to the formula exactly and to the printed 7.42% within 0.015
+  points; every amount of the example still matches to the unit.
 * **Example 7**: acquisition cash flows recovered at 30 a year beside a CSM
   release of 65 a year; revenue 300 a year.
 * **Example 8**, year 1 (premium 800, outflows of 400 a year, 5%, RA 240):

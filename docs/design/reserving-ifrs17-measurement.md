@@ -4,8 +4,9 @@ Status: **Accepted** (2026-11-27; issue #982, in the 0.4.0 milestone at the
 user's request of 2026-11-27). The user decided open decisions 1 to 11 on
 2026-11-27 as recommended. PR 1 (the general model's `Group`) is built
 (branch `claude/project-thread-n5mttf-ifrs17-gmm`), and PR 2 (the current
-curve and the OCI option, branch `claude/project-thread-n5mttf-ifrs17-oci`)
-but for Example 15's allocations of B132(a), and PR 3 (the PAA, branch
+curve and the OCI option, branch `claude/project-thread-n5mttf-ifrs17-oci`,
+with Example 15's allocations of B132(a) on branch
+`claude/project-thread-583n4m`), and PR 3 (the PAA, branch
 `claude/project-thread-n5mttf-ifrs17-paa`), and PR 4 (reinsurance held,
 branch `claude/project-thread-n5mttf-ifrs17-reinsurance`), with Examples
 10, 11 and 12A to 12C matched (branch
@@ -161,6 +162,13 @@ rest, so that
 IFIE_P&L = unwind of F^L and R at the locked-in curve + CSM accretion
 IFIE_OCI = IFIE_total - IFIE_P&L          (accumulated OCI = F^L - F at the end)
 ```
+
+For cash flows that vary with financial risk (B132(a)) the locked-in curve
+is replaced in P&L by an effective yield, one constant rate that accretes
+the carrying amount to the revised cash flows (B132(a)(i)), or by the
+crediting rates of each period times a constant `K` (B132(a)(ii)); P&L takes
+the change in `F` at those rates (`F^A`) and the accumulated OCI is
+`F^A - F`. `GroupOptions::allocation` chooses (`FinanceAllocation`).
 
 For the LIC under the PAA the locked-in rate is the rate at the date the
 claims were incurred (B133). IFRS 17 Example 15 is the parity target, read
@@ -420,7 +428,41 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      15B at projected crediting rates times a constant (142, 156, 84),
      while `GroupOptions::oci` allocates at the locked-in 10% on the
      revised cash flows (B131). Those allocations are the Next item
-     `[ifrs17-effective-yield]`.
+     `[ifrs17-effective-yield]`, **done** on branch
+     `claude/project-thread-583n4m`: `GroupOptions::allocation` takes a
+     `FinanceAllocation` (`LockedIn`, the default, `EffectiveYield` or
+     `ProjectedCrediting` with `GroupOptions::crediting_rates` and
+     `PeriodInputs::with_crediting_rates`), and the Example 15 test now
+     matches 15A's and 15B's profit or loss and row B to the unit, and their OCI within one and a half units (the example's OCI is its rounded total less its rounded profit: year 2's total of 81 is 1,716 - 1,635, unrounded 81.72).
+     What it settled:
+     * `Balances::present_value_allocated` is the present value at the
+       allocation's rates; P&L takes its change less the changes for future
+       service (at the locked-in curve) and the cash flows, so a change for
+       future service measured at other rates than the allocation's leaves
+       the difference in the P&L finance expense, and the accumulated OCI,
+       `present_value_allocated - present_value`, still recycles to nil;
+     * both allocations are one rule, each period accreting at
+       `(1 + c) K - 1` (`c` nil for the effective yield): at recognition `K`
+       makes the present value at the locked-in curve; at each period end
+       the carrying amount is carried at the opening rates (the period's
+       credited rate under projected crediting), then `K` is set afresh so
+       that it accretes to the cash flows as revised for financial
+       assumptions (`with_financial_revision`), and the closing view is
+       measured at the new rates. A change in financial assumptions thus
+       moves the rates of the periods to come, not the P&L of the period
+       it is made in (IE162);
+     * 15B's `K` is set prospectively in the same way, from the carrying
+       amount at the period end over the periods left (1.01837 at the end
+       of year 1), where IE169 sets it from the initial carrying amount over
+       the whole duration (1.0184): both give every printed figure to the
+       unit, and the prospective rule keeps the carrying amount already
+       reported;
+     * `K` is the root nearest the last one on a grid of per-period growth
+       factors from 0.1 to 10, refined by bisection, and an error when the
+       remaining cash flows admit none;
+     * the allocations need `oci`; reinsurance held keeps the locked-in
+       allocation (reinsured cash flows that vary with financial risk are
+       out of scope until a user asks).
 3. The PAA: the LRC, the onerous test, the LIC from `DiscountedReserves`
    (Example 10). **Done** but for Example 10's parity (branch
    `claude/project-thread-n5mttf-ifrs17-paa`,

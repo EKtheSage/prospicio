@@ -14,8 +14,10 @@ roll_forward(x, ...)
 \item \code{ifrs17_group}: \code{risk_adjustment_released} and
 \code{acquisition_recovered} (by coverage units when \code{NULL}),
 \code{future_coverage_units}, \code{current_curve} (a \code{\link[=discount_curve]{discount_curve()}} at
-the period end, maturities from then) and \code{financial_revision} (the
-opening view revised for financial assumptions, as \code{expected});
+the period end, maturities from then), \code{financial_revision} (the
+opening view revised for financial assumptions, as \code{expected}) and
+\code{crediting_rates} (for \code{"projected_crediting"}: the rate credited in
+the period, then those expected after it);
 \item \code{paa_group}: \code{expected_premiums} (the premium receipts expected over
 the whole coverage, revised) and \code{remaining_fulfilment} (the general
 model's fulfilment cash flows of the remaining coverage, for the

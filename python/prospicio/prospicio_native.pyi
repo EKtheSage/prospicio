@@ -19652,10 +19652,18 @@ class Ifrs17Group:
     discount_coverage_units : bool, default False
     period_years : float, default 1.0
     oci : bool, default False
-        Insurance finance income or expense at the locked-in curve in
-        profit or loss, the rest in OCI.
+        Disaggregate insurance finance income or expense: profit or loss
+        takes it at the ``allocation``'s rates, OCI the rest.
     accretion_curve : DiscountCurve, optional
         The curve the CSM accretes at, when it differs.
+    allocation : str, default "locked_in"
+        How profit or loss takes the finance expense under ``oci``:
+        ``"locked_in"`` (B131), or for cash flows that vary with financial
+        risk ``"effective_yield"`` (B132(a)(i)) or ``"projected_crediting"``
+        (B132(a)(ii)); see the Rust reference of ``FinanceAllocation``.
+    crediting_rates : list of float, optional
+        For ``"projected_crediting"``: the crediting rates expected at
+        recognition, one per period, as fractions.
     
     Examples
     --------
@@ -19669,8 +19677,16 @@ class Ifrs17Group:
     >>> round(year["closing"]["csm"]), round(year["closing"]["liability"])
     (165, 617)
     """
-    def __new__(cls, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, coverage_units: Sequence[float] |None = None, discount_coverage_units: bool = False, period_years: float = 1.0, oci: bool = False, accretion_curve: DiscountCurve |None = None) -> Ifrs17Group: ...
+    def __new__(cls, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, coverage_units: Sequence[float] |None = None, discount_coverage_units: bool = False, period_years: float = 1.0, oci: bool = False, accretion_curve: DiscountCurve |None = None, allocation: str = "locked_in", crediting_rates: Sequence[float] |None = None) -> Ifrs17Group: ...
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
+    @property
+    def allocation_rates(self, /) -> list[float]:
+        """
+        The rates per period at which profit or loss accretes the present
+        value over the remaining periods under ``"effective_yield"`` or
+        ``"projected_crediting"``, the next first; empty under
+        ``"locked_in"``.
+        """
     def as_expected(self, /) -> dict:
         """
         The next period's cash flows as expected, a dict for
@@ -19681,6 +19697,7 @@ class Ifrs17Group:
         """
         The balances after the last period (at recognition before the
         first): ``present_value``, ``present_value_locked_in``,
+        ``present_value_allocated`` (at the allocation's rates),
         ``risk_adjustment``, ``csm``, ``loss_component``, ``liability`` and
         ``accumulated_oci``.
         """
@@ -19694,7 +19711,7 @@ class Ifrs17Group:
         """
         The periods rolled forward.
         """
-    def roll_forward(self, /, actual: dict, expected: dict, risk_adjustment: float, risk_adjustment_released: float |None = None, acquisition_recovered: float |None = None, future_coverage_units: Sequence[float] |None = None, current_curve: DiscountCurve |None = None, financial_revision: dict |None = None) -> dict:
+    def roll_forward(self, /, actual: dict, expected: dict, risk_adjustment: float, risk_adjustment_released: float |None = None, acquisition_recovered: float |None = None, future_coverage_units: Sequence[float] |None = None, current_curve: DiscountCurve |None = None, financial_revision: dict |None = None, crediting_rates: Sequence[float] |None = None) -> dict:
         """
         Roll the group forward over one period.
         
@@ -19716,6 +19733,9 @@ class Ifrs17Group:
             The curve at the period end, maturities from then.
         financial_revision : dict, optional
             The opening view revised for financial assumptions.
+        crediting_rates : list of float, optional
+            For ``"projected_crediting"``: the rate credited in the period,
+            then those expected after it; the opening ones when not given.
         
         Returns
         -------

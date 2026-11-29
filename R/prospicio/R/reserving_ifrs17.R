@@ -65,14 +65,25 @@ ifrs17_period <- function(p) {
 #' @param coverage_units One per period of coverage; equal when `NULL`.
 #' @param discount_coverage_units Discount the coverage units.
 #' @param period_years The length of a period in years.
-#' @param oci Insurance finance income or expense at the locked-in curve in
-#'   profit or loss, the rest in other comprehensive income.
+#' @param oci Disaggregate insurance finance income or expense: profit or
+#'   loss takes it at the `allocation`'s rates, other comprehensive income
+#'   the rest.
 #' @param accretion_curve The curve the CSM accretes at, when it differs.
+#' @param allocation How profit or loss takes the finance expense under
+#'   `oci`: `"locked_in"` (B131), or for cash flows that vary with
+#'   financial risk `"effective_yield"` (B132(a)(i)) or
+#'   `"projected_crediting"` (B132(a)(ii)); see the Rust reference of
+#'   `FinanceAllocation`.
+#' @param crediting_rates For `"projected_crediting"`: the crediting rates
+#'   expected at recognition, one per period, as fractions.
 #' @param ptr Internal.
 #' @returns An `ifrs17_group`, with properties `balances` (a list:
-#'   `present_value`, `present_value_locked_in`, `risk_adjustment`, `csm`,
-#'   `loss_component`, `liability` and `accumulated_oci`) and `period`
-#'   (the periods rolled forward).
+#'   `present_value`, `present_value_locked_in`, `present_value_allocated`,
+#'   `risk_adjustment`, `csm`, `loss_component`, `liability` and
+#'   `accumulated_oci`), `period` (the periods rolled forward) and
+#'   `allocation_rates` (the rates per period at which profit or loss
+#'   accretes the present value under an effective yield or projected
+#'   crediting, the next first; empty under `"locked_in"`).
 #' @seealso [roll_forward()], [as_expected()], [ifrs17_to_json()],
 #'   [paa_group()], [reinsurance_held()].
 #' @export
@@ -90,18 +101,24 @@ ifrs17_group <- S7::new_class(
   properties = list(
     ptr = S7::new_S3_class("Ifrs17GroupR"),
     balances = S7::new_property(S7::class_list, getter = function(self) self@ptr$balances()),
-    period = S7::new_property(S7::class_double, getter = function(self) self@ptr$period())
+    period = S7::new_property(S7::class_double, getter = function(self) self@ptr$period()),
+    allocation_rates = S7::new_property(
+      S7::class_double,
+      getter = function(self) self@ptr$allocation_rates()
+    )
   ),
   constructor = function(expected, risk_adjustment, curve, coverage_units = NULL,
                          discount_coverage_units = FALSE, period_years = 1, oci = FALSE,
-                         accretion_curve = NULL, ptr = NULL) {
+                         accretion_curve = NULL, allocation = "locked_in",
+                         crediting_rates = NULL, ptr = NULL) {
     if (is.null(ptr)) {
       c <- ifrs17_curve(curve)
       if (is.null(c)) stop("curve must be a discount_curve()", call. = FALSE)
       ptr <- reserving_result(Ifrs17GroupR$new(
         ifrs17_cash(expected, "expected"), as.double(risk_adjustment), c$maturities, c$rates,
         ifrs17_vec(coverage_units), isTRUE(discount_coverage_units), as.double(period_years),
-        isTRUE(oci), ifrs17_curve(accretion_curve, "accretion_curve")
+        isTRUE(oci), ifrs17_curve(accretion_curve, "accretion_curve"),
+        as.character(allocation), ifrs17_vec(crediting_rates)
       ))
     }
     S7::new_object(S7::S7_object(), ptr = ptr)
@@ -246,8 +263,10 @@ ifrs17_groups <- function(underlying) {
 #'   * `ifrs17_group`: `risk_adjustment_released` and
 #'     `acquisition_recovered` (by coverage units when `NULL`),
 #'     `future_coverage_units`, `current_curve` (a [discount_curve()] at
-#'     the period end, maturities from then) and `financial_revision` (the
-#'     opening view revised for financial assumptions, as `expected`);
+#'     the period end, maturities from then), `financial_revision` (the
+#'     opening view revised for financial assumptions, as `expected`) and
+#'     `crediting_rates` (for `"projected_crediting"`: the rate credited in
+#'     the period, then those expected after it);
 #'   * `paa_group`: `expected_premiums` (the premium receipts expected over
 #'     the whole coverage, revised) and `remaining_fulfilment` (the general
 #'     model's fulfilment cash flows of the remaining coverage, for the
@@ -276,13 +295,15 @@ S7::method(roll_forward, ifrs17_group) <- function(x, actual, expected, risk_adj
                                                    acquisition_recovered = NULL,
                                                    future_coverage_units = NULL,
                                                    current_curve = NULL,
-                                                   financial_revision = NULL, ...) {
+                                                   financial_revision = NULL,
+                                                   crediting_rates = NULL, ...) {
   revision <- if (is.null(financial_revision)) NULL else
     ifrs17_cash(financial_revision, "financial_revision")
   ifrs17_period(reserving_result(x@ptr$roll_forward(
     ifrs17_cash(actual, "actual"), ifrs17_cash(expected, "expected"), as.double(risk_adjustment),
     ifrs17_num(risk_adjustment_released), ifrs17_num(acquisition_recovered),
-    ifrs17_vec(future_coverage_units), ifrs17_curve(current_curve, "current_curve"), revision
+    ifrs17_vec(future_coverage_units), ifrs17_curve(current_curve, "current_curve"), revision,
+    ifrs17_vec(crediting_rates)
   ), s7_call()))
 }
 
