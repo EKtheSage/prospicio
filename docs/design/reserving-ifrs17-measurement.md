@@ -5,11 +5,11 @@ user's request of 2026-11-27). The user decided open decisions 1 to 11 on
 2026-11-27 as recommended. PR 1 (the general model's `Group`) is built
 (branch `claude/project-thread-n5mttf-ifrs17-gmm`), and PR 2 (the current
 curve and the OCI option, branch `claude/project-thread-n5mttf-ifrs17-oci`)
-but for Example 15's parity, and PR 3 (the PAA, branch
-`claude/project-thread-n5mttf-ifrs17-paa`) but for Example 10's parity, and
-PR 4 (reinsurance held, branch
-`claude/project-thread-n5mttf-ifrs17-reinsurance`) but for Examples 11 and
-12's parity, and PR 5's Python half (the bindings and the JSON state,
+but for Example 15's allocations of B132(a), and PR 3 (the PAA, branch
+`claude/project-thread-n5mttf-ifrs17-paa`), and PR 4 (reinsurance held,
+branch `claude/project-thread-n5mttf-ifrs17-reinsurance`), with Examples
+10, 11 and 12A to 12C matched (branch
+`claude/project-thread-mcbtjp-ifrs17-parity`), and PR 5's Python half (the bindings and the JSON state,
 branch `claude/project-thread-n5mttf-ifrs17-bindings`); the R half of PR 5
 and PR 6 are to come. Lane: Reserving
 (`crates/prospicio-reserving/`, the lane's binding modules) · Depends on:
@@ -344,9 +344,9 @@ rolled forward this quarter can be saved and rolled forward next quarter.
     Foundation, the 2025 HTML edition) are the reference: Examples 1, 2
     (2A, 2B), 3 (3A, 3B), 6, 7 and 8's first year were read on 2026-11-27
     and their figures are in `knowledge/references/ifrs17-illustrative-examples.md`;
-    Examples 8's later years, 10 (PAA), 11 and 12A to 12C (reinsurance
-    held) and 15 (IFIE allocation) are to be read before the PR that
-    builds each. The examples round to whole currency units at each step,
+    Examples 10 (PAA), 11 and 12A to 12C (reinsurance held) and 15 (IFIE
+    allocation) were read on 2026-11-29 from a copy the user supplied;
+    Example 8's later years were not read. The examples round to whole currency units at each step,
     so the tests match them to the unit, as with Werner and Modlin.
     Recommended: as stated; a published actuarial worked example on a
     non-life group (a CAS or IFoA paper) is added if one is found.
@@ -397,17 +397,26 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      measures the CSM's adjustments (B72(b) and (c), Example 6's 4% and
      10%);
    * `GroupOptions::oci` puts in profit or loss the finance expense at the
-     locked-in curve on the cash flows as revised (B131, B132(a)(i)) and
-     the rest in OCI, so profit is the same as under a locked-in
-     measurement and the accumulated OCI, the locked-in present value less
-     the current one, recycles to nil when the coverage ends; the effective
-     yield and projected crediting rate allocations (B132(a)(ii)) are not
+     locked-in curve on the cash flows as revised (B131) and the rest in
+     OCI, so profit is the same as under a locked-in measurement and the
+     accumulated OCI, the locked-in present value less the current one,
+     recycles to nil when the coverage ends; the allocations of B132(a)
+     for cash flows that vary with financial risk, the effective yield
+     (B132(a)(i)) and the projected crediting rate (B132(a)(ii)), are not
      built;
    * the loss component's share of the finance expense stays at the
      locked-in curve;
-   * Example 15 could not be read from a cloud session (the fetched text
-     stops at IE70, and `www.ifrs.org` is refused to the shell), so its
-     parity is a Next item for a session that can read it.
+   * Example 15 was read on 2026-11-29 from a copy of the page the user
+     supplied (`www.ifrs.org` is refused to cloud sessions):
+     `validation/tests/reserving_ifrs17_example_15.rs` matches its present
+     values at current rates (1,635, 1,716, 1,802), its total finance
+     expense (215, 81, 86) and the OCI recycling to nil. Its profit or
+     loss is not matched: 15A allocates at an effective yield revised
+     after the change in financial assumptions (7.42%: 142, 116, 124) and
+     15B at projected crediting rates times a constant (142, 156, 84),
+     while `GroupOptions::oci` allocates at the locked-in 10% on the
+     revised cash flows (B131). Those allocations are the Next item
+     `[ifrs17-effective-yield]`.
 3. The PAA: the LRC, the onerous test, the LIC from `DiscountedReserves`
    (Example 10). **Done** but for Example 10's parity (branch
    `claude/project-thread-n5mttf-ifrs17-paa`,
@@ -433,8 +442,12 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      component runs off on the revenue pattern as a reversal;
    * the LRC does not accrete: no significant financing component
      (paragraph 56) is assumed;
-   * IFRS 17 Example 10 was out of reach of a cloud session, as Example 15
-     was, so its parity is a Next item.
+   * IFRS 17 Example 10, read on 2026-11-29 from the user's copy, is
+     matched exactly (`validation/tests/reserving_ifrs17_example_10.rs`):
+     half-year periods with the pattern 6, 4, 0 (the last half year has no
+     coverage left), the acquisition expensed, the claims incurred given
+     with their RA, and the settlement's loss of 70 and RA release of 60 a
+     change for past service of 10.
 4. Reinsurance held: the reinsurance CSM, the loss-recovery component,
    non-performance risk (Examples 11 and 12A to 12C). **Done** but for
    the examples' parity (branch
@@ -469,8 +482,13 @@ rolled forward this quarter can be saved and rolled forward next quarter.
    * the asset for incurred claims is nil at each period end (recoveries
      received when incurred), and there is no OCI option for the
      reinsurance group, both as in PR 1;
-   * Examples 11 and 12A to 12C were out of reach of a cloud session, so
-     their parity is a Next item.
+   * Examples 11 and 12A to 12C, read on 2026-11-29 from the user's copy,
+     are matched exactly (`validation/tests/reserving_ifrs17_examples_11_12.rs`):
+     11A and 11B's net gain and net cost; 12A and 12B set up as two
+     periods with every coverage unit in the second, so that the revision
+     at the end of year 1 is measured before any release; 12C's asset, CSM
+     and loss-recovery component each year, its allocation of premiums
+     paid (105, 102, 108) and amounts recovered (108, 84, 87).
 5. Python and R bindings and the JSON state. Built in Python
    (branch `claude/project-thread-n5mttf-ifrs17-bindings`):
    * `Ifrs17Group`, `PaaGroup` and `ReinsuranceHeld` in

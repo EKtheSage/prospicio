@@ -5,9 +5,7 @@
 //! moves.
 //!
 //! Example 15 (IE152 to IE172, the allocation of finance income or expense)
-//! could not be read from a cloud session (the page's text stops at IE70
-//! through the fetch, and `www.ifrs.org` is refused to the shell), so its
-//! parity waits (`reserving-ifrs17-measurement.md`, PR 2).
+//! is in `reserving_ifrs17_example_15.rs`.
 
 use prospicio_reserving::DiscountCurve;
 use prospicio_reserving::ifrs17::{
