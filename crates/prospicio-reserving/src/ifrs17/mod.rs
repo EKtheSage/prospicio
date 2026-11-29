@@ -39,9 +39,10 @@
 //! ([`PeriodInputs::with_financial_revision`]), are insurance finance income
 //! or expense (B97(a)). With [`GroupOptions::oci`] profit or loss takes the
 //! finance expense at the locked-in curve on the cash flows as revised
-//! (B131, B132(a)(i)) and OCI the rest, so that the accumulated OCI is the
-//! locked-in present value less the current one; the effective yield and
-//! projected crediting rate allocations (B132(a)(ii)) are not built. The
+//! (B131) and OCI the rest, so that the accumulated OCI is the locked-in
+//! present value less the current one; the allocations of B132(a) for cash
+//! flows that vary with financial risk, an effective yield or projected
+//! crediting rates (IFRS 17 Example 15), are not built. The
 //! CSM accretes at [`GroupOptions::accretion_curve`] when the rates for
 //! nominal cash flows differ (B72(b)). The loss component's share of the
 //! finance expense is taken at the locked-in curve.
