@@ -7,6 +7,201 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+## 0.4.0 (2026-11-29)
+
+### Reserving
+
+- `ifrs17::Group` allocates insurance finance income or expense to profit or
+  loss under the OCI option for cash flows that vary with financial risk
+  (B132(a)): `GroupOptions::allocation` takes a `FinanceAllocation`,
+  `LockedIn` (B131, the default), `EffectiveYield` (B132(a)(i)) or
+  `ProjectedCrediting` (B132(a)(ii), with `GroupOptions::crediting_rates`
+  and `PeriodInputs::with_crediting_rates`); `Balances::present_value_allocated`
+  is the present value at the allocation's rates and `Group::allocation_rates`
+  the rates. IFRS 17 Examples 15A and 15B are matched to the unit (their OCI, a
+  difference of rounded figures, within one and a half). Python's
+  `Ifrs17Group` and R's `ifrs17_group()` take `allocation` and
+  `crediting_rates` (#982, #1204).
+- IFRS 17 measurement in R: `ifrs17_group()`, `paa_group()` and
+  `reinsurance_held()`, rolled forward a period at a time with
+  `roll_forward()` (each period's reconciliations as data frames) and saved
+  with `ifrs17_to_json()` and `ifrs17_from_json()` in the JSON Python's
+  `Ifrs17Group`, `PaaGroup` and `ReinsuranceHeld` read and write (#982, #1193).
+- Expected-loss, Bornhuetter-Ferguson, Benktander and Cape Cod fits save to JSON and read back exactly: `ExpectedLossFit::to_json`/`from_json` and `CapeCodFit::to_json`/`from_json` in Rust, and `to_json`, `from_json` and `pickle` on Python's `ExpectedLossFit` and `CapeCodFit` (#978, #1142).
+- ODP and Mack bootstrap fits save to JSON and read back exactly, their simulated reserves, patterns and cells included: `to_json`/`from_json` on `OdpBootstrapFit(s)` and `MackBootstrapFit(s)` in Rust, and `to_json`, `from_json` and `pickle` on Python's `OdpBootstrapFit` and `MackBootstrapFit` (#978, #1143).
+- A chain-ladder fit saves to JSON and reads back exactly: `ChainLadderFit::to_json` and `from_json` in Rust (one segment or every segment), and `ChainLadderFit.to_json`, `ChainLadderFit.from_json` and `pickle` in Python (#978, #1140).
+- A Mack fit saves to JSON and reads back exactly, its assumption tests included: `MackFit::to_json` and `from_json` in Rust (one segment or every segment), and `MackFit.to_json`, `MackFit.from_json` and `pickle` in Python (#978, #1141).
+- `AnnualReading::NAMES`, `from_name` and `name`: the annual reading names
+  (`"weibull"`, `"loglogistic"`, `"ln-linear"`) defined once in Rust, used
+  by the four parsers in Python and R that had copies. Names and messages
+  are unchanged (#990, #1136).
+- `SegmentDependence::NAMES`, `from_name` and `name`: the segment
+  dependence names defined once in Rust and shared by the Python and R
+  parsers; `"rank_correlation"` comes back with an empty matrix for the
+  front end to fill. Names and messages are unchanged (#1035, #1133).
+- Python: `Ifrs17Group`, `PaaGroup` and `ReinsuranceHeld` in
+  `prospicio.reserving` measure an IFRS 17 group under the general model,
+  under the premium allocation approach, or a reinsurance contract held,
+  from dicts of cash-flow columns, rolled forward period by period with
+  each period's reconciliations as dicts of columns. Their state saves as
+  versioned JSON (`to_json`, `from_json`) or by pickling, and a reloaded
+  group rolls forward to the same numbers (#982, #1160).
+- `ifrs17::Group`: IFRS 17's general measurement model for a group of
+  contracts. Recognise it from expected cash flows by future period, an RA
+  and a locked-in discount curve, then roll it forward a period at a time:
+  each `GroupPeriod` gives the CSM (accreted, adjusted for future service,
+  released by coverage units), the loss component and its reversal, the
+  reconciliations by measurement component and by remaining coverage, and
+  insurance revenue, service expenses and finance expenses. Matches the
+  IASB's Illustrative Examples 1, 2, 3A, 7 and 8 to the unit (Example 8's
+  later years within one and a half, as it chains on rounded figures) (#982, #1149).
+- `ifrs17::Group` measures the present value at a current discount curve
+  given each period (`PeriodInputs::with_current_curve`), with the changes
+  that adjust the CSM at the locked-in curve and the difference in
+  insurance finance income or expense; a change in financial assumptions is
+  a revision of the opening view (`with_financial_revision`), a finance
+  effect. `GroupOptions::oci` disaggregates the finance expense between
+  profit or loss (at the locked-in curve) and OCI, and
+  `GroupOptions::accretion_curve` accretes the CSM at the rates for nominal
+  cash flows. IFRS 17 Example 6 is matched to the unit (#982, #1153).
+- `ifrs17::paa`: the premium allocation approach. `PaaGroup` takes the
+  expected premiums and acquisition cash flows of a coverage and a revenue
+  pattern; each period gives insurance revenue and amortisation on the
+  pattern (or acquisition expensed when paid), the LIC with its unwind and
+  the change for past service (from `Lic` or a reserving fit's
+  `DiscountedReserves` and RA), the onerous test's loss component and the
+  reconciliation of paragraph 100 (#982, #1156).
+- `ifrs17::reinsurance`: reinsurance contracts held. `ReinsuranceHeld` is
+  recognised from the expected ceded premiums and recoveries, the RA for
+  the risk transferred and a locked-in curve, with the CSM a net cost or a
+  net gain (a retroactive net cost expensed at once); each period gives the
+  reconciliation by component, the allocation of premiums paid and the
+  amounts recovered, the loss-recovery component on onerous underlying
+  groups, and the change in the reinsurer's risk of non-performance in
+  profit or loss (#982, #1157).
+- `MackProcess::NAMES`, `from_name` and `name`: the Mack bootstrap's
+  process names defined once in Rust, which the Python, R and Excel front
+  ends now share. Accepted names and defaults are unchanged; Excel's error
+  message now lists the names in the same order as Python's and R's (#990, #1130).
+- Requesting the current triangle grains preserves the observation mask and fitted reserves (#1176).
+- Incurred-basis discounting checks the development ages before sharing a paid pattern across segments (#1178).
+
+### Examples
+
+- R twins of the IFRS 17 and ESG guides: `ifrs17-measurement.qmd` and
+  `esg-multi-year-projection.qmd`, with the same sections and numbers as
+  the Python guides (#982, #983, #1199).
+- Two new guides: `ifrs17-measurement.md`, an IFRS 17 group rolled forward
+  period by period (the CSM, an onerous group, the OCI option, the PAA and
+  reinsurance held, on the IASB's Examples 1 and 2), and
+  `esg-multi-year-projection.md`, a five-year DFA on simulated economic
+  scenarios with ruin and capital breach (#982, #983, #1191).
+
+### Aggregate and reinsurance
+
+- The economic scenario generator and the multi-year projection in R:
+  `vasicek()`, `cir()`, `hull_white()`, `svensson()`, `esg_inflation()`,
+  `superimposed_inflation()` and `esg()` with `esg_simulate()`, whose paths
+  come back as matrices by path and step, and `underwriting_cycle()`,
+  `dfa_projection()` and `run_projection()` with `projection_values()`,
+  `ruin_probability()` and `capital_breach()`, as Python's
+  `prospicio.esg` (#983, #1192).
+- `CorrelationKind::NAMES` and `ApproximationKind::NAMES`, with
+  `from_name` and `name`: the correlation kind (`"pearson"`,
+  `"spearman"`) and compound-moment approximation names defined once in
+  Rust and shared by the Python and R parsers. The accepted names are
+  unchanged; errors end `got "..."`, and R's unknown approximation now
+  lists the names (#1035, #1135).
+- `CoverBasis::NAMES`, `from_name` and `name`: the cover basis names
+  (`"losses_occurring"` or `"lod"`, `"risks_attaching"` or `"rad"`) defined
+  once in Rust and shared by the Python and R parsers. The accepted names
+  are unchanged; an unknown basis's error now lists the aliases too, as
+  `cover basis must be ...` in Python and `basis must be ...` in R (#1035, #1134).
+- Python: a new `prospicio.esg` namespace for the economic scenario
+  generator (`Esg`, `Scenarios`, `Vasicek`, `Cir`, `HullWhite`, `Svensson`,
+  `Inflation`, `Superimposed`) and the multi-year projection (`Projection`,
+  `ProjectionPaths`, `Cycle`), with paths as NumPy matrices, ruin and
+  capital breach (#983, #1159).
+- A new crate, `prospicio-esg` (`prospicio::esg`): an economic scenario
+  generator with the Vasicek, CIR and Hull-White short-rate models, their
+  bond prices in closed form, the Nelson-Siegel-Svensson curve and its fit,
+  and `Esg::simulate`, which gives the short rate, the stochastic discount
+  factor and the curve on each path at monthly, quarterly or annual steps.
+  The transitions are exact, and Hull-White reproduces today's curve.
+  (#983, #1150).
+- `prospicio_aggregate::dfa`: a multi-year projection of one company
+  along the ESG's scenarios. `Projection` takes the opening assets and
+  reserves, each year's premium and expenses, simulated losses by path and
+  year scaled by the path's claims index, a payout pattern, and cash and
+  bond buckets that earn the path's rates; `ProjectionPaths` gives premium,
+  losses, reserve development, investment income, the result, assets,
+  reserves and surplus by path and year, the probability of ruin within a
+  horizon and of falling below a required capital, with standard errors.
+  (#983, #1154).
+- `prospicio-esg` simulates economic inflation (an Ornstein-Uhlenbeck rate,
+  `Inflation`) and superimposed claims inflation above it (an AR(1) annual
+  excess, `Superimposed`), their shocks correlated with the short rate's
+  through `Esg::with_correlation`. `Scenarios` gives the inflation rate, the
+  price and claims index levels and each year's excess, and
+  `index_levels` gives the levels by year, quarter or month for
+  `prospicio_reserving::IndexPaths`, so reserve cells re-inflate along the
+  scenarios through `Indexation::reinflate_draws` (#983, #1152).
+- `dfa::LossDependence` and `Projection::with_loss_dependence`: the year's
+  new losses depend on the year's growth of the claims (or price) index
+  through a Gaussian, Student's t or Archimedean copula on their ranks,
+  each year's losses keeping their distribution (#983, #1158).
+- The multi-year projection (`prospicio_aggregate::dfa`) takes an AR(2)
+  underwriting cycle on the premium's rate adequacy (`Cycle`, with its
+  period and moments), tax at a flat rate with losses carried forward or
+  not (`Tax`), and dividends above or capital injections up to a ratio of
+  premium or reserves (`CapitalRule`); ruin and breach are read on the
+  surplus before dividends and injections (#983, #1155).
+- Vasicek bond prices remain accurate near zero mean reversion (issue #1173, PR #1188).
+- CIR zero-coupon bond prices stay finite at long maturities (issue #1174, PR #1189).
+- Scenario simulation rejects output shapes whose element counts or byte layouts cannot be represented (issue #1175, PR #1190).
+
+### Distributions and probability
+
+- `QuantileMethod::NAMES` and `TvarMethod::NAMES`, with `from_name` and
+  `name`: the quantile and TVaR method names defined once in Rust and
+  shared by the Python, R and Excel parsers. The accepted names are
+  unchanged; an unknown name's error now ends `got "..."` as the other
+  option errors do (#1035, #1131).
+- `PairFamily::NAMES` and `Archimedean::NAMES`, with `from_name` and
+  `name`: the copula family names defined once in Rust and shared by the
+  Python, R and Excel parsers. The accepted names are unchanged; an
+  unknown family's error now reads `family must be ..., got "..."` (and
+  `pair family must be ...`) in Python and R alike (#1035, #1132).
+- Wide reinsurance layers integrate the third moment up to the severity's upper endpoint (#1180).
+- Truncated severity variance retains precision on narrow bands far from zero (#1182).
+- Policy limit profiles ignore zero-weight bands when computing moments and quantiles (#1183).
+- The probability-one quantile of a bounded severity mixture returns the largest component endpoint (#1185).
+
+### Models
+
+- R `cross_validate()` and `grid_search()` take `map`, an `lapply`-shaped
+  function that runs the fits, for example on a PSOCK cluster, and
+  `seed`, which gives each fit its own seed so that the scores do not
+  depend on the backend. `grid_search()` makes one task per candidate and
+  split. The defaults keep the serial behaviour and scores (#761, #1139).
+- `Statistic::NAMES` and `from_name` (`prospicio-bayes`) and
+  `Smoothing::NAMES`, `from_name` and `name` (`prospicio-glm`): the
+  posterior predictive check's statistics and the GAM's smoothing criteria
+  named once in Rust and shared by the Python and R parsers. Python's
+  `statistics` now also takes a quantile written `"q0.9"`, as R's does
+  (#990, #1136).
+- Deviance scoring reports an error for a non-finite or out-of-domain prediction (issue #1165, PR #1177).
+- Gini, normalized Gini and ROC reject missing ranking scores (issue #1166, PR #1179).
+- Discrete log scores remain finite when a positive count probability underflows (issue #1169, PR #1181).
+
+### Pricing
+
+- The experience modification of the general liability experience ratio plan: `prospicio_pricing::emod::ExperienceRatioPlan::modification` from each policy year's subject loss cost, unreported share and detrend factor and its occurrences of loss and ALAE, with the maximum single limit, the expected experience ratio and the credibility, returning every sum of the worksheet; `experience_ratio_modification` in Python and R (#981, #1146).
+- The experience modification of the workers compensation split plan: `prospicio_pricing::emod::SplitPlan::modification` from class payrolls (expected loss rates and D-ratios) and claims, with the split point, per-claim and per-accident limits and the medical-only share, returning every sum of the worksheet; `split_plan_modification` in Python and R. Checked against NCCI's "ABCs of Experience Rating" (#981, #1145).
+- Swiss Re calibration finds attainable shares of interior layers (issue #1167, PR #1184).
+- MBBEFD reports unit total-loss probability at b = 0 (issue #1171, PR #1186).
+- IRR retains its roots when cash flows are scaled down (issue #1172, PR #1187).
+
 ## 0.3.0 (2026-11-26)
 
 ### Breaking changes

@@ -1,5 +1,47 @@
 # Bundle history
 
+## 2026-11-29
+
+* **Update**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), Example 15A (effective yield) and 15B (projected crediting) now matched to the unit by `FinanceAllocation` (branch claude/project-thread-583n4m); 15A's printed 7.42% is 7.408% by its own formula, and 15B's K set prospectively (1.01837) rounds to the same figures as IE169's K from inception (1.0184).
+* **Update**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), Examples 10, 11, 12A to 12C and 15 read from a copy of the page the user supplied (branch claude/project-thread-mcbtjp-ifrs17-parity): `ifrs17::paa` matches Example 10 and `ifrs17::reinsurance` Examples 11 and 12A to 12C exactly; Example 15's present values and total finance expense match, but its profit or loss allocations (an effective yield, projected crediting rates; B132(a)) are not what `GroupOptions::oci` builds (the locked-in curve of B131).
+
+## 2026-11-28
+
+* **Update**: [Cloud session network access](/environment/cloud-network.md), from the ESG R bindings (branch claude/project-thread-mcbtjp): the project's default environment now allows CRAN; R comes from `apt-get install r-base-dev` and the R packages build from `cloud.r-project.org` source once `libuv1-dev` and the font libraries are installed. `www.ifrs.org` is refused.
+* **Correction**: [Cloud session network access](/environment/cloud-network.md), from #983 (branch claude/project-thread-n5mttf-esg-bindings): CRAN (`cloud.r-project.org`) was refused to a session on the project's built-in environment on 2026-11-28, so the allowlist recorded in October belongs to another environment; R binding work waits for one that allows CRAN.
+* **Update**: [The ESG's correlated Gaussian factors](/findings/esg-correlated-factors.md), from #983 (branch claude/project-thread-n5mttf-esg-inflation): two Ornstein-Uhlenbeck factors and their integrals over a step are one exact Gaussian draw with covariances `ρ ∫ f g` of their kernels; a short step makes the noises nearly collinear, so the factor is a semidefinite Cholesky; and a year-end shock regressed on the year's Brownian increments has the given correlation with each.
+* **Creation**: [The DFA projection's loss dependence](/findings/dfa-loss-dependence.md), from #983 (branch claude/project-thread-n5mttf-esg-loss-dependence): reordering a year's losses across the paths by a copula's draws, sorted against the index growth, gives the copula's rank dependence and keeps the losses' distribution exactly.
+* **Note**: from #982 and #983 (branch claude/project-thread-n5mttf-guides-ifrs17-esg): the two guides taught one number worth keeping in mind: in the five-year DFA guide, a Gumbel copula (theta 1.5) of the losses on the claims index growth leaves the mean surplus within a few percent but raises the five-year ruin probability from 1.5% to about 7% and moves the 1% year-5 surplus from -111 to -759, so the dependence beyond the index's own scaling dominates the tail.
+* **Note**: from #982 (branch claude/project-thread-n5mttf-ifrs17-bindings): the IFRS 17 groups' Python bindings taught nothing new about the measurement; their saved JSON state round-trips exactly, so a group reloaded from it rolls forward to identical numbers, as the other fits' JSON does.
+* **Update**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), from #982 (branch claude/project-thread-n5mttf-ifrs17-oci): Example 6 (a change in financial assumptions, discretion, a current 10% then 7% beside the locked-in 10% and a 4% accretion rate) is matched in CI to the unit; Example 15 could not be read from a cloud session, its text past IE70 out of reach.
+* **Update**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), from #982 (branch claude/project-thread-n5mttf-ifrs17-paa): Example 10 (the PAA) is out of reach of a cloud session as Example 15 is, so the PAA is tested on cases worked by hand.
+* **Update**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), from #982 (branch claude/project-thread-n5mttf-ifrs17-reinsurance): Examples 11 and 12A to 12C (reinsurance held) are out of reach of a cloud session as Examples 10 and 15 are, so reinsurance held is tested on cases worked by hand.
+* **Creation**: [Same-grain triangles retain the observed development pairs](/findings/same-grain.md), from #1161.
+* **Creation**: [A shared paid pattern requires common segment maturities](/findings/shared-pattern-ages.md), from #1162.
+* **Creation**: [A wide layer over a bounded severity ends at the support endpoint](/findings/bounded-layer-moment.md), from #1163.
+* **Creation**: [A uniform band's variance depends only on its width](/findings/truncated-variance.md), from #1164.
+* **Creation**: [Boundary behavior of model scores](/findings/model-scoring-boundaries.md).
+* **Update**: [Gini, normalized Gini and ROC reject missing ranking scores](/findings/model-scoring-boundaries.md).
+* **Update**: [Swiss Re calibration finds attainable shares of interior layers](/references/mbbefd.md).
+* **Creation**: [Zero-weight policy limits contribute no loss exposure](/findings/zero-weight-limits.md), from #1168.
+* **Update**: [Discrete log scores remain finite when a positive count probability underflows](/findings/model-scoring-boundaries.md).
+* **Creation**: [The mixture upper endpoint is the largest component endpoint](/findings/mixture-endpoint.md), from #1170.
+* **Update**: [MBBEFD reports unit total-loss probability at b = 0](/references/mbbefd.md).
+* **Update**: [IRR retains its roots when cash flows are scaled down](/findings/irr-several-roots.md).
+* **Creation**: [Short-rate bond prices at numerical boundaries](/findings/esg-bond-prices.md).
+* **Update**: [CIR zero-coupon bond prices stay finite at long maturities](/findings/esg-bond-prices.md).
+* **Creation**: [ESG path dimensions and allocation limits](/findings/esg-scenario-capacity.md).
+
+## 2026-11-27
+
+* **Creation**: [The bootstraps' simulation loops allocate two or three times a simulation](/findings/bootstrap-allocations.md), from #1126 (branch claude/project-thread-n5mttf-1126): 0.25% and 0.2% of the ODP and Mack bootstraps' instructions in the allocator on a 40 by 40 quarterly triangle, 8.7% of the one-year bootstrap's, which refits the chain ladder per simulation; no scratch buffers.
+* **Creation**: [R closures sent to worker processes carry unforced promises](/findings/r-worker-process-closures.md), from #761 (branch claude/project-thread-n5mttf-761): a PSOCK worker evaluates an unforced argument in its own empty global environment, and a forked worker has no rayon threads.
+* **Creation**: [ISO's general liability experience rating plan](/references/iso-gl-experience-rating.md), from #981 (branch claude/project-thread-n5mttf-emod-ratio): the plan's manual and tables are licensed and no free text works a modification through, so `ExperienceRatioPlan` is checked by hand, linear in the credibility and monotone in the MSL.
+* **Creation**: [NCCI's ABCs of Experience Rating](/references/ncci-abcs-experience-rating.md), from #981 (branch claude/project-thread-n5mttf-emod-split): the worksheet's summary gives 223,677 / 223,590 = 1.00 through the split plan, its rows round expected losses before the D-ratio, and its class rows and claim lines do not add up to its summary.
+* **Update**: [Cloud session network access](/environment/cloud-network.md), from #983 (branch claude/project-thread-n5mttf-esg-crate): `www.federalreserve.gov` is refused from cloud sessions (CONNECT 403), so the Federal Reserve's Svensson curve (`feds200628.csv`), the parity target of the ESG's curve fit, waits for a local session or an allowlist entry.
+* **Update**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), from #982 (branch claude/project-thread-n5mttf-ifrs17-gmm): Examples 2 (all three years of 2A and 2B), 3A, 6, 7 and 8 (all three years) read verbatim; `ifrs17::Group` matches 1A, 1B, 2A, 2B, 3A, 7 and 8 to the unit in CI (Example 8's years 2 and 3 within 1.5 units: the example chains on figures rounded twice, its closing present value of 94 against 95.24 exactly); Example 8's loss-component share of the finance expense equals a share of the unwind of the claims and RA alone, which also runs the loss component off to nil at the end of coverage.
+* **Creation**: [IFRS 17's Illustrative Examples](/references/ifrs17-illustrative-examples.md), from #982 (branch claude/project-thread-n5mttf-ifrs17-note): the index of the examples and the figures of Examples 1, 2, 3, 6, 7 and 8's first year (the CSM of 235 accreting 12 and releasing 82; a loss component allocated at 529 / 1,329), proposed as the measurement's parity targets.
+
 ## 2026-11-25
 
 * **Update**: [faer against prospicio-math's linear algebra](/findings/faer-evaluation.md), the user's decision of 2026-11-25 (#974, branch claude/cool-shannon-fqpoy8-974-faer-decision): faer is not adopted for now and the issue is closed; the finding says when to come back to it (a caller factoring matrices of about 100 by 100 or more inside a loop, with a profile that shows it).
