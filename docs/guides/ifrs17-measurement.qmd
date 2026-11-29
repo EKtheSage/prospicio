@@ -45,7 +45,9 @@ Terms:
 
 The figures below are the IFRS Foundation's Illustrative Examples 1 and 2
 (`knowledge/references/ifrs17-illustrative-examples.md`). The PAA and the
-reinsurance sections use cases worked by hand. The design note is
+reinsurance sections use cases worked by hand; the library's tests match
+the PAA's Example 10 and the reinsurance Examples 11 and 12A to 12C. The
+design note is
 `docs/design/reserving-ifrs17-measurement.md`.
 
 **How the numbers here are checked.** CI (`R/prospicio/tests/test-guides.R`)

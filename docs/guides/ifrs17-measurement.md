@@ -30,8 +30,9 @@ Terms:
 
 The figures below are the IFRS Foundation's Illustrative Examples 1 and 2
 (`knowledge/references/ifrs17-illustrative-examples.md`). The PAA and the
-reinsurance sections use cases worked by hand, since Examples 10 to 12 have
-not yet been read into the library's tests. The design note is
+reinsurance sections use cases worked by hand; the library's tests match
+the PAA's Example 10 and the reinsurance Examples 11 and 12A to 12C. The
+design note is
 `docs/design/reserving-ifrs17-measurement.md`.
 
 ## 1. Recognition
@@ -301,8 +302,9 @@ it reduces the asset, and every change in it goes to profit.
 - Contracts added to a group within its year at a weighted-average rate
   (`[ifrs17-add-contracts]`).
 - Direct participation contracts (the variable fee approach).
-- Parity with Examples 10, 11, 12 and 15, whose text the library's tests
-  have not read yet.
+- The allocations of finance income or expense for cash flows that vary
+  with financial risk (an effective yield or projected crediting rates,
+  Example 15; `[ifrs17-effective-yield]`).
 
 ## See also
 
