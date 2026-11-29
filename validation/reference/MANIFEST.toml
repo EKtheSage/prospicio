@@ -885,6 +885,12 @@ generators = ["r_stan_csv.R"]
 sha256 = "5495c6bebb808e3ae6f827a05f83bd150cbf9c86d527e6d4e92c904990a01f24"
 
 [[file]]
+path = "svensson_gsw_feds200628.csv"
+generators = ["svensson_gsw.py"]
+environment = "Federal Reserve, The U.S. Treasury Yield Curve: 1961 to the Present (Gurkaynak, Sack and Wright 2007), feds200628.csv as published on 2026-11-29; the first full day of each year from 1990 and the last day; parameters and continuously compounded zero yields in percent"
+sha256 = "319fdd5ce0deb84b6ffa49fa2f78a9268db86f66908efeb21521cd530c4b6280"
+
+[[file]]
 path = "third_moments_mpmath.csv"
 generators = ["mpmath_third_moments.py"]
 sha256 = "c6da5df1f2954cd8f3cd05a42c3d814d33140b019786b59add644a446f1254e3"
