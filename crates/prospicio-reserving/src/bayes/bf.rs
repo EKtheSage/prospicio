@@ -1661,6 +1661,125 @@ mod tests {
         );
     }
 
+    /// The one-year tables borrow the fit and ask it only for the columns
+    /// each shows: `to_long` its per-origin columns, `totals` its totals
+    /// (#1196). Their columns and order are the lifetime table's, with the
+    /// opening ultimate in place of the fit's, the totals' `flagged_share`
+    /// after the model's own, and the claims development result last.
+    #[test]
+    fn the_one_year_tables_ask_the_fit_only_for_their_columns() {
+        use crate::bayes::BayesOneYearFit;
+        use std::cell::Cell;
+
+        struct Counted {
+            fit: BayesBfFit,
+            origins: Cell<usize>,
+            totals: Cell<usize>,
+        }
+        impl ReserveFit for Counted {
+            fn chain_ladder(&self) -> &ChainLadderFit {
+                self.fit.chain_ladder()
+            }
+            fn exposure(&self) -> Option<&[f64]> {
+                self.fit.exposure()
+            }
+            fn origin_columns(&self) -> Vec<(&'static str, Vec<f64>)> {
+                self.origins.set(self.origins.get() + 1);
+                self.fit.origin_columns()
+            }
+            fn total_columns(&self) -> Vec<(&'static str, f64)> {
+                self.totals.set(self.totals.get() + 1);
+                self.fit.total_columns()
+            }
+        }
+
+        let settings = BayesOneYear {
+            refit: Some(crate::bayes::OneYearRefit::ReweightOnly),
+            ..BayesOneYear::default()
+        };
+        let view = quick(7)
+            .one_year(&genins(), "values", "premium", &settings)
+            .unwrap();
+        let counted = BayesOneYearFit {
+            fit: Counted {
+                fit: view.fit.clone(),
+                origins: Cell::new(0),
+                totals: Cell::new(0),
+            },
+            opening_ultimate: view.opening_ultimate.clone(),
+            opening_reserve: view.opening_reserve.clone(),
+            cdr: view.cdr.clone(),
+            pareto_k: view.pareto_k.clone(),
+            refitted: view.refitted.clone(),
+            moment_matched: view.moment_matched.clone(),
+            unrefitted: view.unrefitted.clone(),
+            refit_warnings: view.refit_warnings,
+            k_threshold: view.k_threshold,
+            approximate: view.approximate.clone(),
+            warnings: view.warnings.clone(),
+        };
+        let calls = |c: &BayesOneYearFit<Counted>| (c.fit.origins.get(), c.fit.totals.get());
+        let names = |t: &FitTable| t.values.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+
+        let long = counted.to_long();
+        assert_eq!(calls(&counted), (1, 0));
+        assert_eq!(long, view.to_long());
+        assert_eq!(
+            names(&long),
+            [
+                "latest",
+                "opening_ultimate",
+                "opening_reserve",
+                "exposure",
+                "prior_ultimate",
+                "opening_ulr",
+                "cdr_mean",
+                "cdr_std_dev",
+            ]
+        );
+        assert_eq!(
+            long.column("opening_ultimate").unwrap(),
+            view.opening_ultimate
+        );
+        let latest = &view.fit.chain_ladder.latest;
+        let reserve: Vec<f64> = (view.opening_ultimate.iter().zip(latest))
+            .map(|(u, l)| u - l)
+            .collect();
+        assert_eq!(long.column("opening_reserve").unwrap(), reserve);
+        let n = view.cdr.n_sims() as f64;
+        let cdr_mean: Vec<f64> = (0..10)
+            .map(|j| view.cdr.draw_matrix().chunks(10).map(|r| r[j]).sum::<f64>() / n)
+            .collect();
+        for (a, b) in long.column("cdr_mean").unwrap().iter().zip(&cdr_mean) {
+            assert!((a - b).abs() <= 1e-9 * (1.0 + b.abs()), "{a} {b}");
+        }
+
+        let totals = counted.totals();
+        assert_eq!(calls(&counted), (1, 1));
+        assert_eq!(totals, view.totals());
+        assert_eq!(
+            names(&totals),
+            [
+                "latest",
+                "opening_ultimate",
+                "opening_reserve",
+                "exposure",
+                "prior_ultimate",
+                "scale",
+                "opening_ulr",
+                "flagged_share",
+                "cdr_mean",
+                "cdr_std_dev",
+            ]
+        );
+        let total: f64 = view.opening_ultimate.iter().sum();
+        assert_eq!(totals.column("opening_ultimate").unwrap(), [total]);
+        assert_eq!(
+            totals.column("flagged_share").unwrap(),
+            [view.flagged_share()]
+        );
+    }
+
     /// Bit-exact on CI's Linux runner (#841; the doc of `bayes::pins` says what
     /// to do when the hash moves): GenIns with its premium, a-priori 0.5 with
     /// cv 0.2, two chains of 100 warm-up and 50 kept draws, 100 simulations.
