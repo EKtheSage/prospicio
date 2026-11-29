@@ -521,6 +521,15 @@ reference:
       - pattern_draws
       - monthly_pattern_draws
       - bayes_new_year
+  - title: IFRS 17 measurement
+    desc: A group of contracts under the general model or the premium allocation approach, and reinsurance contracts held, rolled forward period by period with a saved state.
+    contents:
+      - as_expected
+      - ifrs17_group
+      - ifrs17_to_json
+      - paa_group
+      - reinsurance_held
+      - roll_forward
 # Articles: the R twins of the guides (docs/guides/*.qmd) and of the
 # notebooks (examples/*.qmd), staged into vignettes/articles by
 # `cargo xtask r` (gitignored). The `articles:` index is not written here:

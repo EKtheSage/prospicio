@@ -309,8 +309,12 @@ impl BayesBf {
         exposures: Vec<f64>,
     ) -> Result<BayesBfFit> {
         let (chain_ladder, model, start) = self.prepare(segment, &exposures)?;
-        let (posterior, diagnostics) =
-            self.sample(&model, start, derive_seed(self.seed, Stream::Chains))?;
+        let (posterior, diagnostics) = sample_natural(
+            &model,
+            start,
+            self.sampler,
+            derive_seed(self.seed, Stream::Chains),
+        )?;
 
         let hasher = input_hasher(column, exposure, segment, &chain_ladder, &exposures);
         let latest = &chain_ladder.latest_position;
@@ -349,67 +353,8 @@ impl BayesBf {
         })
     }
 
-    /// NUTS on `model` whitened at its mode (found from `start`, on the
-    /// sampling scale `(u, beta)`), with the chains' `seed`; the draws on
-    /// the natural scale `(alpha, beta)` and their diagnostics.
-    fn sample(
-        &self,
-        model: &Model,
-        start: Vec<f64>,
-        seed: u64,
-    ) -> Result<(PosteriorDraws, Diagnostics)> {
-        let p = model.dim();
-        let mode = mode(model, start)?;
-        let whitened = Whitened::new(model, &mode)?;
-        let draws = sample(
-            &whitened,
-            &vec![0.0; p],
-            Sampler {
-                seed,
-                ..self.sampler
-            },
-        )?;
-        let posterior = draws.transform(model.names(), |z| model.natural(&whitened.theta(z)))?;
-        let summary = posterior.summary()?;
-        let diagnostics = Diagnostics::new(
-            &summary,
-            posterior.chains(),
-            posterior.divergences().iter().sum(),
-        );
-        Ok((posterior, diagnostics))
-    }
-
     fn validate(&self) -> Result<()> {
-        if !(self.apriori.is_finite() && self.apriori > 0.0) {
-            return Err(Error::InvalidSetting {
-                name: "apriori",
-                value: self.apriori,
-                expected: "a finite, positive loss ratio",
-            });
-        }
-        // Infinity is the flat prior; NaN, zero and negatives are not.
-        if self.cv.is_nan() || self.cv <= 0.0 {
-            return Err(Error::InvalidSetting {
-                name: "cv",
-                value: self.cv,
-                expected: "a positive coefficient of variation (infinity for a flat prior)",
-            });
-        }
-        if !(self.development_sd.is_finite() && self.development_sd > 0.0) {
-            return Err(Error::InvalidSetting {
-                name: "development_sd",
-                value: self.development_sd,
-                expected: "a finite, positive prior standard deviation",
-            });
-        }
-        if self.n_sims == 0 {
-            return Err(Error::InvalidSetting {
-                name: "n_sims",
-                value: 0.0,
-                expected: "a positive number of simulations",
-            });
-        }
-        Ok(())
+        validate_settings(self.apriori, self.cv, self.development_sd, self.n_sims)
     }
 
     /// The chain ladder, the model and the Newton start of one segment.
@@ -607,6 +552,83 @@ impl BayesBfFit {
     }
 }
 
+/// A Bornhuetter-Ferguson posterior sampled on one scale and reported on
+/// its natural scale: each model names its natural parameters and maps a
+/// draw on its sampling scale to them.
+pub(super) trait NaturalScale: Posterior {
+    /// The natural parameters' names, in the order of
+    /// [`natural`](Self::natural)'s values.
+    fn names(&self) -> Vec<String>;
+
+    /// A draw on the natural scale from one on the sampling scale.
+    fn natural(&self, theta: &[f64]) -> Vec<f64>;
+}
+
+/// NUTS on `model` whitened at its mode (found from `start`, on the
+/// sampling scale), with `sampler` and the chains' `seed`; the draws on
+/// the model's natural scale and their diagnostics. Both
+/// Bornhuetter-Ferguson models sample, and refit, this way (#1197).
+pub(super) fn sample_natural(
+    model: &impl NaturalScale,
+    start: Vec<f64>,
+    sampler: Sampler,
+    seed: u64,
+) -> Result<(PosteriorDraws, Diagnostics)> {
+    let p = model.dim();
+    let mode = mode(model, start)?;
+    let whitened = Whitened::new(model, &mode)?;
+    let draws = sample(&whitened, &vec![0.0; p], Sampler { seed, ..sampler })?;
+    let posterior = draws.transform(model.names(), |z| model.natural(&whitened.theta(z)))?;
+    let summary = posterior.summary()?;
+    let diagnostics = Diagnostics::new(
+        &summary,
+        posterior.chains(),
+        posterior.divergences().iter().sum(),
+    );
+    Ok((posterior, diagnostics))
+}
+
+/// The settings both Bornhuetter-Ferguson models share, checked in this
+/// order: the a-priori loss ratio, its `cv`, the development prior's
+/// standard deviation and the number of simulations.
+pub(super) fn validate_settings(
+    apriori: f64,
+    cv: f64,
+    development_sd: f64,
+    n_sims: usize,
+) -> Result<()> {
+    if !(apriori.is_finite() && apriori > 0.0) {
+        return Err(Error::InvalidSetting {
+            name: "apriori",
+            value: apriori,
+            expected: "a finite, positive loss ratio",
+        });
+    }
+    // Infinity is the flat prior; NaN, zero and negatives are not.
+    if cv.is_nan() || cv <= 0.0 {
+        return Err(Error::InvalidSetting {
+            name: "cv",
+            value: cv,
+            expected: "a positive coefficient of variation (infinity for a flat prior)",
+        });
+    }
+    if !(development_sd.is_finite() && development_sd > 0.0) {
+        return Err(Error::InvalidSetting {
+            name: "development_sd",
+            value: development_sd,
+            expected: "a finite, positive prior standard deviation",
+        });
+    }
+    if n_sims == 0 {
+        return Err(Error::InvalidSetting {
+            name: "n_sims",
+            value: 0.0,
+            expected: "a positive number of simulations",
+        });
+    }
+    Ok(())
+}
+
 impl ReserveFit for BayesBfFit {
     fn chain_ladder(&self) -> &ChainLadderFit {
         &self.chain_ladder
@@ -702,29 +724,12 @@ struct Model {
 }
 
 impl Model {
-    fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = (1..=self.n_origins)
-            .map(|w| format!("alpha[{w}]"))
-            .collect();
-        names.extend((1..=self.n_dev).map(|d| format!("beta[{d}]")));
-        names
-    }
-
     /// `eta_wd` on the sampling scale `theta = (u, beta)`, with
     /// `u_w = alpha_w - log m_w`: centred on the prior, `u` keeps full
     /// precision under a tight prior, where `alpha_w` near `log m_w` (about
     /// 15) would round its steps to 2e-15.
     fn eta(&self, theta: &[f64], w: usize, d: usize) -> f64 {
         theta[w] + self.log_prior[w] + theta[self.n_origins + d]
-    }
-
-    /// `(alpha, beta)` from the sampling scale's `(u, beta)`.
-    fn natural(&self, theta: &[f64]) -> Vec<f64> {
-        let mut natural = theta.to_vec();
-        for (a, l) in natural.iter_mut().zip(&self.log_prior) {
-            *a += l;
-        }
-        natural
     }
 
     /// `(u, beta)` from the natural scale's `(alpha, beta)`.
@@ -734,6 +739,25 @@ impl Model {
             *u -= l;
         }
         theta
+    }
+}
+
+impl NaturalScale for Model {
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = (1..=self.n_origins)
+            .map(|w| format!("alpha[{w}]"))
+            .collect();
+        names.extend((1..=self.n_dev).map(|d| format!("beta[{d}]")));
+        names
+    }
+
+    /// `(alpha, beta)` from the sampling scale's `(u, beta)`.
+    fn natural(&self, theta: &[f64]) -> Vec<f64> {
+        let mut natural = theta.to_vec();
+        for (a, l) in natural.iter_mut().zip(&self.log_prior) {
+            *a += l;
+        }
+        natural
     }
 }
 
@@ -814,9 +838,12 @@ impl OdpCells for BfRefit<'_> {
 
     /// Sampled as [`BayesBf::fit`] samples.
     fn refit(&self, extra: &[(usize, usize, f64)], seed: u64) -> Result<(PosteriorDraws, bool)> {
-        let (posterior, diagnostics) =
-            self.bf
-                .sample(&self.extended(extra), self.start.clone(), seed)?;
+        let (posterior, diagnostics) = sample_natural(
+            &self.extended(extra),
+            self.start.clone(),
+            self.bf.sampler,
+            seed,
+        )?;
         Ok((posterior, !diagnostics.warnings.is_empty()))
     }
 }
@@ -1414,6 +1441,39 @@ mod tests {
         ));
     }
 
+    /// The fit samples with the shared [`sample_natural`] on its chains'
+    /// stream (#1197): given the model, its start and the derived seed, the
+    /// shared step replays the fit's draws and diagnostics, under the
+    /// model's natural names; the seed it is given overrides the sampler's.
+    #[test]
+    fn the_fit_samples_on_its_chains_stream() {
+        let model = BayesBf {
+            sampler: Sampler {
+                chains: 2,
+                tune: 100,
+                draws: 50,
+                ..quick(5).sampler
+            },
+            n_sims: 100,
+            ..quick(5)
+        };
+        let fit = model.fit(&genins(), "values", "premium").unwrap();
+        let (_, m, start) = prepared(&genins(), &model);
+        let seed = derive_seed(model.seed, Stream::Chains);
+        let (posterior, diagnostics) =
+            sample_natural(&m, start.clone(), model.sampler, seed).unwrap();
+        assert_eq!(posterior, fit.posterior);
+        assert_eq!(diagnostics, fit.diagnostics);
+        assert_eq!(posterior.names()[0], "alpha[1]");
+        assert_eq!(posterior.names().last().unwrap(), "beta[10]");
+        let other = Sampler {
+            seed: model.sampler.seed + 1,
+            ..model.sampler
+        };
+        let (again, _) = sample_natural(&m, start, other, seed).unwrap();
+        assert_eq!(again, fit.posterior);
+    }
+
     #[test]
     fn the_fit_and_its_tables() {
         let fit = quick(5).fit(&genins(), "values", "premium").unwrap();
@@ -1658,6 +1718,125 @@ mod tests {
                 }
             ),
             "{e}"
+        );
+    }
+
+    /// The one-year tables borrow the fit and ask it only for the columns
+    /// each shows: `to_long` its per-origin columns, `totals` its totals
+    /// (#1196). Their columns and order are the lifetime table's, with the
+    /// opening ultimate in place of the fit's, the totals' `flagged_share`
+    /// after the model's own, and the claims development result last.
+    #[test]
+    fn the_one_year_tables_ask_the_fit_only_for_their_columns() {
+        use crate::bayes::BayesOneYearFit;
+        use std::cell::Cell;
+
+        struct Counted {
+            fit: BayesBfFit,
+            origins: Cell<usize>,
+            totals: Cell<usize>,
+        }
+        impl ReserveFit for Counted {
+            fn chain_ladder(&self) -> &ChainLadderFit {
+                self.fit.chain_ladder()
+            }
+            fn exposure(&self) -> Option<&[f64]> {
+                self.fit.exposure()
+            }
+            fn origin_columns(&self) -> Vec<(&'static str, Vec<f64>)> {
+                self.origins.set(self.origins.get() + 1);
+                self.fit.origin_columns()
+            }
+            fn total_columns(&self) -> Vec<(&'static str, f64)> {
+                self.totals.set(self.totals.get() + 1);
+                self.fit.total_columns()
+            }
+        }
+
+        let settings = BayesOneYear {
+            refit: Some(crate::bayes::OneYearRefit::ReweightOnly),
+            ..BayesOneYear::default()
+        };
+        let view = quick(7)
+            .one_year(&genins(), "values", "premium", &settings)
+            .unwrap();
+        let counted = BayesOneYearFit {
+            fit: Counted {
+                fit: view.fit.clone(),
+                origins: Cell::new(0),
+                totals: Cell::new(0),
+            },
+            opening_ultimate: view.opening_ultimate.clone(),
+            opening_reserve: view.opening_reserve.clone(),
+            cdr: view.cdr.clone(),
+            pareto_k: view.pareto_k.clone(),
+            refitted: view.refitted.clone(),
+            moment_matched: view.moment_matched.clone(),
+            unrefitted: view.unrefitted.clone(),
+            refit_warnings: view.refit_warnings,
+            k_threshold: view.k_threshold,
+            approximate: view.approximate.clone(),
+            warnings: view.warnings.clone(),
+        };
+        let calls = |c: &BayesOneYearFit<Counted>| (c.fit.origins.get(), c.fit.totals.get());
+        let names = |t: &FitTable| t.values.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+
+        let long = counted.to_long();
+        assert_eq!(calls(&counted), (1, 0));
+        assert_eq!(long, view.to_long());
+        assert_eq!(
+            names(&long),
+            [
+                "latest",
+                "opening_ultimate",
+                "opening_reserve",
+                "exposure",
+                "prior_ultimate",
+                "opening_ulr",
+                "cdr_mean",
+                "cdr_std_dev",
+            ]
+        );
+        assert_eq!(
+            long.column("opening_ultimate").unwrap(),
+            view.opening_ultimate
+        );
+        let latest = &view.fit.chain_ladder.latest;
+        let reserve: Vec<f64> = (view.opening_ultimate.iter().zip(latest))
+            .map(|(u, l)| u - l)
+            .collect();
+        assert_eq!(long.column("opening_reserve").unwrap(), reserve);
+        let n = view.cdr.n_sims() as f64;
+        let cdr_mean: Vec<f64> = (0..10)
+            .map(|j| view.cdr.draw_matrix().chunks(10).map(|r| r[j]).sum::<f64>() / n)
+            .collect();
+        for (a, b) in long.column("cdr_mean").unwrap().iter().zip(&cdr_mean) {
+            assert!((a - b).abs() <= 1e-9 * (1.0 + b.abs()), "{a} {b}");
+        }
+
+        let totals = counted.totals();
+        assert_eq!(calls(&counted), (1, 1));
+        assert_eq!(totals, view.totals());
+        assert_eq!(
+            names(&totals),
+            [
+                "latest",
+                "opening_ultimate",
+                "opening_reserve",
+                "exposure",
+                "prior_ultimate",
+                "scale",
+                "opening_ulr",
+                "flagged_share",
+                "cdr_mean",
+                "cdr_std_dev",
+            ]
+        );
+        let total: f64 = view.opening_ultimate.iter().sum();
+        assert_eq!(totals.column("opening_ultimate").unwrap(), [total]);
+        assert_eq!(
+            totals.column("flagged_share").unwrap(),
+            [view.flagged_share()]
         );
     }
 
