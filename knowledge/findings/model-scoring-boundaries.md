@@ -14,3 +14,5 @@ sources:
 # Boundary behavior of model scores
 
 A Poisson prediction of -1 and a missing Gaussian prediction have undefined deviance. At a zero Poisson mean the deviance is zero for a zero response and infinite for a positive response. Negative quasi-Poisson increments retain their signed quasi-deviance.
+
+Gini, normalized Gini and ROC require every ranking score to be present. Equal scores enter a single group, including signed zero. Two tied scores for opposite outcomes give Gini zero and ROC AUC 0.5. See `validation/tests/models_missing_rank_scores.rs`.
