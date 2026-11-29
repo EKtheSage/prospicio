@@ -47,6 +47,7 @@
     - guide: reserving-compartmental
     - guide: reserving-excess-layers
     - guide: reserving-industry-prior
+    - guide: ifrs17-measurement
     - notebook: one_year_view
 
 - section: Pricing
@@ -88,4 +89,5 @@
     - guide: capital-modeling-monograph-15-applications
     - guide: capital-modeling-monograph-15-practice
     - guide: capital-modeling-monograph-15-iman-conover
+    - guide: esg-multi-year-projection
     - notebook: ils_deal_analysis

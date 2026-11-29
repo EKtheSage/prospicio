@@ -10,8 +10,10 @@ but for Example 15's parity, and PR 3 (the PAA, branch
 PR 4 (reinsurance held, branch
 `claude/project-thread-n5mttf-ifrs17-reinsurance`) but for Examples 11 and
 12's parity, and PR 5's Python half (the bindings and the JSON state,
-branch `claude/project-thread-n5mttf-ifrs17-bindings`); the R half of PR 5
-and PR 6 are to come. Lane: Reserving
+branch `claude/project-thread-n5mttf-ifrs17-bindings`), and PR 6's Python
+guide (`docs/guides/ifrs17-measurement.md`, branch
+`claude/project-thread-n5mttf-guides-ifrs17-esg`); the R half of PR 5 and the
+guide's R twin are to come. Lane: Reserving
 (`crates/prospicio-reserving/`, the lane's binding modules) · Depends on:
 `reserving-ifrs17.md` (the `discount` module: `DiscountCurve`,
 `DiscountedReserves`, `RiskAdjustment`), `reinsurer-default.md` (Aggregate
@@ -490,7 +492,12 @@ rolled forward this quarter can be saved and rolled forward next quarter.
    * the R half follows in a PR of its own: CRAN was refused to cloud
      sessions on 2026-11-28, so S7 and testthat could not be installed.
 6. A guide section, `docs/guides/reserving-methods.md` (the Guides lane's
-   file, with the user's go-ahead or as an issue for that lane).
+   file, with the user's go-ahead or as an issue for that lane). Built with
+   the user's go-ahead of 2026-11-28 as a guide of its own,
+   `docs/guides/ifrs17-measurement.md` (Examples 1A, 1B and 2's first year,
+   the state saved, a group turning onerous, the OCI option, the PAA and
+   reinsurance held), linked from `reserving-methods.md`'s "See also"; its
+   R twin follows the R bindings.
 
 Each PR appends its Done bullet to `docs/lanes/done/reserving.md`, adds a
 knowledge fragment, and a changelog fragment under "Reserving".
