@@ -3027,6 +3027,28 @@ HierarchicalCredibilityR$values <- function() .Call(wrap__HierarchicalCredibilit
 #' @export
 `[[.HierarchicalCredibilityR` <- `$.HierarchicalCredibilityR`
 
+Ifrs17GroupR <- new.env(parent = emptyenv())
+
+Ifrs17GroupR$as_expected <- function() .Call(wrap__Ifrs17GroupR__as_expected, self)
+
+Ifrs17GroupR$balances <- function() .Call(wrap__Ifrs17GroupR__balances, self)
+
+Ifrs17GroupR$from_json <- function(text) rust_native_result(.Call(wrap__Ifrs17GroupR__from_json, text))
+
+Ifrs17GroupR$new <- function(expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve) rust_native_result(.Call(wrap__Ifrs17GroupR__new, expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve))
+
+Ifrs17GroupR$period <- function() .Call(wrap__Ifrs17GroupR__period, self)
+
+Ifrs17GroupR$roll_forward <- function(actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision) rust_native_result(.Call(wrap__Ifrs17GroupR__roll_forward, self, actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision))
+
+Ifrs17GroupR$to_json <- function() .Call(wrap__Ifrs17GroupR__to_json, self)
+
+#' @export
+`$.Ifrs17GroupR` <- function (self, name) { func <- Ifrs17GroupR[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.Ifrs17GroupR` <- `$.Ifrs17GroupR`
+
 IndustryPriorFit <- new.env(parent = emptyenv())
 
 IndustryPriorFit$at_age <- function(age) rust_native_result(.Call(wrap__IndustryPriorFit__at_age, self, age))
@@ -3895,6 +3917,24 @@ OnnxPredictorModel$predict_distribution <- function(x, names, offset, weights, n
 #' @export
 `[[.OnnxPredictorModel` <- `$.OnnxPredictorModel`
 
+PaaGroupR <- new.env(parent = emptyenv())
+
+PaaGroupR$balances <- function() .Call(wrap__PaaGroupR__balances, self)
+
+PaaGroupR$from_json <- function(text) rust_native_result(.Call(wrap__PaaGroupR__from_json, text))
+
+PaaGroupR$new <- function(expected_premiums, acquisition, revenue_pattern, expense_acquisition, lic_curve, period_years) rust_native_result(.Call(wrap__PaaGroupR__new, expected_premiums, acquisition, revenue_pattern, expense_acquisition, lic_curve, period_years))
+
+PaaGroupR$roll_forward <- function(premiums_received, acquisition_paid, claims_incurred, claims_paid, lic_present_value, lic_risk_adjustment, expected_premiums, remaining_fulfilment) rust_native_result(.Call(wrap__PaaGroupR__roll_forward, self, premiums_received, acquisition_paid, claims_incurred, claims_paid, lic_present_value, lic_risk_adjustment, expected_premiums, remaining_fulfilment))
+
+PaaGroupR$to_json <- function() .Call(wrap__PaaGroupR__to_json, self)
+
+#' @export
+`$.PaaGroupR` <- function (self, name) { func <- PaaGroupR[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.PaaGroupR` <- `$.PaaGroupR`
+
 PaidIncurredFit <- new.env(parent = emptyenv())
 
 PaidIncurredFit$development <- function() .Call(wrap__PaidIncurredFit__development, self)
@@ -4220,6 +4260,28 @@ QuantregFits$taus <- function() .Call(wrap__QuantregFits__taus, self)
 
 #' @export
 `[[.QuantregFits` <- `$.QuantregFits`
+
+ReinsuranceHeldR <- new.env(parent = emptyenv())
+
+ReinsuranceHeldR$as_expected <- function() .Call(wrap__ReinsuranceHeldR__as_expected, self)
+
+ReinsuranceHeldR$balances <- function() .Call(wrap__ReinsuranceHeldR__balances, self)
+
+ReinsuranceHeldR$from_json <- function(text) rust_native_result(.Call(wrap__ReinsuranceHeldR__from_json, text))
+
+ReinsuranceHeldR$new <- function(expected, risk_adjustment, maturities, rates, underlying, shares, coverage_units, period_years, retroactive, default_probability, loss_given_default) rust_native_result(.Call(wrap__ReinsuranceHeldR__new, expected, risk_adjustment, maturities, rates, underlying, shares, coverage_units, period_years, retroactive, default_probability, loss_given_default))
+
+ReinsuranceHeldR$period <- function() .Call(wrap__ReinsuranceHeldR__period, self)
+
+ReinsuranceHeldR$roll_forward <- function(actual, expected, risk_adjustment, underlying, risk_adjustment_released, future_coverage_units, current_curve, default_probability, loss_given_default) rust_native_result(.Call(wrap__ReinsuranceHeldR__roll_forward, self, actual, expected, risk_adjustment, underlying, risk_adjustment_released, future_coverage_units, current_curve, default_probability, loss_given_default))
+
+ReinsuranceHeldR$to_json <- function() .Call(wrap__ReinsuranceHeldR__to_json, self)
+
+#' @export
+`$.ReinsuranceHeldR` <- function (self, name) { func <- ReinsuranceHeldR[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.ReinsuranceHeldR` <- `$.ReinsuranceHeldR`
 
 ReinsuranceTower <- new.env(parent = emptyenv())
 

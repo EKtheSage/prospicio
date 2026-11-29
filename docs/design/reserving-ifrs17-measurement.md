@@ -10,8 +10,8 @@ but for Example 15's parity, and PR 3 (the PAA, branch
 PR 4 (reinsurance held, branch
 `claude/project-thread-n5mttf-ifrs17-reinsurance`) but for Examples 11 and
 12's parity, and PR 5's Python half (the bindings and the JSON state,
-branch `claude/project-thread-n5mttf-ifrs17-bindings`); the R half of PR 5
-and PR 6 are to come. Lane: Reserving
+branch `claude/project-thread-n5mttf-ifrs17-bindings`) and its R half
+(branch `claude/project-thread-mcbtjp-ifrs17-r`); PR 6 is to come. Lane: Reserving
 (`crates/prospicio-reserving/`, the lane's binding modules) · Depends on:
 `reserving-ifrs17.md` (the `discount` module: `DiscountCurve`,
 `DiscountedReserves`, `RiskAdjustment`), `reinsurer-default.md` (Aggregate
@@ -487,8 +487,18 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      objects: at recognition with their shares, and each period the groups
      already rolled forward to the same period, from which the matched
      onerous losses are read;
-   * the R half follows in a PR of its own: CRAN was refused to cloud
-     sessions on 2026-11-28, so S7 and testthat could not be installed.
+   * the R half, built in a PR of its own (branch
+     `claude/project-thread-mcbtjp-ifrs17-r`,
+     `R/prospicio/tests/test-reserving-ifrs17.R`): S7 classes
+     `ifrs17_group`, `paa_group` and `reinsurance_held` built from named
+     lists of cash-flow vectors (unknown names refused with the list of
+     allowed ones) and a `discount_curve()`; the generic `roll_forward()`
+     changes the group in place, as Python's method does, and returns the
+     period as a list whose reconciliations are data frames with a `line`
+     column; `as_expected()`; `ifrs17_to_json()` writes Python's JSON and
+     `ifrs17_from_json()` reads it back, choosing the class from its
+     format. A copy of the R object is the same group, and `saveRDS()`
+     does not keep the state, so the JSON is the way to save one.
 6. A guide section, `docs/guides/reserving-methods.md` (the Guides lane's
    file, with the user's go-ahead or as an issue for that lane).
 
