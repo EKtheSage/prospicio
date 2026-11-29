@@ -83,8 +83,8 @@ under "Unreleased" until then.
   process names defined once in Rust, which the Python, R and Excel front
   ends now share. Accepted names and defaults are unchanged; Excel's error
   message now lists the names in the same order as Python's and R's (#990, #1130).
-- Requesting the current triangle grains preserves the observation mask and fitted reserves (#1176).
-- Incurred-basis discounting checks the development ages before sharing a paid pattern across segments (#1178).
+- Requesting the current triangle grains preserves the observation mask and fitted reserves (#1161, #1176).
+- Incurred-basis discounting checks the development ages before sharing a paid pattern across segments (#1162, #1178).
 
 ### Examples
 
@@ -156,9 +156,9 @@ under "Unreleased" until then.
   not (`Tax`), and dividends above or capital injections up to a ratio of
   premium or reserves (`CapitalRule`); ruin and breach are read on the
   surplus before dividends and injections (#983, #1155).
-- Vasicek bond prices remain accurate near zero mean reversion (issue #1173, PR #1188).
-- CIR zero-coupon bond prices stay finite at long maturities (issue #1174, PR #1189).
-- Scenario simulation rejects output shapes whose element counts or byte layouts cannot be represented (issue #1175, PR #1190).
+- Vasicek bond prices remain accurate near zero mean reversion (#1173, #1188).
+- CIR zero-coupon bond prices stay finite at long maturities (#1174, #1189).
+- Scenario simulation rejects output shapes whose element counts or byte layouts cannot be represented (#1175, #1190).
 
 ### Distributions and probability
 
@@ -172,10 +172,10 @@ under "Unreleased" until then.
   Python, R and Excel parsers. The accepted names are unchanged; an
   unknown family's error now reads `family must be ..., got "..."` (and
   `pair family must be ...`) in Python and R alike (#1035, #1132).
-- Wide reinsurance layers integrate the third moment up to the severity's upper endpoint (#1180).
-- Truncated severity variance retains precision on narrow bands far from zero (#1182).
-- Policy limit profiles ignore zero-weight bands when computing moments and quantiles (#1183).
-- The probability-one quantile of a bounded severity mixture returns the largest component endpoint (#1185).
+- Wide reinsurance layers integrate the third moment up to the severity's upper endpoint (#1163, #1180).
+- Truncated severity variance retains precision on narrow bands far from zero (#1164, #1182).
+- Policy limit profiles ignore zero-weight bands when computing moments and quantiles (#1168, #1183).
+- The probability-one quantile of a bounded severity mixture returns the largest component endpoint (#1170, #1185).
 
 ### Models
 
@@ -190,17 +190,17 @@ under "Unreleased" until then.
   named once in Rust and shared by the Python and R parsers. Python's
   `statistics` now also takes a quantile written `"q0.9"`, as R's does
   (#990, #1136).
-- Deviance scoring reports an error for a non-finite or out-of-domain prediction (issue #1165, PR #1177).
-- Gini, normalized Gini and ROC reject missing ranking scores (issue #1166, PR #1179).
-- Discrete log scores remain finite when a positive count probability underflows (issue #1169, PR #1181).
+- Deviance scoring reports an error for a non-finite or out-of-domain prediction (#1165, #1177).
+- Gini, normalized Gini and ROC reject missing ranking scores (#1166, #1179).
+- Discrete log scores remain finite when a positive count probability underflows (#1169, #1181).
 
 ### Pricing
 
 - The experience modification of the general liability experience ratio plan: `prospicio_pricing::emod::ExperienceRatioPlan::modification` from each policy year's subject loss cost, unreported share and detrend factor and its occurrences of loss and ALAE, with the maximum single limit, the expected experience ratio and the credibility, returning every sum of the worksheet; `experience_ratio_modification` in Python and R (#981, #1146).
 - The experience modification of the workers compensation split plan: `prospicio_pricing::emod::SplitPlan::modification` from class payrolls (expected loss rates and D-ratios) and claims, with the split point, per-claim and per-accident limits and the medical-only share, returning every sum of the worksheet; `split_plan_modification` in Python and R. Checked against NCCI's "ABCs of Experience Rating" (#981, #1145).
-- Swiss Re calibration finds attainable shares of interior layers (issue #1167, PR #1184).
-- MBBEFD reports unit total-loss probability at b = 0 (issue #1171, PR #1186).
-- IRR retains its roots when cash flows are scaled down (issue #1172, PR #1187).
+- Swiss Re calibration finds attainable shares of interior layers (#1167, #1184).
+- MBBEFD reports unit total-loss probability at b = 0 (#1171, #1186).
+- IRR retains its roots when cash flows are scaled down (#1172, #1187).
 
 ## 0.3.0 (2026-11-26)
 
