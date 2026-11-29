@@ -197,16 +197,54 @@ impl Esg {
             }
             previous = m;
         }
-        let n_steps = years * self.step.per_year();
-        let dt = 1.0 / self.step.per_year() as f64;
+        let per_year = self.step.per_year();
+        let shape_error = || {
+            Error::Data(format!(
+                "scenario dimensions exceed capacity: {years} years, {per_year} steps per year, {sims} paths, {} maturities",
+                self.maturities.len()
+            ))
+        };
+        let n_steps = years.checked_mul(per_year).ok_or_else(shape_error)?;
+        let points = n_steps.checked_add(1).ok_or_else(shape_error)?;
+        let observations = sims.checked_mul(points).ok_or_else(shape_error)?;
+        let prices = observations
+            .checked_mul(self.maturities.len())
+            .ok_or_else(shape_error)?;
+        // Check both byte layouts before attempting even the first allocation.
+        // Every optional series is bounded by the number of observations.
+        for count in [observations, prices] {
+            std::alloc::Layout::array::<f64>(count).map_err(|_| shape_error())?;
+        }
+        let dt = 1.0 / per_year as f64;
         let plan = Plan::new(self, dt)?;
-        let points = n_steps + 1;
-        let n_mat = self.maturities.len();
+        let buffer = |count| {
+            let mut data = Vec::new();
+            data.try_reserve_exact(count).map_err(|err| {
+                Error::Data(format!("cannot reserve {count} scenario values: {err}"))
+            })?;
+            Ok::<Vec<f64>, Error>(data)
+        };
+        let inflation = if self.inflation.is_some() {
+            observations
+        } else {
+            0
+        };
+        let (claims, annual) = if self.superimposed.is_some() {
+            (
+                observations,
+                years.checked_mul(sims).ok_or_else(shape_error)?,
+            )
+        } else {
+            (0, 0)
+        };
         let mut out = Paths {
-            short: Vec::with_capacity(sims * points),
-            integral: Vec::with_capacity(sims * points),
-            prices: Vec::with_capacity(sims * points * n_mat),
-            ..Paths::default()
+            short: buffer(observations)?,
+            integral: buffer(observations)?,
+            prices: buffer(prices)?,
+            inflation: buffer(inflation)?,
+            price_log: buffer(inflation)?,
+            claims_log: buffer(claims)?,
+            superimposed: buffer(annual)?,
         };
         for sim in 0..sims {
             let mut rng = StreamRng::new(seed, sim as u64);
@@ -318,7 +356,6 @@ impl Esg {
 }
 
 /// The paths of all simulations, simulation-major, as they are drawn.
-#[derive(Default)]
 struct Paths {
     short: Vec<f64>,
     integral: Vec<f64>,

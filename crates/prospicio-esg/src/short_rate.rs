@@ -75,6 +75,20 @@ impl Vasicek {
     /// `ln A = (b - σ²/(2a²)) (B - τ) - σ² B² / (4a)`.
     pub fn bond_price(&self, r: f64, tau: f64) -> f64 {
         let (a, s2) = (self.a, self.sigma * self.sigma);
+        let x = a * tau;
+        if x.abs() < 0.01 {
+            // The integrated short rate is Gaussian. Expand its mean
+            // loading (1 - B/tau) and its variance divided by sigma² tau³.
+            let drift = x
+                * (0.5
+                    + x * (-1.0 / 6.0
+                        + x * (1.0 / 24.0 + x * (-1.0 / 120.0 + x * (1.0 / 720.0 - x / 5040.0)))));
+            let variance = 1.0 / 3.0
+                + x * (-0.25
+                    + x * (7.0 / 60.0 + x * (-1.0 / 24.0 + x * (31.0 / 2520.0 - x / 320.0))));
+            let mean = (r + (self.b - r) * drift) * tau;
+            return (-mean + 0.5 * (self.sigma * tau).powi(2) * tau * variance).exp();
+        }
         let b = loading(a, tau);
         let ln_a = (self.b - s2 / (2.0 * a * a)) * (b - tau) - s2 * b * b / (4.0 * a);
         (ln_a - b * r).exp()
@@ -137,13 +151,17 @@ impl Cir {
     /// `A = [2h e^((a+h)τ/2) / (2h + (a+h)(e^(hτ) - 1))]^(2ab/σ²)` and
     /// `B = 2(e^(hτ) - 1) / (2h + (a+h)(e^(hτ) - 1))`.
     pub fn bond_price(&self, r: f64, tau: f64) -> f64 {
-        let (a, s2) = (self.a, self.sigma * self.sigma);
-        let h = (a * a + 2.0 * s2).sqrt();
-        let g = (h * tau).exp_m1();
-        let denominator = 2.0 * h + (a + h) * g;
-        let ln_a =
-            2.0 * a * self.b / s2 * ((2.0 * h).ln() + (a + h) * tau / 2.0 - denominator.ln());
-        let b = 2.0 * g / denominator;
+        let a = self.a;
+        let h = a.hypot(std::f64::consts::SQRT_2 * self.sigma);
+        let load = loading(h, tau);
+        // Divide the affine denominator by 2h exp(h*tau): it becomes
+        // 1 - z, with (h-a)/2 = sigma²/(h+a) evaluated without subtraction.
+        let relative_speed = a / h;
+        let normalizer = 1.0 + relative_speed;
+        let z = (self.sigma / h) * (self.sigma * load) / normalizer;
+        let log_ratio = if z == 0.0 { 1.0 } else { -(-z).ln_1p() / z };
+        let ln_a = 2.0 * (relative_speed / normalizer) * self.b * (load * log_ratio - tau);
+        let b = load / (1.0 - z);
         (ln_a - b * r).exp()
     }
 }

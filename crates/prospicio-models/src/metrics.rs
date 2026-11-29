@@ -24,11 +24,18 @@ pub fn deviance(family: Family, y: &[f64], mu: &[f64], weights: Option<&[f64]>) 
     if let Some(w) = weights {
         same_length(y.len(), w.len(), "weights")?;
     }
-    Ok(y.iter()
-        .zip(mu)
-        .enumerate()
-        .map(|(i, (&y, &m))| weights.map_or(1.0, |w| w[i]) * family.unit_deviance(y, m))
-        .sum())
+    let mut total = 0.0;
+    for (i, (&response, &mean)) in y.iter().zip(mu).enumerate() {
+        let d = family.unit_deviance(response, mean);
+        if d.is_nan() {
+            return Err(Error::Data(format!(
+                "undefined {} deviance at row {i} for response {response} and mean {mean}",
+                family.name()
+            )));
+        }
+        total += weights.map_or(1.0, |w| w[i]) * d;
+    }
+    Ok(total)
 }
 
 /// Weighted mean deviance, `Σ w d / Σ w`: the score to compare models on
@@ -101,7 +108,7 @@ pub fn pinball(y: &[f64], pred: &[f64], alpha: f64, weights: Option<&[f64]>) -> 
 /// ascending, cumulative exposure share against cumulative loss share.
 /// Twice the area between the diagonal and the curve, so 0 for a model
 /// that ranks no better than chance and larger for sharper ranking.
-/// Exposure defaults to 1 per row; tied predictions are taken together.
+/// Exposure defaults to 1 per row. Tied predictions form one group. NaN predictions return an error.
 ///
 /// ```
 /// use prospicio_models::metrics::gini;
@@ -116,6 +123,7 @@ pub fn gini(y: &[f64], pred: &[f64], exposure: Option<&[f64]>) -> Result<f64> {
     if let Some(e) = exposure {
         same_length(y.len(), e.len(), "exposure")?;
     }
+    check_rank_scores(pred, "pred")?;
     let e = |i: usize| exposure.map_or(1.0, |e| e[i]);
     let mut order: Vec<usize> = (0..y.len()).collect();
     order.sort_by(|&a, &b| pred[a].total_cmp(&pred[b]));
@@ -130,21 +138,17 @@ pub fn gini(y: &[f64], pred: &[f64], exposure: Option<&[f64]>) -> Result<f64> {
     }
     // Trapezoid area under the Lorenz curve, ties grouped into one step.
     let (mut area, mut cum_e, mut cum_y) = (0.0, 0.0, 0.0);
-    let mut i = 0;
-    while i < order.len() {
-        let mut j = i;
+    for group in order.chunk_by(|&a, &b| pred[a] == pred[b]) {
         let (mut de, mut dy) = (0.0, 0.0);
-        while j < order.len() && pred[order[j]] == pred[order[i]] {
-            de += e(order[j]);
-            dy += y[order[j]];
-            j += 1;
+        for &row in group {
+            de += e(row);
+            dy += y[row];
         }
         let (x0, y0) = (cum_e / total_e, cum_y / total_y);
         cum_e += de;
         cum_y += dy;
         let (x1, y1) = (cum_e / total_e, cum_y / total_y);
         area += 0.5 * (x1 - x0) * (y0 + y1);
-        i = j;
     }
     Ok(1.0 - 2.0 * area)
 }
@@ -662,9 +666,10 @@ pub struct Roc {
 /// ```
 ///
 /// Fails when the lengths differ, a response is not 0 or 1, or either
-/// class has no weight.
+/// class has no weight, or a score is NaN.
 pub fn roc(y: &[f64], score: &[f64], weights: Option<&[f64]>) -> Result<Roc> {
     same_length(y.len(), score.len(), "score")?;
+    check_rank_scores(score, "score")?;
     if let Some(w) = weights {
         same_length(y.len(), w.len(), "weights")?;
     }
@@ -689,18 +694,15 @@ pub fn roc(y: &[f64], score: &[f64], weights: Option<&[f64]>) -> Result<Roc> {
     order.sort_by(|&a, &b| score[b].total_cmp(&score[a]));
     let (mut thresholds, mut fpr, mut tpr) = (vec![f64::INFINITY], vec![0.0], vec![0.0]);
     let (mut tp, mut fp, mut auc) = (0.0, 0.0, 0.0);
-    let mut i = 0;
-    while i < order.len() {
-        let s = score[order[i]];
+    for group in order.chunk_by(|&a, &b| score[a] == score[b]) {
+        let s = score[group[0]];
         let (x0, y0) = (fp / negatives, tp / positives);
-        while i < order.len() && score[order[i]] == s {
-            let k = order[i];
+        for &k in group {
             if y[k] == 1.0 {
                 tp += w(k);
             } else {
                 fp += w(k);
             }
-            i += 1;
         }
         let (x1, y1) = (fp / negatives, tp / positives);
         auc += 0.5 * (x1 - x0) * (y0 + y1);
@@ -841,6 +843,17 @@ pub fn vif(design: &Design) -> Result<Vec<f64>> {
             None => f64::NAN,
         })
         .collect())
+}
+
+fn check_rank_scores(scores: &[f64], name: &'static str) -> Result<()> {
+    if scores.iter().any(|score| score.is_nan()) {
+        return Err(Error::InvalidParameter {
+            name,
+            value: f64::NAN,
+            reason: "ranking requires a score for every row",
+        });
+    }
+    Ok(())
 }
 
 fn same_length(n: usize, m: usize, name: &'static str) -> Result<()> {

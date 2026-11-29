@@ -508,7 +508,7 @@ attachment, mpl)` = `G(min((a+l)/M, 1)) − G(min(a/M, 1))`), `Mbbefd::new(b,
 g)` with its four closed-form cases (`g = 1` or `b = 0`, `b = 1`, `bg = 1`,
 general; the special forms are used within 1e-10 of `b = 1` and `bg = 1`,
 where the general one cancels), the destruction-rate `cdf`, `mean` and
-`total_loss_probability` (`1/g`), `Mbbefd::swiss_re(c)` (`b = exp(3.1 −
+`total_loss_probability` (1 for `b = 0`, otherwise `1/g`), `Mbbefd::swiss_re(c)` (`b = exp(3.1 −
 0.15(1 + c)c)`, `g = exp((0.78 + 0.12c)c)`), and `SeverityCurve`
 (`LEV(xM)/LEV(M)` for any `Severity`). Parity
 (`validation/scripts/mpmath_mbbefd.py`): `G` and the mean by 30-digit
