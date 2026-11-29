@@ -277,6 +277,12 @@ matrix of simulations by steps) and the projection's inputs as columns.
     Hull-White `θ`, which are mechanical; (a) for the rest in the first
     build, (b) of Vasicek and CIR as a later PR.
 
+For Vasicek bond pricing near zero mean reversion, the integrated short rate has mean approaching `r*t` and variance approaching `sigma^2*t^3/3`. The price uses those moments directly when `a*t` is small.
+
+For CIR, scaling the affine denominator by `exp(-h*t)` keeps the bond price finite after `exp(h*t)` would overflow. The normalized logarithm also has a finite deterministic-volatility limit.
+
+Scenario output capacity is checked before reserving the path vectors. The step count includes the initial time point when computing path observations, and each observation contributes one price per reported maturity.
+
 ## Validation targets
 
 1. **Vasicek and CIR**: the Monte Carlo mean of the stochastic discount
