@@ -122,5 +122,11 @@ read on 2026-11-29 from a copy of the page the user supplied, since
 `www.ifrs.org` is refused to cloud sessions; Example 8's later years, 9,
 13, 14 and 16 to 18 were not read.[^note]
 
+None of the examples in the index adds contracts to a group already
+recognised, and B73 leaves the weights of a weighted-average locked-in
+rate to the entity, so `Group::add_contracts` has no published figures to
+match: its tests check it against the group recognised with the contracts
+at once.
+
 [^ie]: IFRS Foundation, *IFRS 17 Illustrative Examples*, 2025 edition.
 [^note]: `docs/design/reserving-ifrs17-measurement.md`, decision 11.

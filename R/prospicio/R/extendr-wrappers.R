@@ -3029,6 +3029,8 @@ HierarchicalCredibilityR$values <- function() .Call(wrap__HierarchicalCredibilit
 
 Ifrs17GroupR <- new.env(parent = emptyenv())
 
+Ifrs17GroupR$add_contracts <- function(expected, risk_adjustment, maturities, rates, coverage_units) rust_native_result(.Call(wrap__Ifrs17GroupR__add_contracts, self, expected, risk_adjustment, maturities, rates, coverage_units))
+
 Ifrs17GroupR$allocation_rates <- function() .Call(wrap__Ifrs17GroupR__allocation_rates, self)
 
 Ifrs17GroupR$as_expected <- function() .Call(wrap__Ifrs17GroupR__as_expected, self)
@@ -3036,6 +3038,8 @@ Ifrs17GroupR$as_expected <- function() .Call(wrap__Ifrs17GroupR__as_expected, se
 Ifrs17GroupR$balances <- function() .Call(wrap__Ifrs17GroupR__balances, self)
 
 Ifrs17GroupR$from_json <- function(text) rust_native_result(.Call(wrap__Ifrs17GroupR__from_json, text))
+
+Ifrs17GroupR$locked_in_curve <- function() .Call(wrap__Ifrs17GroupR__locked_in_curve, self)
 
 Ifrs17GroupR$new <- function(expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve, allocation, crediting_rates) rust_native_result(.Call(wrap__Ifrs17GroupR__new, expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve, allocation, crediting_rates))
 

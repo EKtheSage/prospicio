@@ -83,7 +83,9 @@ ifrs17_period <- function(p) {
 #'   `accumulated_oci`), `period` (the periods rolled forward) and
 #'   `allocation_rates` (the rates per period at which profit or loss
 #'   accretes the present value under an effective yield or projected
-#'   crediting, the next first; empty under `"locked_in"`).
+#'   crediting, the next first; empty under `"locked_in"`) and
+#'   `locked_in_curve` (the [discount_curve()] at recognition, or the
+#'   weighted average after [ifrs17_add_contracts()]).
 #' @seealso [roll_forward()], [as_expected()], [ifrs17_to_json()],
 #'   [paa_group()], [reinsurance_held()].
 #' @export
@@ -105,6 +107,13 @@ ifrs17_group <- S7::new_class(
     allocation_rates = S7::new_property(
       S7::class_double,
       getter = function(self) self@ptr$allocation_rates()
+    ),
+    locked_in_curve = S7::new_property(
+      S7::class_any,
+      getter = function(self) {
+        c <- self@ptr$locked_in_curve()
+        discount_curve(c$maturities, c$rates)
+      }
     )
   ),
   constructor = function(expected, risk_adjustment, curve, coverage_units = NULL,
@@ -124,6 +133,47 @@ ifrs17_group <- S7::new_class(
     S7::new_object(S7::S7_object(), ptr = ptr)
   }
 )
+
+#' Add contracts to an IFRS 17 group within its cohort's year
+#'
+#' Contracts sold during the cohort's year join an [ifrs17_group()] at the
+#' current period end (at recognition before the first period), and the
+#' group changes in place. The contracts are measured at their own `curve`
+#' (maturities from the period end): a net inflow adds to the CSM, a net
+#' outflow to the loss component, both on the next period's
+#' `new_contracts` line. The group's locked-in curve becomes the weighted
+#' average of its own and `curve`, weighted by the present values of the
+#' claims and expenses (B72(b), B73); the change in the locked-in present
+#' value is finance income or expense of the next period. See the Rust
+#' reference of `Group::add_contracts`.
+#'
+#' @param x An [ifrs17_group()].
+#' @param expected The contracts' expected cash flows from the next
+#'   period, as for [ifrs17_group()], with the group's timings.
+#' @param risk_adjustment The contracts' RA.
+#' @param curve The [discount_curve()] at the contracts' recognition.
+#' @param coverage_units The contracts' coverage units by future period,
+#'   added to the group's.
+#' @returns `x`, invisibly, with the contracts added; its
+#'   `locked_in_curve` property is the averaged curve.
+#' @export
+#' @examples
+#' flat <- discount_curve(1, 0)
+#' g <- ifrs17_group(list(premiums = c(900, 0), claims = rep(400, 2)), 30, flat,
+#'                   coverage_units = c(1, 1))
+#' ifrs17_add_contracts(g, list(premiums = c(450, 0), claims = rep(200, 2)), 15, flat,
+#'                      c(0.5, 0.5))
+#' round(g@balances$csm)
+ifrs17_add_contracts <- function(x, expected, risk_adjustment, curve, coverage_units) {
+  if (!S7::S7_inherits(x, ifrs17_group)) stop("x must be an ifrs17_group", call. = FALSE)
+  c <- ifrs17_curve(curve)
+  if (is.null(c)) stop("curve must be a discount_curve()", call. = FALSE)
+  reserving_result(x@ptr$add_contracts(
+    ifrs17_cash(expected, "expected"), as.double(risk_adjustment), c$maturities, c$rates,
+    as.double(coverage_units)
+  ))
+  invisible(x)
+}
 
 #' An IFRS 17 group under the premium allocation approach
 #'

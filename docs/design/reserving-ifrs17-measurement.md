@@ -15,8 +15,10 @@ bindings and the JSON state, branch
 `claude/project-thread-n5mttf-ifrs17-bindings`) and its R half (branch
 `claude/project-thread-mcbtjp-ifrs17-r`), and PR 6's Python guide
 (`docs/guides/ifrs17-measurement.md`, branch
-`claude/project-thread-n5mttf-guides-ifrs17-esg`); the guide's R twin is to
-come. Lane: Reserving
+`claude/project-thread-n5mttf-guides-ifrs17-esg`) and its R twin (branch
+`claude/project-thread-mcbtjp-guides-r`), and contracts added within the
+cohort's year (`Group::add_contracts`, branch
+`claude/project-thread-27uc46-ifrs17-add`): #982 is finished. Lane: Reserving
 (`crates/prospicio-reserving/`, the lane's binding modules) · Depends on:
 `reserving-ifrs17.md` (the `discount` module: `DiscountCurve`,
 `DiscountedReserves`, `RiskAdjustment`), `reinsurer-default.md` (Aggregate
@@ -385,7 +387,7 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      locked-in curve throughout, claims are paid in the period they are
      incurred (the LIC is nil, as in the examples), and contracts are not
      added during the cohort's year: the current curve and OCI come with
-     PR 2, the LIC with PR 3, `add_contracts` with a later PR;
+     PR 2, the LIC with PR 3, `add_contracts` with item 7;
    * Example 6 (variable returns, a current rate beside the locked-in one,
      discretion) needs the current curve, so it moves to PR 2; its CSM
      release (213 / 394 × 198 = 107) is the coverage units' ratio PR 1
@@ -570,6 +572,32 @@ rolled forward this quarter can be saved and rolled forward next quarter.
    the state saved, a group turning onerous, the OCI option, the PAA and
    reinsurance held), linked from `reserving-methods.md`'s "See also"; its
    R twin follows the R bindings.
+7. Contracts added within the cohort's year (decision 6), `Group::add_contracts`.
+   **Done** (branch `claude/project-thread-27uc46-ifrs17-add`), worked by
+   hand in `validation/tests/reserving_ifrs17_add_contracts.rs`; bound in
+   Python (`Ifrs17Group.add_contracts`, `locked_in_curve`) and R
+   (`ifrs17_add_contracts()`, the `locked_in_curve` property). What it
+   settled:
+   * contracts join at a period end (at recognition before the first
+     period) and no later than a year after the group's recognition
+     (paragraph 22); they are measured at their own curve, as at initial
+     recognition (paragraph 38): a net inflow adds to the CSM, a net
+     outflow to the loss component as an onerous loss, both shown on the
+     next period's new-contracts line beside the opening balances;
+   * the locked-in curve becomes a weighted average (B72(b), B73): from
+     the period end on, each quarter-period step's log-growth is the
+     average of the group's and the new contracts' curves, weighted by the
+     present values of their claims and expenses; IFRS 17 leaves the
+     weights to the entity, and outflows weight a group whose premiums are
+     mostly received at once;
+   * the group's locked-in present value is measured again at the average;
+     the change is finance income or expense of the next period (in OCI
+     under `GroupOptions::oci`), so the current measurement of the
+     liability does not move, and the CSM accretes at the average from
+     then on;
+   * additions are refused under the effective yield and projected
+     crediting allocations, whose rates are set at recognition from the
+     group's own cash flows.
 
 Each PR appends its Done bullet to `docs/lanes/done/reserving.md`, adds a
 knowledge fragment, and a changelog fragment under "Reserving".

@@ -53,8 +53,8 @@
 //! insurance service result (paragraph 81 not disaggregated); claims and
 //! expenses are paid in the period they are incurred, so the liability for
 //! incurred claims (LIC) is nil at each period end, as in the IASB's
-//! examples; contracts are recognised at once, not added during the
-//! cohort's year; and there is no reinsurance held or JSON state. The
+//! examples. Contracts added during the cohort's year join the group at a
+//! weighted-average locked-in curve ([`Group::add_contracts`]). The
 //! premium allocation approach is [`paa`].
 //!
 //! Signs: the liability and every reconciliation row are positive when they
@@ -529,6 +529,28 @@ pub struct Balances {
 }
 
 impl Balances {
+    fn plus(&self, o: &Self) -> Self {
+        Self {
+            present_value: self.present_value + o.present_value,
+            present_value_locked_in: self.present_value_locked_in + o.present_value_locked_in,
+            present_value_allocated: self.present_value_allocated + o.present_value_allocated,
+            risk_adjustment: self.risk_adjustment + o.risk_adjustment,
+            csm: self.csm + o.csm,
+            loss_component: self.loss_component + o.loss_component,
+        }
+    }
+
+    fn less(&self, o: &Self) -> Self {
+        Self {
+            present_value: self.present_value - o.present_value,
+            present_value_locked_in: self.present_value_locked_in - o.present_value_locked_in,
+            present_value_allocated: self.present_value_allocated - o.present_value_allocated,
+            risk_adjustment: self.risk_adjustment - o.risk_adjustment,
+            csm: self.csm - o.csm,
+            loss_component: self.loss_component - o.loss_component,
+        }
+    }
+
     /// The fulfilment cash flows, `present_value + risk_adjustment`.
     pub fn fulfilment_cash_flows(&self) -> f64 {
         self.present_value + self.risk_adjustment
@@ -961,6 +983,167 @@ impl Group {
         }
     }
 
+    /// Add contracts to the group within its cohort's year (paragraph 28,
+    /// B73; decision 6), at the current period end (at recognition before
+    /// the first period): their expected cash flows from the next period,
+    /// their RA, the curve at their recognition (maturities from the period
+    /// end) and their coverage units by future period.
+    ///
+    /// The contracts are measured at their own curve, as at initial
+    /// recognition (paragraph 38): a net inflow adds to the CSM, a net
+    /// outflow is an onerous loss that adds to the loss component, both
+    /// reported on the next period's new-contracts line. The group's
+    /// locked-in curve becomes the weighted average of its own and the new
+    /// contracts' (B72(b), B73): from the period end on, each step's
+    /// log-growth is the average of the two curves', weighted by the
+    /// present values of the claims and expenses of the contracts already
+    /// in the group and of those added. The group's present value at the
+    /// locked-in curve is measured again at the average; the change is
+    /// insurance finance income or expense of the next period (in OCI under
+    /// [`GroupOptions::oci`]), and the CSM accretes at the average from then on.
+    ///
+    /// Fails when the contracts are added a year or more after the group's
+    /// recognition (paragraph 22), when the cash flows' timings differ from
+    /// the group's, when the inputs are not finite, the RA negative or the
+    /// coverage units of a different length from the cash flows, and under
+    /// the effective yield or projected crediting allocations.
+    pub fn add_contracts(
+        &mut self,
+        expected: ExpectedCashFlows,
+        risk_adjustment: f64,
+        curve: &DiscountCurve,
+        coverage_units: Vec<f64>,
+    ) -> Result<()> {
+        expected.validate()?;
+        check_ra(risk_adjustment)?;
+        check_units(&coverage_units, "coverage_units")?;
+        if coverage_units.len() != expected.periods() {
+            return Err(Error::LengthMismatch {
+                column: "coverage_units".into(),
+                expected: expected.periods(),
+                found: coverage_units.len(),
+            });
+        }
+        if self.options.allocation != FinanceAllocation::LockedIn {
+            return Err(invalid(format!(
+                "contracts cannot be added under the {} allocation",
+                self.options.allocation.name()
+            )));
+        }
+        let v = &self.view;
+        if expected.premium_timing != v.premium_timing
+            || expected.claim_timing != v.claim_timing
+            || expected.acquisition_timing != v.acquisition_timing
+        {
+            return Err(invalid(
+                "the added contracts' cash flow timings differ from the group's",
+            ));
+        }
+        let l = self.options.period_years;
+        let s = self.period as f64 * l;
+        if s >= 1.0 - 1e-9 {
+            return Err(invalid(format!(
+                "contracts are added {s} years after the group's recognition, \
+                 not within its cohort's year"
+            )));
+        }
+
+        // The added contracts at their own curve, at the period end.
+        let own = |t: f64| curve.factor(t - s);
+        let flows: Vec<(f64, f64)> = self.flows(&expected, s).collect();
+        let pv_new: f64 = flows.iter().map(|&(u, cf)| cf * own(u)).sum();
+        let outflows = |view: &ExpectedCashFlows, factor: &dyn Fn(f64) -> f64| -> f64 {
+            (0..view.periods())
+                .map(|k| {
+                    let u = s + (k as f64 + view.claim_timing.offset()) * l;
+                    (view.claims[k] + view.expenses[k]).abs() * factor(u)
+                })
+                .sum()
+        };
+        let w_new = outflows(&expected, &own);
+        let w_old = outflows(&self.view, &|u| self.factor(u) / self.factor(s));
+        let fcf = pv_new + risk_adjustment;
+        let added = Balances {
+            present_value: pv_new,
+            present_value_locked_in: pv_new,
+            present_value_allocated: pv_new,
+            risk_adjustment,
+            csm: (-fcf).max(0.0),
+            loss_component: fcf.max(0.0),
+        };
+
+        // The weighted-average locked-in curve, on steps of a quarter period
+        // to the later of the two horizons and a year beyond.
+        let horizon = expected.periods().max(self.view.periods()) as f64 * l + 1.0;
+        let step = l / 4.0;
+        let weight = if w_old + w_new > 0.0 {
+            w_new / (w_old + w_new)
+        } else {
+            0.5
+        };
+        let mut maturities = Vec::new();
+        let mut rates = Vec::new();
+        let steps = ((s + horizon) / step).round() as usize;
+        let before = (s / step).round() as usize;
+        let mut log_factor_s = 0.0;
+        let mut log_factor = 0.0;
+        for j in 1..=steps {
+            let t = j as f64 * step;
+            if j <= before {
+                log_factor = self.factor(t).ln();
+                log_factor_s = log_factor;
+            } else {
+                let a = t - step;
+                let old = (self.factor(t) / self.factor(a)).ln();
+                let new = (own(t) / own(a.max(s))).ln();
+                log_factor += (1.0 - weight) * old + weight * new;
+            }
+            maturities.push(t);
+            rates.push((-log_factor / t).exp_m1());
+        }
+        debug_assert!(s == 0.0 || (self.factor(s).ln() - log_factor_s).abs() < 1e-9);
+        let blended = DiscountCurve::spot(&maturities, &rates)?;
+
+        // The group with the contracts, its locked-in present value at the
+        // average curve.
+        let pad = |a: &[f64], b: &[f64]| -> Vec<f64> {
+            (0..a.len().max(b.len()))
+                .map(|k| ExpectedCashFlows::at(a, k) + ExpectedCashFlows::at(b, k))
+                .collect()
+        };
+        let view = ExpectedCashFlows {
+            premiums: pad(&v.premiums, &expected.premiums),
+            claims: pad(&v.claims, &expected.claims),
+            expenses: pad(&v.expenses, &expected.expenses),
+            acquisition: pad(&v.acquisition, &expected.acquisition),
+            investment_component: pad(&v.investment_component, &expected.investment_component),
+            ..v.clone()
+        };
+        let units = pad(&self.coverage_units, &coverage_units);
+        self.curve = blended;
+        let locked_in = self.present_value(&view, s);
+        self.view = view;
+        self.coverage_units = units;
+        let b = &mut self.balances;
+        b.present_value += added.present_value;
+        b.present_value_locked_in = locked_in;
+        b.present_value_allocated = locked_in;
+        b.risk_adjustment += added.risk_adjustment;
+        b.csm += added.csm;
+        b.loss_component += added.loss_component;
+        self.recognised = Some(match self.recognised {
+            Some(r) => r.plus(&added),
+            None => added,
+        });
+        Ok(())
+    }
+
+    /// The locked-in curve: the curve at recognition, or the weighted
+    /// average after [`Group::add_contracts`].
+    pub fn locked_in_curve(&self) -> &DiscountCurve {
+        &self.curve
+    }
+
     /// The discount factor at `t` years of the locked-in curve.
     fn factor(&self, t: f64) -> f64 {
         self.curve.factor(t)
@@ -1149,14 +1332,15 @@ impl Group {
         // financial assumptions, whose effect is a finance effect.
         let view = inputs.financial_revision.as_ref().unwrap_or(&self.view);
 
-        // Opening, and the balances recognised in the first period.
-        let opening = if self.period == 0 {
-            Balances::default()
-        } else {
-            self.balances
-        };
+        // Opening, and the balances recognised since the last period end:
+        // the group's in the first period, contracts added in any
+        // (`add_contracts`).
         let start = self.balances;
         let new = self.recognised.take();
+        let opening = match new {
+            Some(b) => start.less(&b),
+            None => start,
+        };
         let revision = match &inputs.financial_revision {
             Some(revised) => self.present_value(revised, s) - start.present_value_locked_in,
             None => 0.0,

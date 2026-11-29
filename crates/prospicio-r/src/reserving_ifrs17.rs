@@ -439,6 +439,32 @@ impl Ifrs17GroupR {
         Ok(out)
     }
 
+    fn add_contracts(
+        &mut self,
+        expected: List,
+        risk_adjustment: f64,
+        maturities: Vec<f64>,
+        rates: Vec<f64>,
+        coverage_units: Vec<f64>,
+    ) -> Result<()> {
+        self.inner
+            .add_contracts(
+                self::expected(&expected)?,
+                risk_adjustment,
+                &curve(&maturities, &rates)?,
+                coverage_units,
+            )
+            .map_err(err)
+    }
+
+    fn locked_in_curve(&self) -> List {
+        let c = self.inner.locked_in_curve();
+        named(vec![
+            ("maturities", c.maturities().to_vec().into()),
+            ("rates", c.rates().to_vec().into()),
+        ])
+    }
+
     fn to_json(&self) -> String {
         self.inner.to_json()
     }
