@@ -804,17 +804,35 @@ class Comparison:
         """One row per model and metric: ``model``, ``metric``, ``mean``,
         ``std_error`` and ``difference_std_error``, as a list of dicts
         (pass it to ``pandas.DataFrame`` for a frame)."""
-        return [
-            {
-                "model": m,
-                "metric": k,
-                "mean": self.mean(m, k),
-                "std_error": self.std_error(m, k),
-                "difference_std_error": self.difference_std_error(m, k),
-            }
+        # Each model's mean and standard error on each metric, and each
+        # metric's best model, once for the call rather than once per row
+        # (#1195). They are not kept: split_scores may change between calls.
+        summary = {
+            (m, k): _mean_se(self.split_scores[(m, k)])
             for m in self.models
             for k in self.metrics
-        ]
+        }
+        best = {
+            k: self.split_scores[
+                (min(self.models, key=lambda m: summary[(m, k)][0]), k)
+            ]
+            for k in self.metrics
+        }
+        rows = []
+        for m in self.models:
+            for k in self.metrics:
+                mean, std_error = summary[(m, k)]
+                d = [a - b for a, b in zip(self.split_scores[(m, k)], best[k])]
+                rows.append(
+                    {
+                        "model": m,
+                        "metric": k,
+                        "mean": mean,
+                        "std_error": std_error,
+                        "difference_std_error": _mean_se(d)[1],
+                    }
+                )
+        return rows
 
 
 def compare(models, design, y, splits, scores, n_jobs=None):
