@@ -9,6 +9,13 @@ under "Unreleased" until then.
 
 ## 0.4.0 (2026-11-29)
 
+### Breaking changes
+
+- Reserving (Rust): `prospicio_reserving::Error` has a new variant,
+  `Error::Ifrs17`, for the IFRS 17 measurement's errors, so an exhaustive
+  `match` on it outside the crate needs an arm for it or a wildcard
+  (#982, #1149).
+
 ### Reserving
 
 - `ifrs17::Group` allocates insurance finance income or expense to profit or
