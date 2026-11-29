@@ -171,6 +171,8 @@ twins in [`examples/`](../../examples/README.md):
 | [`cat-5-beyond-loss.qmd`](cat-5-beyond-loss.qmd) | `cat-5-beyond-loss.md` |
 | [`cat-6-pricing.qmd`](cat-6-pricing.qmd) | `cat-6-pricing.md` |
 | [`cat-7-portfolio.qmd`](cat-7-portfolio.qmd) | `cat-7-portfolio.md` |
+| [`ifrs17-measurement.qmd`](ifrs17-measurement.qmd) | `ifrs17-measurement.md` |
+| [`esg-multi-year-projection.qmd`](esg-multi-year-projection.qmd) | `esg-multi-year-projection.md` |
 
 Each R chunk is followed by the text it prints, and
 `R/prospicio/tests/test-guides.R` (run by CI's R job with the other R tests) runs
