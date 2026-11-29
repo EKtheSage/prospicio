@@ -1,6 +1,6 @@
 # Aggregate lane
 
-**Session:** Cloud (the Probability session). **Owns:** `crates/prospicio-aggregate/`, `crates/prospicio-pricing/`, `validation/tests/aggregate.rs`, `validation/tests/pricing.rs`, `docs/design/aggregate.md`, `docs/design/pareto.md`, `docs/design/credibility.md`, `docs/design/ratemaking.md`, `docs/design/experience-rating.md`, `docs/design/time-value.md`, `docs/design/cat-inputs.md`, `docs/design/pnl.md`, `docs/design/casualty-exposure.md`, `docs/design/reinsurer-default.md`
+**Session:** Cloud (the Probability session). **Owns:** `crates/prospicio-aggregate/`, `crates/prospicio-pricing/`, `validation/tests/aggregate.rs`, `validation/tests/pricing.rs`, `docs/design/aggregate.md`, `docs/design/pareto.md`, `docs/design/credibility.md`, `docs/design/ratemaking.md`, `docs/design/experience-rating.md`, `docs/design/time-value.md`, `docs/design/cat-inputs.md`, `docs/design/pnl.md`, `docs/design/casualty-exposure.md`, `docs/design/reinsurer-default.md`, `docs/design/esg-dfa.md`, `crates/prospicio-esg/`, `validation/tests/aggregate_esg.rs`
 
 <!-- One bullet per line. A PR edits only the bullets about its own item. This file merges with git's union driver (.gitattributes). -->
 
@@ -15,8 +15,5 @@ Finished items are in [done/aggregate.md](done/aggregate.md), which agents read 
 - [reinsurer-default-tail] a systematic factor with tail dependence (t or Clayton) for wrong-way risk (`reinsurer-default.md` decision (g)); after #980
 - [reinsurer-default-pnl] a reinsurance bad debt row in the P&L ledger (`pnl.md`) from the panel's expected credit loss; after #980
 - [reinsurer-default-json] the panel in the tower's JSON, so the JavaScript and Excel front ends can use it (`serial.rs`); after #980
-- [emod-split] #981 the workers compensation split plan: primary and excess losses, D-ratios, the weighting value and the ballast as inputs, the exhibit and the modification (`primary-rating.md`, PR 7)
-- [emod-ratio] #981 the general liability experience ratio plan, and the Done bullet `#981` (`primary-rating.md`, PR 8)
 - [earned-short-rate] short-rate cancellation and audit premium adjustments (`primary-rating.md`, decision (d)); after #981
 - [retro-deductible-dividend] large deductible and dividend plans from the charge and savings (`primary-rating.md`); after #981
-- [method-docs-next] #991 next families: the Mack bootstrap's and the other credibility models' binding docs link to their Rust reference instead of restating the method (`docs/design/bindings.md`, "Method documentation")

@@ -201,6 +201,8 @@ excess_pattern_rust <- function(triangle, column, attachment, limit, kind, ultim
 
 expectreg_fit_design <- function(x, names, y, offset, weights, tau, lambda, penalty) rust_native_result(.Call(wrap__expectreg_fit_design, x, names, y, offset, weights, tau, lambda, penalty))
 
+experience_ratio_modification_rust <- function(subject_loss_cost, unreported_share, detrend_factor, year, loss, alae, maximum_single_limit, expected_ratio, credibility) rust_native_result(.Call(wrap__experience_ratio_modification_rust, subject_loss_cost, unreported_share, detrend_factor, year, loss, alae, maximum_single_limit, expected_ratio, credibility))
+
 exponential_trend_rust <- function(x, y) rust_native_result(.Call(wrap__exponential_trend_rust, x, y))
 
 exposure_uniform_rust <- function(n_years, policy_months) rust_native_result(.Call(wrap__exposure_uniform_rust, n_years, policy_months))
@@ -566,6 +568,8 @@ solvency2_probability_by_step_rust <- function(step) rust_native_result(.Call(wr
 solvency2_reinsurance_lgd_rust <- function(recoverables, risk_mitigation, collateral, lgd_share, factor) rust_native_result(.Call(wrap__solvency2_reinsurance_lgd_rust, recoverables, risk_mitigation, collateral, lgd_share, factor))
 
 solvency2_type1_rust <- function(pd, lgd) rust_native_result(.Call(wrap__solvency2_type1_rust, pd, lgd))
+
+split_plan_modification_rust <- function(class_code, payroll, expected_loss_rate, d_ratio, amount, medical_only, accident, weight, ballast, split_point, per_claim_limit, per_accident_limit, medical_only_share) rust_native_result(.Call(wrap__split_plan_modification_rust, class_code, payroll, expected_loss_rate, d_ratio, amount, medical_only, accident, weight, ballast, split_point, per_claim_limit, per_accident_limit, medical_only_share))
 
 stacking_weights_rust <- function(lpd, k) rust_native_result(.Call(wrap__stacking_weights_rust, lpd, k))
 
@@ -2071,6 +2075,40 @@ DevelopmentExhibit$values <- function() .Call(wrap__DevelopmentExhibit__values, 
 #' @export
 `[[.DevelopmentExhibit` <- `$.DevelopmentExhibit`
 
+DfaPaths <- new.env(parent = emptyenv())
+
+DfaPaths$breach <- function(horizon, capital, basis) rust_native_result(.Call(wrap__DfaPaths__breach, self, horizon, capital, basis))
+
+DfaPaths$lines <- function() .Call(wrap__DfaPaths__lines)
+
+DfaPaths$n_sims <- function() .Call(wrap__DfaPaths__n_sims, self)
+
+DfaPaths$opening_surplus <- function() .Call(wrap__DfaPaths__opening_surplus, self)
+
+DfaPaths$ruin <- function(horizon) rust_native_result(.Call(wrap__DfaPaths__ruin, self, horizon))
+
+DfaPaths$values <- function(line) rust_native_result(.Call(wrap__DfaPaths__values, self, line))
+
+DfaPaths$years <- function() .Call(wrap__DfaPaths__years, self)
+
+#' @export
+`$.DfaPaths` <- function (self, name) { func <- DfaPaths[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.DfaPaths` <- `$.DfaPaths`
+
+DfaProjection <- new.env(parent = emptyenv())
+
+DfaProjection$new <- function(losses, sims, years, opening_assets, premiums, expense_ratio, opening_reserves, payout, bond_shares, bond_durations, index, cycle, cycle_seed, tax_rate, carry_forward, dividend_above, inject_below, capital_basis, dependence, dependence_parameter, dependence_nu, dependence_seed) rust_native_result(.Call(wrap__DfaProjection__new, losses, sims, years, opening_assets, premiums, expense_ratio, opening_reserves, payout, bond_shares, bond_durations, index, cycle, cycle_seed, tax_rate, carry_forward, dividend_above, inject_below, capital_basis, dependence, dependence_parameter, dependence_nu, dependence_seed))
+
+DfaProjection$run <- function(scenarios) rust_native_result(.Call(wrap__DfaProjection__run, self, scenarios))
+
+#' @export
+`$.DfaProjection` <- function (self, name) { func <- DfaProjection[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.DfaProjection` <- `$.DfaProjection`
+
 DglmModel <- new.env(parent = emptyenv())
 
 DglmModel$aic <- function() .Call(wrap__DglmModel__aic, self)
@@ -2218,6 +2256,188 @@ ElasticNetPath$to_json <- function() .Call(wrap__ElasticNetPath__to_json, self)
 
 #' @export
 `[[.ElasticNetPath` <- `$.ElasticNetPath`
+
+EsgCir <- new.env(parent = emptyenv())
+
+EsgCir$bond_price <- function(r, tau) .Call(wrap__EsgCir__bond_price, self, r, tau)
+
+EsgCir$feller <- function() .Call(wrap__EsgCir__feller, self)
+
+EsgCir$mean <- function(t) .Call(wrap__EsgCir__mean, self, t)
+
+EsgCir$new <- function(a, b, sigma, r0) rust_native_result(.Call(wrap__EsgCir__new, a, b, sigma, r0))
+
+EsgCir$parameters <- function() .Call(wrap__EsgCir__parameters, self)
+
+EsgCir$variance <- function(t) .Call(wrap__EsgCir__variance, self, t)
+
+#' @export
+`$.EsgCir` <- function (self, name) { func <- EsgCir[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgCir` <- `$.EsgCir`
+
+EsgCycle <- new.env(parent = emptyenv())
+
+EsgCycle$mean_at <- function(t) rust_native_result(.Call(wrap__EsgCycle__mean_at, self, t))
+
+EsgCycle$new <- function(mean, phi1, phi2, sigma, x0) rust_native_result(.Call(wrap__EsgCycle__new, mean, phi1, phi2, sigma, x0))
+
+EsgCycle$parameters <- function() .Call(wrap__EsgCycle__parameters, self)
+
+EsgCycle$period <- function() .Call(wrap__EsgCycle__period, self)
+
+EsgCycle$stationary_variance <- function() .Call(wrap__EsgCycle__stationary_variance, self)
+
+EsgCycle$variance_at <- function(t) rust_native_result(.Call(wrap__EsgCycle__variance_at, self, t))
+
+#' @export
+`$.EsgCycle` <- function (self, name) { func <- EsgCycle[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgCycle` <- `$.EsgCycle`
+
+EsgHullWhite <- new.env(parent = emptyenv())
+
+EsgHullWhite$discount <- function(t) .Call(wrap__EsgHullWhite__discount, self, t)
+
+EsgHullWhite$forward <- function(t) .Call(wrap__EsgHullWhite__forward, self, t)
+
+EsgHullWhite$from_spot <- function(a, sigma, maturities, rates) rust_native_result(.Call(wrap__EsgHullWhite__from_spot, a, sigma, maturities, rates))
+
+EsgHullWhite$from_svensson <- function(a, sigma, svensson) rust_native_result(.Call(wrap__EsgHullWhite__from_svensson, a, sigma, svensson))
+
+EsgHullWhite$parameters <- function() .Call(wrap__EsgHullWhite__parameters, self)
+
+#' @export
+`$.EsgHullWhite` <- function (self, name) { func <- EsgHullWhite[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgHullWhite` <- `$.EsgHullWhite`
+
+EsgInflation <- new.env(parent = emptyenv())
+
+EsgInflation$index_mean <- function(t) .Call(wrap__EsgInflation__index_mean, self, t)
+
+EsgInflation$log_index_mean <- function(t) .Call(wrap__EsgInflation__log_index_mean, self, t)
+
+EsgInflation$log_index_variance <- function(t) .Call(wrap__EsgInflation__log_index_variance, self, t)
+
+EsgInflation$mean <- function(t) .Call(wrap__EsgInflation__mean, self, t)
+
+EsgInflation$new <- function(kappa, mean, sigma, i0) rust_native_result(.Call(wrap__EsgInflation__new, kappa, mean, sigma, i0))
+
+EsgInflation$parameters <- function() .Call(wrap__EsgInflation__parameters, self)
+
+EsgInflation$stationary_variance <- function() .Call(wrap__EsgInflation__stationary_variance, self)
+
+EsgInflation$variance <- function(t) .Call(wrap__EsgInflation__variance, self, t)
+
+#' @export
+`$.EsgInflation` <- function (self, name) { func <- EsgInflation[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgInflation` <- `$.EsgInflation`
+
+EsgModel <- new.env(parent = emptyenv())
+
+EsgModel$new <- function(rate, inflation, superimposed, correlation, step, maturities) rust_native_result(.Call(wrap__EsgModel__new, rate, inflation, superimposed, correlation, step, maturities))
+
+EsgModel$simulate <- function(years, sims, seed) rust_native_result(.Call(wrap__EsgModel__simulate, self, years, sims, seed))
+
+#' @export
+`$.EsgModel` <- function (self, name) { func <- EsgModel[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgModel` <- `$.EsgModel`
+
+EsgScenarios <- new.env(parent = emptyenv())
+
+EsgScenarios$bond_prices <- function(j) rust_native_result(.Call(wrap__EsgScenarios__bond_prices, self, j))
+
+EsgScenarios$curve <- function(sim, k) rust_native_result(.Call(wrap__EsgScenarios__curve, self, sim, k))
+
+EsgScenarios$deflators <- function() rust_native_result(.Call(wrap__EsgScenarios__deflators, self))
+
+EsgScenarios$index_levels <- function(index) rust_native_result(.Call(wrap__EsgScenarios__index_levels, self, index))
+
+EsgScenarios$inflation_rates <- function() rust_native_result(.Call(wrap__EsgScenarios__inflation_rates, self))
+
+EsgScenarios$maturities <- function() .Call(wrap__EsgScenarios__maturities, self)
+
+EsgScenarios$n_sims <- function() .Call(wrap__EsgScenarios__n_sims, self)
+
+EsgScenarios$n_steps <- function() .Call(wrap__EsgScenarios__n_steps, self)
+
+EsgScenarios$short_rates <- function() rust_native_result(.Call(wrap__EsgScenarios__short_rates, self))
+
+EsgScenarios$step <- function() .Call(wrap__EsgScenarios__step, self)
+
+EsgScenarios$superimposed <- function() rust_native_result(.Call(wrap__EsgScenarios__superimposed, self))
+
+EsgScenarios$times <- function() .Call(wrap__EsgScenarios__times, self)
+
+#' @export
+`$.EsgScenarios` <- function (self, name) { func <- EsgScenarios[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgScenarios` <- `$.EsgScenarios`
+
+EsgSuperimposed <- new.env(parent = emptyenv())
+
+EsgSuperimposed$new <- function(mean, persistence, sigma) rust_native_result(.Call(wrap__EsgSuperimposed__new, mean, persistence, sigma))
+
+EsgSuperimposed$parameters <- function() .Call(wrap__EsgSuperimposed__parameters, self)
+
+EsgSuperimposed$stationary_variance <- function() .Call(wrap__EsgSuperimposed__stationary_variance, self)
+
+EsgSuperimposed$variance <- function(years) rust_native_result(.Call(wrap__EsgSuperimposed__variance, self, years))
+
+#' @export
+`$.EsgSuperimposed` <- function (self, name) { func <- EsgSuperimposed[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgSuperimposed` <- `$.EsgSuperimposed`
+
+EsgSvensson <- new.env(parent = emptyenv())
+
+EsgSvensson$beta <- function() .Call(wrap__EsgSvensson__beta, self)
+
+EsgSvensson$discount <- function(m) .Call(wrap__EsgSvensson__discount, self, m)
+
+EsgSvensson$fit <- function(maturities, yields) rust_native_result(.Call(wrap__EsgSvensson__fit, maturities, yields))
+
+EsgSvensson$forward <- function(m) .Call(wrap__EsgSvensson__forward, self, m)
+
+EsgSvensson$new <- function(beta, tau) rust_native_result(.Call(wrap__EsgSvensson__new, beta, tau))
+
+EsgSvensson$spot <- function(m) .Call(wrap__EsgSvensson__spot, self, m)
+
+EsgSvensson$tau <- function() .Call(wrap__EsgSvensson__tau, self)
+
+#' @export
+`$.EsgSvensson` <- function (self, name) { func <- EsgSvensson[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgSvensson` <- `$.EsgSvensson`
+
+EsgVasicek <- new.env(parent = emptyenv())
+
+EsgVasicek$bond_price <- function(r, tau) .Call(wrap__EsgVasicek__bond_price, self, r, tau)
+
+EsgVasicek$mean <- function(t) .Call(wrap__EsgVasicek__mean, self, t)
+
+EsgVasicek$new <- function(a, b, sigma, r0) rust_native_result(.Call(wrap__EsgVasicek__new, a, b, sigma, r0))
+
+EsgVasicek$parameters <- function() .Call(wrap__EsgVasicek__parameters, self)
+
+EsgVasicek$variance <- function(t) .Call(wrap__EsgVasicek__variance, self, t)
+
+#' @export
+`$.EsgVasicek` <- function (self, name) { func <- EsgVasicek[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.EsgVasicek` <- `$.EsgVasicek`
 
 EventSet <- new.env(parent = emptyenv())
 
@@ -2806,6 +3026,34 @@ HierarchicalCredibilityR$values <- function() .Call(wrap__HierarchicalCredibilit
 
 #' @export
 `[[.HierarchicalCredibilityR` <- `$.HierarchicalCredibilityR`
+
+Ifrs17GroupR <- new.env(parent = emptyenv())
+
+Ifrs17GroupR$add_contracts <- function(expected, risk_adjustment, maturities, rates, coverage_units) rust_native_result(.Call(wrap__Ifrs17GroupR__add_contracts, self, expected, risk_adjustment, maturities, rates, coverage_units))
+
+Ifrs17GroupR$allocation_rates <- function() .Call(wrap__Ifrs17GroupR__allocation_rates, self)
+
+Ifrs17GroupR$as_expected <- function() .Call(wrap__Ifrs17GroupR__as_expected, self)
+
+Ifrs17GroupR$balances <- function() .Call(wrap__Ifrs17GroupR__balances, self)
+
+Ifrs17GroupR$from_json <- function(text) rust_native_result(.Call(wrap__Ifrs17GroupR__from_json, text))
+
+Ifrs17GroupR$locked_in_curve <- function() .Call(wrap__Ifrs17GroupR__locked_in_curve, self)
+
+Ifrs17GroupR$new <- function(expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve, allocation, crediting_rates) rust_native_result(.Call(wrap__Ifrs17GroupR__new, expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve, allocation, crediting_rates))
+
+Ifrs17GroupR$period <- function() .Call(wrap__Ifrs17GroupR__period, self)
+
+Ifrs17GroupR$roll_forward <- function(actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision, crediting_rates) rust_native_result(.Call(wrap__Ifrs17GroupR__roll_forward, self, actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision, crediting_rates))
+
+Ifrs17GroupR$to_json <- function() .Call(wrap__Ifrs17GroupR__to_json, self)
+
+#' @export
+`$.Ifrs17GroupR` <- function (self, name) { func <- Ifrs17GroupR[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.Ifrs17GroupR` <- `$.Ifrs17GroupR`
 
 IndustryPriorFit <- new.env(parent = emptyenv())
 
@@ -3675,6 +3923,24 @@ OnnxPredictorModel$predict_distribution <- function(x, names, offset, weights, n
 #' @export
 `[[.OnnxPredictorModel` <- `$.OnnxPredictorModel`
 
+PaaGroupR <- new.env(parent = emptyenv())
+
+PaaGroupR$balances <- function() .Call(wrap__PaaGroupR__balances, self)
+
+PaaGroupR$from_json <- function(text) rust_native_result(.Call(wrap__PaaGroupR__from_json, text))
+
+PaaGroupR$new <- function(expected_premiums, acquisition, revenue_pattern, expense_acquisition, lic_curve, period_years) rust_native_result(.Call(wrap__PaaGroupR__new, expected_premiums, acquisition, revenue_pattern, expense_acquisition, lic_curve, period_years))
+
+PaaGroupR$roll_forward <- function(premiums_received, acquisition_paid, claims_incurred, claims_paid, lic_present_value, lic_risk_adjustment, expected_premiums, remaining_fulfilment) rust_native_result(.Call(wrap__PaaGroupR__roll_forward, self, premiums_received, acquisition_paid, claims_incurred, claims_paid, lic_present_value, lic_risk_adjustment, expected_premiums, remaining_fulfilment))
+
+PaaGroupR$to_json <- function() .Call(wrap__PaaGroupR__to_json, self)
+
+#' @export
+`$.PaaGroupR` <- function (self, name) { func <- PaaGroupR[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.PaaGroupR` <- `$.PaaGroupR`
+
 PaidIncurredFit <- new.env(parent = emptyenv())
 
 PaidIncurredFit$development <- function() .Call(wrap__PaidIncurredFit__development, self)
@@ -4000,6 +4266,28 @@ QuantregFits$taus <- function() .Call(wrap__QuantregFits__taus, self)
 
 #' @export
 `[[.QuantregFits` <- `$.QuantregFits`
+
+ReinsuranceHeldR <- new.env(parent = emptyenv())
+
+ReinsuranceHeldR$as_expected <- function() .Call(wrap__ReinsuranceHeldR__as_expected, self)
+
+ReinsuranceHeldR$balances <- function() .Call(wrap__ReinsuranceHeldR__balances, self)
+
+ReinsuranceHeldR$from_json <- function(text) rust_native_result(.Call(wrap__ReinsuranceHeldR__from_json, text))
+
+ReinsuranceHeldR$new <- function(expected, risk_adjustment, maturities, rates, underlying, shares, coverage_units, period_years, retroactive, default_probability, loss_given_default) rust_native_result(.Call(wrap__ReinsuranceHeldR__new, expected, risk_adjustment, maturities, rates, underlying, shares, coverage_units, period_years, retroactive, default_probability, loss_given_default))
+
+ReinsuranceHeldR$period <- function() .Call(wrap__ReinsuranceHeldR__period, self)
+
+ReinsuranceHeldR$roll_forward <- function(actual, expected, risk_adjustment, underlying, risk_adjustment_released, future_coverage_units, current_curve, default_probability, loss_given_default) rust_native_result(.Call(wrap__ReinsuranceHeldR__roll_forward, self, actual, expected, risk_adjustment, underlying, risk_adjustment_released, future_coverage_units, current_curve, default_probability, loss_given_default))
+
+ReinsuranceHeldR$to_json <- function() .Call(wrap__ReinsuranceHeldR__to_json, self)
+
+#' @export
+`$.ReinsuranceHeldR` <- function (self, name) { func <- ReinsuranceHeldR[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.ReinsuranceHeldR` <- `$.ReinsuranceHeldR`
 
 ReinsuranceTower <- new.env(parent = emptyenv())
 

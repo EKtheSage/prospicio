@@ -9,7 +9,7 @@ use std::fmt;
 use crate::error::{Error, Result};
 use prospicio_core::{Grain, Lag, Month, Period};
 
-mod json;
+pub(crate) mod json;
 
 /// A position on the index axis (a segment such as a company or line of
 /// business): one value per key of the triangle, in key order. A triangle
@@ -1214,6 +1214,9 @@ impl Triangle {
             return Err(Error::InvalidGrain(
                 "development grain must be a multiple of the current development grain",
             ));
+        }
+        if (origin_grain, development_grain) == (self.origin_grain, self.development_grain) {
+            return Ok(self.clone());
         }
         let inc = self.to_incremental();
         let [ni, nc, no, nd] = self.shape;

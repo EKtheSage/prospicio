@@ -285,6 +285,21 @@ package). Merged beyond the scope: the FFT consolidation (#973) and the
 retrospective rating and earned exposure work (#981). Moved to the next
 release: the rest of #978 (pickling the reserving fits), #990 and #991.
 
+**0.4.0** (the user's decisions of 2026-11-27): all nine open issues,
+#978, #990, #991, #981, #982, #983, #1035, #1126 and #761, in milestone 9.
+
+| Kind | Items |
+|---|---|
+| Bindings and refactors | the rest of #978 (JSON and pickling for the chain-ladder, Mack, expected-loss, Bornhuetter-Ferguson, Benktander, Cape Cod and bootstrap fits), #990 and #1035 (option names defined once in Rust), #991 (method documentation in Rust), #761 (R's `cross_validate()` and `grid_search()` take a map) |
+| Performance | #1126 (profiled: no scratch buffers needed) |
+| Actuarial | #981 (the workers compensation split plan and the general liability experience ratio plan), #982 (IFRS 17 measurement: the GMM, OCI with the B132(a) allocations, the PAA, reinsurance held, contracts added within the cohort's year), #983 (the economic scenario generator `prospicio-esg` and the multi-year DFA projection) |
+
+Status on 2026-11-29: every item is merged, the last ones in #1205 (#983)
+and #1206 (#982), and the release PR sets 0.4.0.
+`prospicio-esg` is a new crate, so it is published once by hand before the
+tag and then added as a trusted publisher on crates.io (one-time setup,
+step 2).
+
 ## Each release
 
 1. On `main`, set `workspace.package.version`, the `prospicio-*`

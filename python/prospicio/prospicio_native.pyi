@@ -6031,6 +6031,7 @@ class CapeCodFit:
     >>> round(fit.trended_apriori[0] / fit.apriori[0], 10)
     1.1
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
     def apriori(self, /) -> list[float]:
@@ -6073,6 +6074,24 @@ class CapeCodFit:
         """
         Exposure per origin: the exposure column's latest observed cumulative
         value.
+        """
+    @staticmethod
+    def from_json(text: str) -> CapeCodFit:
+        """
+        A fit from a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        CapeCodFit
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, or is from a newer version.
         """
     @property
     def index(self, /) -> list[Any]:
@@ -6123,6 +6142,29 @@ class CapeCodFit:
         Returns
         -------
         pandas.DataFrame
+        """
+    def to_json(self, /) -> str:
+        """
+        This fit, every segment, as a JSON document that ``from_json`` reads
+        back exactly, every number bit for bit. Pickling uses it too.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> import pickle
+        >>> from prospicio.reserving import CapeCod, CapeCodFit, Triangle
+        >>> tri = Triangle.from_long(
+        ...     [2020, 2020, 2021], [12, 24, 12],
+        ...     {"paid": [100.0, 150.0, 200.0], "premium": [250.0, 250.0, 400.0]},
+        ... )
+        >>> fit = CapeCod(trend=0.1).fit(tri, "paid", "premium")
+        >>> CapeCodFit.from_json(fit.to_json()).ultimate == fit.ultimate
+        True
+        >>> pickle.loads(pickle.dumps(fit)).to_json() == fit.to_json()
+        True
         """
     @property
     def total_reserve(self, /) -> float:
@@ -7311,6 +7353,7 @@ class ChainLadderFit:
     >>> fit.segment(lob="Home").ldf
     [2.0]
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
     def blended_ldf(self, /) -> list[float]:
@@ -7357,6 +7400,24 @@ class ChainLadderFit:
     def excluded(self, /) -> bool:
         """
         Whether ``n_periods`` or the drops left out a link ratio at some age.
+        """
+    @staticmethod
+    def from_json(text: str) -> ChainLadderFit:
+        """
+        A fit from a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        ChainLadderFit
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, or is from a newer version.
         """
     @property
     def index(self, /) -> list[Any]:
@@ -7528,6 +7589,28 @@ class ChainLadderFit:
         Returns
         -------
         pandas.DataFrame
+        """
+    def to_json(self, /) -> str:
+        """
+        This fit, every segment, as a JSON document that ``from_json`` reads
+        back exactly: every number bit for bit, as ``Triangle.to_json``
+        does. Pickling uses it too.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> import pickle
+        >>> from prospicio.reserving import ChainLadder, ChainLadderFit, Triangle
+        >>> tri = Triangle.from_long(origin=[2020, 2020, 2021], development=[12, 24, 12],
+        ...                          values={"paid": [100.0, 150.0, 110.0]})
+        >>> fit = ChainLadder().fit(tri, "paid")
+        >>> ChainLadderFit.from_json(fit.to_json()).ultimate == fit.ultimate
+        True
+        >>> pickle.loads(pickle.dumps(fit)).to_json() == fit.to_json()
+        True
         """
     @property
     def total_reserve(self, /) -> float:
@@ -7724,6 +7807,40 @@ class ChfDistribution:
     def xs(self, /) -> list[float]:
         """
         The grid points.
+        """
+
+@final
+class Cir:
+    """
+    The Cox-Ingersoll-Ross short rate, ``dr = a (b - r) dt + sigma sqrt(r) dW``.
+    
+    Parameters
+    ----------
+    a, b, sigma, r0 : float
+        As for :class:`Vasicek`; ``r0`` non-negative.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Cir
+    >>> Cir(0.4, 0.03, 0.08, 0.02).feller()
+    True
+    """
+    def __new__(cls, /, a: float, b: float, sigma: float, r0: float) -> Cir: ...
+    def bond_price(self, /, r: float, tau: float) -> float:
+        """
+        The price of a zero-coupon bond of maturity ``tau`` at rate ``r``.
+        """
+    def feller(self, /) -> bool:
+        """
+        Whether ``2 a b >= sigma^2``, so the rate stays positive.
+        """
+    def mean(self, /, t: float) -> float:
+        """
+        The mean of the rate at ``t`` years.
+        """
+    def variance(self, /, t: float) -> float:
+        """
+        The variance of the rate at ``t`` years.
         """
 
 @final
@@ -11124,6 +11241,37 @@ class CvPath:
         """
 
 @final
+class Cycle:
+    """
+    An underwriting cycle: an AR(2) on the log rate adequacy that scales each
+    year's premium, ``x_t - mean = phi1 (x_(t-1) - mean) + phi2 (x_(t-2) -
+    mean) + sigma e_t``, from ``x_0 = x_(-1) = x0``.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Cycle
+    >>> round(Cycle(0.0, 1.2, -0.6, 0.05, 0.0).period(), 3)
+    9.176
+    """
+    def __new__(cls, /, mean: float, phi1: float, phi2: float, sigma: float, x0: float) -> Cycle: ...
+    def mean_at(self, /, t: int) -> float:
+        """
+        The mean of ``x_t``.
+        """
+    def period(self, /) -> float |None:
+        """
+        The cycle's period in years, ``None`` when it does not oscillate.
+        """
+    def stationary_variance(self, /) -> float:
+        """
+        The variance in the long run.
+        """
+    def variance_at(self, /, t: int) -> float:
+        """
+        The variance of ``x_t``.
+        """
+
+@final
 class DealBook:
     """
     Several deals on one shared simulation: simulation ``j`` of every deal
@@ -13915,6 +14063,45 @@ class Elpd:
         """
 
 @final
+class Esg:
+    """
+    An economic scenario generator: a short rate, and optionally economic
+    and superimposed inflation with correlated shocks
+    (``docs/design/esg-dfa.md``).
+    
+    Parameters
+    ----------
+    rate : Vasicek, Cir or HullWhite
+        The short rate model.
+    inflation : Inflation, optional
+    superimposed : Superimposed, optional
+    correlation : list of list of float, optional
+        The correlation of the shocks, in the order short rate, inflation,
+        superimposed, for the models given; independent by default.
+    step : str, default "monthly"
+        ``"monthly"``, ``"quarterly"`` or ``"annual"``.
+    maturities : list of float, optional
+        The maturities of the curve reported at each step.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Esg, Inflation, Vasicek
+    >>> esg = Esg(Vasicek(0.3, 0.04, 0.01, 0.02), inflation=Inflation(0.5, 0.025, 0.01, 0.03),
+    ...           correlation=[[1.0, 0.4], [0.4, 1.0]], step="annual")
+    >>> sc = esg.simulate(5, 100, seed=1)
+    >>> sc.short_rates().shape
+    (100, 6)
+    """
+    def __new__(cls, /, rate: Vasicek |Cir |HullWhite, inflation: Inflation |None = None, superimposed: Superimposed |None = None, correlation: Sequence[Sequence[float]] |None = None, step: str = "monthly", maturities: Sequence[float] |None = None) -> Esg: ...
+    def simulate(self, /, years: int, sims: int, seed: int) -> Scenarios:
+        """
+        Simulate ``sims`` paths of ``years`` years from ``seed``.
+        
+        Path ``s`` draws from its own stream, so a path is the same whatever
+        the number of paths and threads.
+        """
+
+@final
 class EventLossTable:
     """
     A catastrophe model's event loss table with secondary uncertainty.
@@ -15222,6 +15409,7 @@ class ExpectedLossFit:
     >>> fit.exposure, fit.segment(lob="Home").ultimate
     ([250.0, 400.0, 500.0, 800.0], [20.0, 230.0])
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
     def apriori(self, /) -> list[float]:
@@ -15258,6 +15446,24 @@ class ExpectedLossFit:
         """
         Exposure per origin: the exposure column's latest observed cumulative
         value.
+        """
+    @staticmethod
+    def from_json(text: str) -> ExpectedLossFit:
+        """
+        A fit from a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        ExpectedLossFit
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, or is from a newer version.
         """
     @property
     def index(self, /) -> list[Any]:
@@ -15308,6 +15514,29 @@ class ExpectedLossFit:
         Returns
         -------
         pandas.DataFrame
+        """
+    def to_json(self, /) -> str:
+        """
+        This fit, every segment, as a JSON document that ``from_json`` reads
+        back exactly, every number bit for bit. Pickling uses it too.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> import pickle
+        >>> from prospicio.reserving import BornhuetterFerguson, ExpectedLossFit, Triangle
+        >>> tri = Triangle.from_long(
+        ...     [2020, 2020, 2021], [12, 24, 12],
+        ...     {"paid": [100.0, 150.0, 200.0], "premium": [250.0, 250.0, 400.0]},
+        ... )
+        >>> fit = BornhuetterFerguson(apriori=0.5).fit(tri, "paid", "premium")
+        >>> ExpectedLossFit.from_json(fit.to_json()).ultimate == fit.ultimate
+        True
+        >>> pickle.loads(pickle.dumps(fit)).to_json() == fit.to_json()
+        True
         """
     @property
     def total_reserve(self, /) -> float:
@@ -19327,6 +19556,40 @@ class HierarchicalStacking:
         """
 
 @final
+class HullWhite:
+    """
+    The Hull-White one-factor short rate, fitted to an initial curve.
+    
+    Parameters
+    ----------
+    a : float
+        The speed of mean reversion, positive.
+    sigma : float
+        The volatility, positive.
+    maturities, rates : list of float, optional
+        The initial curve as annually compounded spot rates by maturity.
+    svensson : Svensson, optional
+        The initial curve as a Svensson curve, instead of ``maturities``
+        and ``rates``.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import HullWhite
+    >>> hw = HullWhite(0.1, 0.01, maturities=[1.0, 10.0], rates=[0.03, 0.04])
+    >>> round(hw.discount(1.0), 6)
+    0.970874
+    """
+    def __new__(cls, /, a: float, sigma: float, maturities: Sequence[float] |None = None, rates: Sequence[float] |None = None, svensson: Svensson |None = None) -> HullWhite: ...
+    def discount(self, /, t: float) -> float:
+        """
+        The initial curve's discount factor at ``t`` years.
+        """
+    def forward(self, /, t: float) -> float:
+        """
+        The initial curve's instantaneous forward rate at ``t`` years.
+        """
+
+@final
 class Hurdle:
     """
     A hurdle model, as R's ``pscl::hurdle``: a binary part for
@@ -19359,6 +19622,181 @@ class Hurdle:
         Returns
         -------
         TwoPartFit
+        """
+
+@final
+class Ifrs17Group:
+    """
+    A group of insurance contracts under IFRS 17's general measurement
+    model, recognised from its expected cash flows and rolled forward a
+    period at a time (``docs/design/reserving-ifrs17-measurement.md``).
+    
+    The group holds its state: :meth:`roll_forward` changes it, and
+    :meth:`to_json` (or ``pickle``) saves it to roll forward next period.
+    
+    Parameters
+    ----------
+    expected : dict
+        The expected cash flows by future period, the next first: lists
+        under ``premiums``, ``claims``, ``expenses``, ``acquisition`` and
+        ``investment_component`` (absent ones nil), and optionally
+        ``premium_timing``, ``claim_timing`` and ``acquisition_timing``
+        (``"start"``, ``"mid"`` or ``"end"``; premiums and acquisition at
+        the start and claims at the end by default).
+    risk_adjustment : float
+        The RA at recognition.
+    curve : DiscountCurve
+        The locked-in curve.
+    coverage_units : list of float, optional
+        One per period of coverage; equal by default.
+    discount_coverage_units : bool, default False
+    period_years : float, default 1.0
+    oci : bool, default False
+        Disaggregate insurance finance income or expense: profit or loss
+        takes it at the ``allocation``'s rates, OCI the rest.
+    accretion_curve : DiscountCurve, optional
+        The curve the CSM accretes at, when it differs.
+    allocation : str, default "locked_in"
+        How profit or loss takes the finance expense under ``oci``:
+        ``"locked_in"`` (B131), or for cash flows that vary with financial
+        risk ``"effective_yield"`` (B132(a)(i)) or ``"projected_crediting"``
+        (B132(a)(ii)); see the Rust reference of ``FinanceAllocation``.
+    crediting_rates : list of float, optional
+        For ``"projected_crediting"``: the crediting rates expected at
+        recognition, one per period, as fractions.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import DiscountCurve, Ifrs17Group
+    >>> # IFRS 17 Example 1A: premium 900 at once, claims of 200 a year, RA 120.
+    >>> g = Ifrs17Group({"premiums": [900.0, 0.0, 0.0], "claims": [200.0] * 3}, 120.0,
+    ...                 DiscountCurve.flat(0.05))
+    >>> round(g.balances["csm"])
+    235
+    >>> year = g.roll_forward(g.as_expected(), {"claims": [200.0] * 2}, 80.0)
+    >>> round(year["closing"]["csm"]), round(year["closing"]["liability"])
+    (165, 617)
+    """
+    def __new__(cls, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, coverage_units: Sequence[float] |None = None, discount_coverage_units: bool = False, period_years: float = 1.0, oci: bool = False, accretion_curve: DiscountCurve |None = None, allocation: str = "locked_in", crediting_rates: Sequence[float] |None = None) -> Ifrs17Group: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
+    def add_contracts(self, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, coverage_units: Sequence[float]) -> None:
+        """
+        Add contracts sold within the cohort's year, at the current period
+        end (at recognition before the first period).
+        
+        The contracts are measured at their own ``curve`` (maturities from
+        the period end): a net inflow adds to the CSM, a net outflow to the
+        loss component, both on the next period's ``new_contracts`` line.
+        The group's locked-in curve becomes the weighted average of its own
+        and ``curve``, weighted by the present values of the claims and
+        expenses (B72(b), B73); the change in the locked-in present value is
+        finance income or expense of the next period.
+        
+        Parameters
+        ----------
+        expected : dict
+            The contracts' expected cash flows from the next period, as for
+            the constructor, with the group's timings.
+        risk_adjustment : float
+        curve : DiscountCurve
+        coverage_units : list of float
+            The contracts' coverage units by future period, added to the
+            group's.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import DiscountCurve, Ifrs17Group
+        >>> flat = DiscountCurve.flat(0.0)
+        >>> g = Ifrs17Group({"premiums": [900.0, 0.0], "claims": [400.0] * 2}, 30.0, flat,
+        ...                 coverage_units=[1.0, 1.0])
+        >>> g.add_contracts({"premiums": [450.0, 0.0], "claims": [200.0] * 2}, 15.0, flat,
+        ...                 [0.5, 0.5])
+        >>> round(g.balances["csm"])
+        105
+        """
+    @property
+    def allocation_rates(self, /) -> list[float]:
+        """
+        The rates per period at which profit or loss accretes the present
+        value over the remaining periods under ``"effective_yield"`` or
+        ``"projected_crediting"``, the next first; empty under
+        ``"locked_in"``.
+        """
+    def as_expected(self, /) -> dict:
+        """
+        The next period's cash flows as expected, a dict for
+        :meth:`roll_forward`'s ``actual``.
+        """
+    @property
+    def balances(self, /) -> dict:
+        """
+        The balances after the last period (at recognition before the
+        first): ``present_value``, ``present_value_locked_in``,
+        ``present_value_allocated`` (at the allocation's rates),
+        ``risk_adjustment``, ``csm``, ``loss_component``, ``liability`` and
+        ``accumulated_oci``.
+        """
+    @staticmethod
+    def from_json(text: str) -> Ifrs17Group:
+        """
+        The group a :meth:`to_json` document describes.
+        """
+    @property
+    def locked_in_curve(self, /) -> DiscountCurve:
+        """
+        The locked-in curve: the curve at recognition, or the weighted
+        average after :meth:`add_contracts`.
+        """
+    @property
+    def period(self, /) -> int:
+        """
+        The periods rolled forward.
+        """
+    def roll_forward(self, /, actual: dict, expected: dict, risk_adjustment: float, risk_adjustment_released: float |None = None, acquisition_recovered: float |None = None, future_coverage_units: Sequence[float] |None = None, current_curve: DiscountCurve |None = None, financial_revision: dict |None = None, crediting_rates: Sequence[float] |None = None) -> dict:
+        """
+        Roll the group forward over one period.
+        
+        Parameters
+        ----------
+        actual : dict
+            What happened in the period: ``premiums``,
+            ``premiums_for_future_service``, ``claims``, ``expenses``,
+            ``acquisition`` and ``investment_component`` (absent ones nil).
+        expected : dict
+            The expected cash flows as at the period end, as for the
+            constructor.
+        risk_adjustment : float
+            The RA at the period end.
+        risk_adjustment_released, acquisition_recovered : float, optional
+            By coverage units when not given.
+        future_coverage_units : list of float, optional
+        current_curve : DiscountCurve, optional
+            The curve at the period end, maturities from then.
+        financial_revision : dict, optional
+            The opening view revised for financial assumptions.
+        crediting_rates : list of float, optional
+            For ``"projected_crediting"``: the rate credited in the period,
+            then those expected after it; the opening ones when not given.
+        
+        Returns
+        -------
+        dict
+            The profit or loss lines, ``by_component`` and ``by_coverage``
+            (the two reconciliations, as columns with a ``line`` name), and
+            ``closing``.
+        """
+    def to_json(self, /) -> str:
+        """
+        The state as a JSON document (format ``risk_rs.ifrs17_group``) that
+        :meth:`from_json` reads, to roll forward from where it stopped.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import DiscountCurve, Ifrs17Group
+        >>> g = Ifrs17Group({"premiums": [900.0, 0.0], "claims": [400.0] * 2}, 30.0,
+        ...                 DiscountCurve.flat(0.0))
+        >>> Ifrs17Group.from_json(g.to_json()).balances == g.balances
+        True
         """
 
 @final
@@ -19930,6 +20368,55 @@ class IndustryPrior:
         """
         The cv of the realised loss ratios of a company's origins about its
         level.
+        """
+
+@final
+class Inflation:
+    """
+    Economic inflation, an Ornstein-Uhlenbeck rate,
+    ``di = kappa (mean - i) dt + sigma dW``.
+    
+    Parameters
+    ----------
+    kappa : float
+        The speed of mean reversion, positive.
+    mean : float
+        The long-run rate.
+    sigma : float
+        The volatility, non-negative.
+    i0 : float
+        The rate today.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Inflation
+    >>> round(Inflation(0.5, 0.025, 0.01, 0.03).index_mean(1.0), 6) > 1.0
+    True
+    """
+    def __new__(cls, /, kappa: float, mean: float, sigma: float, i0: float) -> Inflation: ...
+    def index_mean(self, /, t: float) -> float:
+        """
+        The mean of the price index at ``t`` years.
+        """
+    def log_index_mean(self, /, t: float) -> float:
+        """
+        The mean of the log price index at ``t`` years.
+        """
+    def log_index_variance(self, /, t: float) -> float:
+        """
+        The variance of the log price index at ``t`` years.
+        """
+    def mean(self, /, t: float) -> float:
+        """
+        The mean of the rate at ``t`` years.
+        """
+    def stationary_variance(self, /) -> float:
+        """
+        The variance of the rate in the long run.
+        """
+    def variance(self, /, t: float) -> float:
+        """
+        The variance of the rate at ``t`` years.
         """
 
 @final
@@ -23937,25 +24424,17 @@ class Mack:
 class MackBootstrap:
     """
     Mack's bootstrap for the lifetime and one-year views (England, Verrall
-    and Wüthrich 2019, Appendix 1): the scaled bias-adjusted residuals of
-    the link ratios are resampled into pseudo factors, and each future
-    cumulative value, to the last age (``fit``) or over the coming year
-    (``one_year``), is drawn from the one before ``C`` (the observed latest
-    value for the first) with mean ``f* C`` and Mack's variance
-    ``sigma**2 * abs(C)**(2 - alpha)``. The lifetime view's standard
-    deviation approximates Mack's analytic standard error. Beside
-    ``OdpBootstrap`` (variance ``scale`` times the mean increment), it gives
-    the one-year view under Mack's process: with the volume-weighted chain
-    ladder and no tail, its standard deviation is
-    ``MackFit.claims_development_result()``'s (Merz and Wüthrich) within
-    Monte Carlo error. The residuals are centred by default
-    (``centre_residuals``), so the mean CDR is Merz and Wüthrich's zero and
-    the lifetime mean reserve the chain ladder's, and EVW's Table 4 expected
-    reserves agree. Uncentred, as EVW's Appendix 1 is written, the pool's
-    non-zero mean biases the pseudo factors: the mean CDR is about -0.2
-    (RAA), -0.04 (GenIns) and +0.18 (ABC) times its standard deviation, the
-    lifetime mean reserve about +17%, +0.7% and -0.8% off the chain
-    ladder's, and the one-year standard deviation up to 1.3% wide on RAA.
+    and Wüthrich 2019, Appendix 1): the link ratios' residuals are resampled
+    into pseudo factors (parameter error), and each future cumulative value
+    is drawn from the one before with Mack's mean and variance (process
+    error), to the last age (``fit``) or over the coming year
+    (``one_year``). Its lifetime standard deviation approximates
+    ``Mack``'s standard error, and its one-year view is
+    ``MackFit.claims_development_result()``'s within Monte Carlo error.
+    
+    The method, its formulas, the centring of the residuals and its
+    reference are documented once, in the Rust reference: https://docs.rs/prospicio-reserving/latest/prospicio_reserving/mack_bootstrap/index.html
+    
     Simulation ``i`` uses random stream ``i`` of ``seed`` for every segment
     in turn.
     
@@ -24301,6 +24780,7 @@ class MackBootstrapFit:
     components of ``reserves``. ``residuals`` needs a single-segment fit;
     for several segments use ``segment(...)``.
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
     def cells(self, /) -> PredictiveDistribution |None:
@@ -24385,6 +24865,24 @@ class MackBootstrapFit:
         Returns
         -------
         DiscountedReserves
+        """
+    @staticmethod
+    def from_json(text: str) -> MackBootstrapFit:
+        """
+        A fit from a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        MackBootstrapFit
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, or is from a newer version.
         """
     @property
     def index(self, /) -> list[Any]:
@@ -24481,6 +24979,31 @@ class MackBootstrapFit:
         -------
         pandas.DataFrame
         """
+    def to_json(self, /) -> str:
+        """
+        This fit, every segment, as a JSON document that ``from_json`` reads
+        back exactly: the simulated reserves, the patterns and the cells (if
+        kept) included, every number bit for bit. Pickling uses it too.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> import pickle
+        >>> from prospicio.reserving import MackBootstrap, MackBootstrapFit, Triangle
+        >>> tri = Triangle.from_long(
+        ...     origin=[2020] * 4 + [2021] * 3 + [2022] * 2 + [2023],
+        ...     development=[12, 24, 36, 48, 12, 24, 36, 12, 24, 12],
+        ...     values={"paid": [100.0, 150.0, 165.0, 170.0, 110.0, 172.0, 185.0,
+        ...                      120.0, 175.0, 130.0]})
+        >>> fit = MackBootstrap(n_sims=100, seed=1).fit(tri, "paid")
+        >>> MackBootstrapFit.from_json(fit.to_json()).reserves.mean() == fit.reserves.mean()
+        True
+        >>> pickle.loads(pickle.dumps(fit)).to_json() == fit.to_json()
+        True
+        """
     def totals_frame(self, /) -> Any:
         """
         One row per segment: the key columns, the chain ladder's totals, and
@@ -24534,6 +25057,7 @@ class MackFit:
     and the tail) or ``segment(...)``.
     ``total_ultimate`` and ``total_reserve`` sum over every segment.
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
     def blended_ldf(self, /) -> list[float]:
@@ -24712,6 +25236,24 @@ class MackFit:
         """
         Whether ``n_periods`` or the drops left out a link ratio at some age.
         """
+    @staticmethod
+    def from_json(text: str) -> MackFit:
+        """
+        A fit from a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        MackFit
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, or is from a newer version.
+        """
     @property
     def index(self, /) -> list[Any]:
         """
@@ -24844,6 +25386,31 @@ class MackFit:
         Returns
         -------
         pandas.DataFrame
+        """
+    def to_json(self, /) -> str:
+        """
+        This fit, every segment, as a JSON document that ``from_json`` reads
+        back exactly: every number bit for bit, the link ratios that the
+        assumption tests read included. Pickling uses it too.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> import pickle
+        >>> from prospicio.reserving import Mack, MackFit, Triangle
+        >>> tri = Triangle.from_long(
+        ...     origin=[2020] * 4 + [2021] * 3 + [2022] * 2 + [2023],
+        ...     development=[12, 24, 36, 48, 12, 24, 36, 12, 24, 12],
+        ...     values={"paid": [100.0, 150.0, 165.0, 170.0, 110.0, 172.0, 185.0,
+        ...                      120.0, 175.0, 130.0]})
+        >>> fit = Mack().fit(tri, "paid")
+        >>> MackFit.from_json(fit.to_json()).standard_error == fit.standard_error
+        True
+        >>> pickle.loads(pickle.dumps(fit)).to_json() == fit.to_json()
+        True
         """
     @property
     def total_cv(self, /) -> float:
@@ -25174,7 +25741,7 @@ class Mbbefd:
         """
     def total_loss_probability(self, /) -> float:
         """
-        Probability of a total loss, ``1/g``.
+        Probability of a total loss, 1 for ``b = 0`` and ``1/g`` otherwise.
         
         Returns
         -------
@@ -27906,6 +28473,7 @@ class OdpBootstrapFit:
     indexed ``[origin][development]``, like one segment of
     ``Triangle.values``, with ``nan`` where the triangle is not observed.
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
     def cells(self, /) -> PredictiveDistribution |None:
@@ -27990,6 +28558,24 @@ class OdpBootstrapFit:
     def fitted(self, /) -> list[list[float]]:
         """
         Fitted incremental values, ``[origin][development]``.
+        """
+    @staticmethod
+    def from_json(text: str) -> OdpBootstrapFit:
+        """
+        A fit from a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        OdpBootstrapFit
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, or is from a newer version.
         """
     @property
     def index(self, /) -> list[Any]:
@@ -28081,6 +28667,31 @@ class OdpBootstrapFit:
         Returns
         -------
         pandas.DataFrame
+        """
+    def to_json(self, /) -> str:
+        """
+        This fit, every segment, as a JSON document that ``from_json`` reads
+        back exactly: the simulated reserves, the patterns and the cells (if
+        kept) included, every number bit for bit. Pickling uses it too.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> import pickle
+        >>> from prospicio.reserving import OdpBootstrap, OdpBootstrapFit, Triangle
+        >>> tri = Triangle.from_long(
+        ...     origin=[2020] * 4 + [2021] * 3 + [2022] * 2 + [2023],
+        ...     development=[12, 24, 36, 48, 12, 24, 36, 12, 24, 12],
+        ...     values={"paid": [100.0, 150.0, 165.0, 170.0, 110.0, 172.0, 185.0,
+        ...                      120.0, 175.0, 130.0]})
+        >>> fit = OdpBootstrap(n_sims=100, seed=1).fit(tri, "paid")
+        >>> OdpBootstrapFit.from_json(fit.to_json()).reserves.mean() == fit.reserves.mean()
+        True
+        >>> pickle.loads(pickle.dumps(fit)).to_json() == fit.to_json()
+        True
         """
     def totals_frame(self, /) -> Any:
         """
@@ -28904,6 +29515,73 @@ class OnnxPredictor:
         Returns
         -------
         PredictiveDistribution
+        """
+
+@final
+class PaaGroup:
+    """
+    A group of insurance contracts under IFRS 17's premium allocation
+    approach: the LRC from premiums less revenue on a pattern, and the LIC
+    at its fulfilment cash flows.
+    
+    Parameters
+    ----------
+    expected_premiums : float
+        The premium receipts expected over the coverage.
+    acquisition : float
+        The acquisition cash flows expected.
+    revenue_pattern : list of float
+        The weights of the revenue by period of coverage.
+    expense_acquisition : bool, default False
+        Expense acquisition cash flows when paid instead of amortising them.
+    lic_curve : DiscountCurve, optional
+        The curve that discounts the LIC; undiscounted by default.
+    period_years : float, default 1.0
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import PaaGroup
+    >>> g = PaaGroup(1_000.0, 100.0, [1.0, 1.0])
+    >>> year = g.roll_forward(1_000.0, 100.0, 300.0, 200.0, 100.0, 10.0)
+    >>> year["insurance_revenue"], year["insurance_service_expenses"]
+    (500.0, 360.0)
+    """
+    def __new__(cls, /, expected_premiums: float, acquisition: float, revenue_pattern: Sequence[float], expense_acquisition: bool = False, lic_curve: DiscountCurve |None = None, period_years: float = 1.0) -> PaaGroup: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
+    @property
+    def balances(self, /) -> dict:
+        """
+        The balances after the last period: the LRC excluding and including
+        the loss component, the LIC's present value and RA, the liability.
+        """
+    @staticmethod
+    def from_json(text: str) -> PaaGroup:
+        """
+        The group a :meth:`to_json` document describes.
+        """
+    def roll_forward(self, /, premiums_received: float, acquisition_paid: float, claims_incurred: float, claims_paid: float, lic_present_value: float, lic_risk_adjustment: float, expected_premiums: float |None = None, remaining_fulfilment: float |None = None) -> dict:
+        """
+        Roll the group forward over one period.
+        
+        Parameters
+        ----------
+        premiums_received, acquisition_paid, claims_incurred, claims_paid : float
+        lic_present_value, lic_risk_adjustment : float
+            The LIC at the period end.
+        expected_premiums : float, optional
+            The premium receipts expected over the whole coverage, revised.
+        remaining_fulfilment : float, optional
+            The GMM fulfilment cash flows of the remaining coverage, for the
+            onerous test.
+        
+        Returns
+        -------
+        dict
+            The profit or loss lines, ``by_coverage`` and ``closing``.
+        """
+    def to_json(self, /) -> str:
+        """
+        The state as a JSON document (format ``risk_rs.ifrs17_paa_group``).
         """
 
 @final
@@ -32436,6 +33114,115 @@ class PricingBounds:
         """
 
 @final
+class Projection:
+    """
+    A company's multi-year projection along economic scenarios
+    (``docs/design/esg-dfa.md``): premium and expenses at the start of each
+    year, the year's new losses scaled by the path's index and paid on a
+    pattern, the opening reserves' run-off, investment income on cash and
+    bond buckets, tax, dividends and injections.
+    
+    Parameters
+    ----------
+    losses : numpy.ndarray or list of list of float
+        The new losses in base money, one row per path, one column per year.
+    opening_assets : float
+    premiums : list of float, optional
+        The premium of each year; none by default.
+    expense_ratio : float, default 0
+    opening_reserves : list of float, optional
+        The opening reserves' payments in base money, at the end of each year
+        from the first.
+    payout : list of float, optional
+        The share of a year's losses paid at the end of that year and each
+        later one; all in the year by default.
+    bonds : list of (float, float), optional
+        Bond buckets as ``(share, duration)``; the rest is cash.
+    index : str, default "claims"
+        The index that scales the losses: ``"claims"`` or ``"price"``.
+    cycle : Cycle, optional
+    cycle_seed : int, default 0
+    tax_rate : float, optional
+    carry_forward : bool, default True
+        Carry a tax loss forward against later profits.
+    dividend_above, inject_below : float, optional
+        Capital rule ratios of ``capital_basis``.
+    capital_basis : str, default "premium"
+        ``"premium"`` or ``"reserves"``.
+    dependence : str, optional
+        The losses' rank dependence on the index growth: ``"gaussian"``,
+        ``"t"``, or an Archimedean family (``"clayton"``, ``"gumbel"``,
+        ``"frank"``, ``"joe"``); independent by default.
+    dependence_parameter : float, default 0
+        The copula's correlation or ``theta``.
+    dependence_nu : float, optional
+        The t copula's degrees of freedom.
+    dependence_seed : int, default 0
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Projection
+    >>> p = Projection([[60.0, 70.0, 80.0], [50.0, 120.0, 40.0]], 200.0,
+    ...                premiums=[100.0] * 3, expense_ratio=0.3, payout=[0.5, 0.5])
+    >>> paths = p.run()
+    >>> paths.values("result")[1].round(6).tolist()
+    [20.0, -50.0, 30.0]
+    """
+    def __new__(cls, /, losses: Incomplete |Sequence[Sequence[float]], opening_assets: float, premiums: Sequence[float] |None = None, expense_ratio: float = 0.0, opening_reserves: Sequence[float] |None = None, payout: Sequence[float] |None = None, bonds: Sequence[tuple[float, float]] |None = None, index: str = "claims", cycle: Cycle |None = None, cycle_seed: int = 0, tax_rate: float |None = None, carry_forward: bool = True, dividend_above: float |None = None, inject_below: float |None = None, capital_basis: str = "premium", dependence: str |None = None, dependence_parameter: float = 0.0, dependence_nu: float |None = None, dependence_seed: int = 0) -> Projection: ...
+    def run(self, /, scenarios: Scenarios |None = None) -> ProjectionPaths:
+        """
+        Run the projection along ``scenarios`` (path ``s`` on scenario path
+        ``s``), or without an economy when ``None``: no investment return and
+        an index of 1.
+        """
+
+@final
+class ProjectionPaths:
+    """
+    A projection's paths: each line by path and year, ruin and breach.
+    """
+    def breach(self, /, horizon: int, capital: Any) -> dict:
+        """
+        The probability that the surplus before capital falls below the
+        required capital at a year end within ``horizon`` years.
+        
+        ``capital`` is a fixed amount, a list of amounts by year, or a pair
+        ``("premium", ratio)`` or ``("reserves", ratio)``. Returns a dict of
+        ``probability``, ``standard_error`` and ``shortfall`` (the mean
+        largest shortfall on the paths that breach, ``None`` when none do).
+        """
+    @staticmethod
+    def lines() -> list[str]:
+        """
+        The names of the lines, for :meth:`values`.
+        """
+    @property
+    def n_sims(self, /) -> int:
+        """
+        The number of paths.
+        """
+    @property
+    def opening_surplus(self, /) -> float:
+        """
+        The surplus today, assets less the opening reserves.
+        """
+    def ruin(self, /, horizon: int) -> dict:
+        """
+        The probability of ruin (the surplus before capital below zero at a
+        year end) within ``horizon`` years, with its standard error: a dict
+        of ``probability`` and ``standard_error``.
+        """
+    def values(self, /, line: str) -> Incomplete:
+        """
+        A line (as ``"surplus"``, from :meth:`lines`) by path and year.
+        """
+    @property
+    def years(self, /) -> int:
+        """
+        The years projected.
+        """
+
+@final
 class Provisions:
     """
     The provisions proportional to premium: variable expenses ``V`` and the
@@ -33480,6 +34267,106 @@ class ReinstatementPrice:
         """
 
 @final
+class ReinsuranceHeld:
+    """
+    A group of reinsurance contracts held under IFRS 17, measured as an
+    asset: the CSM a net cost or a net gain, the loss-recovery component on
+    onerous underlying groups, and the reinsurer's non-performance.
+    
+    Parameters
+    ----------
+    expected : dict
+        The expected ceded cash flows by future period: lists under
+        ``premiums`` (paid to the reinsurer) and ``recoveries``, and
+        optionally ``premium_timing`` and ``recovery_timing``.
+    risk_adjustment : float
+        The RA for the risk transferred.
+    curve : DiscountCurve
+        The locked-in curve.
+    underlying : list of (Ifrs17Group, float), optional
+        The underlying groups and the share of their claims recovered; a
+        group not yet rolled forward that is onerous gives income at
+        recognition.
+    coverage_units : list of float, optional
+    period_years : float, default 1.0
+    retroactive : bool, default False
+        Expense a net cost at recognition (paragraph 65A).
+    default_probability, loss_given_default : float, optional
+        The reinsurer's annual probability of default and the share of a
+        recovery lost on default; no allowance by default.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import DiscountCurve, ReinsuranceHeld
+    >>> held = ReinsuranceHeld({"premiums": [300.0, 0.0, 0.0], "recoveries": [90.0] * 3}, 15.0,
+    ...                        DiscountCurve.flat(0.0))
+    >>> held.balances["csm"]
+    15.0
+    >>> year = held.roll_forward(held.as_expected(), {"recoveries": [90.0] * 2}, 10.0)
+    >>> year["allocation"], year["net_expense"]
+    (100.0, 10.0)
+    """
+    def __new__(cls, /, expected: dict, risk_adjustment: float, curve: DiscountCurve, underlying: Sequence[tuple[Ifrs17Group, float]] |None = None, coverage_units: Sequence[float] |None = None, period_years: float = 1.0, retroactive: bool = False, default_probability: float |None = None, loss_given_default: float |None = None) -> ReinsuranceHeld: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
+    def as_expected(self, /) -> dict:
+        """
+        The next period's ceded cash flows as expected, a dict for
+        :meth:`roll_forward`'s ``actual``.
+        """
+    @property
+    def balances(self, /) -> dict:
+        """
+        The balances after the last period: ``present_value``,
+        ``present_value_locked_in``, ``non_performance``,
+        ``risk_adjustment``, ``csm``, ``loss_recovery`` and ``asset``.
+        """
+    @staticmethod
+    def from_json(text: str) -> ReinsuranceHeld:
+        """
+        The group a :meth:`to_json` document describes.
+        """
+    @property
+    def period(self, /) -> int:
+        """
+        The periods rolled forward.
+        """
+    def roll_forward(self, /, actual: dict, expected: dict, risk_adjustment: float, underlying: Sequence[Ifrs17Group] |None = None, risk_adjustment_released: float |None = None, future_coverage_units: Sequence[float] |None = None, current_curve: DiscountCurve |None = None, default_probability: float |None = None, loss_given_default: float |None = None) -> dict:
+        """
+        Roll the group forward over one period.
+        
+        Parameters
+        ----------
+        actual : dict
+            ``premiums``, ``premiums_for_future_service`` and ``recoveries``
+            of the period (absent ones nil).
+        expected : dict
+            The expected ceded cash flows as at the period end.
+        risk_adjustment : float
+            The RA at the period end.
+        underlying : list of Ifrs17Group, optional
+            The underlying groups given at recognition, in their order,
+            each already rolled forward over this period.
+        risk_adjustment_released : float, optional
+        future_coverage_units : list of float, optional
+        current_curve : DiscountCurve, optional
+        default_probability, loss_given_default : float, optional
+            The reinsurer's risk of non-performance revised at the period end.
+        
+        Returns
+        -------
+        dict
+            The allocation of premiums paid and its parts, the amounts
+            recovered and their parts, ``net_expense``, ``finance_income``,
+            ``profit``, the ``loss_recovery`` movement, ``by_component`` and
+            ``closing``.
+        """
+    def to_json(self, /) -> str:
+        """
+        The state as a JSON document (format
+        ``risk_rs.ifrs17_reinsurance_held``).
+        """
+
+@final
 class Reinsurer:
     """
     A reinsurer on a :class:`Panel`: its one-year probability of default,
@@ -34196,6 +35083,69 @@ class ScaleShift:
     def ultimate(self, /) -> Any:
         """
         The ultimate severity.
+        """
+
+@final
+class Scenarios:
+    """
+    Simulated economic paths, from :meth:`Esg.simulate`.
+    
+    Every matrix has one row per path and one column per step from today
+    (``n_steps + 1``), except :meth:`superimposed`, by year.
+    """
+    def bond_prices(self, /, j: int) -> Incomplete:
+        """
+        The price of the zero-coupon bond of the ``j``-th maturity by path
+        and step.
+        """
+    def curve(self, /, sim: int, k: int) -> dict:
+        """
+        The annually compounded spot curve of path ``sim`` at step ``k``:
+        a dict of ``maturities`` and ``rates``.
+        """
+    def deflators(self, /) -> Incomplete:
+        """
+        The stochastic discount factor ``exp(-∫ r)`` by path and step.
+        """
+    def index_levels(self, /, index: str = "claims") -> Incomplete:
+        """
+        The level of ``index`` (``"claims"`` or ``"price"``) by path and
+        step, 1 today.
+        """
+    def inflation_rates(self, /) -> Incomplete:
+        """
+        The economic inflation rate by path and step.
+        """
+    def maturities(self, /) -> list[float]:
+        """
+        The maturities of the reported curves.
+        """
+    @property
+    def n_sims(self, /) -> int:
+        """
+        The number of paths.
+        """
+    @property
+    def n_steps(self, /) -> int:
+        """
+        The number of steps after today.
+        """
+    def short_rates(self, /) -> Incomplete:
+        """
+        The short rate by path and step.
+        """
+    @property
+    def step(self, /) -> str:
+        """
+        The step's name.
+        """
+    def superimposed(self, /) -> Incomplete:
+        """
+        The superimposed excess by path and year (years 1 to the horizon).
+        """
+    def times(self, /) -> list[float]:
+        """
+        The time in years of each step, from 0.
         """
 
 @final
@@ -35211,6 +36161,85 @@ class StudentTCopula:
         Returns
         -------
         list of list of float
+        """
+
+@final
+class Superimposed:
+    """
+    Superimposed claims inflation above the economic rate, an AR(1) by year,
+    ``s_t = mean + persistence (s_(t-1) - mean) + sigma e_t``.
+    
+    Parameters
+    ----------
+    mean : float
+        The long-run excess.
+    persistence : float
+        In ``(-1, 1)``.
+    sigma : float
+        The shock's standard deviation, non-negative.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Superimposed
+    >>> round(Superimposed(0.01, 0.5, 0.01).stationary_variance(), 8)
+    0.00013333
+    """
+    def __new__(cls, /, mean: float, persistence: float, sigma: float) -> Superimposed: ...
+    def stationary_variance(self, /) -> float:
+        """
+        The variance of the excess in the long run.
+        """
+    def variance(self, /, years: int) -> float:
+        """
+        The variance of the excess after ``years`` years.
+        """
+
+@final
+class Svensson:
+    """
+    A Nelson-Siegel-Svensson curve of continuously compounded spot rates.
+    
+    Parameters
+    ----------
+    beta : list of float
+        ``beta0`` to ``beta3``.
+    tau : list of float
+        ``tau1`` and ``tau2``, positive.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Svensson
+    >>> c = Svensson([0.04, -0.02, 0.01, 0.0], [2.0, 8.0])
+    >>> round(c.spot(30.0), 4)
+    0.0393
+    """
+    def __new__(cls, /, beta: Sequence[float], tau: Sequence[float]) -> Svensson: ...
+    @property
+    def beta(self, /) -> list[float]:
+        """
+        The parameters ``beta0`` to ``beta3``.
+        """
+    def discount(self, /, m: float) -> float:
+        """
+        The discount factor at ``m`` years.
+        """
+    @staticmethod
+    def fit(maturities: Sequence[float], yields: Sequence[float]) -> Svensson:
+        """
+        Fit the curve to spot yields by maturity (least squares).
+        """
+    def forward(self, /, m: float) -> float:
+        """
+        The instantaneous forward rate at ``m`` years.
+        """
+    def spot(self, /, m: float) -> float:
+        """
+        The spot rate at maturity ``m`` years.
+        """
+    @property
+    def tau(self, /) -> list[float]:
+        """
+        The parameters ``tau1`` and ``tau2``.
         """
 
 @final
@@ -39540,6 +40569,45 @@ class VarianceGamma:
         """
 
 @final
+class Vasicek:
+    """
+    The Vasicek short rate, ``dr = a (b - r) dt + sigma dW``.
+    
+    Parameters
+    ----------
+    a : float
+        The speed of mean reversion, positive.
+    b : float
+        The long-run mean.
+    sigma : float
+        The volatility, positive.
+    r0 : float
+        The rate today.
+    
+    Examples
+    --------
+    >>> from prospicio.esg import Vasicek
+    >>> v = Vasicek(0.3, 0.04, 0.01, 0.02)
+    >>> round(v.mean(1.0), 6)
+    0.025184
+    """
+    def __new__(cls, /, a: float, b: float, sigma: float, r0: float) -> Vasicek: ...
+    def __repr__(self, /) -> str: ...
+    def bond_price(self, /, r: float, tau: float) -> float:
+        """
+        The price of a zero-coupon bond of maturity ``tau`` when the rate is
+        ``r``.
+        """
+    def mean(self, /, t: float) -> float:
+        """
+        The mean of the rate at ``t`` years.
+        """
+    def variance(self, /, t: float) -> float:
+        """
+        The variance of the rate at ``t`` years.
+        """
+
+@final
 class ViewPrice:
     """
     One view's price under a distortion, from ``TowerGrids.price``: the
@@ -40479,6 +41547,9 @@ def buhlmann_straub(ratios: Sequence[Sequence[float]], weights: Sequence[Sequenc
     The Bühlmann–Straub credibility model, as R's ``actuar::cm(~group)``:
     group ``i`` in period ``j`` has ratio ``X_ij`` (loss per unit of
     exposure) with weight ``w_ij``. Without weights it is Bühlmann's model.
+    
+    The method, its estimators and its reference are documented once, in
+    the Rust reference: https://docs.rs/prospicio-pricing/latest/prospicio_pricing/credibility/struct.BuhlmannStraub.html
     
     Parameters
     ----------
@@ -41773,6 +42844,61 @@ def eventual_ruin(severity: Grid, rho: float |None = None, *, loss_ratio: float 
     0.156
     """
 
+def experience_ratio_modification(subject_loss_cost: Sequence[float], unreported_share: Sequence[float], year: Sequence[int], loss: Sequence[float], alae: Sequence[float], maximum_single_limit: float, expected_ratio: float, credibility: float, detrend_factor: Sequence[float] |None = None) -> dict:
+    """
+    The experience modification of the general liability experience ratio
+    plan (ISO's Commercial General Liability Experience Rating Plan), with
+    every sum of its worksheet.
+    
+    ``AER = (reported + expected unreported) / subject loss cost`` and
+    ``mod = 1 + Z (AER - EER) / EER``. Each occurrence enters at its
+    basic-limits loss plus ALAE, held together to the maximum single limit;
+    a year's expected unreported losses are its subject loss cost times its
+    detrend factor, ``EER`` and its unreported share. The bureau's tables
+    (subject loss costs, ``EER``, MSL, credibility, unreported shares) are
+    inputs.
+    
+    Parameters
+    ----------
+    subject_loss_cost, unreported_share : list of float
+        Per year: the company subject basic-limits loss cost and the share
+        of its losses expected still unreported.
+    year, loss, alae : list
+        Per occurrence: the position of its year (from 0), its basic-limits
+        loss and its allocated loss adjustment expense.
+    maximum_single_limit : float
+        The MSL; ``float("inf")`` for none.
+    expected_ratio : float
+        ``EER``.
+    credibility : float
+        ``Z``, from 0 to 1.
+    detrend_factor : list of float, optional
+        Per year; 1 by default.
+    
+    Returns
+    -------
+    dict
+        ``modification`` (unrounded), ``credit_debit``, ``actual_ratio``,
+        ``expected_ratio``, ``credibility``, ``subject_loss_cost``,
+        ``reported``, ``expected_unreported``, and ``years`` (columns
+        ``subject_loss_cost``, ``reported`` and ``expected_unreported``).
+    
+    Raises
+    ------
+    ValueError
+        For columns of different lengths, a year position out of range, or
+        a plan or amount that is not valid.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import experience_ratio_modification
+    >>> x = experience_ratio_modification([100_000.0], [0.25], [0], [70_000.0], [5_000.0],
+    ...                                   maximum_single_limit=50_000.0,
+    ...                                   expected_ratio=0.8, credibility=0.3)
+    >>> round(x["actual_ratio"], 12), round(x["modification"], 6)
+    (0.7, 0.9625)
+    """
+
 def exponential_trend(x: Sequence[float], y: Sequence[float]) -> Any:
     """
     The exponential trend through points by least squares on the logarithm.
@@ -42415,15 +43541,12 @@ def hachemeister(ratios: Sequence[Sequence[float]], design: Sequence[Sequence[fl
     weight ``w_it`` and a mean ``design[t] @ beta_i`` on a design shared by
     the risks (a trend line ``[1, t]``, say). Each risk's own weighted least
     squares fit is shrunk towards the collective by a credibility matrix.
+    ``estimator`` applies only with ``adjust_intercept``, whose design's
+    first column must be constant; at the origin the between covariance is
+    always Hachemeister's iterative estimator, as in ``actuar``.
     
-    At the origin the matrices are full and the between covariance is
-    Hachemeister's iterative estimator whatever ``estimator`` says (as
-    ``actuar``; on near-collinear coefficients its iteration may wander in
-    the last digits). With ``adjust_intercept`` (``actuar``'s
-    ``adj.intercept``) the design is orthogonalised under the collective
-    weights, the matrices are diagonal and each diagonal is estimated as
-    Bühlmann–Straub's by ``estimator``; the design's first column must
-    then be constant.
+    The method, its estimators and its reference are documented once, in
+    the Rust reference: https://docs.rs/prospicio-pricing/latest/prospicio_pricing/credibility/struct.Hachemeister.html
     
     Parameters
     ----------
@@ -45389,6 +46512,77 @@ def solvency2_type1(exposures: Sequence[tuple[float, float]]) -> Solvency2Type1:
     >>> t = solvency2_type1([(0.002, 100.0)])
     >>> round(t.sigma ** 2, 12), round(t.scr / t.sigma, 12)
     (19.96, 3.0)
+    """
+
+def split_plan_modification(class_code: Sequence[str], payroll: Sequence[float], expected_loss_rate: Sequence[float], d_ratio: Sequence[float], amount: Sequence[float], weight: float, ballast: float, split_point: float, medical_only: Sequence[bool] |None = None, accident: Sequence[str |None] |None = None, per_claim_limit: float |None = None, per_accident_limit: float |None = None, medical_only_share: float = ...) -> dict:
+    """
+    The experience modification of the workers compensation split plan
+    (NCCI's Experience Rating Plan), with every sum of its worksheet.
+    
+    ``mod = (A_p + W A_e + (1 - W) E_e + B) / (E + B)``: expected losses
+    ``E`` (payroll in hundreds times the expected loss rate, summed over
+    the class rows) and their primary part ``E_p`` (times the D-ratio),
+    ``E_e = E - E_p``, actual primary and excess losses ``A_p`` and ``A_e``,
+    the weighting value ``W`` and the ballast ``B``. Each claim is held to
+    the per-claim limit, the claims of one accident together to the
+    per-accident limit (the cut taken from their excess first), split at
+    the split point, and a medical-only claim enters at
+    ``medical_only_share`` of both parts. The bureau's tables (expected loss
+    rates, D-ratios, weighting values, ballasts, split points) are inputs.
+    
+    Parameters
+    ----------
+    class_code : list of str
+        One entry per class row of the experience period (a class in a
+        year or policy).
+    payroll, expected_loss_rate, d_ratio : list of float
+        Per class row: the payroll, the expected loss rate per 100 of
+        payroll, and the D-ratio.
+    amount : list of float
+        The incurred amount of each claim.
+    weight : float
+        The weighting value ``W``, from 0 to 1.
+    ballast : float
+        The ballast ``B``.
+    split_point : float
+        The part of each claim that is primary.
+    medical_only : list of bool, optional
+        Per claim, whether it is medical-only; none are by default.
+    accident : list of str or None, optional
+        Per claim, the accident it arose from, for the per-accident limit;
+        ``None`` for an accident of its own.
+    per_claim_limit, per_accident_limit : float, optional
+        No limit by default.
+    medical_only_share : float, default 0.3
+    
+    Returns
+    -------
+    dict
+        ``modification`` (unrounded; the bureau shows two decimals),
+        ``expected``, ``expected_primary``, ``expected_excess``,
+        ``actual_primary``, ``actual_excess``, ``weight``, ``ballast``,
+        ``stabilizing`` (``(1 - W) E_e + B``), ``adjusted_actual``,
+        ``adjusted_expected``, and the rows: ``classes`` (``class_code``,
+        ``expected``, ``expected_primary``) and ``claims`` (``amount``,
+        ``limited``, ``primary``, ``excess``, what enters after the
+        limits and the medical-only share).
+    
+    Raises
+    ------
+    ValueError
+        For columns of different lengths, a weight outside 0 to 1, a
+        negative amount, payroll, rate or ballast, a D-ratio outside 0 to 1,
+        or no expected losses and no ballast.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import split_plan_modification
+    >>> x = split_plan_modification(["8810"], [3_000_000.0], [0.11], [0.35],
+    ...                             [25_000.0, 2_000.0], weight=0.14,
+    ...                             ballast=5_000.0, split_point=18_000.0,
+    ...                             medical_only=[False, True])
+    >>> x["expected"], x["actual_excess"], round(x["actual_primary"], 6)
+    (3300.0, 7000.0, 18600.0)
     """
 
 def stack(ledgers: dict, impacts: Sequence[tuple[str, str, str]] |None = None) -> dict:

@@ -1,6 +1,6 @@
 Package: prospicio
 Title: Actuarial Modeling on a Rust Core
-Version: 0.3.0
+Version: 0.4.0
 Authors@R: person("Ethan", "Kang", role = c("aut", "cre"), email = "ethan.yskang@gmail.com")
 Description: R front end to the prospicio-* Rust crates. Wrappers only: every
     algorithm lives in Rust and is shared with the Python package.
@@ -13,7 +13,7 @@ Suggests: arrow, ggplot2, gt, lightgbm, MASS, posterior, svglite, xgboost
 Config/rextendr/version: 0.9.0
 Config/build/bootstrap: TRUE
 Roxygen: list(markdown = TRUE)
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
 Collate: 
     'distributions.R'
     'aggregate.R'
@@ -29,6 +29,8 @@ Collate:
     'credibility.R'
     'discrete.R'
     'earned.R'
+    'emod.R'
+    'esg.R'
     'reserving.R'
     'excess.R'
     'extendr-wrappers.R'
@@ -45,6 +47,7 @@ Collate:
     'reserving_counts.R'
     'reserving_discount.R'
     'reserving_expense.R'
+    'reserving_ifrs17.R'
     'reserving_inflation_draws.R'
     'reserving_separation.R'
     'retro.R'

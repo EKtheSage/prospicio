@@ -1574,6 +1574,14 @@ indicators (0.317480 against 0.317189 after 15 epochs).
   log-likelihood once per distinct weight; `tweedie_profile` fits its
   grid in parallel and reports the first failure in grid order.
 
+## Scoring boundaries
+
+A Poisson prediction of -1 and a missing Gaussian prediction have undefined deviance. At a zero Poisson mean the deviance is zero for a zero response and infinite for a positive response. Negative quasi-Poisson increments retain their signed quasi-deviance.
+
+Gini, normalized Gini and ROC require every ranking score to be present. Equal scores enter a single group, including signed zero. Two tied scores for opposite outcomes give Gini zero and ROC AUC 0.5.
+
+The probability of zero for Poisson mean 1000 rounds to zero in binary64, while the negative log probability is exactly 1000. Binomial and negative binomial tails likewise require evaluation in log space. Counts off the predictive lattice have infinite negative log score.
+
 ## Open questions
 
 - (Decided 2026-10-15: model artifacts are versioned JSON; see "Model

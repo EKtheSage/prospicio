@@ -22,3 +22,5 @@ sources:
 * `sign_changes` counts the brackets: 0 with `found = false` and NaN, more than 1 when the reported rate is one of several.
 * A root outside the searched range is not found: -100 now and 400 in a year return 300%, outside [-0.95, 1].
 * Month offsets as twelfths of a year and day offsets on actual/365 give different annual rates on the same flows (`TimeUnit`).
+
+An outflow of 1e-200 followed a year later by an inflow of 1.1e-200 yields 10%. Multiplying two NPVs to detect a change of sign can underflow even though each NPV has a representable sign. See `validation/tests/pricing_irr_scale.rs`.

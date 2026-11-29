@@ -343,7 +343,8 @@ ULAE and expense risk (`expense.rs` exists; the RA would cover them under
 IFRS 17 B89-B90), reinsurance held (a separate RA under IFRS 17 para. 64),
 an illiquidity premium (the user brings it in the curve), the Solvency II
 lambda and floor from 2027 (Delegated Regulation 2026/269; not verified
-against the English text), currency, the LRC.
+against the English text), currency, the LRC. The LRC, the CSM, onerous groups, OCI and reinsurance held are
+`reserving-ifrs17-measurement.md` (#982).
 
 ## Open decisions
 
@@ -399,8 +400,9 @@ against the English text), currency, the LRC.
    cumulative paid share at each of the fit's pattern ages (the triangle's
    development ages, plus the tail's age when the fit has a tail), finite
    and ending at 1 within 1e-9, applied to every simulation and every
-   segment; a pattern of another length is `Error::LengthMismatch`, so
-   segments with different ages need their own fits discounted one by one.
+   segment. A pattern of another length gives `Error::LengthMismatch`.
+   Equal-length grids with different ages give `Error::PatternDraws`;
+   discount those segments separately with their own patterns.
    `latest_paid` (decision 18) is one finite value per component of the
    fit's reserves, segment-major for a fit over segments; another length
    is `Error::LengthMismatch`, a value that is not finite

@@ -906,16 +906,16 @@ impl<F: ReserveFit> BayesOneYearFit<F> {
         table
     }
 
-    fn opened(&self) -> SegmentFits<Opened> {
+    /// The fit, borrowed with the opening ultimate, as the one segment of
+    /// the long tables. Each table asks it only for the columns it shows
+    /// (#1196).
+    fn opened(&self) -> SegmentFits<Opened<'_, F>> {
         SegmentFits {
             key_names: Vec::new(),
             labels: vec![crate::triangle::Label::new(Vec::<String>::new())],
             fits: vec![Opened {
-                chain_ladder: self.fit.chain_ladder().clone(),
-                opening_ultimate: self.opening_ultimate.clone(),
-                exposure: self.fit.exposure().map(<[f64]>::to_vec),
-                origins: self.fit.origin_columns(),
-                totals: self.fit.total_columns(),
+                fit: &self.fit,
+                opening_ultimate: &self.opening_ultimate,
             }],
         }
     }
@@ -934,36 +934,32 @@ pub(crate) fn flagged_share(pareto_k: &[f64], threshold: f64) -> f64 {
     n as f64 / pareto_k.len().max(1) as f64
 }
 
-/// A fit's chain ladder with the one-year view's opening ultimate, for the
-/// long tables.
-#[derive(Debug, Clone)]
-struct Opened {
-    chain_ladder: ChainLadderFit,
-    opening_ultimate: Vec<f64>,
-    exposure: Option<Vec<f64>>,
-    origins: Vec<(&'static str, Vec<f64>)>,
-    totals: Vec<(&'static str, f64)>,
+/// A fit with the one-year view's opening ultimate in place of its own,
+/// for the long tables.
+struct Opened<'a, F> {
+    fit: &'a F,
+    opening_ultimate: &'a [f64],
 }
 
-impl ReserveFit for Opened {
+impl<F: ReserveFit> ReserveFit for Opened<'_, F> {
     fn chain_ladder(&self) -> &ChainLadderFit {
-        &self.chain_ladder
+        self.fit.chain_ladder()
     }
 
     fn ultimate(&self) -> &[f64] {
-        &self.opening_ultimate
+        self.opening_ultimate
     }
 
     fn exposure(&self) -> Option<&[f64]> {
-        self.exposure.as_deref()
+        self.fit.exposure()
     }
 
     fn origin_columns(&self) -> Vec<(&'static str, Vec<f64>)> {
-        self.origins.clone()
+        self.fit.origin_columns()
     }
 
     fn total_columns(&self) -> Vec<(&'static str, f64)> {
-        self.totals.clone()
+        self.fit.total_columns()
     }
 }
 

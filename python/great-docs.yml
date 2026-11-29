@@ -189,6 +189,23 @@ reference:
       - reinsurance.solvency2_probability_by_step
       - reinsurance.solvency2_reinsurance_lgd
       - reinsurance.solvency2_type1
+  - title: Economic scenarios
+    desc: Short rates (Vasicek, CIR, Hull-White), the Svensson curve, and economic and superimposed inflation with correlated shocks, simulated by path and step.
+    contents:
+      - esg.Cir
+      - esg.Esg
+      - esg.HullWhite
+      - esg.Inflation
+      - esg.Scenarios
+      - esg.Superimposed
+      - esg.Svensson
+      - esg.Vasicek
+  - title: Multi-year projection
+    desc: A company rolled forward along economic scenarios, with an underwriting cycle, tax, dividends and injections, the losses' dependence on inflation, and finite-time ruin and capital breach.
+    contents:
+      - esg.Cycle
+      - esg.Projection
+      - esg.ProjectionPaths
   - title: Models
     desc: Terms and design matrices, GLMs and GAMs, neural networks, metrics, resampling and MCMC diagnostics.
     contents:
@@ -396,6 +413,11 @@ reference:
     contents:
       - pricing.InsuranceCharge
       - pricing.RetroPlan
+  - title: Experience modification
+    desc: The experience modifications of the workers compensation split plan, from the class rows' payrolls and the claims, and of the general liability experience ratio plan, from each year's subject loss cost and occurrences, with every sum of their worksheets.
+    contents:
+      - pricing.experience_ratio_modification
+      - pricing.split_plan_modification
   - title: Reserving
     desc: Loss triangles, the chain ladder with tail factors, Mack's model with its one-year view and its assumption tests, the Munich chain ladder, the expected-loss methods, the ODP bootstrap and Clark's growth curves.
     contents:
@@ -476,6 +498,12 @@ reference:
       - reserving.layer_share
       - reserving.layer_exposure
       - reserving.layer_at_shift
+  - title: IFRS 17 measurement
+    desc: A group of contracts under the general model or the premium allocation approach, and reinsurance contracts held, rolled forward period by period with a saved state.
+    contents:
+      - reserving.Ifrs17Group
+      - reserving.PaaGroup
+      - reserving.ReinsuranceHeld
   - title: Risk measures
     desc: Distortion risk measures, and capital allocation to components.
     contents:

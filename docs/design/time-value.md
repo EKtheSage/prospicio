@@ -532,6 +532,8 @@ planned.
 
 ## Validation
 
+Positive rescaling preserves IRR. The scan, range extension and bisection compare the signs of the NPVs directly, including when the cash flows are of order `1e-200`.
+
 - Closed forms: an annuity's discount factor, the capital years of an
   even run-off, the outstanding share.
 - The reduction to the one-period price for one payment within the first

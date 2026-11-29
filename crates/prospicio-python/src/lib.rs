@@ -26,6 +26,8 @@ mod credibility;
 mod discrete;
 mod distributions;
 mod earned;
+mod emod;
+mod esg;
 mod excess;
 mod experience;
 mod grouped_fit;
@@ -47,6 +49,7 @@ mod reserving_apc;
 mod reserving_counts;
 mod reserving_discount;
 mod reserving_expense;
+mod reserving_ifrs17;
 mod reserving_inflation;
 mod reserving_inflation_draws;
 mod reserving_separation;
@@ -128,6 +131,13 @@ mod prospicio_native {
     };
     #[pymodule_export]
     use super::earned::{calendar_windows, earned_exposure, in_force};
+    #[pymodule_export]
+    use super::emod::{experience_ratio_modification, split_plan_modification};
+    #[pymodule_export]
+    use super::esg::{
+        PyCir, PyCycle, PyEsg, PyHullWhite, PyInflation, PyProjection, PyProjectionPaths,
+        PyScenarios, PySuperimposed, PySvensson, PyVasicek,
+    };
     #[pymodule_export]
     use super::excess::{
         PyExcessLayer, PyExcessPattern, PyParetoShape, PyScaleShift, layer_at_shift,
@@ -258,6 +268,8 @@ mod prospicio_native {
         PyRatioDevelopment, PyRatioDevelopmentFit, PyUlaeEstimate, ulae_classical,
         ulae_conger_nolibos, ulae_kittel,
     };
+    #[pymodule_export]
+    use super::reserving_ifrs17::{PyIfrs17Group, PyPaaGroup, PyReinsuranceHeld};
     #[pymodule_export]
     use super::reserving_inflation::{PyCalendarIndex, PyFutureCells, PyIndexation, PyReinflated};
     #[pymodule_export]

@@ -1202,7 +1202,7 @@ impl PyMbbefd {
         self.inner.mean()
     }
 
-    /// Probability of a total loss, ``1/g``.
+    /// Probability of a total loss, 1 for ``b = 0`` and ``1/g`` otherwise.
     ///
     /// Returns
     /// -------

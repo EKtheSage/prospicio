@@ -53,6 +53,8 @@
 "stan_csv::StanFit" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
 
+[python.prospicio_esg]
+
 [python.prospicio_glm]
 "quantile::rows_by_tau" = "a scalar helper that the Excel add-in uses (#976); Python has it natively (QuantileFits.predict(rearrange=...) covers it)"
 "wald::critical_value" = "a scalar helper that the Excel add-in uses (#976); Python has it natively (scipy.stats.norm.ppf)"
@@ -190,6 +192,11 @@
 "credibility::partial_credibility" = "the rule LimitedFluctuation.credibility(n, standard) applies; Python calls it through that method (#838)"
 "book::Adequacy" = "a result type: Book.adequacy returns its fields as a dict"
 "earned::EarnedTable" = "a result type: earned_exposure returns its rows as columns of a dict"
+"emod::ClaimRow" = "a result type: split_plan_modification returns its fields as the claims' columns of its dict"
+"emod::ExposureRow" = "a result type: split_plan_modification returns its fields as the classes' columns of its dict"
+"emod::RatioExhibit" = "a result type: experience_ratio_modification returns its fields as a dict"
+"emod::RatioYearRow" = "a result type: experience_ratio_modification returns its fields as the years' columns of its dict"
+"emod::SplitExhibit" = "a result type: split_plan_modification returns its fields as a dict"
 "ratemaking::ScheduleTrendRow" = "a result type: schedule_trend returns its fields as columns of a dict"
 "retro::BalancedPlan" = "a result type: RetroPlan.balance returns its fields as a dict"
 "retro::ChargeRow" = "a result type: InsuranceCharge.table returns its fields as columns of a dict"
@@ -343,6 +350,8 @@
 "stan_csv::StanFit" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
 
+[r.prospicio_esg]
+
 [r.prospicio_glm]
 "quantile::rows_by_tau" = "a scalar helper that the Excel add-in uses (#976); R has it natively (predict(..., rearrange = TRUE) covers it)"
 "wald::critical_value" = "a scalar helper that the Excel add-in uses (#976); R has it natively (stats::qnorm)"
@@ -489,6 +498,11 @@
 "book::Adequacy" = "a result type: the book's adequacy() returns its fields as a list"
 "earned::EarnedRow" = "a result type: earned_exposure() returns its fields as a data frame"
 "earned::EarnedTable" = "a result type: earned_exposure() returns its rows as a data frame"
+"emod::ClaimRow" = "a result type: split_plan_modification() returns its fields as the claims data frame's columns"
+"emod::ExposureRow" = "a result type: split_plan_modification() returns its fields as the classes data frame's columns"
+"emod::RatioExhibit" = "a result type: experience_ratio_modification() returns its fields as a list"
+"emod::RatioYearRow" = "a result type: experience_ratio_modification() returns its fields as the years data frame's columns"
+"emod::SplitExhibit" = "a result type: split_plan_modification() returns its fields as a list"
 "ratemaking::ScheduleTrendRow" = "a result type: schedule_trend() returns its fields as a data frame"
 "retro::BalancedPlan" = "a result type: retro_balance() returns its fields as a list"
 "retro::ChargeRow" = "a result type: insurance_charge() returns its fields as a data frame"
