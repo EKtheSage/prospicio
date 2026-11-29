@@ -77,3 +77,4 @@ The lane's finished items, oldest first, from [../models.md](../models.md). Appe
 - #1165 Deviance scoring reports an error for a non-finite or out-of-domain prediction. See `validation/tests/models_invalid_deviance.rs`.
 - #1166 Gini, normalized Gini and ROC reject missing ranking scores. See `validation/tests/models_missing_rank_scores.rs`.
 - #1169 Discrete log scores remain finite when a positive count probability underflows. See `validation/tests/models_discrete_log_scores.rs`.
+- #1195 Python `Comparison.table` and R `compare_models` compute each model and metric summary and each metric's best model once per table, with unchanged rows, ties and single-split results. See `python/tests/test_models_comparison.py` and `R/prospicio/tests/test-models-comparison.R`.
