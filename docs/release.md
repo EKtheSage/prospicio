@@ -290,7 +290,7 @@ release: the rest of #978 (pickling the reserving fits), #990 and #991.
 | Actuarial | #981 (the workers compensation split plan and the general liability experience ratio plan), #982 (IFRS 17 measurement: the GMM, OCI with the B132(a) allocations, the PAA, reinsurance held, contracts added within the cohort's year), #983 (the economic scenario generator `prospicio-esg` and the multi-year DFA projection) |
 
 Status on 2026-11-29: the release PR sets 0.4.0, with every item merged or
-in its last PR (#1205 for #983, the IFRS 17 `add_contracts` PR for #982).
+in its last PR (#1205 for #983, #1206 for #982).
 `prospicio-esg` is a new crate, so it is published once by hand before the
 tag and then added as a trusted publisher on crates.io (one-time setup,
 step 2).
