@@ -14,7 +14,8 @@ use prospicio_reserving::ifrs17::reinsurance::{
 };
 use prospicio_reserving::ifrs17::{
     ActualCashFlows, Balances, CashFlowTiming, ComponentLine, ComponentRow, CoverageLine,
-    CoverageRow, ExpectedCashFlows, Group, GroupOptions, GroupPeriod, PeriodInputs, Revenue,
+    CoverageRow, ExpectedCashFlows, FinanceAllocation, Group, GroupOptions, GroupPeriod,
+    PeriodInputs, Revenue,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -156,6 +157,7 @@ fn balances_dict<'py>(py: Python<'py>, b: Balances) -> PyResult<Bound<'py, PyDic
     let d = PyDict::new(py);
     d.set_item("present_value", b.present_value)?;
     d.set_item("present_value_locked_in", b.present_value_locked_in)?;
+    d.set_item("present_value_allocated", b.present_value_allocated)?;
     d.set_item("risk_adjustment", b.risk_adjustment)?;
     d.set_item("csm", b.csm)?;
     d.set_item("loss_component", b.loss_component)?;
@@ -263,10 +265,18 @@ fn group_period_dict<'py>(py: Python<'py>, p: &GroupPeriod) -> PyResult<Bound<'p
 /// discount_coverage_units : bool, default False
 /// period_years : float, default 1.0
 /// oci : bool, default False
-///     Insurance finance income or expense at the locked-in curve in
-///     profit or loss, the rest in OCI.
+///     Disaggregate insurance finance income or expense: profit or loss
+///     takes it at the ``allocation``'s rates, OCI the rest.
 /// accretion_curve : DiscountCurve, optional
 ///     The curve the CSM accretes at, when it differs.
+/// allocation : str, default "locked_in"
+///     How profit or loss takes the finance expense under ``oci``:
+///     ``"locked_in"`` (B131), or for cash flows that vary with financial
+///     risk ``"effective_yield"`` (B132(a)(i)) or ``"projected_crediting"``
+///     (B132(a)(ii)); see the Rust reference of ``FinanceAllocation``.
+/// crediting_rates : list of float, optional
+///     For ``"projected_crediting"``: the crediting rates expected at
+///     recognition, one per period, as fractions.
 ///
 /// Examples
 /// --------
@@ -288,7 +298,7 @@ pub(crate) struct PyIfrs17Group {
 #[pymethods]
 impl PyIfrs17Group {
     #[new]
-    #[pyo3(signature = (expected, risk_adjustment, curve, coverage_units = None, discount_coverage_units = false, period_years = 1.0, oci = false, accretion_curve = None))]
+    #[pyo3(signature = (expected, risk_adjustment, curve, coverage_units = None, discount_coverage_units = false, period_years = 1.0, oci = false, accretion_curve = None, allocation = "locked_in", crediting_rates = None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         expected: &Bound<'_, PyDict>,
@@ -299,13 +309,20 @@ impl PyIfrs17Group {
         period_years: f64,
         oci: bool,
         accretion_curve: Option<PyRef<'_, PyDiscountCurve>>,
+        allocation: &str,
+        crediting_rates: Option<Vec<f64>>,
     ) -> PyResult<Self> {
+        let allocation = FinanceAllocation::from_name(allocation).ok_or_else(|| {
+            crate::unknown_name("allocation", allocation, FinanceAllocation::NAMES)
+        })?;
         let options = GroupOptions {
             coverage_units,
             discount_coverage_units,
             period_years,
             oci,
             accretion_curve: accretion_curve.map(|c| c.inner.clone()),
+            allocation,
+            crediting_rates,
         };
         Ok(Self {
             inner: Group::recognise(
@@ -319,8 +336,18 @@ impl PyIfrs17Group {
         })
     }
 
+    /// The rates per period at which profit or loss accretes the present
+    /// value over the remaining periods under ``"effective_yield"`` or
+    /// ``"projected_crediting"``, the next first; empty under
+    /// ``"locked_in"``.
+    #[getter]
+    fn allocation_rates(&self) -> Vec<f64> {
+        self.inner.allocation_rates()
+    }
+
     /// The balances after the last period (at recognition before the
     /// first): ``present_value``, ``present_value_locked_in``,
+    /// ``present_value_allocated`` (at the allocation's rates),
     /// ``risk_adjustment``, ``csm``, ``loss_component``, ``liability`` and
     /// ``accumulated_oci``.
     #[getter]
@@ -360,6 +387,9 @@ impl PyIfrs17Group {
     ///     The curve at the period end, maturities from then.
     /// financial_revision : dict, optional
     ///     The opening view revised for financial assumptions.
+    /// crediting_rates : list of float, optional
+    ///     For ``"projected_crediting"``: the rate credited in the period,
+    ///     then those expected after it; the opening ones when not given.
     ///
     /// Returns
     /// -------
@@ -367,7 +397,7 @@ impl PyIfrs17Group {
     ///     The profit or loss lines, ``by_component`` and ``by_coverage``
     ///     (the two reconciliations, as columns with a ``line`` name), and
     ///     ``closing``.
-    #[pyo3(signature = (actual, expected, risk_adjustment, risk_adjustment_released = None, acquisition_recovered = None, future_coverage_units = None, current_curve = None, financial_revision = None))]
+    #[pyo3(signature = (actual, expected, risk_adjustment, risk_adjustment_released = None, acquisition_recovered = None, future_coverage_units = None, current_curve = None, financial_revision = None, crediting_rates = None))]
     #[allow(clippy::too_many_arguments)]
     fn roll_forward<'py>(
         &mut self,
@@ -380,6 +410,7 @@ impl PyIfrs17Group {
         future_coverage_units: Option<Vec<f64>>,
         current_curve: Option<PyRef<'py, PyDiscountCurve>>,
         financial_revision: Option<&Bound<'py, PyDict>>,
+        crediting_rates: Option<Vec<f64>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let mut inputs = PeriodInputs::new(
             self::actual(actual)?,
@@ -400,6 +431,9 @@ impl PyIfrs17Group {
         }
         if let Some(f) = financial_revision {
             inputs = inputs.with_financial_revision(self::expected(f)?);
+        }
+        if let Some(r) = crediting_rates {
+            inputs = inputs.with_crediting_rates(r);
         }
         let p = self.inner.roll_forward(&inputs).map_err(err)?;
         let d = group_period_dict(py, &p)?;

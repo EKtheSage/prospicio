@@ -13,6 +13,8 @@ ifrs17_group(
   period_years = 1,
   oci = FALSE,
   accretion_curve = NULL,
+  allocation = "locked_in",
+  crediting_rates = NULL,
   ptr = NULL
 )
 }
@@ -34,18 +36,31 @@ acquisition at the start and claims at the end by default).}
 
 \item{period_years}{The length of a period in years.}
 
-\item{oci}{Insurance finance income or expense at the locked-in curve in
-profit or loss, the rest in other comprehensive income.}
+\item{oci}{Disaggregate insurance finance income or expense: profit or
+loss takes it at the \code{allocation}'s rates, other comprehensive income
+the rest.}
 
 \item{accretion_curve}{The curve the CSM accretes at, when it differs.}
+
+\item{allocation}{How profit or loss takes the finance expense under
+\code{oci}: \code{"locked_in"} (B131), or for cash flows that vary with
+financial risk \code{"effective_yield"} (B132(a)(i)) or
+\code{"projected_crediting"} (B132(a)(ii)); see the Rust reference of
+\code{FinanceAllocation}.}
+
+\item{crediting_rates}{For \code{"projected_crediting"}: the crediting rates
+expected at recognition, one per period, as fractions.}
 
 \item{ptr}{Internal.}
 }
 \value{
 An \code{ifrs17_group}, with properties \code{balances} (a list:
-\code{present_value}, \code{present_value_locked_in}, \code{risk_adjustment}, \code{csm},
-\code{loss_component}, \code{liability} and \code{accumulated_oci}) and \code{period}
-(the periods rolled forward).
+\code{present_value}, \code{present_value_locked_in}, \code{present_value_allocated},
+\code{risk_adjustment}, \code{csm}, \code{loss_component}, \code{liability} and
+\code{accumulated_oci}), \code{period} (the periods rolled forward) and
+\code{allocation_rates} (the rates per period at which profit or loss
+accretes the present value under an effective yield or projected
+crediting, the next first; empty under \code{"locked_in"}).
 }
 \description{
 A group of insurance contracts under IFRS 17's general measurement

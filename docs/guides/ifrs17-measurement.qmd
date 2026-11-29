@@ -75,6 +75,7 @@ cat(sprintf("%-24s %7.1f\n", names(b), unlist(b)), sep = "")
 ```text
 present_value             -355.4
 present_value_locked_in   -355.4
+present_value_allocated   -355.4
 risk_adjustment            120.0
 csm                        235.4
 loss_component               0.0
@@ -229,6 +230,53 @@ expense in profit; with it, profit sees the 39.0 of section 2 and the 10.8
 goes to OCI, where it is accumulated and recycled as the group runs off.
 A change in the cash flows themselves caused by a financial assumption
 (Example 6's crediting rate) is given as `financial_revision`.
+
+When financial risk changes the cash flows themselves, IFRS 17 allows two
+other allocations to profit (B132(a)): an effective yield, one constant rate
+revised at each period end so that the carrying amount accretes to the
+revised cash flows (`allocation = "effective_yield"`), and the crediting rates of each period times
+a constant (`allocation = "projected_crediting"`, with `crediting_rates` at recognition and, in each period, the rate
+credited and those expected after it). Example 15: a single premium of
+1,500 and 1,890 due after three years at 10%; after year 1 the rate falls to
+5% and the payment is revised to 1,802. The profit is the finance expense on
+the cash flows, the CSM's accretion left out, as the example leaves it:
+
+```{r}
+example_15 <- list(premiums = c(1500, 0, 0), claims = c(0, 0, 1890))
+revised <- list(premiums = c(1500, 0, 0), claims = c(0, 0, 1802))
+for (allocation in c("locked_in", "effective_yield", "projected_crediting")) {
+  crediting <- allocation == "projected_crediting"
+  g <- ifrs17_group(example_15, 0, discount_curve(1, 0.10), oci = TRUE, allocation = allocation,
+                    crediting_rates = if (crediting) rep(0.08, 3))
+  years <- list(
+    roll_forward(g, list(premiums = 1500), list(claims = c(0, 1802)), 0,
+                 current_curve = discount_curve(1, 0.05), financial_revision = revised,
+                 crediting_rates = if (crediting) c(0.08, 0.08, 0.03)),
+    roll_forward(g, list(), list(claims = 1802), 0, current_curve = discount_curve(1, 0.05)),
+    roll_forward(g, list(claims = 1802), list(claims = numeric(0)), 0)
+  )
+  profit <- sapply(years, function(y) {
+    bc <- y$by_component
+    y$finance_expenses_in_profit - bc$csm[bc$line == "finance_expenses"]
+  })
+  oci <- sapply(years, function(y) y$finance_expenses_in_oci)
+  cat(sprintf("%-20s profit %s   OCI %s\n", allocation, paste(sprintf("%6.1f", profit), collapse = " "),
+              paste(sprintf("%6.1f", oci), collapse = " ")))
+}
+```
+
+```text
+locked_in            profit   69.3  148.9  163.8   OCI  145.2  -67.2  -78.0
+effective_yield      profit  142.0  115.7  124.3   OCI   72.5  -34.0  -38.5
+projected_crediting  profit  142.0  156.0   84.1   OCI   72.5  -74.2    1.8
+```
+
+The total is the same in each, 214.5, 81.7 and 85.8 (the example, rounding
+each present value first, prints 215, 81 and 86, and 142, 116 and 124 for
+15A and 142, 156 and 84 for 15B), and the OCI sums to nil over the three
+years. The locked-in curve puts the revision to 1,802 in year 1's
+profit; the other two move the rates of the years to come instead, 7.41% a
+year for the effective yield (`allocation_rates`).
 
 ## 6. The premium allocation approach
 

@@ -21,7 +21,7 @@ use super::paa::{Lic, PaaBalances, PaaGroup, PaaOptions};
 use super::reinsurance::{
     CededCashFlows, NonPerformance, ReinsuranceBalances, ReinsuranceHeld, ReinsuranceOptions,
 };
-use super::{Balances, CashFlowTiming, ExpectedCashFlows, Group, GroupOptions};
+use super::{Balances, CashFlowTiming, ExpectedCashFlows, FinanceAllocation, Group, GroupOptions};
 use crate::discount::DiscountCurve;
 use crate::error::{Error, Result};
 use crate::fit_json::{count, document, field, floats, numbers};
@@ -129,6 +129,7 @@ fn balances_value(b: &Balances) -> Value {
     json!({
         "present_value": number_to_json(b.present_value),
         "present_value_locked_in": number_to_json(b.present_value_locked_in),
+        "present_value_allocated": number_to_json(b.present_value_allocated),
         "risk_adjustment": number_to_json(b.risk_adjustment),
         "csm": number_to_json(b.csm),
         "loss_component": number_to_json(b.loss_component),
@@ -139,6 +140,7 @@ fn balances_from_value(v: &Value) -> Read<Balances> {
     Ok(Balances {
         present_value: number(v, "present_value")?,
         present_value_locked_in: number(v, "present_value_locked_in")?,
+        present_value_allocated: number(v, "present_value_allocated")?,
         risk_adjustment: number(v, "risk_adjustment")?,
         csm: number(v, "csm")?,
         loss_component: number(v, "loss_component")?,
@@ -155,6 +157,8 @@ fn group_value(g: &Group) -> Value {
             "period_years": number_to_json(o.period_years),
             "oci": o.oci,
             "accretion_curve": o.accretion_curve.as_ref().map(curve_value),
+            "allocation": o.allocation.name(),
+            "crediting_rates": o.crediting_rates.as_deref().map(numbers),
         },
         "period": g.period,
         "view": view_value(&g.view),
@@ -163,6 +167,8 @@ fn group_value(g: &Group) -> Value {
         "acquisition_paid": number_to_json(g.acquisition_paid),
         "acquisition_recovered": number_to_json(g.acquisition_recovered),
         "recognised": g.recognised.as_ref().map(balances_value),
+        "crediting": numbers(&g.crediting),
+        "allocation_factor": number_to_json(g.allocation_factor),
     })
 }
 
@@ -174,6 +180,8 @@ fn group_from_value(v: &Value) -> Read<Group> {
         period_years: number(o, "period_years")?,
         oci: flag(o, "oci")?,
         accretion_curve: optional_curve(o, "accretion_curve")?,
+        allocation: allocation(o)?,
+        crediting_rates: optional_floats(o, "crediting_rates")?,
     };
     let recognised = match field(v, "recognised")? {
         Value::Null => None,
@@ -189,7 +197,16 @@ fn group_from_value(v: &Value) -> Read<Group> {
         acquisition_paid: number(v, "acquisition_paid")?,
         acquisition_recovered: number(v, "acquisition_recovered")?,
         recognised,
+        crediting: floats(v, "crediting")?,
+        allocation_factor: number(v, "allocation_factor")?,
     })
+}
+
+fn allocation(v: &Value) -> Read<FinanceAllocation> {
+    field(v, "allocation")?
+        .as_str()
+        .and_then(FinanceAllocation::from_name)
+        .ok_or_else(|| "\"allocation\" is not an allocation's name".to_string())
 }
 
 fn paa_value(g: &PaaGroup) -> Value {

@@ -3029,17 +3029,19 @@ HierarchicalCredibilityR$values <- function() .Call(wrap__HierarchicalCredibilit
 
 Ifrs17GroupR <- new.env(parent = emptyenv())
 
+Ifrs17GroupR$allocation_rates <- function() .Call(wrap__Ifrs17GroupR__allocation_rates, self)
+
 Ifrs17GroupR$as_expected <- function() .Call(wrap__Ifrs17GroupR__as_expected, self)
 
 Ifrs17GroupR$balances <- function() .Call(wrap__Ifrs17GroupR__balances, self)
 
 Ifrs17GroupR$from_json <- function(text) rust_native_result(.Call(wrap__Ifrs17GroupR__from_json, text))
 
-Ifrs17GroupR$new <- function(expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve) rust_native_result(.Call(wrap__Ifrs17GroupR__new, expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve))
+Ifrs17GroupR$new <- function(expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve, allocation, crediting_rates) rust_native_result(.Call(wrap__Ifrs17GroupR__new, expected, risk_adjustment, maturities, rates, coverage_units, discount_coverage_units, period_years, oci, accretion_curve, allocation, crediting_rates))
 
 Ifrs17GroupR$period <- function() .Call(wrap__Ifrs17GroupR__period, self)
 
-Ifrs17GroupR$roll_forward <- function(actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision) rust_native_result(.Call(wrap__Ifrs17GroupR__roll_forward, self, actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision))
+Ifrs17GroupR$roll_forward <- function(actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision, crediting_rates) rust_native_result(.Call(wrap__Ifrs17GroupR__roll_forward, self, actual, expected, risk_adjustment, risk_adjustment_released, acquisition_recovered, future_coverage_units, current_curve, financial_revision, crediting_rates))
 
 Ifrs17GroupR$to_json <- function() .Call(wrap__Ifrs17GroupR__to_json, self)
 
