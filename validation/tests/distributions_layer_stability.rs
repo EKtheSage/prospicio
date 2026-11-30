@@ -454,7 +454,7 @@ fn moderate_layers_below_the_attachment_keep_the_closed_form() {
             - d.layer_second_moment(a, 0.0)
             - 2.0 * a * d.layer(l, a);
         let got = d.layer_second_moment(l, a);
-        assert!(close(got, want, 1e-12), "{name}: {got} vs {want}");
+        assert!(close(got, want, 1e-14), "{name}: {got} vs {want}");
     }
 }
 
