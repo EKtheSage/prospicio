@@ -1,9 +1,10 @@
 //! Python bindings for `prospicio_pricing::earned`: written, earned,
-//! unearned and in-force amounts from policy dates.
+//! unearned and in-force amounts from policy dates, with short-rate
+//! cancellations and audit adjustments.
 
 use prospicio_pricing::earned::{
-    Date, EarningMethod, Windows, earned_exposure as core_earned_exposure,
-    in_force as core_in_force, policies_from_columns,
+    Date, EarningMethod, Policy, ShortRate, ShortRateTable, Windows,
+    earned_exposure as core_earned_exposure, in_force as core_in_force, policies_from_columns,
 };
 use prospicio_pricing::ratemaking::PeriodKind;
 use pyo3::exceptions::PyValueError;
@@ -35,6 +36,26 @@ fn to_dates(objs: &[Bound<'_, PyAny>]) -> PyResult<Vec<Date>> {
 
 type Change<'py> = (usize, Bound<'py, PyAny>, f64);
 
+/// A short rate from a ``ShortRate``, a ``ShortRateTable`` or a penalty
+/// (a number).
+fn to_short_rate(obj: &Bound<'_, PyAny>) -> PyResult<ShortRate> {
+    if let Ok(rate) = obj.extract::<PyRef<'_, PyShortRate>>() {
+        return Ok(rate.inner.clone());
+    }
+    if let Ok(table) = obj.extract::<PyRef<'_, PyShortRateTable>>() {
+        return Ok(ShortRate::Table(table.inner.clone()));
+    }
+    if let Ok(penalty) = obj.extract::<f64>() {
+        let rate = ShortRate::Penalty(penalty);
+        rate.retained_share(0.0).map_err(to_py)?;
+        return Ok(rate);
+    }
+    Err(PyValueError::new_err(
+        "a short rate must be a ShortRate, a ShortRateTable or a penalty (a number)",
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn policies(
     effective: &[Bound<'_, PyAny>],
     expiration: &[Bound<'_, PyAny>],
@@ -42,7 +63,9 @@ fn policies(
     label: Option<Vec<String>>,
     changes: Option<Vec<Change<'_>>>,
     cancellation: Option<Vec<Option<Bound<'_, PyAny>>>>,
-) -> PyResult<Vec<prospicio_pricing::earned::Policy>> {
+    short_rate: Option<Vec<Option<Bound<'_, PyAny>>>>,
+    audits: Option<Vec<Change<'_>>>,
+) -> PyResult<Vec<Policy>> {
     let changes = changes
         .unwrap_or_default()
         .iter()
@@ -53,15 +76,71 @@ fn policies(
         .iter()
         .map(|c| c.as_ref().map(to_date).transpose())
         .collect::<PyResult<Vec<_>>>()?;
-    policies_from_columns(
+    let rates = short_rate
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.as_ref().map(to_short_rate).transpose())
+        .collect::<PyResult<Vec<_>>>()?;
+    let audits = audits
+        .unwrap_or_default()
+        .iter()
+        .map(|(k, date, amount)| Ok((*k, to_date(date)?, *amount)))
+        .collect::<PyResult<Vec<_>>>()?;
+    if !rates.is_empty() && rates.len() != effective.len() {
+        return Err(PyValueError::new_err(format!(
+            "short_rate has {} entries for {} policies",
+            rates.len(),
+            effective.len()
+        )));
+    }
+    if let Some(bad) = audits.iter().find(|a| a.0 >= effective.len()) {
+        return Err(PyValueError::new_err(format!(
+            "an audit names policy {}, and there are {}",
+            bad.0 + 1,
+            effective.len()
+        )));
+    }
+    // A short-rate cancellation is made below, after the policies are
+    // built without it.
+    let mut pro_rata = cancellation.clone();
+    let mut short_rated = Vec::new();
+    for (k, rate) in rates.iter().enumerate() {
+        let Some(rate) = rate else { continue };
+        match cancellation.get(k).copied().flatten() {
+            Some(date) => {
+                short_rated.push((k, date, rate));
+                pro_rata[k] = None;
+            }
+            None => {
+                return Err(PyValueError::new_err(format!(
+                    "policy {}: a short rate needs a cancellation date",
+                    k + 1
+                )));
+            }
+        }
+    }
+    let mut built = policies_from_columns(
         &to_dates(effective)?,
         &to_dates(expiration)?,
         amount,
         &label.unwrap_or_default(),
         &changes,
-        &cancellation,
+        &pro_rata,
     )
-    .map_err(to_py)
+    .map_err(to_py)?;
+    for (k, date, rate) in short_rated {
+        let policy = built[k].clone();
+        built[k] = policy
+            .cancelled_short_rate(date, rate)
+            .map_err(|e| PyValueError::new_err(format!("policy {}: {e}", k + 1)))?;
+    }
+    for (k, date, adjustment) in audits {
+        let policy = built[k].clone();
+        built[k] = policy
+            .audited(date, adjustment)
+            .map_err(|e| PyValueError::new_err(format!("policy {}: {e}", k + 1)))?;
+    }
+    Ok(built)
 }
 
 /// Written, earned, unearned and in-force amounts of a table of policies,
@@ -101,6 +180,17 @@ fn policies(
 ///     and the full-term amount from that date.
 /// cancellation : list of (date or None), optional
 ///     A cancellation date a policy, the first day not in force.
+/// short_rate : list of (ShortRate, ShortRateTable, float or None), optional
+///     A short-rate cancellation a policy: the policy's ``cancellation``
+///     date is then a short-rate one, the insurer keeping a share of the
+///     pro-rata unearned premium. A number is a ``ShortRate.penalty``, a
+///     ``ShortRateTable`` is read as ``ShortRate.table``. ``None`` is a
+///     pro-rata cancellation, or none. A policy with a short rate needs a
+///     cancellation date.
+/// audits : list of (int, date, float), optional
+///     Audit adjustments: the position of the policy (from 0), the date
+///     and the signed amount, written and earned on that date (so never
+///     unearned or in force). A policy can have several.
 ///
 /// Returns
 /// -------
@@ -113,8 +203,8 @@ fn policies(
 /// ------
 /// ValueError
 ///     For columns of different lengths, a date that does not exist, an
-///     unknown ``kind`` or ``method``, or a policy, change or
-///     cancellation that is not valid.
+///     unknown ``kind`` or ``method``, or a policy, change, cancellation,
+///     short rate or audit that is not valid.
 ///
 /// Examples
 /// --------
@@ -124,7 +214,7 @@ fn policies(
 /// >>> t["written"], t["earned"]
 /// ([1.0, 0.0], [0.25, 0.75])
 #[pyfunction]
-#[pyo3(signature = (effective, expiration, amount, windows, kind = "calendar", method = "daily", valuation = None, label = None, changes = None, cancellation = None))]
+#[pyo3(signature = (effective, expiration, amount, windows, kind = "calendar", method = "daily", valuation = None, label = None, changes = None, cancellation = None, short_rate = None, audits = None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn earned_exposure<'py>(
     py: Python<'py>,
@@ -138,6 +228,8 @@ pub(crate) fn earned_exposure<'py>(
     label: Option<Vec<String>>,
     changes: Option<Vec<Change<'py>>>,
     cancellation: Option<Vec<Option<Bound<'py, PyAny>>>>,
+    short_rate: Option<Vec<Option<Bound<'py, PyAny>>>>,
+    audits: Option<Vec<Change<'py>>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let kind =
         PeriodKind::from_name(kind).ok_or_else(|| unknown_name("kind", kind, PeriodKind::NAMES))?;
@@ -150,6 +242,8 @@ pub(crate) fn earned_exposure<'py>(
         label,
         changes,
         cancellation,
+        short_rate,
+        audits,
     )?;
     let windows = Windows::new(to_dates(&windows)?).map_err(to_py)?;
     let valuation = valuation.as_ref().map(to_date).transpose()?;
@@ -245,6 +339,194 @@ pub(crate) fn in_force<'py>(
         None,
         changes,
         cancellation,
+        None,
+        None,
     )?;
     Ok(core_in_force(&policies, to_date(&date)?))
+}
+
+/// A short-rate table: the earned share of the term by the share of the
+/// term elapsed, for a cancellation that keeps more than the pro-rata
+/// premium, as a bureau or a company files it.
+///
+/// The knots ``(elapsed, earned)`` are shares of the term, read by linear
+/// interpolation. The first knot is at ``elapsed = 0`` and the last at
+/// ``(1, 1)``; the elapsed shares increase, the earned shares do not
+/// decrease, and every earned share is at least its elapsed share. No
+/// bureau's table is shipped: the caller supplies one.
+///
+/// Parameters
+/// ----------
+/// knots : list of (float, float)
+///
+/// Raises
+/// ------
+/// ValueError
+///     For fewer than two knots, a share outside ``[0, 1]``, a first knot
+///     not at elapsed 0 or a last not at ``(1, 1)``, elapsed shares that do
+///     not increase, earned shares that decrease, or a share earned below
+///     pro rata.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import ShortRateTable
+/// >>> table = ShortRateTable([(0.0, 0.1), (0.5, 0.6), (1.0, 1.0)])
+/// >>> round(table.earned_share(0.25), 12)
+/// 0.35
+#[pyclass(name = "ShortRateTable", module = "prospicio.pricing", frozen)]
+pub(crate) struct PyShortRateTable {
+    inner: ShortRateTable,
+}
+
+#[pymethods]
+impl PyShortRateTable {
+    #[new]
+    fn new(knots: Vec<(f64, f64)>) -> PyResult<Self> {
+        Ok(Self {
+            inner: ShortRateTable::new(knots).map_err(to_py)?,
+        })
+    }
+
+    /// The knots, each ``(elapsed share, earned share)``, as given.
+    #[getter]
+    fn knots(&self) -> Vec<(f64, f64)> {
+        self.inner.knots().to_vec()
+    }
+
+    /// The short-rate earned share of the term when ``elapsed`` of it has
+    /// run, interpolated linearly; ``elapsed`` is clamped to ``[0, 1]``.
+    ///
+    /// Parameters
+    /// ----------
+    /// elapsed : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn earned_share(&self, elapsed: f64) -> f64 {
+        self.inner.earned_share(elapsed)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("ShortRateTable(knots={:?})", self.inner.knots())
+    }
+}
+
+/// How much premium the insurer keeps when a policy is cancelled short
+/// rate: a fixed penalty or a ``ShortRateTable``.
+///
+/// Build one with ``ShortRate.penalty`` or ``ShortRate.table``, and give it
+/// to ``earned_exposure`` through ``short_rate``.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import ShortRate, ShortRateTable
+/// >>> ShortRate.penalty(0.1).retained_share(0.3)
+/// 0.1
+/// >>> table = ShortRateTable([(0.0, 0.1), (0.25, 0.4), (1.0, 1.0)])
+/// >>> round(ShortRate.table(table).retained_share(0.25), 12)
+/// 0.2
+#[pyclass(name = "ShortRate", module = "prospicio.pricing", frozen)]
+pub(crate) struct PyShortRate {
+    inner: ShortRate,
+}
+
+#[pymethods]
+impl PyShortRate {
+    /// The share of the pro-rata unearned premium kept as a penalty, in
+    /// ``[0, 1]``, whenever the policy is cancelled: 0.1 returns 90% of
+    /// pro rata, 0 is a pro-rata cancellation and 1 returns nothing.
+    ///
+    /// Parameters
+    /// ----------
+    /// share : float
+    ///
+    /// Returns
+    /// -------
+    /// ShortRate
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``share`` is not finite or outside ``[0, 1]``.
+    #[staticmethod]
+    fn penalty(share: f64) -> PyResult<Self> {
+        let rate = ShortRate::Penalty(share);
+        rate.retained_share(0.0).map_err(to_py)?;
+        Ok(Self { inner: rate })
+    }
+
+    /// A short rate read from a table of the earned share by the share of
+    /// the term elapsed.
+    ///
+    /// Parameters
+    /// ----------
+    /// table : ShortRateTable
+    ///
+    /// Returns
+    /// -------
+    /// ShortRate
+    #[staticmethod]
+    fn table(table: PyRef<'_, PyShortRateTable>) -> Self {
+        Self {
+            inner: ShortRate::Table(table.inner.clone()),
+        }
+    }
+
+    /// The share of the pro-rata unearned premium the insurer keeps when
+    /// ``elapsed`` of the term has run, in ``[0, 1]``. For a table earning
+    /// ``s`` at ``elapsed = t`` it is ``(s - t) / (1 - t)``; at the end of
+    /// the term nothing is unearned and it is 0.
+    ///
+    /// Parameters
+    /// ----------
+    /// elapsed : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``elapsed`` is not finite.
+    fn retained_share(&self, elapsed: f64) -> PyResult<f64> {
+        self.inner.retained_share(elapsed).map_err(to_py)
+    }
+
+    /// ``"penalty"`` or ``"table"``.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match &self.inner {
+            ShortRate::Penalty(_) => "penalty",
+            ShortRate::Table(_) => "table",
+            _ => "other",
+        }
+    }
+
+    /// The penalty share (a float) or the ``ShortRateTable``.
+    #[getter]
+    fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match &self.inner {
+            ShortRate::Penalty(p) => Ok(p.into_pyobject(py)?.into_any().unbind()),
+            ShortRate::Table(t) => {
+                Ok(Py::new(py, PyShortRateTable { inner: t.clone() })?.into_any())
+            }
+            other => Err(PyValueError::new_err(format!(
+                "no value for the short rate {other:?}"
+            ))),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.inner {
+            ShortRate::Penalty(p) => format!("ShortRate.penalty({p})"),
+            ShortRate::Table(t) => {
+                format!("ShortRate.table(ShortRateTable(knots={:?}))", t.knots())
+            }
+            other => {
+                format!("ShortRate({other:?})")
+            }
+        }
+    }
 }

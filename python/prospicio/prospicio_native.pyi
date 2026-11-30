@@ -11551,6 +11551,139 @@ class DealRun:
         """
 
 @final
+class DeductiblePlan:
+    """
+    A large deductible policy: the insured reimburses the insurer for each
+    occurrence's losses up to a per-occurrence deductible, and for no more
+    than an aggregate limit ``M`` in the year; the insurer keeps the rest.
+    
+    The premium is balanced as a retrospective plan is: a guaranteed-cost
+    policy would charge ``T (e + E)``; under the deductible the insured
+    instead pays the premium ``P`` and is billed ``c R`` for its expected
+    reimbursements ``R``, and the premium makes up the rest,
+    ``P = T (e + E - (1 - u) c R)`` with ``u`` the share of the bill the
+    insurer expects not to collect. ``quote`` reads the plan's amounts from
+    an ``InsuranceCharge``: a Table L of the losses held to the
+    per-occurrence deductible (``InsuranceCharge.table_l``) on ``E``, or the
+    Table M of the whole aggregate when there is no per-occurrence
+    deductible.
+    
+    Parameters
+    ----------
+    expected_loss : float
+        The unlimited expected losses ``E``.
+    aggregate_limit : float
+        The aggregate limit ``M`` on the reimbursements; ``inf`` for none.
+    expense : float
+        Expenses and profit ``e``.
+    loss_conversion : float, default 1.0
+        The loss conversion factor ``c`` on the reimbursements.
+    tax_multiplier : float, default 1.0
+        The tax multiplier ``T``, applied to the premium only.
+    uncollectible : float, default 0.0
+        The share ``u`` of the billed reimbursements the insurer expects
+        not to collect, loaded into the premium.
+    
+    Raises
+    ------
+    ValueError
+        Unless ``E``, ``c`` and ``T`` are positive and finite, ``e`` is
+        non-negative and finite, ``M`` is non-negative (infinity allowed)
+        and ``0 <= u <= 1``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import DeductiblePlan, InsuranceCharge
+    >>> years = [0.0, 10.0, 30.0, 50.0, 70.0, 90.0, 120.0, 150.0, 200.0, 280.0]
+    >>> table = InsuranceCharge.from_sample(years)
+    >>> plan = DeductiblePlan(100.0, 0.0, 30.0)
+    >>> plan.quote(table).premium == plan.guaranteed_cost()
+    True
+    """
+    def __new__(cls, /, expected_loss: float, aggregate_limit: float, expense: float, loss_conversion: float = 1.0, tax_multiplier: float = 1.0, uncollectible: float = 0.0) -> DeductiblePlan: ...
+    def __repr__(self, /) -> str: ...
+    def guaranteed_cost(self, /) -> float:
+        """
+        The guaranteed-cost premium ``T (e + E)``: the premium with no
+        deductible, which an aggregate limit of 0 gives too.
+        
+        Returns
+        -------
+        float
+        """
+    def quote(self, /, charge: InsuranceCharge) -> DeductibleQuote:
+        """
+        The plan's expected amounts under the aggregate distribution
+        behind ``charge``.
+        
+        Parameters
+        ----------
+        charge : InsuranceCharge
+            A Table L of the losses held to the per-occurrence deductible
+            on the plan's expected loss, or the Table M of the whole
+            aggregate when there is no per-occurrence deductible.
+        
+        Returns
+        -------
+        DeductibleQuote
+        
+        Raises
+        ------
+        ValueError
+            If the table's expected loss is not the plan's (a limited Table
+            M not turned into a Table L), if the reimbursements billed
+            exceed the expenses and expected losses so that the premium
+            would be negative, or if an amount is not finite.
+        """
+
+@final
+class DeductibleQuote:
+    """
+    The expected amounts of a ``DeductiblePlan``, from ``quote``.
+    
+    Attributes
+    ----------
+    entry_ratio : float
+        The entry ratio of the aggregate limit, ``M / E``; infinite with no
+        aggregate limit.
+    per_occurrence_excess : float
+        The insurer's expected losses above the per-occurrence deductible.
+    aggregate_excess : float
+        The insurer's expected losses above the aggregate limit.
+    insurer_loss : float
+        The insurer's whole expected loss: the two above.
+    reimbursement : float
+        The insured's expected reimbursement ``R``.
+    billed : float
+        What the insured is expected to be billed for it, ``c R``.
+    uncollectible : float
+        The part of the bill the insurer expects not to collect.
+    premium : float
+        The premium ``P = T (e + E - (1 - u) c R)``.
+    insured_cost : float
+        The insured's expected cost, ``P + c R``.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def aggregate_excess(self, /) -> float: ...
+    @property
+    def billed(self, /) -> float: ...
+    @property
+    def entry_ratio(self, /) -> float: ...
+    @property
+    def insured_cost(self, /) -> float: ...
+    @property
+    def insurer_loss(self, /) -> float: ...
+    @property
+    def per_occurrence_excess(self, /) -> float: ...
+    @property
+    def premium(self, /) -> float: ...
+    @property
+    def reimbursement(self, /) -> float: ...
+    @property
+    def uncollectible(self, /) -> float: ...
+
+@final
 class Design:
     """
     A design matrix with an offset and prior weights.
@@ -13320,6 +13453,147 @@ class Distortion:
         list of float
             Non-negative, summing to 1.
         """
+
+@final
+class DividendPlan:
+    """
+    A participating policy: the premium ``P`` is paid up front, and at
+    expiration the insurer returns a dividend
+    ``D(L) = f P + min(D_max, s max(L_0 - L, 0))`` that grows as the year's
+    losses ``L`` fall below a threshold ``L_0``.
+    
+    The expected sliding dividend is read from the savings of the losses'
+    table (an ``InsuranceCharge``). The flat part is paid whatever the
+    losses.
+    
+    Parameters
+    ----------
+    premium : float
+        The premium ``P``.
+    share : float
+        The share ``s`` of the shortfall below the threshold returned, in
+        ``(0, 1]``.
+    flat : float, default 0.0
+        The flat dividend ``f``, a share of the premium, in ``[0, 1)``.
+    maximum : float, default inf
+        The cap ``D_max`` on the sliding dividend; ``inf`` for none.
+    
+    Raises
+    ------
+    ValueError
+        Unless ``P`` is positive and finite, ``0 < s <= 1``,
+        ``0 <= f < 1`` and ``D_max`` is non-negative (infinity allowed).
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import DividendPlan, InsuranceCharge
+    >>> table = InsuranceCharge.from_sample([60.0])
+    >>> plan = DividendPlan(100.0, 0.5)
+    >>> plan.evaluate(table, 70.0).expected_dividend
+    5.0
+    >>> round(plan.balance(table, 95.0).threshold, 9)
+    70.0
+    """
+    def __new__(cls, /, premium: float, share: float, flat: float = 0.0, maximum: float = ...) -> DividendPlan: ...
+    def __repr__(self, /) -> str: ...
+    def balance(self, /, charge: InsuranceCharge, net_premium: float) -> DividendResult:
+        """
+        The threshold ``L_0`` at which the expected net premium
+        ``P - E[D]`` is ``net_premium``: for example the guaranteed-cost
+        premium the plan must still collect.
+        
+        Parameters
+        ----------
+        charge : InsuranceCharge
+        net_premium : float
+        
+        Returns
+        -------
+        DividendResult
+        
+        Raises
+        ------
+        ValueError
+            If the target is not finite, above the premium less the flat
+            dividend, or below the premium less the flat dividend and the
+            cap (or approached only at no finite threshold).
+        """
+    def dividend(self, /, threshold: float, loss: float) -> float:
+        """
+        The dividend ``D(L)`` for the losses ``L`` at the threshold
+        ``L_0``.
+        
+        Parameters
+        ----------
+        threshold : float
+        loss : float
+        
+        Returns
+        -------
+        float
+        """
+    def evaluate(self, /, charge: InsuranceCharge, threshold: float) -> DividendResult:
+        """
+        The expected dividend at the threshold ``L_0`` under the losses'
+        distribution behind ``charge``.
+        
+        Parameters
+        ----------
+        charge : InsuranceCharge
+            A Table M of the losses the dividend reads, or a Table L when
+            they are held to a per-occurrence limit.
+        threshold : float
+        
+        Returns
+        -------
+        DividendResult
+        
+        Raises
+        ------
+        ValueError
+            Unless the threshold is non-negative and finite.
+        """
+    @property
+    def premium(self, /) -> float:
+        """
+        The premium ``P``.
+        """
+
+@final
+class DividendResult:
+    """
+    The expected dividend of a ``DividendPlan`` at a threshold, from
+    ``evaluate`` and ``balance``.
+    
+    Attributes
+    ----------
+    threshold : float
+        The threshold loss ``L_0`` below which the sliding dividend is paid.
+    entry_ratio : float
+        Its entry ratio ``L_0 / E``.
+    entry_ratio_cap : float
+        The entry ratio at and below which the cap on the sliding dividend
+        binds; 0 when it never binds.
+    expected_dividend : float
+        The expected dividend ``E[D]``, flat part included.
+    net_premium : float
+        The expected net premium ``P - E[D]``.
+    dividend_ratio : float
+        The expected dividend ratio ``E[D] / P``.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def dividend_ratio(self, /) -> float: ...
+    @property
+    def entry_ratio(self, /) -> float: ...
+    @property
+    def entry_ratio_cap(self, /) -> float: ...
+    @property
+    def expected_dividend(self, /) -> float: ...
+    @property
+    def net_premium(self, /) -> float: ...
+    @property
+    def threshold(self, /) -> float: ...
 
 @final
 class DoubleGlm:
@@ -35564,6 +35838,143 @@ class SeverityFit:
         """
 
 @final
+class ShortRate:
+    """
+    How much premium the insurer keeps when a policy is cancelled short
+    rate: a fixed penalty or a ``ShortRateTable``.
+    
+    Build one with ``ShortRate.penalty`` or ``ShortRate.table``, and give it
+    to ``earned_exposure`` through ``short_rate``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import ShortRate, ShortRateTable
+    >>> ShortRate.penalty(0.1).retained_share(0.3)
+    0.1
+    >>> table = ShortRateTable([(0.0, 0.1), (0.25, 0.4), (1.0, 1.0)])
+    >>> round(ShortRate.table(table).retained_share(0.25), 12)
+    0.2
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def kind(self, /) -> str:
+        """
+        ``"penalty"`` or ``"table"``.
+        """
+    @staticmethod
+    def penalty(share: float) -> ShortRate:
+        """
+        The share of the pro-rata unearned premium kept as a penalty, in
+        ``[0, 1]``, whenever the policy is cancelled: 0.1 returns 90% of
+        pro rata, 0 is a pro-rata cancellation and 1 returns nothing.
+        
+        Parameters
+        ----------
+        share : float
+        
+        Returns
+        -------
+        ShortRate
+        
+        Raises
+        ------
+        ValueError
+            If ``share`` is not finite or outside ``[0, 1]``.
+        """
+    def retained_share(self, /, elapsed: float) -> float:
+        """
+        The share of the pro-rata unearned premium the insurer keeps when
+        ``elapsed`` of the term has run, in ``[0, 1]``. For a table earning
+        ``s`` at ``elapsed = t`` it is ``(s - t) / (1 - t)``; at the end of
+        the term nothing is unearned and it is 0.
+        
+        Parameters
+        ----------
+        elapsed : float
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``elapsed`` is not finite.
+        """
+    @staticmethod
+    def table(table: ShortRateTable) -> ShortRate:
+        """
+        A short rate read from a table of the earned share by the share of
+        the term elapsed.
+        
+        Parameters
+        ----------
+        table : ShortRateTable
+        
+        Returns
+        -------
+        ShortRate
+        """
+    @property
+    def value(self, /) -> Any:
+        """
+        The penalty share (a float) or the ``ShortRateTable``.
+        """
+
+@final
+class ShortRateTable:
+    """
+    A short-rate table: the earned share of the term by the share of the
+    term elapsed, for a cancellation that keeps more than the pro-rata
+    premium, as a bureau or a company files it.
+    
+    The knots ``(elapsed, earned)`` are shares of the term, read by linear
+    interpolation. The first knot is at ``elapsed = 0`` and the last at
+    ``(1, 1)``; the elapsed shares increase, the earned shares do not
+    decrease, and every earned share is at least its elapsed share. No
+    bureau's table is shipped: the caller supplies one.
+    
+    Parameters
+    ----------
+    knots : list of (float, float)
+    
+    Raises
+    ------
+    ValueError
+        For fewer than two knots, a share outside ``[0, 1]``, a first knot
+        not at elapsed 0 or a last not at ``(1, 1)``, elapsed shares that do
+        not increase, earned shares that decrease, or a share earned below
+        pro rata.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import ShortRateTable
+    >>> table = ShortRateTable([(0.0, 0.1), (0.5, 0.6), (1.0, 1.0)])
+    >>> round(table.earned_share(0.25), 12)
+    0.35
+    """
+    def __new__(cls, /, knots: Sequence[tuple[float, float]]) -> ShortRateTable: ...
+    def __repr__(self, /) -> str: ...
+    def earned_share(self, /, elapsed: float) -> float:
+        """
+        The short-rate earned share of the term when ``elapsed`` of it has
+        run, interpolated linearly; ``elapsed`` is clamped to ``[0, 1]``.
+        
+        Parameters
+        ----------
+        elapsed : float
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def knots(self, /) -> list[tuple[float, float]]:
+        """
+        The knots, each ``(elapsed share, earned share)``, as given.
+        """
+
+@final
 class SizeOfLoss:
     """
     A severity read from a size-of-loss table: claim counts and loss totals
@@ -42587,7 +42998,7 @@ def dyadic_lattice_step(atoms: Sequence[float], depth: int = 16) -> tuple[float,
     ((3.0, 0.0), None)
     """
 
-def earned_exposure(effective: Sequence[Any], expiration: Sequence[Any], amount: Sequence[float], windows: Sequence[Any], kind: str = "calendar", method: str = "daily", valuation: Any |None = None, label: Sequence[str] |None = None, changes: Sequence[tuple[int, Any, float]] |None = None, cancellation: Sequence[Any |None] |None = None) -> dict:
+def earned_exposure(effective: Sequence[Any], expiration: Sequence[Any], amount: Sequence[float], windows: Sequence[Any], kind: str = "calendar", method: str = "daily", valuation: Any |None = None, label: Sequence[str] |None = None, changes: Sequence[tuple[int, Any, float]] |None = None, cancellation: Sequence[Any |None] |None = None, short_rate: Sequence[Any |None] |None = None, audits: Sequence[tuple[int, Any, float]] |None = None) -> dict:
     """
     Written, earned, unearned and in-force amounts of a table of policies,
     by window and label.
@@ -42626,6 +43037,17 @@ def earned_exposure(effective: Sequence[Any], expiration: Sequence[Any], amount:
         and the full-term amount from that date.
     cancellation : list of (date or None), optional
         A cancellation date a policy, the first day not in force.
+    short_rate : list of (ShortRate, ShortRateTable, float or None), optional
+        A short-rate cancellation a policy: the policy's ``cancellation``
+        date is then a short-rate one, the insurer keeping a share of the
+        pro-rata unearned premium. A number is a ``ShortRate.penalty``, a
+        ``ShortRateTable`` is read as ``ShortRate.table``. ``None`` is a
+        pro-rata cancellation, or none. A policy with a short rate needs a
+        cancellation date.
+    audits : list of (int, date, float), optional
+        Audit adjustments: the position of the policy (from 0), the date
+        and the signed amount, written and earned on that date (so never
+        unearned or in force). A policy can have several.
     
     Returns
     -------
@@ -42638,8 +43060,8 @@ def earned_exposure(effective: Sequence[Any], expiration: Sequence[Any], amount:
     ------
     ValueError
         For columns of different lengths, a date that does not exist, an
-        unknown ``kind`` or ``method``, or a policy, change or
-        cancellation that is not valid.
+        unknown ``kind`` or ``method``, or a policy, change, cancellation,
+        short rate or audit that is not valid.
     
     Examples
     --------

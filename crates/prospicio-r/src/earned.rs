@@ -5,7 +5,8 @@
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_pricing::earned::{
-    Date, EarningMethod, Policy, Windows, earned_exposure, in_force, policies_from_columns,
+    Date, EarningMethod, Policy, ShortRate, ShortRateTable, Windows, earned_exposure, in_force,
+    policies_from_columns,
 };
 use prospicio_pricing::ratemaking::PeriodKind;
 
@@ -23,6 +24,75 @@ fn optional(text: &str) -> Result<Option<Date>> {
     }
 }
 
+/// Short-rate cancellations and audit adjustments, by policy (counting
+/// from 1 for the audits), as R passes them: `penalty` a policy (NaN for
+/// none) and `elapsed` and `earned` the knots of a short-rate table a
+/// policy (empty for none).
+struct Extras<'a> {
+    penalty: &'a [f64],
+    elapsed: &'a List,
+    earned: &'a List,
+    audit_policy: &'a [f64],
+    audit_date: &'a [String],
+    audit_amount: &'a [f64],
+}
+
+fn knots(x: Robj) -> Vec<f64> {
+    x.as_real_vector().unwrap_or_default()
+}
+
+fn table_of(elapsed: &[f64], earned: &[f64]) -> Result<ShortRateTable> {
+    if elapsed.len() != earned.len() {
+        return Err(Error::Other(
+            "the table's elapsed and earned knots differ in length".into(),
+        ));
+    }
+    ShortRateTable::new(
+        elapsed
+            .iter()
+            .copied()
+            .zip(earned.iter().copied())
+            .collect(),
+    )
+    .map_err(to_r)
+}
+
+/// The short rate of each policy, `None` for none.
+fn short_rates(extras: &Extras, n: usize) -> Result<Vec<Option<ShortRate>>> {
+    let (p, e, g) = (
+        extras.penalty.len(),
+        extras.elapsed.len(),
+        extras.earned.len(),
+    );
+    if p == 0 && e == 0 && g == 0 {
+        return Ok(Vec::new());
+    }
+    if p != n || e != n || g != n {
+        return Err(Error::Other(format!(
+            "short_rate has {} entries for {n} policies",
+            p.max(e).max(g)
+        )));
+    }
+    extras
+        .elapsed
+        .values()
+        .zip(extras.earned.values())
+        .zip(extras.penalty)
+        .map(|((elapsed, earned), &penalty)| {
+            let (elapsed, earned) = (knots(elapsed), knots(earned));
+            if !elapsed.is_empty() || !earned.is_empty() {
+                Ok(Some(ShortRate::Table(table_of(&elapsed, &earned)?)))
+            } else if penalty.is_nan() {
+                Ok(None)
+            } else {
+                let rate = ShortRate::Penalty(penalty);
+                rate.retained_share(0.0).map_err(to_r)?;
+                Ok(Some(rate))
+            }
+        })
+        .collect()
+}
+
 /// The policies of the columns R passes; `change_policy` counts from 1.
 #[allow(clippy::too_many_arguments)]
 fn policies(
@@ -34,6 +104,7 @@ fn policies(
     change_date: &[String],
     change_amount: &[f64],
     cancellation: &[String],
+    extras: &Extras,
 ) -> Result<Vec<Policy>> {
     if change_policy.len() != change_date.len() || change_policy.len() != change_amount.len() {
         return Err(Error::Other(
@@ -57,15 +128,72 @@ fn policies(
         .iter()
         .map(|c| optional(c))
         .collect::<Result<Vec<_>>>()?;
-    policies_from_columns(
+    let n = effective.len();
+    let rates = short_rates(extras, n)?;
+    if extras.audit_policy.len() != extras.audit_date.len()
+        || extras.audit_policy.len() != extras.audit_amount.len()
+    {
+        return Err(Error::Other(
+            "the audits' policy, date and amount columns differ in length".into(),
+        ));
+    }
+    let audit_dates = dates(extras.audit_date)?;
+    let audits = extras
+        .audit_policy
+        .iter()
+        .zip(audit_dates)
+        .zip(extras.audit_amount)
+        .map(|((&k, date), &amount)| {
+            let k = whole(k, "the audits' policy")? as usize;
+            if k == 0 || k > n {
+                return Err(Error::Other(format!(
+                    "an audit names policy {k}, and there are {n}"
+                )));
+            }
+            Ok((k - 1, date, amount))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // A short-rate cancellation is made after the policies are built
+    // without it.
+    let mut pro_rata = cancellation.clone();
+    let mut short_rated = Vec::new();
+    for (k, rate) in rates.iter().enumerate() {
+        let Some(rate) = rate else { continue };
+        match cancellation.get(k).copied().flatten() {
+            Some(date) => {
+                short_rated.push((k, date, rate));
+                pro_rata[k] = None;
+            }
+            None => {
+                return Err(Error::Other(format!(
+                    "policy {}: a short rate needs a cancellation date",
+                    k + 1
+                )));
+            }
+        }
+    }
+    let mut built = policies_from_columns(
         &dates(effective)?,
         &dates(expiration)?,
         amount,
         label,
         &changes,
-        &cancellation,
+        &pro_rata,
     )
-    .map_err(to_r)
+    .map_err(to_r)?;
+    for (k, date, rate) in short_rated {
+        built[k] = built[k]
+            .clone()
+            .cancelled_short_rate(date, rate)
+            .map_err(|e| Error::Other(format!("policy {}: {e}", k + 1)))?;
+    }
+    for (k, date, adjustment) in audits {
+        built[k] = built[k]
+            .clone()
+            .audited(date, adjustment)
+            .map_err(|e| Error::Other(format!("policy {}: {e}", k + 1)))?;
+    }
+    Ok(built)
 }
 
 /// The table for R's `earned_exposure()`.
@@ -84,7 +212,21 @@ fn earned_exposure_rust(
     change_date: Vec<String>,
     change_amount: &[f64],
     cancellation: Vec<String>,
+    short_rate_penalty: &[f64],
+    short_rate_elapsed: List,
+    short_rate_earned: List,
+    audit_policy: &[f64],
+    audit_date: Vec<String>,
+    audit_amount: &[f64],
 ) -> Result<List> {
+    let extras = Extras {
+        penalty: short_rate_penalty,
+        elapsed: &short_rate_elapsed,
+        earned: &short_rate_earned,
+        audit_policy,
+        audit_date: &audit_date,
+        audit_amount,
+    };
     let kind =
         PeriodKind::from_name(kind).ok_or_else(|| unknown_name("kind", kind, PeriodKind::NAMES))?;
     let method = EarningMethod::from_name(method)
@@ -98,6 +240,7 @@ fn earned_exposure_rust(
         &change_date,
         change_amount,
         &cancellation,
+        &extras,
     )?;
     let windows = Windows::new(dates(&bounds)?).map_err(to_r)?;
     let table =
@@ -147,6 +290,15 @@ fn in_force_amount_rust(
     change_amount: &[f64],
     cancellation: Vec<String>,
 ) -> Result<Vec<f64>> {
+    let none = List::new(0);
+    let extras = Extras {
+        penalty: &[],
+        elapsed: &none,
+        earned: &none,
+        audit_policy: &[],
+        audit_date: &[],
+        audit_amount: &[],
+    };
     let policies = policies(
         &effective,
         &expiration,
@@ -156,6 +308,7 @@ fn in_force_amount_rust(
         &change_date,
         change_amount,
         &cancellation,
+        &extras,
     )?;
     Ok(dates(&at)?
         .into_iter()
@@ -163,8 +316,50 @@ fn in_force_amount_rust(
         .collect())
 }
 
+/// Checks a short-rate table for R's `short_rate_table()`.
+#[extendr]
+fn short_rate_table_rust(elapsed: &[f64], earned: &[f64]) -> Result<List> {
+    let table = table_of(elapsed, earned)?;
+    let knots = table.knots();
+    Ok(list!(
+        elapsed = knots.iter().map(|k| k.0).collect::<Vec<f64>>(),
+        earned = knots.iter().map(|k| k.1).collect::<Vec<f64>>()
+    ))
+}
+
+/// The table's earned share at each of `at`, for R's
+/// `short_rate_earned_share()`.
+#[extendr]
+fn short_rate_earned_share_rust(elapsed: &[f64], earned: &[f64], at: &[f64]) -> Result<Vec<f64>> {
+    let table = table_of(elapsed, earned)?;
+    Ok(at.iter().map(|&t| table.earned_share(t)).collect())
+}
+
+/// The share of the pro-rata unearned premium kept at each of `at`, for
+/// R's `short_rate_retained()`: a penalty, or a table when its knots are
+/// given.
+#[extendr]
+fn short_rate_retained_rust(
+    penalty: f64,
+    elapsed: &[f64],
+    earned: &[f64],
+    at: &[f64],
+) -> Result<Vec<f64>> {
+    let rate = if elapsed.is_empty() && earned.is_empty() {
+        ShortRate::Penalty(penalty)
+    } else {
+        ShortRate::Table(table_of(elapsed, earned)?)
+    };
+    at.iter()
+        .map(|&t| rate.retained_share(t).map_err(to_r))
+        .collect()
+}
+
 extendr_module! {
     mod earned;
+    fn short_rate_table_rust;
+    fn short_rate_earned_share_rust;
+    fn short_rate_retained_rust;
     fn earned_exposure_rust;
     fn calendar_windows_rust;
     fn in_force_amount_rust;
