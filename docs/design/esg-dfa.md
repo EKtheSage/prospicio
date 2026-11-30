@@ -282,6 +282,10 @@ matrix of simulations by steps) and the projection's inputs as columns.
 
 For Vasicek bond pricing near zero mean reversion, the integrated short rate has mean approaching `r*t` and variance approaching `sigma^2*t^3/3`. The price uses those moments directly when `a*t` is small.
 
+Hull-White's variance of the integrated factor, `sigma^2/a^2 (t - 2 B_a(t) + B_2a(t))`, cancels from terms of order `t` to one of order `(a*t)^2 t`, so below `a*t = 1/2` it is `sigma^2 t^3` times its Taylor series in `a*t`, which starts at Ho-Lee's `1/3`; its shift is `f(0, t) + sigma^2 B_a(t)^2 / 2`. The step covariances of the factors, their integrals and the increments divide differences of `B_c` by a speed in the same way: each takes its closed form only where that form loses at most a digit, and when every speed times the step is below 1 the 8-point Gauss-Legendre rule integrates the kernels' product instead. The bond prices and the simulated paths are then continuous as `a` goes to 0, down to `a = 1e-300`. The covariance's factor is `prospicio_math::linalg::semidefinite_cholesky`.
+
+`Svensson::spot`, `forward` and `discount` return NaN at a negative or NaN maturity, rather than clamping it to 0; at 0 and -0 they give the short rate `beta0 + beta1` and a discount factor of 1.
+
 For CIR, scaling the affine denominator by `exp(-h*t)` keeps the bond price finite after `exp(h*t)` would overflow. The normalized logarithm also has a finite deterministic-volatility limit.
 
 Scenario output capacity is checked before reserving the path vectors. The step count includes the initial time point when computing path observations, and each observation contributes one price per reported maturity.

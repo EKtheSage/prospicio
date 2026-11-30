@@ -35,7 +35,11 @@ its draws are the same numbers. At a monthly step the increment, factor
 and integral kernels are nearly linearly dependent (`1`, `1 - av`, `v`),
 so the strict Cholesky of `prospicio-math` can refuse the covariance by
 rounding; a factor that takes a non-positive pivot as a zero column is
-exact to rounding.
+exact to rounding (`prospicio_math::linalg::semidefinite_cholesky`). The
+closed forms above divide by a speed and cancel when that speed times `Δ`
+is small; the generator takes them only where they lose at most a digit
+and integrates the kernels' product by Gauss-Legendre otherwise
+([esg-bond-prices](esg-bond-prices.md)).
 
 An annual shock `ε` meant to have correlation `c_j` with each year's
 Brownian increment `w_j` (unit variance, correlations `C_ww`) is

@@ -35,6 +35,49 @@ pub(crate) fn loading(a: f64, tau: f64) -> f64 {
     -(-a * tau).exp_m1() / a
 }
 
+/// The variance of `∫_0^τ x` for an Ornstein-Uhlenbeck factor
+/// `dx = -a x dt + σ dW` from a known start:
+/// `σ²/a² [τ - 2 B_a(τ) + B_2a(τ)]`, `B_a(τ) = (1 - e^(-a τ)) / a`, which
+/// tends to Ho-Lee's `σ² τ³ / 3` as `a` goes to 0.
+///
+/// The closed form subtracts terms of order `τ` to leave one of order
+/// `x² τ` at `x = a τ`, so below `|x| = 1/2` it is evaluated as
+/// `(σ τ)² τ r(x)`, with `r = Σ_(n≥3) (-1)^(n+1) (2^(n-1) - 2) x^(n-3) / n!`
+/// summed as a series whose terms fall like `(2x)^n / n!` (`1/3` at
+/// `x = 0`); at the crossover the closed form loses under two digits.
+/// Above it, the closed form is evaluated as
+/// `(σ/a) [(σ/a) (x + 2 (e^(-x) - 1) - (e^(-2x) - 1) / 2) / a]`, without
+/// forming `τ³` or `a³`, so that neither branch overflows or underflows
+/// an intermediate when the variance itself is representable (as at
+/// `a = 1`, `τ = 1e160`, where it is about `1e160`).
+pub(crate) fn integrated_variance(a: f64, sigma: f64, tau: f64) -> f64 {
+    let x = a * tau;
+    if x.abs() < 0.5 {
+        let st = sigma * tau;
+        return st * (st * (tau * integrated_variance_series(x)));
+    }
+    let h = x + 2.0 * (-x).exp_m1() - 0.5 * (-2.0 * x).exp_m1();
+    let s = sigma / a;
+    s * (s * (h / a))
+}
+
+/// `r(x)` of [`integrated_variance`] for `|x| < 1/2`.
+fn integrated_variance_series(x: f64) -> f64 {
+    let (mut sum, mut power, mut two) = (0.0f64, 1.0 / 6.0, 4.0);
+    let mut sign = 1.0f64;
+    for n in 3..40 {
+        let term = sign * (two - 2.0) * power;
+        sum += term;
+        if term.abs() <= 1e-17 * sum.abs() {
+            break;
+        }
+        power *= x / f64::from(n + 1);
+        two *= 2.0;
+        sign = -sign;
+    }
+    sum
+}
+
 /// Vasicek's `dr = a (b - r) dt + σ dW`: a Gaussian short rate reverting
 /// to `b` at speed `a` (it can go below zero).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -142,8 +185,9 @@ impl Cir {
     /// `r0 σ² e^(-a t) (1 - e^(-a t)) / a + b σ² (1 - e^(-a t))² / (2a)`.
     pub fn variance(&self, t: f64) -> f64 {
         let (a, s2) = (self.a, self.sigma * self.sigma);
-        let e = (-a * t).exp();
-        self.r0 * s2 * e * (1.0 - e) / a + self.b * s2 * (1.0 - e).powi(2) / (2.0 * a)
+        // (1 - e^(-a t)) / a by loading, accurate for a small a t.
+        let load = loading(a, t);
+        self.r0 * s2 * (-a * t).exp() * load + 0.5 * self.b * s2 * a * load * load
     }
 
     /// The price at short rate `r` of a bond paying 1 in `tau` years,
@@ -278,18 +322,20 @@ impl HullWhite {
     }
 
     /// The variance of `∫_t^(t+τ) x`, given `x(t)`:
-    /// `σ²/a² [τ + (2/a) e^(-a τ) - (1/(2a)) e^(-2 a τ) - 3/(2a)]`.
+    /// `σ²/a² [τ + (2/a) e^(-a τ) - (1/(2a)) e^(-2 a τ) - 3/(2a)]`, which
+    /// tends to Ho-Lee's `σ² τ³ / 3` as `a` goes to 0 (evaluated by
+    /// [`integrated_variance`], without its cancellation at a small `a τ`
+    /// or an overflow of `τ³` at a large one).
     pub(crate) fn integral_variance(&self, tau: f64) -> f64 {
-        let (a, s2) = (self.a, self.sigma * self.sigma);
-        s2 / (a * a)
-            * (tau + 2.0 / a * (-a * tau).exp() - 0.5 / a * (-2.0 * a * tau).exp() - 1.5 / a)
+        integrated_variance(self.a, self.sigma, tau)
     }
 
-    /// `φ(t)`, the short rate less the factor `x`.
+    /// `φ(t)`, the short rate less the factor `x`:
+    /// `f(0, t) + σ² B_a(t)² / 2`, with `B_a(t) = (1 - e^(-a t)) / a`
+    /// (Ho-Lee's `f(0, t) + σ² t² / 2` as `a` goes to 0).
     pub fn shift(&self, t: f64) -> f64 {
-        let a = self.a;
-        self.initial.forward(t)
-            + self.sigma * self.sigma / (2.0 * a * a) * (-a * t).exp_m1().powi(2)
+        let load = loading(self.a, t);
+        self.initial.forward(t) + 0.5 * self.sigma * self.sigma * load * load
     }
 
     /// The price at time `t`, factor `x`, of a bond paying 1 at `t + tau`:
@@ -350,6 +396,35 @@ mod tests {
         assert!((-(c.bond_price(0.02, h)).ln() / h - 0.02).abs() < 1e-6);
         assert!(c.feller());
         assert!(!Cir::new(0.1, 0.01, 0.1, 0.01).unwrap().feller());
+    }
+
+    #[test]
+    fn the_integrated_variance_neither_overflows_nor_cancels() {
+        let rel = |v: f64, e: f64| ((v - e) / e).abs();
+        // Large a tau: about tau, where tau^3 alone would overflow (1e110)
+        // and the ratio underflow to 0 (1e160, inf * 0 = NaN).
+        let hw =
+            HullWhite::new(1.0, 1.0, InitialCurve::spot(vec![1.0], vec![0.03]).unwrap()).unwrap();
+        for tau in [1e110, 1e160, 1e300] {
+            assert!(rel(hw.integral_variance(tau), tau) < 1e-15, "{tau}");
+        }
+        // A tiny speed at a long horizon, a tau = 1: sigma^2 / a^3 h(1),
+        // with sigma^2 / a^3 = 1 although sigma / a and tau^3 are extreme.
+        let h1 = 1.0 + 2.0 * (-1f64).exp_m1() - 0.5 * (-2f64).exp_m1();
+        assert!(rel(integrated_variance(1e-200, 1e-300, 1e200), h1) < 1e-14);
+        // There the variance itself, about 1e596, is not representable.
+        assert_eq!(integrated_variance(1e-200, 0.01, 1e200), f64::INFINITY);
+        // The series branch at a long horizon: Ho-Lee's sigma^2 tau^3 / 3,
+        // here 1e130 / 3 although tau^3 is 1e330.
+        let ho_lee = 1e130 / 3.0;
+        assert!(rel(integrated_variance(1e-200, 1e-100, 1e110), ho_lee) < 1e-14);
+        // Both branches agree at the crossover, a tau = 1/2.
+        let x = 0.5f64;
+        let closed = (x + 2.0 * (-x).exp_m1() - 0.5 * (-2.0 * x).exp_m1()) / x.powi(3);
+        assert!(rel(integrated_variance_series(0.5), closed) < 1e-13);
+        assert!(rel(integrated_variance(1.0, 1.0, 0.5) / 0.125, closed) < 1e-15);
+        assert_eq!(integrated_variance(0.3, 0.02, 0.0), 0.0);
+        assert_eq!(integrated_variance(0.3, 0.02, f64::INFINITY), f64::INFINITY);
     }
 
     #[test]

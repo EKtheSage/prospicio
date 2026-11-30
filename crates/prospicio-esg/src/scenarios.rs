@@ -1,9 +1,12 @@
 //! Simulated paths of the short rate, its integral and the curve.
 
+use std::convert::Infallible;
+
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_prob::{ComponentKey, PredictiveDistribution, Provenance};
 
-use prospicio_math::linalg::{cholesky, cholesky_solve};
+use prospicio_math::integrate::gauss_legendre;
+use prospicio_math::linalg::{cholesky, cholesky_solve, semidefinite_cholesky};
 
 use crate::inflation::{Inflation, Superimposed};
 use crate::sampling::{noncentral_chi_square, normal};
@@ -386,19 +389,73 @@ struct Noise {
 }
 
 /// `∫_0^Δ f g dv` of two noises' kernels, before the correlation.
+///
+/// The closed forms divide differences of `B_c(Δ)` by an integral's speed,
+/// which cancels catastrophically when that speed times `Δ` is small (near
+/// Ho-Lee, or on a short step). Each product therefore takes its closed
+/// form only where it is well conditioned: when every speed times `Δ` is
+/// below 1 the kernels are smooth on the step and the 8-point
+/// Gauss-Legendre rule integrates them to rounding; otherwise the forms
+/// below lose at most a digit.
 fn kernel_product(f: Noise, g: Noise, dt: f64) -> f64 {
     use Kernel::*;
     let e = |c: f64| loading(c, dt);
     let (sf, sg) = (f.sigma, g.sigma);
     match (f.kernel, g.kernel) {
         (Factor, Factor) => sf * sg * e(f.a + g.a),
-        (Factor, Integral) => sf * sg * (e(f.a) - e(f.a + g.a)) / g.a,
+        (Factor, Integral) => sf * sg * factor_integral(f.a, g.a, dt),
         (Integral, Factor) => kernel_product(g, f, dt),
-        (Integral, Integral) => sf * sg / (f.a * g.a) * (dt - e(f.a) - e(g.a) + e(f.a + g.a)),
+        (Integral, Integral) => sf * sg * integral_integral(f.a, g.a, dt),
         (Increment, Factor) => sg * e(g.a),
-        (Increment, Integral) => sg * (dt - e(g.a)) / g.a,
+        (Increment, Integral) => sg * increment_integral(g.a, dt),
         (Factor | Integral, Increment) => kernel_product(g, f, dt),
         (Increment, Increment) => dt,
+    }
+}
+
+/// `∫_0^Δ k`, by Gauss-Legendre: for kernels whose speeds times `Δ` are
+/// below 1, so smooth on the step.
+fn smooth_integral(k: impl Fn(f64) -> f64, dt: f64) -> f64 {
+    let Ok(v) = gauss_legendre(|v| Ok::<_, Infallible>(k(v)), 0.0, dt);
+    v
+}
+
+/// `∫_0^Δ B_q(v) dv = (Δ - B_q(Δ)) / q`.
+fn increment_integral(q: f64, dt: f64) -> f64 {
+    if q * dt >= 1.0 {
+        (dt - loading(q, dt)) / q
+    } else {
+        smooth_integral(|v| loading(q, v), dt)
+    }
+}
+
+/// `∫_0^Δ e^(-p v) B_q(v) dv = (B_p(Δ) - B_(p+q)(Δ)) / q`.
+fn factor_integral(p: f64, q: f64, dt: f64) -> f64 {
+    let (zp, zq) = (p * dt, q * dt);
+    if zp >= 1.0 {
+        // The difference of the B taken exactly by e^(-p Δ) expm1(-q Δ):
+        // [1 - e^(-zp) - zp e^(-zp) (1 - e^(-zq)) / zq] / (p (p + q)),
+        // whose first term is at least 1.7 times the second when zp ≥ 1.
+        let psi = loading(zq, 1.0);
+        (-(-zp).exp_m1() - zp * (-zp).exp() * psi) / (p * (p + q))
+    } else if zq >= 1.0 {
+        // B_(p+q)(Δ) is at most 0.68 of B_p(Δ) when zp < 1 ≤ zq.
+        (loading(p, dt) - loading(p + q, dt)) / q
+    } else {
+        smooth_integral(|v| (-p * v).exp() * loading(q, v), dt)
+    }
+}
+
+/// `∫_0^Δ B_p(v) B_q(v) dv = (Δ - B_p(Δ) - B_q(Δ) + B_(p+q)(Δ)) / (p q)`.
+fn integral_integral(p: f64, q: f64, dt: f64) -> f64 {
+    let (zp, zq) = (p * dt, q * dt);
+    match (zp >= 1.0, zq >= 1.0) {
+        (true, true) => (dt - loading(p, dt) - loading(q, dt) + loading(p + q, dt)) / (p * q),
+        // B_p = (1 - e^(-p v)) / p splits the product into two integrals
+        // that differ by a factor of two or more when zp ≥ 1.
+        (true, false) => (increment_integral(q, dt) - factor_integral(p, q, dt)) / p,
+        (false, true) => integral_integral(q, p, dt),
+        (false, false) => smooth_integral(|v| loading(p, v) * loading(q, v), dt),
     }
 }
 
@@ -440,7 +497,7 @@ impl Plan {
                 let e = (-c.a * dt).exp();
                 cir = (
                     e,
-                    c.sigma * c.sigma * (1.0 - e) / (4.0 * c.a),
+                    0.25 * c.sigma * c.sigma * loading(c.a, dt),
                     4.0 * c.a * c.b / (c.sigma * c.sigma),
                 );
                 None
@@ -494,6 +551,9 @@ impl Plan {
             sd = (1.0 - explained).max(0.0).sqrt();
         }
         let n = noises.len();
+        // Semidefinite by construction, as semidefinite_cholesky requires:
+        // the elementwise product of the correlation, checked positive
+        // definite by `correlation`, and the kernels' Gram matrix.
         let cov: Vec<f64> = (0..n * n)
             .map(|ij| {
                 let (f, g) = (noises[ij / n], noises[ij % n]);
@@ -566,24 +626,6 @@ fn correlation(given: &[Vec<f64>], n: usize) -> Result<Vec<f64>> {
         ));
     }
     Ok(flat)
-}
-
-/// The lower Cholesky factor of a positive semidefinite `n × n` matrix,
-/// row-major, a pivot that rounding takes to zero or below giving a zero
-/// column: the noises of a short step are nearly collinear.
-fn semidefinite_cholesky(a: &[f64], n: usize) -> Vec<f64> {
-    let mut l = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..=i {
-            let dot: f64 = (0..j).map(|k| l[i * n + k] * l[j * n + k]).sum();
-            if i == j {
-                l[i * n + i] = (a[i * n + i] - dot).max(0.0).sqrt();
-            } else if l[j * n + j] > 0.0 {
-                l[i * n + j] = (a[i * n + j] - dot) / l[j * n + j];
-            }
-        }
-    }
-    l
 }
 
 /// `∫_0^t φ = -ln P(0, t) + V(t) / 2`, Hull-White's deterministic part of
@@ -849,6 +891,69 @@ impl Scenarios {
 mod tests {
     use super::*;
     use crate::{Cir, InitialCurve, Vasicek};
+
+    #[test]
+    fn kernel_products_hold_across_speeds() {
+        // The reference: the 8-point rule on 4096 equal panels, each short
+        // enough for the fastest kernel product here (speeds up to 400 per
+        // step), summed with Neumaier's compensation.
+        fn composite(f: impl Fn(f64) -> f64, dt: f64) -> f64 {
+            let panels = 4096;
+            let h = dt / f64::from(panels);
+            let (mut sum, mut carry) = (0.0f64, 0.0f64);
+            for i in 0..panels {
+                let lo = h * f64::from(i);
+                let v = smooth_integral(|x| f(lo + x), h);
+                let t = sum + v;
+                carry += if sum.abs() >= v.abs() {
+                    (sum - t) + v
+                } else {
+                    (v - t) + sum
+                };
+                sum = t;
+            }
+            sum + carry
+        }
+        let kernel = |n: Noise, v: f64| match n.kernel {
+            Kernel::Factor => n.sigma * (-n.a * v).exp(),
+            Kernel::Integral => n.sigma * loading(n.a, v),
+            Kernel::Increment => 1.0,
+        };
+        let speeds = [1e-300, 1e-12, 1e-6, 1e-3, 0.3, 0.99, 1.01, 5.0, 200.0];
+        let kernels = [Kernel::Factor, Kernel::Integral, Kernel::Increment];
+        for dt in [1.0 / 12.0, 1.0] {
+            for &p in &speeds {
+                for &q in &speeds {
+                    for (&kf, &kg) in kernels
+                        .iter()
+                        .zip(kernels.iter().cycle().skip(1))
+                        .chain(kernels.iter().zip(kernels.iter()))
+                    {
+                        let f = Noise {
+                            shock: 0,
+                            a: p / dt,
+                            sigma: 0.7,
+                            kernel: kf,
+                        };
+                        let g = Noise {
+                            shock: 0,
+                            a: q / dt,
+                            sigma: 1.3,
+                            kernel: kg,
+                        };
+                        let got = kernel_product(f, g, dt);
+                        let reference = composite(|v| kernel(f, v) * kernel(g, v), dt);
+                        let swapped = kernel_product(g, f, dt);
+                        assert!(
+                            ((got - reference) / reference).abs() < 1e-13,
+                            "{kf:?} {kg:?} {p} {q} {dt}: {got} against {reference}"
+                        );
+                        assert!(((swapped - got) / got).abs() < 1e-13);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_names_round_trip() {
