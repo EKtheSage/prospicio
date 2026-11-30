@@ -35,6 +35,34 @@ pub(crate) fn loading(a: f64, tau: f64) -> f64 {
     -(-a * tau).exp_m1() / a
 }
 
+/// `(τ - 2 B_a(τ) + B_2a(τ)) / (a² τ³)` at `x = a τ`, Hull-White's
+/// integrated-factor variance over `σ² τ³`: `1/3` at `x = 0` (Ho-Lee).
+///
+/// The closed form subtracts terms of order `τ` to leave one of order
+/// `x² τ`, so below `x = 1/2` the Taylor series
+/// `Σ_(n≥3) (-1)^(n+1) (2^(n-1) - 2) x^(n-3) / n!` is summed instead: its
+/// terms fall like `(2x)^n / n!`, and at the crossover the closed form
+/// loses under two digits.
+pub(crate) fn integral_variance_ratio(x: f64) -> f64 {
+    if x.abs() >= 0.5 {
+        let tau = 1.0;
+        return (tau - 2.0 * loading(x, tau) + loading(2.0 * x, tau)) / (x * x);
+    }
+    let (mut sum, mut power, mut two) = (0.0f64, 1.0 / 6.0, 4.0);
+    let mut sign = 1.0f64;
+    for n in 3..40 {
+        let term = sign * (two - 2.0) * power;
+        sum += term;
+        if term.abs() <= 1e-17 * sum.abs() {
+            break;
+        }
+        power *= x / f64::from(n + 1);
+        two *= 2.0;
+        sign = -sign;
+    }
+    sum
+}
+
 /// Vasicek's `dr = a (b - r) dt + σ dW`: a Gaussian short rate reverting
 /// to `b` at speed `a` (it can go below zero).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -142,8 +170,9 @@ impl Cir {
     /// `r0 σ² e^(-a t) (1 - e^(-a t)) / a + b σ² (1 - e^(-a t))² / (2a)`.
     pub fn variance(&self, t: f64) -> f64 {
         let (a, s2) = (self.a, self.sigma * self.sigma);
-        let e = (-a * t).exp();
-        self.r0 * s2 * e * (1.0 - e) / a + self.b * s2 * (1.0 - e).powi(2) / (2.0 * a)
+        // (1 - e^(-a t)) / a by loading, accurate for a small a t.
+        let load = loading(a, t);
+        self.r0 * s2 * (-a * t).exp() * load + 0.5 * self.b * s2 * a * load * load
     }
 
     /// The price at short rate `r` of a bond paying 1 in `tau` years,
@@ -278,18 +307,21 @@ impl HullWhite {
     }
 
     /// The variance of `∫_t^(t+τ) x`, given `x(t)`:
-    /// `σ²/a² [τ + (2/a) e^(-a τ) - (1/(2a)) e^(-2 a τ) - 3/(2a)]`.
+    /// `σ²/a² [τ + (2/a) e^(-a τ) - (1/(2a)) e^(-2 a τ) - 3/(2a)]`, which
+    /// tends to Ho-Lee's `σ² τ³ / 3` as `a` goes to 0. It is evaluated as
+    /// `σ² τ³ r(a τ)`, with `r` summed as a series for a small `a τ`, since
+    /// the closed form cancels catastrophically there.
     pub(crate) fn integral_variance(&self, tau: f64) -> f64 {
-        let (a, s2) = (self.a, self.sigma * self.sigma);
-        s2 / (a * a)
-            * (tau + 2.0 / a * (-a * tau).exp() - 0.5 / a * (-2.0 * a * tau).exp() - 1.5 / a)
+        let s2 = self.sigma * self.sigma;
+        s2 * tau * tau * tau * integral_variance_ratio(self.a * tau)
     }
 
-    /// `φ(t)`, the short rate less the factor `x`.
+    /// `φ(t)`, the short rate less the factor `x`:
+    /// `f(0, t) + σ² B_a(t)² / 2`, with `B_a(t) = (1 - e^(-a t)) / a`
+    /// (Ho-Lee's `f(0, t) + σ² t² / 2` as `a` goes to 0).
     pub fn shift(&self, t: f64) -> f64 {
-        let a = self.a;
-        self.initial.forward(t)
-            + self.sigma * self.sigma / (2.0 * a * a) * (-a * t).exp_m1().powi(2)
+        let load = loading(self.a, t);
+        self.initial.forward(t) + 0.5 * self.sigma * self.sigma * load * load
     }
 
     /// The price at time `t`, factor `x`, of a bond paying 1 at `t + tau`:

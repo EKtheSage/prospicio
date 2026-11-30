@@ -181,9 +181,11 @@ impl PySvensson {
 
     /// Fit the curve to spot yields by maturity (least squares).
     #[staticmethod]
-    fn fit(maturities: Vec<f64>, yields: Vec<f64>) -> PyResult<Self> {
+    fn fit(py: Python<'_>, maturities: Vec<f64>, yields: Vec<f64>) -> PyResult<Self> {
         Ok(Self {
-            inner: Svensson::fit(&maturities, &yields).map_err(to_py)?,
+            inner: py
+                .detach(|| Svensson::fit(&maturities, &yields))
+                .map_err(to_py)?,
         })
     }
 

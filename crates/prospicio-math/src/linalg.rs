@@ -79,6 +79,36 @@ pub fn cholesky_solve(l: &[f64], b: &[f64]) -> Vec<f64> {
     x
 }
 
+/// The lower Cholesky factor `l` of a positive semidefinite `n × n` matrix
+/// `a` (row-major), so that `l lᵀ = a`, `l` row-major with zeros above the
+/// diagonal. A pivot that rounding takes to zero or below gives a zero
+/// column, where [`cholesky`] would fail: a covariance of nearly collinear
+/// variables, such as the correlated noises of a short simulation step,
+/// still yields a factor that draws from it.
+///
+/// ```
+/// use prospicio_math::linalg::semidefinite_cholesky;
+///
+/// // Rank one: the second variable is twice the first.
+/// let a = [1.0, 2.0, 2.0, 4.0];
+/// let l = semidefinite_cholesky(&a, 2);
+/// assert_eq!(l, [1.0, 0.0, 2.0, 0.0]);
+/// ```
+pub fn semidefinite_cholesky(a: &[f64], n: usize) -> Vec<f64> {
+    let mut l = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let dot: f64 = (0..j).map(|k| l[i * n + k] * l[j * n + k]).sum();
+            if i == j {
+                l[i * n + i] = (a[i * n + i] - dot).max(0.0).sqrt();
+            } else if l[j * n + j] > 0.0 {
+                l[i * n + j] = (a[i * n + j] - dot) / l[j * n + j];
+            }
+        }
+    }
+    l
+}
+
 /// Solves `G w = rhs` for a positive semidefinite `k × k` matrix `G`
 /// (row-major), such as a Gram matrix of rows that may depend on each
 /// other, by a Cholesky factorization that skips each row whose pivot is at
@@ -493,6 +523,44 @@ fn jacobi(a: &[f64], n: usize, vectors: bool) -> (Vec<f64>, Vec<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn semidefinite_cholesky_matches_cholesky_when_definite() {
+        let a = [4.0, 2.0, 0.4, 2.0, 5.0, 1.0, 0.4, 1.0, 3.0];
+        let l = semidefinite_cholesky(&a, 3);
+        let reference = cholesky(&a, 3).unwrap();
+        for (x, y) in l.iter().zip(&reference) {
+            assert!((x - y).abs() < 1e-15, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn semidefinite_cholesky_reproduces_a_singular_matrix() {
+        // Rank two: the third variable is the sum of the first two, and a
+        // rounding error leaves its pivot slightly negative.
+        let b = [1.0, 0.0, 0.3, 0.8, 1.3, 0.8];
+        let mut a = vec![0.0; 9];
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i * 3 + j] = b[i * 2] * b[j * 2] + b[i * 2 + 1] * b[j * 2 + 1];
+            }
+        }
+        a[8] -= 1e-15;
+        assert!(cholesky(&a, 3).is_none());
+        let l = semidefinite_cholesky(&a, 3);
+        assert_eq!(l[8], 0.0);
+        assert!(l[1] == 0.0 && l[2] == 0.0 && l[5] == 0.0);
+        for i in 0..3 {
+            for j in 0..3 {
+                let llt: f64 = (0..3).map(|k| l[i * 3 + k] * l[j * 3 + k]).sum();
+                assert!((llt - a[i * 3 + j]).abs() < 1e-14, "{i} {j}");
+            }
+        }
+        // A zero variable gives a zero row and column.
+        let z = semidefinite_cholesky(&[0.0, 0.0, 0.0, 2.0], 2);
+        assert_eq!(z, [0.0, 0.0, 0.0, 2f64.sqrt()]);
+        assert!(semidefinite_cholesky(&[], 0).is_empty());
+    }
 
     #[test]
     fn semidefinite_solve_matches_cholesky_when_definite() {

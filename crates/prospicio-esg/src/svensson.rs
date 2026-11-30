@@ -71,16 +71,22 @@ impl Svensson {
     }
 
     /// The continuously compounded zero-coupon yield at `m` years (the
-    /// short rate `β0 + β1` at 0).
+    /// short rate `β0 + β1` at 0). A negative or NaN maturity gives NaN.
     pub fn spot(&self, m: f64) -> f64 {
-        let l = loadings(m.max(0.0), self.tau);
+        if m.is_nan() || m < 0.0 {
+            return f64::NAN;
+        }
+        let l = loadings(m, self.tau);
         (0..4).map(|k| self.beta[k] * l[k]).sum()
     }
 
     /// The instantaneous forward rate at `m` years:
     /// `β0 + β1 e^(-m/τ1) + β2 (m/τ1) e^(-m/τ1) + β3 (m/τ2) e^(-m/τ2)`.
+    /// A negative or NaN maturity gives NaN.
     pub fn forward(&self, m: f64) -> f64 {
-        let m = m.max(0.0);
+        if m.is_nan() || m < 0.0 {
+            return f64::NAN;
+        }
         let (x1, x2) = (m / self.tau[0], m / self.tau[1]);
         self.beta[0]
             + self.beta[1] * (-x1).exp()
@@ -88,7 +94,8 @@ impl Svensson {
             + self.beta[3] * x2 * (-x2).exp()
     }
 
-    /// The price of a zero-coupon bond paying 1 in `m` years, `e^(-m y(m))`.
+    /// The price of a zero-coupon bond paying 1 in `m` years, `e^(-m y(m))`
+    /// (1 at 0). A negative or NaN maturity gives NaN.
     pub fn discount(&self, m: f64) -> f64 {
         (-m * self.spot(m)).exp()
     }
@@ -219,6 +226,21 @@ mod tests {
         }
         assert!((c.spot(0.0) - 0.015).abs() < 1e-15);
         assert!((c.forward(0.0) - 0.015).abs() < 1e-15);
+    }
+
+    #[test]
+    fn negative_and_nan_maturities_give_nan() {
+        let c = Svensson::new([0.045, -0.03, -0.02, 0.025], [1.2, 8.0]).unwrap();
+        for m in [f64::NAN, -1e-300, -0.5, -30.0, f64::NEG_INFINITY] {
+            assert!(c.spot(m).is_nan(), "{m}");
+            assert!(c.forward(m).is_nan(), "{m}");
+            assert!(c.discount(m).is_nan(), "{m}");
+        }
+        for m in [0.0, -0.0] {
+            assert_eq!(c.spot(m), 0.045 - 0.03);
+            assert_eq!(c.forward(m), 0.045 - 0.03);
+            assert_eq!(c.discount(m), 1.0);
+        }
     }
 
     #[test]
