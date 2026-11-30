@@ -52,6 +52,16 @@ Found on 2026-11-07 and 2026-11-08 with great-docs as installed in
   visitor chose a mode, which it keeps in `localStorage` under
   `great-docs-theme`; `theme-init.js` sets `quarto-dark` or `quarto-light`
   on `<html>` and `data-bs-theme` before the page shows.
+* **great-docs keeps sidebar sections open.** Its theme sets
+  `#quarto-sidebar ul.collapse.sidebar-section { display: block !important;
+  visibility: visible !important; height: auto !important }`, and its
+  `sidebar-wrap.js` strips the collapse toggles only inside
+  `.gd-ref-sidebar` (the reference pages). On the user guide the chevrons
+  stay, so a click closed a section for Bootstrap's 0.35 s animation and the
+  rule showed it again. `docs-site.css` hides
+  `#quarto-sidebar ul.collapse.sidebar-section:not(.show)` with `!important`,
+  a stronger selector. The R site (pkgdown) has no collapsible sidebar
+  sections, and rustdoc's sidebar is its own.
 * **pkgdown** loads `R/prospicio/pkgdown/extra.css` after Bootstrap, uses
   `R/prospicio/pkgdown/index.md` as the home page before the DESCRIPTION
   text (`^pkgdown$` is already in `.Rbuildignore`), and takes

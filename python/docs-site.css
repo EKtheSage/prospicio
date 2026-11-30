@@ -326,6 +326,17 @@ table.table td {
   }
 }
 
+/* Collapsible sidebar sections. great-docs' theme forces every section
+   open (#quarto-sidebar ul.collapse.sidebar-section { display: block
+   !important; height: auto !important }), meant for the reference pages,
+   whose toggles its sidebar-wrap.js removes. On the guide pages the toggles
+   stay, so a click closed a section for the length of Bootstrap's animation
+   and the rule opened it again. A closed section (no .show) is hidden; the
+   reference pages are unchanged, since the script drops .collapse there. */
+#quarto-sidebar ul.collapse.sidebar-section:not(.show) {
+  display: none !important;
+}
+
 /* Figures and tables of the guides that run on the site
    (docs/guides/site/figures.py). The figures are inline SVG whose colours
    are these variables, so they follow the mode. The series are three hues

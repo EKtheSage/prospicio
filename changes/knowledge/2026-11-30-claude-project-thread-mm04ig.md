@@ -1,0 +1,1 @@
+* **Update**: [great-docs keeps sidebar sections open](/environment/docs-site-styling.md), from a report that the Python user guide's sidebar sections could not be collapsed (branch claude/project-thread-mm04ig): its theme forces `ul.collapse.sidebar-section` to `display: block !important`, so a section closed only for the animation.
