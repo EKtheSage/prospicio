@@ -1276,10 +1276,10 @@ impl Triangle {
         // (index, new origin start) -> the sub-origins with an observed cell.
         let mut groups: BTreeMap<(usize, Month), Vec<usize>> = BTreeMap::new();
         for i in 0..ni {
-            for o in 0..no {
+            for (o, &orig) in self.origins.iter().enumerate().take(no) {
                 if (0..nc).any(|c| (0..nd).any(|d| cum.get(i, c, o, d).is_some())) {
                     groups
-                        .entry((i, self.origins[o].floor(origin_grain)))
+                        .entry((i, orig.floor(origin_grain)))
                         .or_default()
                         .push(o);
                 }
