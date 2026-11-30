@@ -7,6 +7,87 @@ use rayon::prelude::*;
 
 mod json;
 
+/// The years a parallel task of [`flat_years`] simulates at least: enough
+/// that a year of one or two draws is not swamped by the scheduling, and
+/// one buffer of losses serves them all instead of a vector per year.
+pub(crate) const MIN_YEARS_PER_TASK: usize = 256;
+
+/// Simulated years flattened in year order: year `i`'s losses are
+/// `losses[offsets[i]..offsets[i + 1]]`, its times (when the years write
+/// them) at the same positions of `times`, and `per_year[i]` is what the
+/// year returned.
+pub(crate) struct FlatYears<T> {
+    pub(crate) offsets: Vec<usize>,
+    pub(crate) losses: Vec<f64>,
+    pub(crate) times: Vec<f64>,
+    pub(crate) per_year: Vec<T>,
+}
+
+/// Runs `n` years, year `i` appending its losses (and times) to the two
+/// buffers it is given and returning a value of its own. The years run in
+/// blocks of [`MIN_YEARS_PER_TASK`], in parallel when `parallel` is set,
+/// each block into buffers of its own, and the blocks are joined in year
+/// order. Each year must depend only on its index (its draws from
+/// `StreamRng::new(seed, i)`), so the result is the same bits whatever the
+/// number of threads; on `wasm32` Rayon runs the blocks on the calling
+/// thread. The error is the first failing year's, as in a serial loop.
+pub(crate) fn flat_years<T: Send>(
+    n: usize,
+    parallel: bool,
+    year: impl Fn(u64, &mut Vec<f64>, &mut Vec<f64>) -> Result<T> + Sync,
+) -> Result<FlatYears<T>> {
+    struct Block<T> {
+        lens: Vec<usize>,
+        losses: Vec<f64>,
+        times: Vec<f64>,
+        per_year: Vec<T>,
+    }
+    let block = |first: usize| -> Result<Block<T>> {
+        let end = (first + MIN_YEARS_PER_TASK).min(n);
+        let mut b = Block {
+            lens: Vec::with_capacity(end - first),
+            losses: Vec::new(),
+            times: Vec::new(),
+            per_year: Vec::with_capacity(end - first),
+        };
+        for i in first..end {
+            let before = b.losses.len();
+            b.per_year
+                .push(year(i as u64, &mut b.losses, &mut b.times)?);
+            b.lens.push(b.losses.len() - before);
+        }
+        Ok(b)
+    };
+    let firsts: Vec<usize> = (0..n).step_by(MIN_YEARS_PER_TASK).collect();
+    let blocks: Vec<Block<T>> = if parallel {
+        // Collected in order, so the first error in year order wins.
+        let blocks: Vec<Result<Block<T>>> = firsts.into_par_iter().map(block).collect();
+        blocks.into_iter().collect::<Result<_>>()?
+    } else {
+        firsts.into_iter().map(block).collect::<Result<_>>()?
+    };
+    let total: usize = blocks.iter().map(|b| b.losses.len()).sum();
+    let timed: usize = blocks.iter().map(|b| b.times.len()).sum();
+    let mut out = FlatYears {
+        offsets: Vec::with_capacity(n + 1),
+        losses: Vec::with_capacity(total),
+        times: Vec::with_capacity(timed),
+        per_year: Vec::with_capacity(n),
+    };
+    let mut end = 0;
+    out.offsets.push(end);
+    for b in blocks {
+        for len in b.lens {
+            end += len;
+            out.offsets.push(end);
+        }
+        out.losses.extend(b.losses);
+        out.times.extend(b.times);
+        out.per_year.extend(b.per_year);
+    }
+    Ok(out)
+}
+
 /// What [`EventSet::contract_years`] does with the partial contract years
 /// at the two ends of the simulated timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -244,33 +325,23 @@ where
             reason: "must be positive",
         });
     }
-    let year = |i: u64| -> Vec<f64> {
+    // A severity whose callbacks must stay on this thread (an R function)
+    // runs the years in order; the draws are the same either way.
+    let years = flat_years(n_sims, severity.is_parallel_safe(), |i, losses, _| {
         let mut rng = StreamRng::new(seed, i);
         let count = frequency
             .quantile(rng.next_open01())
             .expect("next_open01 is always in (0, 1)");
-        (0..count)
-            .map(|_| {
-                severity
-                    .quantile(rng.next_open01())
-                    .expect("next_open01 is always in (0, 1)")
-            })
-            .collect()
-    };
-    // A severity whose callbacks must stay on this thread (an R function)
-    // runs the years in order; the draws are the same either way.
-    let years: Vec<Vec<f64>> = if severity.is_parallel_safe() {
-        (0..n_sims as u64).into_par_iter().map(year).collect()
-    } else {
-        (0..n_sims as u64).map(year).collect()
-    };
-    let mut offsets = Vec::with_capacity(n_sims + 1);
-    offsets.push(0);
-    let mut losses = Vec::with_capacity(years.iter().map(Vec::len).sum());
-    for year in years {
-        losses.extend(year);
-        offsets.push(losses.len());
-    }
+        losses.extend((0..count).map(|_| {
+            severity
+                .quantile(rng.next_open01())
+                .expect("next_open01 is always in (0, 1)")
+        }));
+        Ok(())
+    })?;
+    let FlatYears {
+        offsets, losses, ..
+    } = years;
     Ok(EventSet {
         offsets,
         losses,
@@ -373,7 +444,7 @@ where
         }
         None => None,
     };
-    let year = |i: u64| -> (Vec<f64>, f64) {
+    let years = flat_years(n_sims, severity.is_parallel_safe(), |i, losses, _| {
         let mut rng = StreamRng::new(seed, i);
         let u = rng.next_open01();
         let (n, mut w) = match count {
@@ -389,8 +460,8 @@ where
                 1.0,
             ),
         };
-        let losses = (0..n)
-            .map(|_| match tail_at {
+        losses.extend((0..n).map(|_| {
+            match tail_at {
                 None => severity
                     .quantile(rng.next_open01())
                     .expect("next_open01 is always in (0, 1)"),
@@ -410,24 +481,16 @@ where
                     w /= (1.0 - t.share) + t.share * above;
                     x
                 }
-            })
-            .collect();
-        (losses, w)
-    };
-    let years: Vec<(Vec<f64>, f64)> = if severity.is_parallel_safe() {
-        (0..n_sims as u64).into_par_iter().map(year).collect()
-    } else {
-        (0..n_sims as u64).map(year).collect()
-    };
-    let mut offsets = Vec::with_capacity(n_sims + 1);
-    offsets.push(0);
-    let mut losses = Vec::new();
-    let mut weights = Vec::with_capacity(n_sims);
-    for (year, w) in years {
-        losses.extend(year);
-        offsets.push(losses.len());
-        weights.push(w);
-    }
+            }
+        }));
+        Ok(w)
+    })?;
+    let FlatYears {
+        offsets,
+        losses,
+        per_year: weights,
+        ..
+    } = years;
     let events = EventSet {
         offsets,
         losses,
@@ -469,6 +532,15 @@ impl EventSet {
         for year in years {
             losses.extend(year);
             offsets.push(losses.len());
+        }
+        Self::from_flat(offsets, losses, seed)
+    }
+
+    /// [`from_years`](Self::from_years) on years already flattened: year
+    /// `i`'s losses are `losses[offsets[i]..offsets[i + 1]]`.
+    pub(crate) fn from_flat(offsets: Vec<usize>, losses: Vec<f64>, seed: u64) -> Result<Self> {
+        if offsets.len() < 2 {
+            return Err(Error::Data("needs at least one year".into()));
         }
         if let Some(&bad) = losses.iter().find(|x| !(x.is_finite() && **x >= 0.0)) {
             return Err(Error::InvalidParameter {

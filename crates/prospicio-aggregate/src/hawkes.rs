@@ -27,8 +27,9 @@
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::optimize::{NelderMead, nelder_mead};
 use prospicio_prob::{Counting, Distribution, Poisson};
+use rayon::prelude::*;
 
-use crate::monte_carlo::EventSet;
+use crate::monte_carlo::{EventSet, MIN_YEARS_PER_TASK, flat_years};
 
 /// A Hawkes process with an exponential kernel, time in years.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,9 +180,18 @@ impl Hawkes {
     /// history); the same draws as [`event_set`](Self::event_set)'s years.
     pub fn annual_counts(&self, n_years: usize, burn_in: f64, seed: u64) -> Result<Vec<u64>> {
         check_burn_in(burn_in)?;
-        (0..n_years as u64)
-            .map(|i| Ok(self.year(&mut StreamRng::new(seed, i), burn_in)?.len() as u64))
-            .collect()
+        // Each year draws from its own stream, so the years run in parallel
+        // with the same counts on any number of threads (#970); collected
+        // in order, so the first failing year's error wins.
+        let counts: Vec<Result<u64>> = (0..n_years)
+            .into_par_iter()
+            .with_min_len(MIN_YEARS_PER_TASK)
+            .map(|i| {
+                let path = self.simulate(&mut StreamRng::new(seed, i as u64), 1.0 + burn_in)?;
+                Ok(path.iter().filter(|&&t| t >= burn_in).count() as u64)
+            })
+            .collect();
+        counts.into_iter().collect()
     }
 
     /// `n_years` independent years of events, year `i` from stream `i` of
@@ -207,7 +217,7 @@ impl Hawkes {
         seed: u64,
     ) -> Result<EventSet>
     where
-        X: Distribution + ?Sized,
+        X: Distribution + Sync + ?Sized,
     {
         check_burn_in(burn_in)?;
         if n_years == 0 {
@@ -217,19 +227,20 @@ impl Hawkes {
                 reason: "must be positive",
             });
         }
-        let mut years = Vec::with_capacity(n_years);
-        let mut times = Vec::new();
-        for i in 0..n_years as u64 {
+        // Each year draws from its own stream, so the years run in parallel
+        // with the same bits on any number of threads (#970); a severity
+        // whose callbacks must stay on this thread (an R function) runs
+        // them in order.
+        let years = flat_years(n_years, severity.is_parallel_safe(), |i, losses, times| {
             let mut rng = StreamRng::new(seed, i);
             let t = self.year(&mut rng, burn_in)?;
-            let losses = t
-                .iter()
-                .map(|_| severity.quantile(rng.next_open01()))
-                .collect::<Result<Vec<f64>>>()?;
+            for _ in &t {
+                losses.push(severity.quantile(rng.next_open01())?);
+            }
             times.extend(t);
-            years.push(losses);
-        }
-        EventSet::from_years(years, seed)?.with_times(times)
+            Ok(())
+        })?;
+        EventSet::from_flat(years.offsets, years.losses, seed)?.with_times(years.times)
     }
 
     /// The log-likelihood of event times, each period a sorted list of

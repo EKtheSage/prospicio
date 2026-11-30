@@ -24,6 +24,7 @@ use prospicio_math::roots::bisect_log;
 use prospicio_prob::{Beta, Counting, Distribution, Poisson};
 
 use crate::EventSet;
+use crate::monte_carlo::flat_years;
 
 mod grid;
 
@@ -302,14 +303,13 @@ impl EventLossTable {
         }
         let count = Poisson::new(self.rate())?;
         let total = self.rate();
-        let mut years = Vec::with_capacity(n_years);
-        let mut ids = Vec::with_capacity(n_years);
-        for i in 0..n_years as u64 {
+        // Each year draws from its own stream, so the years run in parallel
+        // with the same bits on any number of threads (#970).
+        let years = flat_years(n_years, true, |i, losses, _| {
             let mut rng = StreamRng::new(seed, i);
             let n = count
                 .quantile(rng.next_open01())
                 .expect("next_open01 is always in (0, 1)") as usize;
-            let mut losses = Vec::with_capacity(n);
             let mut events = Vec::with_capacity(n);
             for _ in 0..n {
                 let target = rng.next_open01() * total;
@@ -320,11 +320,10 @@ impl EventLossTable {
                 losses.push(self.losses[k].quantile(rng.next_open01()));
                 events.push(k);
             }
-            years.push(losses);
-            ids.push(events);
-        }
-        let set = EventSet::from_years(years, seed)?;
-        Ok((set, ids))
+            Ok(events)
+        })?;
+        let set = EventSet::from_flat(years.offsets, years.losses, seed)?;
+        Ok((set, years.per_year))
     }
 }
 
