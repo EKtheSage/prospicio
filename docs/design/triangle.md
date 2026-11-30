@@ -61,7 +61,12 @@ pub struct Triangle {
 - **Grain changes:** `grain(origin = Y, development = Y)` aggregates
   monthly or quarterly data. Development ages are recomputed from the new
   grain and valuation date, matching chainladder-python's `grain()`. Requesting
-  the current grains preserves each observed value and missing cell.
+  the current grains preserves each observed value and missing cell. A
+  coarsened cell is observed only if a source cell of one of its sub-origins
+  was observed within its own development period (the valuation window of
+  one new development period ending at it), so a missing diagonal or an
+  unobserved coarsened period stays missing rather than repeating the last
+  cumulative value.
 
 ## Transformations
 
