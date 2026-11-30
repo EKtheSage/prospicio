@@ -178,6 +178,39 @@ and then `b = e - (c - 1) E + c E (phi(r_G) - psi(r_H))`. The left side
 of the second equation falls as `r_H` rises with the first held, so one
 bisection in `r_H` solves the pair.
 
+**A large deductible** (`DeductiblePlan`) has the insured reimburse each
+occurrence's losses up to a per-occurrence deductible `d`, and no more
+than an aggregate limit `M` in the year. With `A_D` the losses held to `d`
+(mean `E_D`) and `k = (E - E_D) / E`, a Table L of `A_D` gives the
+insurer's whole expected loss, the per-occurrence and the aggregate
+excess, in one reading of the charge:
+
+```
+E phi*(M / E) = (E - E_D) + E[max(A_D - M, 0)] = (E - E_D) + E_D phi_LM(M / E_D)
+R             = E[min(A_D, M)] = E (1 - phi*(M / E))      the reimbursement
+P             = T (e + E - (1 - u) c R)                    the premium
+```
+
+with `c` the loss conversion factor billed on the reimbursements and `u`
+the share of the bill expected uncollectible. The insured's expected cost
+is `P + c R`. `M = 0` gives the guaranteed-cost premium, no `M` and no `d`
+the retrospective plan's `e - (c - 1) E`, and at `T = 1`, `u = 0` the
+plan is the retrospective plan with minimum `P` and maximum `P + c M`.
+
+**A participating dividend** (`DividendPlan`) on the premium `P` pays
+`D(L) = f P + min(D_max, s max(L_0 - L, 0))`: a flat share `f`, and a
+share `s` of the shortfall below the threshold `L_0`, capped at `D_max`.
+With `L_min = max(L_0 - D_max / s, 0)`,
+
+```
+E[D] = f P + s E (psi(L_0 / E) - psi(L_min / E))
+```
+
+which rises with `L_0`, so one bisection finds the threshold that leaves
+a target net premium `P - E[D]`. With `f = 0` the net premium is the
+retrospective premium with `T b = P - s L_0`, `c = s / T`, minimum
+`P - D_max` and maximum `P`.
+
 ## API
 
 Proposed; the names are open until each PR.
@@ -242,6 +275,32 @@ impl RetroPlan {
 pub struct BalancedPlan {
     pub basic: f64, pub entry_ratio_minimum: f64, pub entry_ratio_maximum: f64,
     pub net_insurance_charge: f64, pub expected_premium: f64,
+}
+// Built for [retro-deductible-dividend]. Amounts in money.
+pub struct DeductiblePlan { /* E, M, e, c, T, u */ }
+impl DeductiblePlan {
+    pub fn new(expected_loss: f64, aggregate_limit: f64, expense: f64, loss_conversion: f64,
+               tax_multiplier: f64) -> Result<Self>;                         // M may be infinite
+    pub fn with_uncollectible(self, uncollectible: f64) -> Result<Self>;      // u in [0, 1]
+    pub fn guaranteed_cost(&self) -> f64;                                      // T (e + E)
+    pub fn quote(&self, charge: &InsuranceCharge) -> Result<DeductibleQuote>;  // Table L on E
+}
+pub struct DeductibleQuote {
+    pub entry_ratio: f64, pub per_occurrence_excess: f64, pub aggregate_excess: f64,
+    pub insurer_loss: f64, pub reimbursement: f64, pub billed: f64, pub uncollectible: f64,
+    pub premium: f64, pub insured_cost: f64,
+}
+pub struct DividendPlan { /* P, s, f, D_max */ }
+impl DividendPlan {
+    pub fn new(premium: f64, share: f64, flat: f64, maximum: f64) -> Result<Self>;
+    pub fn premium(&self) -> f64;
+    pub fn dividend(&self, threshold: f64, loss: f64) -> f64;                  // D(L)
+    pub fn evaluate(&self, charge: &InsuranceCharge, threshold: f64) -> Result<DividendResult>;
+    pub fn balance(&self, charge: &InsuranceCharge, net_premium: f64) -> Result<DividendResult>;
+}
+pub struct DividendResult {
+    pub threshold: f64, pub entry_ratio: f64, pub entry_ratio_cap: f64,
+    pub expected_dividend: f64, pub net_premium: f64, pub dividend_ratio: f64,
 }
 
 // prospicio_pricing::emod
@@ -397,6 +456,27 @@ Proposed for the user's acceptance; each has a recommendation.
   are held to the MSL together, and the expected unreported losses use
   the year's detrend factor (1 by default). A licensed worksheet the user
   supplies becomes a parity test in the same file.
+- (m) **Large deductible and dividend plans read the same table.** As
+  built (`[retro-deductible-dividend]`): `DeductiblePlan::quote` takes a
+  Table L of the losses held to the per-occurrence deductible on the
+  unlimited `E` (or the Table M of the whole aggregate when there is no
+  per-occurrence deductible) and refuses a table on another mean, so a
+  limited Table M cannot drop the per-occurrence excess unnoticed. The
+  premium is the library's reading of a balanced deductible plan: the
+  guaranteed-cost premium less the reimbursements billed at the loss
+  conversion factor, `P = T (e + E - (1 - u) c R)`, the tax multiplier on
+  the premium only, so that it is the retrospective plan with minimum
+  `P` and maximum `P + c M` at `T = 1`; a premium below 0 is refused. A
+  per-occurrence deductible of 0 leaves no table (a zero mean) and is the
+  plan with `M = 0`. The dividend's flat part is paid whatever the losses,
+  since a flat dividend paid only below `L_0` needs the distribution
+  function, which the table does not hold; `D_max` caps the sliding part.
+  `DividendPlan::balance` solves for the threshold alone, for any target
+  from the premium less the flat dividend down to and including the premium
+  less the flat dividend and the cap (a bounded loss distribution reaches
+  the cap at a finite threshold; an unbounded one only approaches it, and a
+  target it never reaches in `f64` is refused); solving for the
+  share or the premium is left until a plan needs it.
 
 ## Validation
 
@@ -410,6 +490,15 @@ Proposed for the user's acceptance; each has a recommendation.
   aggregate distribution, computed directly, equals `T (e + E)` to
   round-off; a plan with no minimum and an unreachable maximum has
   `b = e - (c - 1) E`.
+- **Deductible and dividend plans.** As built
+  (`validation/tests/pricing_retro_deductible_dividend.rs`): exponential
+  and shape-2 gamma closed forms to 1e-13; the quote and the expected
+  dividend against direct sums over an FFT aggregate with and without a
+  per-occurrence limit and over samples, to 1e-12; `E phi*(M / E)`
+  against the limited Table M to 1e-14; `M = 0`, no `M`, a deductible
+  near 0; `DividendPlan::balance` returning its target net premium to
+  1e-12; and both plans against `RetroPlan::balance` and
+  `LossSensitivePremium` at matching parameters.
 - **Earned exposure.** As built (PR 5): Werner and Modlin's chapter 4
   exhibits, read from the CAS study note
   (`validation/tests/pricing_earned_exposure.rs`): the six annual policies'

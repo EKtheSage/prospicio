@@ -47,6 +47,17 @@
 //! from the table's charge at the entry ratios where the minimum and the
 //! maximum bind.
 //!
+//! # Large deductible and dividend plans
+//!
+//! The same table prices the other loss-sensitive plans. Under a large
+//! deductible ([`DeductiblePlan`]) the insured reimburses its losses up to
+//! a per-occurrence deductible and an aggregate limit `M`: on a Table L of
+//! the losses held to the deductible, the insurer's expected loss is
+//! `E φ*(M / E)`, the per-occurrence and the aggregate excess together. A
+//! participating policy ([`DividendPlan`]) returns a share of the shortfall
+//! of the losses below a threshold `L_0`, whose expectation is the savings
+//! `E ψ(L_0 / E)`.
+//!
 //! ```
 //! use prospicio_pricing::retro::InsuranceCharge;
 //! use prospicio_prob::Gamma;
@@ -75,6 +86,10 @@ pub struct InsuranceCharge {
     /// unlimited mean of a Table L.
     expected: f64,
     stop_loss: StopLoss,
+    /// The shortfall `E[max(d − A, 0)]` in money, when the table can give it
+    /// without the cancellation `d − E[min(A, d)]` (a sample); the savings
+    /// then read it.
+    shortfall: Option<StopLoss>,
     /// A Table L's `k = (E − E*) / E`; 0 otherwise.
     loss_elimination: f64,
 }
@@ -139,6 +154,7 @@ impl InsuranceCharge {
         Ok(Self {
             expected,
             stop_loss: Arc::new(move |d| aggregate.stop_loss(d)),
+            shortfall: None,
             loss_elimination: 0.0,
         })
     }
@@ -182,6 +198,17 @@ impl InsuranceCharge {
             above[k] = above[k + 1] + sorted[k];
         }
         let expected = check_expected(above[0] / n)?;
+        // below[k] = the sum of sorted[..k], from the small end.
+        let mut below = vec![0.0; sorted.len() + 1];
+        for k in 0..sorted.len() {
+            below[k + 1] = below[k] + sorted[k];
+        }
+        let lows = sorted.clone();
+        let shortfall = move |d: f64| {
+            // The losses below d: lows[..k].
+            let k = lows.partition_point(|x| *x < d);
+            ((d * k as f64 - below[k]) / n).max(0.0)
+        };
         let stop_loss = move |d: f64| {
             // The losses above d: sorted[k..].
             let k = sorted.partition_point(|x| *x <= d);
@@ -190,6 +217,7 @@ impl InsuranceCharge {
         Ok(Self {
             expected,
             stop_loss: Arc::new(stop_loss),
+            shortfall: Some(Arc::new(shortfall)),
             loss_elimination: 0.0,
         })
     }
@@ -278,6 +306,9 @@ impl InsuranceCharge {
         }
         if entry_ratio <= 0.0 {
             return 0.0;
+        }
+        if let Some(shortfall) = &self.shortfall {
+            return (shortfall(entry_ratio * self.expected) / self.expected).max(0.0);
         }
         (self.charge(entry_ratio) + entry_ratio - 1.0).max(0.0)
     }
@@ -544,6 +575,491 @@ impl RetroPlan {
     }
 }
 
+fn check_positive(name: &'static str, value: f64) -> Result<f64> {
+    if value.is_finite() && value > 0.0 {
+        Ok(value)
+    } else {
+        Err(Error::InvalidParameter {
+            name,
+            value,
+            reason: "must be positive and finite",
+        })
+    }
+}
+
+fn check_non_negative(name: &'static str, value: f64) -> Result<f64> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(value)
+    } else {
+        Err(Error::InvalidParameter {
+            name,
+            value,
+            reason: "must be non-negative and finite",
+        })
+    }
+}
+
+/// The table must be on the plan's expected loss: a Table L for a plan
+/// with a per-occurrence limit or deductible.
+fn check_table(charge: &InsuranceCharge, expected_loss: f64) -> Result<()> {
+    if (charge.expected() / expected_loss - 1.0).abs() > 1e-9 {
+        return Err(Error::Data(format!(
+            "the table's expected loss {} is not the plan's {expected_loss}; for a \
+             per-occurrence limit or deductible, pass a Table L on the unlimited expected loss",
+            charge.expected()
+        )));
+    }
+    Ok(())
+}
+
+/// A large deductible policy: the insured reimburses the insurer for each
+/// occurrence's losses up to a per-occurrence deductible `d`, and for no
+/// more than an aggregate limit `M` in the year; the insurer keeps the
+/// rest. Amounts in money.
+///
+/// With `A_D` the year's losses each held to `d` (mean `E_D`) and `E` the
+/// unlimited expected losses, the insured reimburses `min(A_D, M)` and the
+/// insurer keeps the per-occurrence excess, mean `E − E_D = k E`, and the
+/// aggregate excess `max(A_D − M, 0)`. On a Table L of the limited
+/// aggregate (entry ratios on `E`, see the module docs) the insurer's
+/// whole expected loss is one reading of the charge,
+///
+/// ```text
+/// E φ*(M / E) = (E − E_D) + E[max(A_D − M, 0)],
+/// ```
+///
+/// and the insured's expected reimbursement is `R = E (1 − φ*(M / E))`.
+/// An aggregate limit alone, with no per-occurrence deductible, reads the
+/// Table M of the whole aggregate (`k = 0`).
+///
+/// The premium is balanced as a retrospective plan is: a guaranteed-cost
+/// policy would charge `T (e + E)`, `e` being expenses and profit and `T`
+/// the tax multiplier; under the deductible the insured instead pays the
+/// premium `P` and is billed `c R` for its reimbursements, `c` the loss
+/// conversion factor (the claims handling the insurer bills on deductible
+/// losses; 1 when it is in `e`), and the premium makes up the rest:
+///
+/// ```text
+/// P = T (e + E − (1 − u) c R),
+/// ```
+///
+/// with `u` the share of the billed reimbursements the insurer expects not
+/// to collect ([`with_uncollectible`](Self::with_uncollectible); 0 by
+/// default). The tax multiplier applies to the premium only, not to the
+/// reimbursements. With `c = 1` and `u = 0` the premium is `T (e + E φ*)`,
+/// the expenses and the insurer's expected loss; an aggregate limit of 0
+/// gives the guaranteed-cost premium; and at `T = 1`, `u = 0` the plan is
+/// the [`RetroPlan`] with the minimum `P` and the maximum `P + c M`.
+///
+/// ```
+/// use prospicio_pricing::retro::{DeductiblePlan, InsuranceCharge};
+/// use prospicio_prob::Gamma;
+///
+/// // Exponential aggregate losses of mean 100 and an aggregate limit of
+/// // 150 with no per-occurrence deductible: the insurer keeps
+/// // 100 exp(-1.5).
+/// let table = InsuranceCharge::from_severity(Gamma::new(1.0, 100.0).unwrap()).unwrap();
+/// let plan = DeductiblePlan::new(100.0, 150.0, 30.0, 1.0, 1.0).unwrap();
+/// let quote = plan.quote(&table).unwrap();
+/// assert!((quote.insurer_loss - 100.0 * (-1.5f64).exp()).abs() < 1e-12);
+/// assert!((quote.premium - (30.0 + quote.insurer_loss)).abs() < 1e-12);
+/// assert!((quote.insured_cost - plan.guaranteed_cost()).abs() < 1e-12);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeductiblePlan {
+    expected_loss: f64,
+    aggregate_limit: f64,
+    expense: f64,
+    loss_conversion: f64,
+    tax_multiplier: f64,
+    uncollectible: f64,
+}
+
+/// The expected amounts of a [`DeductiblePlan`]: [`DeductiblePlan::quote`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeductibleQuote {
+    /// The entry ratio of the aggregate limit, `M / E`; infinite with no
+    /// aggregate limit.
+    pub entry_ratio: f64,
+    /// The insurer's expected losses above the per-occurrence deductible,
+    /// `k E = E − E_D`.
+    pub per_occurrence_excess: f64,
+    /// The insurer's expected losses above the aggregate limit,
+    /// `E[max(A_D − M, 0)] = E (φ*(M / E) − k)`.
+    pub aggregate_excess: f64,
+    /// The insurer's whole expected loss, `E φ*(M / E)`: the two above.
+    pub insurer_loss: f64,
+    /// The insured's expected reimbursement, `R = E[min(A_D, M)]`.
+    pub reimbursement: f64,
+    /// What the insured is expected to be billed for it, `c R`.
+    pub billed: f64,
+    /// The part of the bill the insurer expects not to collect, `u c R`.
+    pub uncollectible: f64,
+    /// The premium `P = T (e + E − (1 − u) c R)`.
+    pub premium: f64,
+    /// The insured's expected cost, `P + c R`: the guaranteed-cost premium
+    /// less the tax the reimbursements do not bear, plus the uncollectible
+    /// loading.
+    pub insured_cost: f64,
+}
+
+impl DeductiblePlan {
+    /// A plan on the unlimited expected losses `E`, with the aggregate limit
+    /// `M` (`f64::INFINITY` for none), the expenses and profit `e`, the loss
+    /// conversion factor `c` on the reimbursements and the tax multiplier
+    /// `T`. Fails unless `E`, `c` and `T` are positive and finite, `e` is
+    /// non-negative and finite, and `M` is non-negative (infinity allowed).
+    pub fn new(
+        expected_loss: f64,
+        aggregate_limit: f64,
+        expense: f64,
+        loss_conversion: f64,
+        tax_multiplier: f64,
+    ) -> Result<Self> {
+        check_positive("expected_loss", expected_loss)?;
+        check_positive("loss_conversion", loss_conversion)?;
+        check_positive("tax_multiplier", tax_multiplier)?;
+        check_non_negative("expense", expense)?;
+        if aggregate_limit.is_nan() || aggregate_limit < 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "aggregate_limit",
+                value: aggregate_limit,
+                reason: "must be non-negative (infinity for no aggregate limit)",
+            });
+        }
+        Ok(Self {
+            expected_loss,
+            aggregate_limit,
+            expense,
+            loss_conversion,
+            tax_multiplier,
+            uncollectible: 0.0,
+        })
+    }
+
+    /// The share `u` of the billed reimbursements the insurer expects not
+    /// to collect (the insured's credit risk), loaded into the premium.
+    /// Fails unless `0 ≤ u ≤ 1`.
+    pub fn with_uncollectible(mut self, uncollectible: f64) -> Result<Self> {
+        if !(0.0..=1.0).contains(&uncollectible) {
+            return Err(Error::InvalidParameter {
+                name: "uncollectible",
+                value: uncollectible,
+                reason: "must be between 0 and 1",
+            });
+        }
+        self.uncollectible = uncollectible;
+        Ok(self)
+    }
+
+    /// The guaranteed-cost premium `T (e + E)`: the premium with no
+    /// deductible, which an aggregate limit of 0 gives too.
+    pub fn guaranteed_cost(&self) -> f64 {
+        self.tax_multiplier * (self.expense + self.expected_loss)
+    }
+
+    /// The plan's expected amounts under the aggregate distribution behind
+    /// `charge`: a Table L of the losses held to the per-occurrence
+    /// deductible ([`InsuranceCharge::table_l`] on `E`), or the Table M of
+    /// the whole aggregate when there is no per-occurrence deductible.
+    ///
+    /// Fails when the table's expected loss is not the plan's (a limited
+    /// Table M not turned into a Table L would drop the per-occurrence
+    /// excess), or when the credits for the reimbursements exceed the
+    /// guaranteed-cost premium so that the premium would be negative.
+    pub fn quote(&self, charge: &InsuranceCharge) -> Result<DeductibleQuote> {
+        let (big_e, m, c, t, u) = (
+            self.expected_loss,
+            self.aggregate_limit,
+            self.loss_conversion,
+            self.tax_multiplier,
+            self.uncollectible,
+        );
+        check_table(charge, big_e)?;
+        let entry_ratio = m / big_e;
+        let phi = charge.charge(entry_ratio);
+        if !phi.is_finite() {
+            return Err(Error::Data("the insurance charge is not finite".into()));
+        }
+        let k = charge.loss_elimination();
+        let insurer_loss = big_e * phi;
+        // R = M − E ψ(M / E) reads the small savings when the limit is below
+        // the mean, and R = E − E φ the small charge above it: whichever is
+        // small, so a loss far above the limit does not round R away.
+        let reimbursement = if m.is_finite() && entry_ratio <= 1.0 {
+            (m - big_e * charge.savings(entry_ratio)).max(0.0)
+        } else {
+            (big_e - insurer_loss).max(0.0)
+        };
+        let billed = c * reimbursement;
+        let uncollectible = u * billed;
+        if !(billed.is_finite() && uncollectible.is_finite()) {
+            return Err(Error::Data(format!(
+                "the reimbursements billed ({billed}) are not finite: lower the loss \
+                 conversion factor or the expected loss"
+            )));
+        }
+        let premium = t * (self.expense + big_e - (1.0 - u) * billed);
+        if premium < 0.0 {
+            return Err(Error::Data(format!(
+                "the reimbursements billed ({billed}) exceed the expenses and expected losses: \
+                 the premium would be negative ({premium}); lower the loss conversion factor"
+            )));
+        }
+        let quote = DeductibleQuote {
+            entry_ratio,
+            per_occurrence_excess: big_e * k,
+            aggregate_excess: (big_e * (phi - k)).max(0.0),
+            insurer_loss,
+            reimbursement,
+            billed,
+            uncollectible,
+            premium,
+            insured_cost: premium + billed,
+        };
+        let amounts = [
+            quote.per_occurrence_excess,
+            quote.aggregate_excess,
+            quote.insurer_loss,
+            quote.reimbursement,
+            quote.premium,
+            quote.insured_cost,
+        ];
+        if !amounts.iter().all(|x| x.is_finite()) {
+            return Err(Error::Data(
+                "an amount of the quote is not finite: the inputs are too large for f64".into(),
+            ));
+        }
+        Ok(quote)
+    }
+}
+
+/// A participating policy: the premium `P` is paid up front, and at
+/// expiration the insurer returns a dividend that grows as the year's
+/// losses `L` fall below a threshold `L_0`:
+///
+/// ```text
+/// D(L) = f P + min(D_max, s max(L_0 − L, 0)),
+/// ```
+///
+/// with `f` the flat dividend (a share of the premium, paid whatever the
+/// losses), `s` the share of the shortfall returned and `D_max` the most
+/// the sliding part returns (`f64::INFINITY` for no cap). Amounts in money.
+///
+/// The expected sliding dividend comes from the savings of the losses'
+/// table: with `L_min = max(L_0 − D_max / s, 0)` the losses at and below
+/// which the cap binds,
+///
+/// ```text
+/// E[min(D_max, s max(L_0 − A, 0))] = s E (ψ(L_0 / E) − ψ(L_min / E)).
+/// ```
+///
+/// The flat part is paid unconditionally: a dividend paid only when the
+/// losses fall below `L_0` would need the distribution function of `A`,
+/// which a table of charges does not hold.
+///
+/// With `f = 0` and `s L_0 ≤ P` the net premium `P − D(L)` is the
+/// [`RetroPlan`] premium with `T b = P − s L_0`, loss conversion `s / T`,
+/// minimum `P − D_max` and maximum `P`.
+///
+/// ```
+/// use prospicio_pricing::retro::{DividendPlan, InsuranceCharge};
+/// use prospicio_prob::Gamma;
+///
+/// // Exponential losses of mean 60; premium 100, half the shortfall below
+/// // 60 returned: the expected dividend is 0.5 * 60 * psi(1) = 30 / e.
+/// let table = InsuranceCharge::from_severity(Gamma::new(1.0, 60.0).unwrap()).unwrap();
+/// let plan = DividendPlan::new(100.0, 0.5, 0.0, f64::INFINITY).unwrap();
+/// let result = plan.evaluate(&table, 60.0).unwrap();
+/// assert!((result.expected_dividend - 30.0 * (-1.0f64).exp()).abs() < 1e-12);
+/// // The threshold that leaves a net premium of 95.
+/// let balanced = plan.balance(&table, 95.0).unwrap();
+/// assert!((balanced.net_premium - 95.0).abs() < 1e-9);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DividendPlan {
+    premium: f64,
+    share: f64,
+    flat: f64,
+    maximum: f64,
+}
+
+/// The expected dividend of a [`DividendPlan`] at a threshold:
+/// [`DividendPlan::evaluate`] and [`DividendPlan::balance`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DividendResult {
+    /// The threshold loss `L_0` below which the sliding dividend is paid.
+    pub threshold: f64,
+    /// Its entry ratio `L_0 / E`.
+    pub entry_ratio: f64,
+    /// The entry ratio `L_min / E` at and below which the cap on the
+    /// sliding dividend binds; 0 when it never binds.
+    pub entry_ratio_cap: f64,
+    /// The expected dividend `E[D]`, flat part included.
+    pub expected_dividend: f64,
+    /// The expected net premium `P − E[D]`.
+    pub net_premium: f64,
+    /// The expected dividend ratio `E[D] / P`.
+    pub dividend_ratio: f64,
+}
+
+impl DividendPlan {
+    /// A plan with the premium `P`, the share `s` of the shortfall below
+    /// the threshold returned, the flat dividend `f` as a share of the
+    /// premium, and the cap `D_max` on the sliding dividend
+    /// (`f64::INFINITY` for none). Fails unless `P` is positive and finite,
+    /// `0 < s ≤ 1`, `0 ≤ f < 1` and `D_max` is non-negative (infinity
+    /// allowed).
+    pub fn new(premium: f64, share: f64, flat: f64, maximum: f64) -> Result<Self> {
+        check_positive("premium", premium)?;
+        if !(share > 0.0 && share <= 1.0) {
+            return Err(Error::InvalidParameter {
+                name: "share",
+                value: share,
+                reason: "must be above 0 and at most 1",
+            });
+        }
+        if !(0.0..1.0).contains(&flat) {
+            return Err(Error::InvalidParameter {
+                name: "flat",
+                value: flat,
+                reason: "must be at least 0 and below 1",
+            });
+        }
+        if maximum.is_nan() || maximum < 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "maximum",
+                value: maximum,
+                reason: "must be non-negative (infinity for no cap)",
+            });
+        }
+        Ok(Self {
+            premium,
+            share,
+            flat,
+            maximum,
+        })
+    }
+
+    /// The premium `P`.
+    pub fn premium(&self) -> f64 {
+        self.premium
+    }
+
+    /// The dividend `D(L)` for the losses `L` at the threshold `L_0`.
+    pub fn dividend(&self, threshold: f64, loss: f64) -> f64 {
+        let sliding = (self.share * (threshold - loss).max(0.0)).min(self.maximum);
+        self.flat * self.premium + sliding
+    }
+
+    /// The losses `L_min` at and below which the cap binds.
+    fn cap_threshold(&self, threshold: f64) -> f64 {
+        (threshold - self.maximum / self.share).max(0.0)
+    }
+
+    fn expected_dividend(&self, charge: &InsuranceCharge, threshold: f64) -> f64 {
+        let big_e = charge.expected();
+        let width = self.maximum / self.share;
+        let r_hi = threshold / big_e;
+        let sliding = if !width.is_finite() || threshold <= width {
+            // The cap never binds: no loss reaches it.
+            (self.share * big_e * charge.savings(r_hi)).min(self.maximum)
+        } else {
+            let r_lo = (threshold - width) / big_e;
+            if r_lo >= 1.0 {
+                // ψ(r_hi) − ψ(r_lo) = (r_hi − r_lo) − (φ(r_lo) − φ(r_hi)): the
+                // charges are small here, and the cap less their difference
+                // keeps the whole width when the threshold dwarfs it.
+                (self.maximum - self.share * big_e * (charge.charge(r_lo) - charge.charge(r_hi)))
+                    .clamp(0.0, self.maximum)
+            } else {
+                (self.share * big_e * (charge.savings(r_hi) - charge.savings(r_lo)))
+                    .clamp(0.0, self.maximum)
+            }
+        };
+        self.flat * self.premium + sliding
+    }
+
+    fn result(&self, charge: &InsuranceCharge, threshold: f64) -> Result<DividendResult> {
+        let big_e = charge.expected();
+        let expected_dividend = self.expected_dividend(charge, threshold);
+        if !expected_dividend.is_finite() {
+            return Err(Error::Data("the insurance savings are not finite".into()));
+        }
+        Ok(DividendResult {
+            threshold,
+            entry_ratio: threshold / big_e,
+            entry_ratio_cap: self.cap_threshold(threshold) / big_e,
+            expected_dividend,
+            net_premium: self.premium - expected_dividend,
+            dividend_ratio: expected_dividend / self.premium,
+        })
+    }
+
+    /// The expected dividend at the threshold `L_0` under the losses'
+    /// distribution behind `charge` (a Table M of the losses the dividend
+    /// reads, or a Table L when they are held to a per-occurrence limit).
+    /// Fails unless the threshold is non-negative and finite.
+    pub fn evaluate(&self, charge: &InsuranceCharge, threshold: f64) -> Result<DividendResult> {
+        check_non_negative("threshold", threshold)?;
+        self.result(charge, threshold)
+    }
+
+    /// The threshold `L_0` at which the expected net premium `P − E[D]` is
+    /// `net_premium`: for example the guaranteed-cost premium `T (e + E)`
+    /// the plan must still collect. The expected dividend rises with the
+    /// threshold, so one bisection finds it.
+    ///
+    /// Fails when the target is above the premium less the flat dividend
+    /// (no threshold pays so little), or at or below it less the cap on the
+    /// sliding dividend (no threshold pays so much).
+    pub fn balance(&self, charge: &InsuranceCharge, net_premium: f64) -> Result<DividendResult> {
+        if !net_premium.is_finite() {
+            return Err(Error::InvalidParameter {
+                name: "net_premium",
+                value: net_premium,
+                reason: "must be finite",
+            });
+        }
+        let flat = self.flat * self.premium;
+        let needed = self.premium - net_premium;
+        if needed < flat {
+            return Err(Error::Data(format!(
+                "the net premium {net_premium} is above the premium less the flat dividend \
+                 ({}): no threshold balances the plan",
+                self.premium - flat
+            )));
+        }
+        if needed == flat {
+            return self.result(charge, 0.0);
+        }
+        if needed > flat + self.maximum {
+            return Err(Error::Data(format!(
+                "the net premium {net_premium} is below the premium less the most \
+                 dividend the plan pays ({}): no threshold balances the plan",
+                self.premium - flat - self.maximum
+            )));
+        }
+        let big_e = charge.expected();
+        let short = |threshold: f64| self.expected_dividend(charge, threshold) < needed;
+        // E ψ(L_0 / E) ≥ L_0 − E, so the uncapped sliding dividend is at
+        // least s (L_0 − E) and the threshold E + (needed − f P) / s brackets
+        // the answer; a cap may push it higher, so double while it is short.
+        let mut hi = big_e + (needed - flat) / self.share;
+        while short(hi) {
+            hi *= 2.0;
+            if !hi.is_finite() {
+                return Err(Error::Data(format!(
+                    "no finite threshold pays a dividend of {needed}: the net premium \
+                     {net_premium} is a limit the dividend approaches without reaching"
+                )));
+            }
+        }
+        let threshold = prospicio_math::roots::bisect(0.0, hi, short);
+        self.result(charge, threshold)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,5 +1311,83 @@ mod tests {
         let plan = RetroPlan::new(100.0, 30.0, 1.1, 1.03, 120.0, f64::INFINITY).unwrap();
         let message = plan.balance(&table).unwrap_err().to_string();
         assert!(message.contains("negative basic premium"), "{message}");
+    }
+
+    #[test]
+    fn the_deductible_doctest_numbers() {
+        let table = InsuranceCharge::from_severity(Gamma::new(1.0, 100.0).unwrap()).unwrap();
+        let plan = DeductiblePlan::new(100.0, 150.0, 30.0, 1.0, 1.0).unwrap();
+        let quote = plan.quote(&table).unwrap();
+        assert!((quote.insurer_loss - 100.0 * (-1.5f64).exp()).abs() < 1e-12);
+        assert!((quote.premium - (30.0 + quote.insurer_loss)).abs() < 1e-12);
+        assert!((quote.insured_cost - plan.guaranteed_cost()).abs() < 1e-12);
+        assert_eq!(quote.per_occurrence_excess, 0.0);
+        assert_eq!(quote.aggregate_excess, quote.insurer_loss);
+    }
+
+    #[test]
+    fn the_dividend_doctest_numbers() {
+        let table = InsuranceCharge::from_severity(Gamma::new(1.0, 60.0).unwrap()).unwrap();
+        let plan = DividendPlan::new(100.0, 0.5, 0.0, f64::INFINITY).unwrap();
+        let result = plan.evaluate(&table, 60.0).unwrap();
+        assert!((result.expected_dividend - 30.0 * (-1.0f64).exp()).abs() < 1e-12);
+        let balanced = plan.balance(&table, 95.0).unwrap();
+        assert!((balanced.net_premium - 95.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_deductible_plan_without_a_per_occurrence_deductible_is_the_retro_plan() {
+        // c = 1.1, T = 1: the retro plan with minimum P and maximum P + c M.
+        let table = InsuranceCharge::from_sample(&YEARS).unwrap();
+        let plan = DeductiblePlan::new(100.0, 120.0, 30.0, 1.1, 1.0).unwrap();
+        let quote = plan.quote(&table).unwrap();
+        let retro = RetroPlan::new(
+            100.0,
+            30.0,
+            1.1,
+            1.0,
+            quote.premium,
+            quote.premium + 1.1 * 120.0,
+        )
+        .unwrap();
+        let balanced = retro.balance(&table).unwrap();
+        assert!(
+            (balanced.basic - quote.premium).abs() < 1e-9,
+            "{balanced:?} {quote:?}"
+        );
+        assert!(balanced.entry_ratio_minimum.abs() < 1e-12);
+        assert!((mean_premium(&retro, quote.premium, &YEARS) - quote.insured_cost).abs() < 1e-9);
+        assert!((quote.insured_cost - plan.guaranteed_cost()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_plan_with_no_sliding_dividend_balances_at_its_flat_dividend() {
+        let table = InsuranceCharge::from_sample(&YEARS).unwrap();
+        let plan = DividendPlan::new(100.0, 0.5, 0.1, 0.0).unwrap();
+        let r = plan.balance(&table, 90.0).unwrap();
+        assert_eq!((r.threshold, r.expected_dividend), (0.0, 10.0));
+        assert!(plan.balance(&table, 89.0).is_err());
+    }
+
+    #[test]
+    fn bad_deductible_and_dividend_plans_are_refused() {
+        assert!(DeductiblePlan::new(0.0, 10.0, 0.0, 1.0, 1.0).is_err());
+        assert!(DeductiblePlan::new(100.0, -1.0, 0.0, 1.0, 1.0).is_err());
+        assert!(DeductiblePlan::new(100.0, f64::NAN, 0.0, 1.0, 1.0).is_err());
+        assert!(DeductiblePlan::new(100.0, 10.0, -1.0, 1.0, 1.0).is_err());
+        assert!(DeductiblePlan::new(100.0, 10.0, 0.0, 0.0, 1.0).is_err());
+        assert!(DeductiblePlan::new(100.0, 10.0, 0.0, 1.0, f64::NAN).is_err());
+        let plan = DeductiblePlan::new(100.0, f64::INFINITY, 0.0, 1.0, 1.0).unwrap();
+        assert!(plan.with_uncollectible(-0.1).is_err());
+        assert!(plan.with_uncollectible(1.5).is_err());
+        assert!(plan.with_uncollectible(f64::NAN).is_err());
+        assert!(DividendPlan::new(0.0, 0.5, 0.0, 10.0).is_err());
+        assert!(DividendPlan::new(100.0, 0.0, 0.0, 10.0).is_err());
+        assert!(DividendPlan::new(100.0, 1.5, 0.0, 10.0).is_err());
+        assert!(DividendPlan::new(100.0, f64::NAN, 0.0, 10.0).is_err());
+        assert!(DividendPlan::new(100.0, 0.5, 1.0, 10.0).is_err());
+        assert!(DividendPlan::new(100.0, 0.5, -0.1, 10.0).is_err());
+        assert!(DividendPlan::new(100.0, 0.5, 0.0, -1.0).is_err());
+        assert!(DividendPlan::new(100.0, 0.5, 0.0, f64::NAN).is_err());
     }
 }
