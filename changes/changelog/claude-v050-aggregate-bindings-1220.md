@@ -9,4 +9,4 @@
   when the document has none) and `pnl_book(panel = )`. A book with a
   panel books the `reinsurance bad debt` row on the consolidated, walk and
   peel faces of its ledger, and refuses a panel with a driver, a ledger
-  without a tower and the occurrence ledgers, as Rust does (#1220).
+  without a tower and the occurrence ledgers, as Rust does (#1220, #1229).
