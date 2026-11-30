@@ -8,12 +8,7 @@ Finished items are in [done/aggregate.md](done/aggregate.md), which agents read 
 
 ## Next
 
-- [970-other-loops] the rest of #970: the other simulation loops it lists, each to start from a benchmark as the tower did: `simulate_events` and `simulate_events_weighted` collecting a vector per year before flattening, `EventLossTable::simulate`, `Hawkes::annual_counts` and `event_set`, and `frontier_events`, `frontier_annual` and `frontier_grid` in `prospicio-pricing` (which has no rayon yet); the first three draw from `StreamRng` by year, so a parallel split keeps their seeded numbers
 - [reinsurer-default-payout] default part way through a long payout: cumulative probabilities of default over a recovery pattern (`reinsurer-default.md` decision (e)); after #980
 - [reinsurer-default-setoff] premiums and commissions owed to a defaulted reinsurer set off against its recoveries (`reinsurer-default.md` decision (c)); after #980
 - [reinsurer-default-structural] a structural default model: a reinsurer fails when its share of an industry loss exceeds its capital (`reinsurer-default.md` decision (g)); after #980
 - [reinsurer-default-tail] a systematic factor with tail dependence (t or Clayton) for wrong-way risk (`reinsurer-default.md` decision (g)); after #980
-- [reinsurer-default-pnl] a reinsurance bad debt row in the P&L ledger (`pnl.md`) from the panel's expected credit loss; after #980
-- [reinsurer-default-json] the panel in the tower's JSON, so the JavaScript and Excel front ends can use it (`serial.rs`); after #980
-- [earned-short-rate] short-rate cancellation and audit premium adjustments (`primary-rating.md`, decision (d)); after #981
-- [retro-deductible-dividend] large deductible and dividend plans from the charge and savings (`primary-rating.md`); after #981
