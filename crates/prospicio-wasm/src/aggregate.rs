@@ -216,16 +216,30 @@ impl EventSet {
     }
 }
 
-/// A seed or count given as a JavaScript number: a whole number from 0 to
-/// 2^53.
+/// `Number.MAX_SAFE_INTEGER`, 2^53 - 1: the largest whole number that a
+/// JavaScript number holds apart from its neighbours, so that a seed above
+/// it could not be told from the next one.
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// A seed or count given as a JavaScript number: a safe integer from 0,
+/// what `Number.isSafeInteger` accepts and is not negative (0 to
+/// `Number.MAX_SAFE_INTEGER`, 2^53 - 1). A fraction, a negative number,
+/// `NaN` and the infinities are refused; a `BigInt` does not reach here,
+/// since the glue refuses it for a number argument.
 fn whole(x: f64, name: &str) -> Result<u64, JsError> {
-    if x.is_finite() && x >= 0.0 && x.fract() == 0.0 && x <= 9_007_199_254_740_992.0 {
+    if x.is_finite() && x >= 0.0 && x.fract() == 0.0 && x <= MAX_SAFE_INTEGER {
         Ok(x as u64)
     } else {
         Err(JsError::new(&format!(
-            "{name} must be a whole number from 0 to 2^53, got {x}"
+            "{name} must be a whole number from 0 to Number.MAX_SAFE_INTEGER (2^53 - 1), got {x}"
         )))
     }
+}
+
+/// A count of years given as a JavaScript number, checked as [`whole`].
+fn count(x: f64, name: &str) -> Result<usize, JsError> {
+    let n = whole(x, name)?;
+    usize::try_from(n).map_err(|_| JsError::new(&format!("{name} is too large, got {x}")))
 }
 
 #[derive(Deserialize, Default)]
@@ -333,6 +347,28 @@ impl Tower {
             .map(Into::into)
             .map_err(err)
     }
+
+    /// The tower applied over a contract term of `nYears` years, the
+    /// simulations of `events` split into `nYears` consecutive blocks of
+    /// `nPaths = events.nSims / nYears` (which must be whole): year `t`
+    /// (from 0) of path `j` is simulation `t * nPaths + j`. Profit
+    /// commissions and sliding scales that carry deficits forward read the
+    /// path's earlier years. The result has dims `["kind", "layer",
+    /// "year"]` with years 1 to `nYears`, the input of `Panel.applyTerm`
+    /// and `Panel.byReinsurerTerm`. The same as Rust's
+    /// `Tower::apply_term(&events.term_years(n_years)?)`.
+    #[wasm_bindgen(js_name = applyTerm)]
+    pub fn apply_term(
+        &self,
+        events: &EventSet,
+        #[wasm_bindgen(js_name = "nYears")] n_years: f64,
+    ) -> Result<Predictive, JsError> {
+        let years = events
+            .inner
+            .term_years(count(n_years, "nYears")?)
+            .map_err(err)?;
+        self.inner.apply_term(&years).map(Into::into).map_err(err)
+    }
 }
 
 /// The reinsurers on a tower and their signed lines, applied to the
@@ -367,11 +403,35 @@ impl Panel {
         strings(self.inner.reinsurers().iter().map(|r| r.name.as_str()))
     }
 
+    /// The same panel ranking the years by `byYear` instead of the gross
+    /// loss (an industry loss, say): one finite value per simulated year,
+    /// in the order of the tower's result, as a plain array or a
+    /// `Float64Array`. Over a term (`applyTerm`), one value per path-year,
+    /// path-major: year `t` (from 0) of path `j` at `j * nYears + t`,
+    /// which is not the year-major order in which `Tower.applyTerm` reads
+    /// its events. Refuses an empty or non-finite driver; its length is
+    /// checked when the panel is applied. `toJson` saves it. The same as
+    /// Rust's `Panel::driver`.
+    #[wasm_bindgen(js_name = withDriver)]
+    pub fn with_driver(
+        &self,
+        #[wasm_bindgen(js_name = "byYear", unchecked_param_type = "Float64Array | number[]")]
+        by_year: Vec<f64>,
+    ) -> Result<Panel, JsError> {
+        self.inner
+            .clone()
+            .driver(by_year)
+            .map(|inner| Panel { inner })
+            .map_err(err)
+    }
+
     /// A tower's result (`Tower.apply`, `Tower.applyAnnual`) after
     /// reinsurer default, with `seed` for the default draws (0 if
     /// omitted): the input's components, then each layer's `credit_loss`
     /// and `recovered`, and `net_after_default`. The same seed gives the
-    /// same draws as in Rust.
+    /// same draws as in Rust. A seed is a whole number from 0 to
+    /// `Number.MAX_SAFE_INTEGER`; a fraction, a negative number, `NaN`, an
+    /// infinity or a larger number throws.
     pub fn apply(&self, tower: &Predictive, seed: Option<f64>) -> Result<Predictive, JsError> {
         let seed = whole(seed.unwrap_or(0.0), "seed")?;
         self.inner
@@ -391,6 +451,48 @@ impl Panel {
         let seed = whole(seed.unwrap_or(0.0), "seed")?;
         self.inner
             .by_reinsurer(&tower.inner, seed)
+            .map(Into::into)
+            .map_err(err)
+    }
+
+    /// A term's paths (`Tower.applyTerm`) of `nYears` years after
+    /// reinsurer default, with `seed` for the default draws (0 if
+    /// omitted, checked as for `apply`): a default is final, so a
+    /// reinsurer that fails in year `t` of a path recovers nothing in its
+    /// later years, and collateral is held once per reinsurer and path.
+    /// The result has dims `["kind", "layer", "year"]`. Throws as `apply`
+    /// does, and on a result whose years are not exactly 1 to `nYears` or
+    /// a driver without one value per path-year. The same draws as Rust's
+    /// `Panel::apply_term` for the same seed.
+    #[wasm_bindgen(js_name = applyTerm)]
+    pub fn apply_term(
+        &self,
+        tower: &Predictive,
+        #[wasm_bindgen(js_name = "nYears")] n_years: f64,
+        seed: Option<f64>,
+    ) -> Result<Predictive, JsError> {
+        let n_years = count(n_years, "nYears")?;
+        let seed = whole(seed.unwrap_or(0.0), "seed")?;
+        self.inner
+            .apply_term(&tower.inner, n_years, seed)
+            .map(Into::into)
+            .map_err(err)
+    }
+
+    /// The credit loss by reinsurer over a term's paths, with dims
+    /// `["kind", "reinsurer", "year"]`, from the same draws as `applyTerm`
+    /// for the same seed (Rust's `Panel::by_reinsurer_term`).
+    #[wasm_bindgen(js_name = byReinsurerTerm)]
+    pub fn by_reinsurer_term(
+        &self,
+        tower: &Predictive,
+        #[wasm_bindgen(js_name = "nYears")] n_years: f64,
+        seed: Option<f64>,
+    ) -> Result<Predictive, JsError> {
+        let n_years = count(n_years, "nYears")?;
+        let seed = whole(seed.unwrap_or(0.0), "seed")?;
+        self.inner
+            .by_reinsurer_term(&tower.inner, n_years, seed)
             .map(Into::into)
             .map_err(err)
     }

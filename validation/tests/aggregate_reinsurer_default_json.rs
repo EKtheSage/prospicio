@@ -193,3 +193,108 @@ fn refuses_what_the_builders_or_the_format_refuse() {
     let years = t.apply(&events(50)).unwrap();
     assert!(p.unwrap().apply(&years, 1).is_err());
 }
+
+/// The tower's document with its `"panel"` set to `value`, or without the
+/// key when `value` is `None`.
+fn with_panel_value(value: Option<Value>) -> String {
+    let mut doc: Value = serde_json::from_str(&tower().to_json_with_panel(&panel())).unwrap();
+    let top = doc.as_object_mut().unwrap();
+    match value {
+        Some(v) => {
+            top.insert("panel".into(), v);
+        }
+        None => {
+            top.remove("panel");
+        }
+    }
+    serde_json::to_string(&doc).unwrap()
+}
+
+#[test]
+fn the_panel_key_is_an_object_or_null_or_missing() {
+    // Missing or null, the document has no panel, at version 11 or at the
+    // plain tower's own version.
+    assert_eq!(
+        Tower::from_json_with_panel(&with_panel_value(None)).unwrap(),
+        (tower(), None)
+    );
+    let null = with_panel_value(Some(Value::Null));
+    assert!(null.contains("\"panel\":null") && null.contains("\"format_version\":11"));
+    assert_eq!(Tower::from_json_with_panel(&null).unwrap(), (tower(), None));
+    let plain_null = tower()
+        .to_json()
+        .replacen('{', "{\"panel\":null,", 1);
+    assert_eq!(
+        Tower::from_json_with_panel(&plain_null).unwrap(),
+        (tower(), None)
+    );
+    // Neither an object nor null.
+    for value in [
+        serde_json::json!(42),
+        serde_json::json!([]),
+        serde_json::json!("abc"),
+        serde_json::json!(true),
+        serde_json::json!([serde_json::from_str::<Value>(&panel().to_json()).unwrap()]),
+    ] {
+        let e = Tower::from_json_with_panel(&with_panel_value(Some(value.clone())))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("the panel must be a JSON object, or null for none"),
+            "{value}: {e}"
+        );
+        // The tower alone ignores the key, whatever it holds.
+        assert_eq!(
+            Tower::from_json(&with_panel_value(Some(value))).unwrap(),
+            tower()
+        );
+    }
+    // A panel object with malformed fields.
+    let reinsurer = |r: Value| serde_json::json!({"reinsurers": [r], "lines": []});
+    for value in [
+        serde_json::json!({}),
+        serde_json::json!({"reinsurers": []}),
+        serde_json::json!({"reinsurers": [], "lines": {}}),
+        reinsurer(serde_json::json!({"probability": 0.1, "recovery": 0.4})),
+        reinsurer(serde_json::json!({"name": "Re A", "probability": "x", "recovery": 0.4})),
+        reinsurer(serde_json::json!({"name": "Re A", "probability": 0.1})),
+        reinsurer(serde_json::json!({"name": "Re A", "probability": 0.1, "recovery": 0.4, "collateral": -1.0})),
+        serde_json::json!({"reinsurers": [], "lines": [], "driver": "x"}),
+        serde_json::json!({"reinsurers": [], "lines": [], "driver": []}),
+    ] {
+        assert!(
+            Tower::from_json_with_panel(&with_panel_value(Some(value.clone()))).is_err(),
+            "{value}"
+        );
+    }
+    // A null driver, collateral or correlation reads as none, as missing.
+    let mut nulls: Value = serde_json::from_str(&panel().to_json()).unwrap();
+    nulls["driver"] = Value::Null;
+    nulls["reinsurers"][2]["collateral"] = Value::Null;
+    nulls["reinsurers"][2]["correlation"] = Value::Null;
+    let (_, back) = Tower::from_json_with_panel(&with_panel_value(Some(nulls))).unwrap();
+    assert_eq!(back, Some(panel()));
+    // A newer tower version is refused, with a panel or without one, null
+    // or not.
+    for text in [
+        tower().to_json_with_panel(&panel()),
+        with_panel_value(Some(Value::Null)),
+    ] {
+        let newer = text.replacen("\"format_version\":11", "\"format_version\":12", 1);
+        assert_ne!(newer, text);
+        let e = Tower::from_json_with_panel(&newer).unwrap_err().to_string();
+        assert!(e.contains("format_version 12"), "{e}");
+    }
+    // The nested panel is versioned by the tower's document: the keys of a
+    // panel document inside it, a newer version among them, are ignored.
+    let mut nested: Value = serde_json::from_str(&panel().to_json()).unwrap();
+    nested["format_version"] = Value::from(2);
+    let (_, back) = Tower::from_json_with_panel(&with_panel_value(Some(nested))).unwrap();
+    assert_eq!(back, Some(panel()));
+    // A panel document of its own at a newer version is refused.
+    let own = panel()
+        .to_json()
+        .replacen("\"format_version\":1", "\"format_version\":2", 1);
+    let e = Panel::from_json(&own).unwrap_err().to_string();
+    assert!(e.contains("format_version 2"), "{e}");
+}
