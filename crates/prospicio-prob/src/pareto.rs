@@ -226,6 +226,9 @@ impl Severity for Pareto {
     }
 
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -233,6 +236,9 @@ impl Severity for Pareto {
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -240,13 +246,25 @@ impl Severity for Pareto {
     }
 
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         self.integral(0, a, a + limit)
     }
 
     /// `2 ∫_a^b (x − a) S(x) dx` with `b = a + limit`.
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         2.0 * (self.integral(1, a, b) - a * self.integral(0, a, b))
     }

@@ -201,6 +201,9 @@ impl Severity for Loglogistic {
     }
 
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -210,6 +213,9 @@ impl Severity for Loglogistic {
     /// From the tail, so it does not cancel against the mean; infinite for
     /// `α <= 1`.
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -221,13 +227,25 @@ impl Severity for Loglogistic {
 
     /// `∫_a^(a+l) S(x) dx`, by the tail series in the tail.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         self.partial(1, a, a + limit)
     }
 
     /// `2 ∫_a^b (x - a) S(x) dx` with `b = a + limit`.
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let p1 = self.partial(1, a, b);
         if p1 == 0.0 {

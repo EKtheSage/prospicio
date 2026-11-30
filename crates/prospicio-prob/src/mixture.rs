@@ -118,10 +118,23 @@ impl Distribution for Mixture {
         self.sum(|c| c.mean())
     }
 
-    /// `Σ w (σ² + μ²) - (Σ w μ)²`.
+    /// The law of total variance, `Σ w σ² + Σ w (μ - m)²` with `m` the
+    /// mixture mean: a sum of non-negative terms, which does not cancel when
+    /// the components lie far from zero. Infinite when the mean is.
     fn variance(&self) -> f64 {
         let m = self.mean();
-        self.sum(|c| c.variance() + c.mean() * c.mean()) - m * m
+        if !m.is_finite() {
+            return if m.is_nan() { f64::NAN } else { f64::INFINITY };
+        }
+        let within = self.sum(|c| c.variance());
+        if !within.is_finite() {
+            return within;
+        }
+        within
+            + self.sum(|c| {
+                let d = c.mean() - m;
+                d * d
+            })
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -175,19 +188,52 @@ impl Severity for Mixture {
     }
 
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         self.sum(|c| c.lev(limit))
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         self.sum(|c| c.stop_loss(retention))
     }
 
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         self.sum(|c| c.layer(limit, attachment))
     }
 
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         self.sum(|c| c.layer_second_moment(limit, attachment))
+    }
+
+    /// The law of total variance over the components' layers, as
+    /// [`Distribution::variance`].
+    fn layer_variance(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        let m = self.layer(limit, attachment);
+        if !m.is_finite() {
+            return if m.is_nan() { f64::NAN } else { f64::INFINITY };
+        }
+        let within = self.sum(|c| c.layer_variance(limit, attachment));
+        if !within.is_finite() {
+            return within;
+        }
+        within
+            + self.sum(|c| {
+                let d = c.layer(limit, attachment) - m;
+                d * d
+            })
     }
 }
 

@@ -181,6 +181,7 @@
 * [Boundary behavior of model scores](model-scoring-boundaries.md) - Deviance scoring reports an error for a non-finite or out-of-domain prediction.
 * [A wide layer over a bounded severity ends at the support endpoint](bounded-layer-moment.md) - Wide reinsurance layers integrate the third moment up to the severity's upper endpoint.
 * [A uniform band's variance depends only on its width](truncated-variance.md) - Truncated severity variance retains precision on narrow bands far from zero.
+* [Layer moments need panels at the loss's own scale, centred moments far from zero, and NaN guards before clamps](layer-moments-across-scales.md) - a wide layer's third moment over an unbounded severity, a far truncated window's layer variance and a shifted or heavy-tailed mixture's variance; f64::max turns a NaN attachment into zero.
 * [Zero-weight policy limits contribute no loss exposure](zero-weight-limits.md) - Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
 * [The mixture upper endpoint is the largest component endpoint](mixture-endpoint.md) - The probability-one quantile of a bounded severity mixture returns the largest component endpoint.
 * [A coarsened triangle cell is observed only if every reporting sub-origin is observed at its valuation](coarsened-grain-observation.md) - grain() keeps a missing diagonal and a single sub-origin's missing cell missing (a Chain Ladder reserve of 240, not 80), and contracts added to an IFRS 17 group leave its accumulated OCI where it was while profit or loss accretes smoothly.
