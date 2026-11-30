@@ -2,10 +2,10 @@
 //! distribution by FFT, simulated events, towers and the occurrence
 //! exceedance curve.
 
-use crate::convert::{Fields, err, options as read_options, value_of};
+use crate::convert::{Fields, err, options as read_options, strings, value_of};
 use crate::predictive::Predictive;
 use crate::prob::Dist;
-use js_sys::Float64Array;
+use js_sys::{Array, Float64Array};
 use prospicio_aggregate as core;
 use prospicio_aggregate::Sizing;
 use prospicio_prob::{Counting, Distribution, SeverityDist};
@@ -263,27 +263,59 @@ pub fn simulate_events(
     Ok(EventSet { inner })
 }
 
-/// A reinsurance tower: layers in inuring stages, with their terms.
+/// A reinsurance tower: layers in inuring stages, with their terms, and
+/// the reinsurer panel its document carries, if any.
 #[wasm_bindgen]
 pub struct Tower {
     inner: core::Tower,
+    panel: Option<core::Panel>,
 }
 
 #[wasm_bindgen]
 impl Tower {
     /// A tower from the versioned JSON document that Rust, Python and R
-    /// save (`Tower.to_json`), as text or as an object.
+    /// save (`Tower.to_json`, or `Tower.to_json_with_panel` with a
+    /// reinsurer panel beside the stages), as text or as an object.
     #[wasm_bindgen(js_name = fromJson)]
     pub fn from_json(document: JsValue) -> Result<Tower, JsError> {
         let text = crate::convert::json_text(&document, "Tower.fromJson")?;
-        let inner = core::Tower::from_json(&text).map_err(err)?;
-        Ok(Self { inner })
+        let (inner, panel) = core::Tower::from_json_with_panel(&text).map_err(err)?;
+        Ok(Self { inner, panel })
     }
 
-    /// The tower's JSON document, as text.
+    /// The tower's JSON document, as text, with its panel when it has one.
     #[wasm_bindgen(js_name = toJson)]
     pub fn to_json(&self) -> String {
-        self.inner.to_json()
+        match &self.panel {
+            Some(panel) => self.inner.to_json_with_panel(panel),
+            None => self.inner.to_json(),
+        }
+    }
+
+    /// The reinsurer panel the tower's document carries, or `undefined`.
+    #[wasm_bindgen(getter)]
+    pub fn panel(&self) -> Option<Panel> {
+        self.panel.clone().map(|inner| Panel { inner })
+    }
+
+    /// The same tower carrying `panel`, which its document then saves.
+    /// Whether the panel's lines name the tower's layers and sum to 1 is
+    /// checked when the panel is applied.
+    #[wasm_bindgen(js_name = withPanel)]
+    pub fn with_panel(&self, panel: &Panel) -> Tower {
+        Self {
+            inner: self.inner.clone(),
+            panel: Some(panel.inner.clone()),
+        }
+    }
+
+    /// The same tower without a panel.
+    #[wasm_bindgen(js_name = withoutPanel)]
+    pub fn without_panel(&self) -> Tower {
+        Self {
+            inner: self.inner.clone(),
+            panel: None,
+        }
     }
 
     /// The tower applied to simulated events: the gross, each layer's
@@ -298,6 +330,67 @@ impl Tower {
     pub fn apply_annual(&self, losses: Vec<f64>) -> Result<Predictive, JsError> {
         self.inner
             .apply_annual(&losses)
+            .map(Into::into)
+            .map_err(err)
+    }
+}
+
+/// The reinsurers on a tower and their signed lines, applied to the
+/// tower's simulated years to draw which reinsurers default (Vasicek's
+/// one-factor model, the worst years the likeliest to default).
+#[wasm_bindgen]
+pub struct Panel {
+    inner: core::Panel,
+}
+
+#[wasm_bindgen]
+impl Panel {
+    /// A panel from the versioned JSON document that Rust saves
+    /// (`Panel.to_json`, `"format": "risk_rs.panel"`), as text or as an
+    /// object. A tower's document can carry one too (`Tower.panel`).
+    #[wasm_bindgen(js_name = fromJson)]
+    pub fn from_json(document: JsValue) -> Result<Panel, JsError> {
+        let text = crate::convert::json_text(&document, "Panel.fromJson")?;
+        let inner = core::Panel::from_json(&text).map_err(err)?;
+        Ok(Self { inner })
+    }
+
+    /// The panel's JSON document, as text.
+    #[wasm_bindgen(js_name = toJson)]
+    pub fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// The reinsurers' names, in panel order (the order they draw in).
+    #[wasm_bindgen(getter)]
+    pub fn reinsurers(&self) -> Array {
+        strings(self.inner.reinsurers().iter().map(|r| r.name.as_str()))
+    }
+
+    /// A tower's result (`Tower.apply`, `Tower.applyAnnual`) after
+    /// reinsurer default, with `seed` for the default draws (0 if
+    /// omitted): the input's components, then each layer's `credit_loss`
+    /// and `recovered`, and `net_after_default`. The same seed gives the
+    /// same draws as in Rust.
+    pub fn apply(&self, tower: &Predictive, seed: Option<f64>) -> Result<Predictive, JsError> {
+        let seed = whole(seed.unwrap_or(0.0), "seed")?;
+        self.inner
+            .apply(&tower.inner, seed)
+            .map(Into::into)
+            .map_err(err)
+    }
+
+    /// The credit loss by reinsurer of a tower's result, with the same
+    /// draws as `apply` for the same seed.
+    #[wasm_bindgen(js_name = byReinsurer)]
+    pub fn by_reinsurer(
+        &self,
+        tower: &Predictive,
+        seed: Option<f64>,
+    ) -> Result<Predictive, JsError> {
+        let seed = whole(seed.unwrap_or(0.0), "seed")?;
+        self.inner
+            .by_reinsurer(&tower.inner, seed)
             .map(Into::into)
             .map_err(err)
     }
