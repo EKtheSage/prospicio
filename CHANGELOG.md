@@ -7,6 +7,129 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+### Aggregate and reinsurance
+
+- `ProjectionPaths::breach` fails on a required capital that is not
+  finite (a NaN or infinite `Fixed` amount, `ByYear` value, `PremiumRatio`
+  or `ReserveRatio`), which used to report a breach probability of 0 for
+  NaN; `Projection::new` and `Projection::run` check their dimension
+  products for overflow instead of wrapping (#1208).
+- `Projection::run` and `run_without_economy` fail when a simulated value
+  is not finite, as when the cycle's rate adequacy `exp(x_t)` overflows
+  (a NaN premium on a zero base premium used to count every path as
+  solvent), and `ProjectionPaths::breach` fails when a `PremiumRatio` or
+  `ReserveRatio` times a year's premium or reserves overflows, or the
+  mean shortfall does, instead of reporting an infinite shortfall (#1208).
+- Hull-White bond prices, its shift and the simulated paths stay accurate
+  as the mean reversion goes to 0: the integrated factor's variance tends
+  to Ho-Lee's `sigma^2 t^3 / 3` instead of cancelling (a five-year bond in
+  five years at `a = 1e-8` was priced at its forward ratio, the convexity
+  lost), and the step covariances of correlated factors and their
+  integrals no longer cancel at small speeds or short steps; seeded
+  Vasicek, Hull-White, CIR and inflation paths change in their last digits
+  (#1209).
+- The integrated factor's variance (Hull-White bonds and paths) and
+  inflation's `log_index_variance` no longer overflow at long horizons
+  (`a = 1`, `t = 1e160` gave NaN, though the variance is about `1e160`),
+  and inflation's log index variance tends to `sigma^2 t^3 / 3` as `kappa`
+  goes to 0 instead of cancelling (#1209).
+- ESG (Rust, Python, R): `Svensson::forward` gives `beta0` at an infinite
+  maturity, or where `m / tau` overflows, instead of NaN, and
+  `Svensson::discount` its limit there (0, infinity, or
+  `exp(-(beta1 + beta2) tau1 - beta3 tau2)` when `beta0` is 0) instead of
+  NaN; finite discount factors move in their last digits (#1209).
+- `prospicio_math::linalg::semidefinite_cholesky`, the Cholesky factor of
+  a positive semidefinite matrix that gives a zero column for a pivot that
+  rounding takes to zero (moved from the ESG); its input must be
+  semidefinite, a negative pivot being taken for rounding noise (#1209).
+- Python: `Svensson.fit` releases the GIL while it fits (#1209).
+
+### Breaking changes
+
+- `prospicio_pricing::earned::Date::plus_days` returns `Result<Date>` and
+  fails when the date would fall outside 0001-01-01 to 9999-12-31, the
+  years `Date::new` accepts; it used to wrap through `i32` and make dates
+  whose `year_fraction` panicked (#1208).
+- ESG (Rust, Python, R): `Svensson::spot`, `forward` and `discount` return
+  NaN at a negative or NaN maturity instead of clamping it to 0, which gave
+  the short rate for NaN and a discount factor above 1 for a negative
+  maturity (#1209).
+- Models: the scoring metrics refuse inputs they used to score silently.
+  `metrics::deviance` and `Family::unit_deviance` treat a missing or
+  infinite response, or one outside the family's range, as undefined
+  (an inverse Gaussian response of -1 used to score 0, a negative Poisson
+  response at a zero mean minus infinity), and refuse negative or
+  non-finite weights; `ks_uniform`, `pit_histogram` and `pit_from_draws`
+  refuse values outside [0, 1]; `roc` and `confusion_matrix` refuse a NaN
+  or infinite score (so `roc`'s first threshold, +inf, given to
+  `confusion_matrix`, predicts nothing positive, as its point on the curve
+  does) and `confusion_matrix` a NaN threshold, while an infinite
+  threshold is kept; and the other metrics refuse NaN or infinite losses,
+  predictions, draws, exposures, premiums and weights. `Glm::fit` and
+  `Gam::fit` refuse a tolerance that is not finite and positive,
+  `max_iterations` of 0 and a fixed dispersion that is not finite and
+  positive, and so do `NegativeBinomialGlm`, `DoubleGlm`, `Glmm` and
+  `ElasticNet` for their tolerance and `max_iterations` (the elastic net
+  used to accept an infinite tolerance) (#1212).
+- Reserving: `ifrs17::Group::recognise` and
+  `ifrs17::reinsurance::ReinsuranceHeld::recognise` refuse coverage units
+  whose length differs from the cash flows' periods with
+  `Error::LengthMismatch`, as `Group::add_contracts` already did (#1210).
+
+### Fixes
+
+- Models: a row of weight 0 adds nothing to `metrics::deviance` and
+  `mean_deviance`, even where its deviance is infinite; such a row used to
+  turn the total into NaN (0 times infinity). An undefined deviance still
+  fails at weight 0. The CANN and tabular networks' early-stopping scores
+  leave rows of weight 0 out, as their fits do (#1212).
+
+### Models
+
+- The GAM's effective degrees of freedom are a direct trace from forward
+  substitutions on the inverse Cholesky factor instead of the full inverse
+  of the penalized information: 2.5 to 2.8 times faster per smoothing
+  trial, the same to 1e-12 at moderate fixed smoothing parameters, and
+  more accurate at large ones, where the former `p - tr(A^-1 S)` was off
+  by up to 4e-6 relative (#1212).
+
+### Distributions and probability
+
+- `Severity::layer_third_moment` keeps its accuracy on a finite layer far
+  wider than the severity's scale (a gamma with scale 2 under a limit of
+  1e8 gave 0 instead of 48), and the macro-built layer second moment no
+  longer cancels on narrow layers far from zero. `Truncated` layer means,
+  second moments and variances are computed from the loss clamped to the
+  window, centred at its median where the inner moments would cancel, so a
+  layer variance is never negative. `Mixture::variance` and
+  `Mixture::layer_variance` use the law of total variance and are infinite
+  when a component's mean is. A NaN limit, attachment or retention now
+  gives NaN from every layer method, instead of being clamped to 0. A
+  layer narrower than a thousandth of its attachment keeps its moments
+  in every family, Grid and SizeOfLoss by exact sums (the layer 1 xs 2^54 of an exponential with mean 2^54
+  gave 0 instead of e^-1), and the default unlimited third moment of a
+  power-law tail is infinite for a tail index at most 3 and carried past
+  the underflow of the survival function above it, instead of stopping
+  at a finite subtotal (#1211).
+
+### Reserving
+
+- `Triangle::grain` marks a coarsened cell observed only if every sub-origin
+  that has reported by its valuation is observed at that valuation, so a
+  missing diagonal, an unobserved coarsened period or one sub-origin's
+  missing cell stays missing instead of repeating the last cumulative value
+  or counting as nil (a Chain Ladder reserve of 240 had become 80); a
+  sub-origin with no rows or no cell yet still adds nothing (#1210).
+- `ifrs17::Group::add_contracts` adds the new contracts' own measurement to
+  the allocated present value, so the accumulated OCI does not jump when
+  they join, and from then on accretes it at the averaged locked-in curve's
+  rates times a constant: under the OCI option the finance expense in profit
+  or loss stays a smooth accretion, the gap between the two measurements
+  runs off over the group's life, and the periods' OCI sums to nil (B130(b))
+  (#1210).
+- `Separation` and `ApcGlm` check that every consecutive age and origin is one
+  origin period apart, not only the first two ages (#1210).
+
 ## 0.4.0 (2026-11-29)
 
 ### Breaking changes

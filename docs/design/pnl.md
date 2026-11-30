@@ -1,6 +1,6 @@
 # Design note: the P&L ledger
 
-Status: **Done** (PRs 1 to 6b, follow-ups 7a to 7c) · Depends on: `Grid`, `Tower::on_annual_grid` and
+Status: **Done** (PRs 1 to 6b, follow-ups 7a to 7c, the reinsurance bad debt row 8) · Depends on: `Grid`, `Tower::on_annual_grid` and
 `Tower::on_grid`, `bivariate::{JointGrid, fft_bivariate}` · Lane: Aggregate
 
 ## Goal
@@ -145,6 +145,46 @@ on a step (PR 3).
    (the stitched peel itself came in 7c, without it), `waterfall_df` and
    `pentagon_df`, `evaluate` (Cherny–Madan break-even), and the engine
    pass-throughs (`stats_df`, `reins_*`).
+9. **Reinsurance bad debt is the panel's expected credit loss at each
+   atom** (`[reinsurer-default-pnl]`, after #980; `reinsurer-default.md`).
+   `Book::panel(panel)` places a book's annual covers with a `Panel`, and
+   `Book::ledger` with a tower books a `reinsurance bad debt` row:
+   `sum over r of (1 - R_r) (E_rk - C_r)^+ pbar_rk` at atom `k`, where
+   `(E_rk - C_r)^+` is reinsurer `r`'s exposure after collateral, as
+   `Panel::by_reinsurer` gives it with the atoms as its years (it does not
+   depend on the draws), and `pbar_rk` is its probability of default given
+   that the year's gross-loss rank `U` falls in the atom's interval
+   `(F(G_k-), F(G_k)]`. That is the average of the one-factor
+   `Phi((Phi^-1(p) + sqrt(rho) Phi^-1(U)) / sqrt(1 - rho))` over the
+   interval, in closed form, `[Phi2(b, q; -sqrt(rho)) - Phi2(a, q;
+   -sqrt(rho))] / (F - F-)` with `a`, `b` the interval's normal scores
+   and `q = Phi^-1(p)`, so the widths-weighted averages sum to `p` exactly
+   and the row's mean is the panel's expected credit loss on the source,
+   not a midpoint approximation of it. Atoms with equal gross losses
+   share one interval, as tied years share their ranks
+   (`reinsurer-default.md` decision (h)). The row is an expectation, not a
+   draw: the ledger stays deterministic, and its mean is what
+   `Panel::apply` simulates.
+   - **Where it books.** On a walk or a peel, a buy group of its own,
+     `reinsurance bad debt`, after the covers and outside the `All
+     aggregate` span, whose one leg is a negative obligation (a
+     contra-recovery, booked negative). On the consolidated face, an
+     obligation of the net position. Its kind is `LegKind::Loss`, so the
+     ratios count it in `L`; no new kind (a new variant of the public,
+     exhaustive `LegKind` would break downstream matches). Every face
+     gives the same margin at every atom.
+   - **One row for the panel, not one per layer.** Decision (f) of
+     `reinsurer-default.md` splits a reinsurer's credit loss over its
+     layers; the split needs the panel's lines, which `Panel` keeps
+     private, so the row is the panel's total. A split by cover, a leg in
+     each cover's group, waits for an accessor on `Panel`.
+   - **Refused:** a book with a panel and no tower, a panel with a
+     `Panel::driver` (a driver ranks simulated years, not a source's
+     atoms; the ledger ranks on the gross loss), and the occurrence
+     ledgers (`occurrence_ledger`, `occurrence_peel`), whose occurrence
+     tier carries no cession by layer. A panel's own errors (a line on a
+     layer the tower lacks, lines that do not sum to 1) pass through.
+   - Without a panel every ledger is the one before, bit for bit.
 
 ## PR plan
 
@@ -402,6 +442,20 @@ Each PR is one type or method, with its parity tests, bindings and docs.
       mass after the FFT's truncation, as `Ledger::stitched` does. Python
       `Book.occurrence_peel` and `Ledger.is_stitched`; R
       `book_occurrence_peel()` and `ledger_is_stitched()`.
+
+8. (Done.) **Reinsurance bad debt** (`[reinsurer-default-pnl]`,
+   decision 9): `Book::panel` and the `reinsurance bad debt` row.
+   Validation in `validation/tests/aggregate_reinsurer_default_pnl.rs`:
+   over equal-probability quantile atoms of the lognormal gross loss of
+   `reinsurer_default.csv`, the row's mean matches every one-panel
+   `credit_loss_mean` there (independent, collateral, two reinsurers,
+   the factor at `rho = 0.5`) to `1e-7` relative on 200,000 atoms, the
+   error shrinking as the grid refines; every face's margin agrees at
+   every atom, and the ledger's identities hold at every atom and in
+   every `κ` column to `1e-12`; a probability of 0 books nothing, one of
+   1 books `(1 - R)(E - C)^+` exactly, and one collateral nets a
+   reinsurer's exposure across both layers. Python and R bindings of
+   `Book.panel` follow in a bindings PR.
 
 ## Validation
 

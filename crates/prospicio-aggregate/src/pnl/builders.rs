@@ -37,8 +37,9 @@ use prospicio_core::{Error, Result};
 
 use super::{Group, Layout, Ledger, Leg, LegKind, Marginal, Role, RowKind, Side, Source};
 use crate::bivariate::{BivariateReport, JointGrid, fft_bivariate};
-use crate::reinsurance::{Commission, Layer, LossSensitivePremium, Tower};
-use prospicio_prob::{Counting, Grid};
+use crate::reinsurance::{Commission, Layer, LossSensitivePremium, Panel, Tower};
+use prospicio_math::special::{bivariate_norm_cdf, norm_cdf, norm_quantile};
+use prospicio_prob::{ComponentKey, Counting, Grid, KeyValue, PredictiveDistribution, Provenance};
 
 /// What an expense is a fraction of, `aggregate`'s expense bases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -548,6 +549,7 @@ pub struct Book {
     expenses: Vec<Expense>,
     retro: Option<LossSensitivePremium>,
     expense_at_mean: bool,
+    panel: Option<Panel>,
 }
 
 impl Book {
@@ -563,6 +565,7 @@ impl Book {
             expenses: Vec::new(),
             retro: None,
             expense_at_mean: false,
+            panel: None,
         }
     }
 
@@ -614,6 +617,43 @@ impl Book {
         self
     }
 
+    /// Places the annual covers with `panel`, so the ledger books the
+    /// panel's expected credit loss as a `reinsurance bad debt` row
+    /// (`docs/design/pnl.md`, decision 9). At each atom `k` of the gross
+    /// source, reinsurer `r`'s exposure after collateral is
+    /// `(E_rk - C_r)^+`, `E_rk` the sum of its lines on the layers' ceded
+    /// losses at that atom, exactly as [`Panel::apply`] takes it; the row is
+    /// `sum over r of (1 - R_r) (E_rk - C_r)^+ pbar_rk`, where `pbar_rk` is
+    /// the reinsurer's probability of default given the year's gross loss
+    /// rank `U` in the atom's interval `(F(G_k-), F(G_k)]`: the average of
+    /// `Phi((Phi^-1(p_r) + sqrt(rho_r) Phi^-1(U)) / sqrt(1 - rho_r))` over
+    /// that interval, in closed form, so its mean over the atoms is `p_r`
+    /// and the row's mean is the panel's expected credit loss on the
+    /// source. On a walk or a peel it is a buy group of its own after the
+    /// covers, its one leg booked negative (a contra-recovery, kind
+    /// [`LegKind::Loss`]); on the consolidated face it is an obligation of
+    /// the net position. Without a panel the ledger is unchanged.
+    ///
+    /// Only [`Book::ledger`] with a tower takes a panel: it ranks the years
+    /// by the gross loss, so a panel with a [`Panel::driver`] is refused,
+    /// and so are the occurrence ledgers, whose occurrence tier carries no
+    /// per-layer cession.
+    pub fn panel(mut self, panel: Panel) -> Self {
+        self.panel = Some(panel);
+        self
+    }
+
+    /// Refuses a panel on a ledger that cannot book its bad debt.
+    fn refuse_panel(&self, ledger: &str) -> Result<()> {
+        match self.panel {
+            Some(_) => Err(Error::Data(format!(
+                "a panel's bad debt is booked on Book::ledger with an aggregate tower, not on \
+                 {ledger}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The gross premium.
     pub fn gross_premium(&self) -> f64 {
         self.premium
@@ -631,6 +671,10 @@ impl Book {
     pub fn ledger(&self, gross: &Source, tower: Option<&Tower>, face: Face) -> Result<Ledger> {
         self.validate()?;
         match tower {
+            None if self.panel.is_some() => Err(Error::Data(
+                "a panel needs a tower: there are no covers for its reinsurers to default on"
+                    .into(),
+            )),
             None => self.plain(gross, face),
             Some(_) if self.retro.is_some() => Err(Error::Data(
                 "a retrospectively rated book buys no cover here: retro rating varies the gross \
@@ -681,6 +725,7 @@ impl Book {
         face: Face,
     ) -> Result<Ledger> {
         self.validate()?;
+        self.refuse_panel("an occurrence ledger")?;
         if self.retro.is_some() {
             return Err(Error::Data(
                 "a retrospectively rated book buys no cover here".into(),
@@ -735,6 +780,7 @@ impl Book {
         points: usize,
     ) -> Result<Ledger> {
         self.validate()?;
+        self.refuse_panel("a stitched occurrence peel")?;
         if !matches!(face, Face::PeelTopDown | Face::PeelBottomUp) {
             return Err(Error::Data(
                 "the stitched route peels: give Face::PeelTopDown or Face::PeelBottomUp".into(),
@@ -1148,6 +1194,18 @@ impl Book {
         let deal_commissions = agg
             .map(|t| deal_commissions(t, &subject))
             .unwrap_or_default();
+        // The panel's expected credit loss at each atom, ranked on the
+        // gross loss.
+        let bad_debt = match (&self.panel, agg, &agg_ceded) {
+            (Some(_), _, _) if occ.is_some() => {
+                return Err(Error::Data(
+                    "a panel's bad debt is booked on Book::ledger, not on an occurrence ledger"
+                        .into(),
+                ));
+            }
+            (Some(p), Some(t), Some(ceded)) => Some(bad_debt(p, t, xs, source.probs(), ceded)?),
+            _ => None,
+        };
         if face == Face::Consolidated {
             let net: Vec<f64> = (0..xs.len())
                 .map(|k| {
@@ -1170,7 +1228,7 @@ impl Book {
                 }
                 covers.push(f);
             }
-            return self.consolidated(source, net, &covers);
+            return self.consolidated(source, net, &covers, bad_debt);
         }
         let mut taken: Vec<String> = Vec::new();
         let step = self.step_label.clone().unwrap_or_else(|| "Gross".into());
@@ -1233,6 +1291,16 @@ impl Book {
             }
             spans.push(("All aggregate", first, first + covers.len()));
         }
+        if let Some(v) = bad_debt {
+            // A contra-recovery: a negative obligation of a buy group books
+            // negative.
+            let key = free_label(BAD_DEBT, "panel", &mut taken);
+            groups.push(
+                Group::buy(BAD_DEBT).obligation(
+                    Leg::values(key, v.iter().map(|c| -c).collect()).kind(LegKind::Loss),
+                ),
+            );
+        }
         let mut layout = Layout::new(self.name.clone()).result_name("margin");
         for (label, lo, hi) in spans {
             layout = layout.span(label, lo, hi);
@@ -1242,7 +1310,13 @@ impl Book {
 
     /// One group, the net position over the net loss `net` at each atom of
     /// `source`, after the covers' cash flows `covers`.
-    fn consolidated(&self, source: &Source, net: Vec<f64>, covers: &[Flows]) -> Result<Ledger> {
+    fn consolidated(
+        &self,
+        source: &Source,
+        net: Vec<f64>,
+        covers: &[Flows],
+        bad_debt: Option<Vec<f64>>,
+    ) -> Result<Ledger> {
         let n = net.len();
         let net_source = Source::new(net, source.probs().to_vec())?;
         let mut ceded_premium = vec![0.0; n];
@@ -1291,8 +1365,12 @@ impl Book {
         } else {
             source.values()
         };
-        obligation
-            .extend(self.expense_legs(Some(gross), &[prem.clone(), loss, "commission".into()]));
+        let mut taken = vec![prem.clone(), loss, "commission".into()];
+        if let Some(v) = bad_debt {
+            obligation.push(Leg::values(BAD_DEBT, v).kind(LegKind::Loss));
+            taken.push(BAD_DEBT.into());
+        }
+        obligation.extend(self.expense_legs(Some(gross), &taken));
         let net_premium = if premium_varies {
             Leg::values(
                 prem,
@@ -1310,6 +1388,158 @@ impl Book {
             "margin",
         )
     }
+}
+
+/// The label of the panel's bad debt: its row, and its group on a walk.
+const BAD_DEBT: &str = "reinsurance bad debt";
+
+/// The expected credit loss of `panel` at each atom of the gross losses
+/// `gross` (masses `probs`), from `ceded[k][i]`, layer `i` of `tower`'s
+/// ceded loss at atom `k` ([`Book::panel`]). The exposures after
+/// collateral are [`Panel::by_reinsurer`]'s, which do not depend on its
+/// draws, with the atoms as its years; each reinsurer's probability of
+/// default is averaged over the atom's interval of the gross loss's ranks.
+fn bad_debt(
+    panel: &Panel,
+    tower: &Tower,
+    gross: &[f64],
+    probs: &[f64],
+    ceded: &[Vec<f64>],
+) -> Result<Vec<f64>> {
+    let n = gross.len();
+    // The layers by name, as a tower's result keys them (layers sharing a
+    // name are one component).
+    let mut names: Vec<&str> = Vec::new();
+    let mut column = Vec::with_capacity(tower.layers.len());
+    for l in &tower.layers {
+        match names.iter().position(|&m| m == l.name) {
+            Some(c) => column.push(c),
+            None => {
+                names.push(&l.name);
+                column.push(names.len() - 1);
+            }
+        }
+    }
+    let years = |with_gross: bool| -> Result<PredictiveDistribution> {
+        let mut components: Vec<ComponentKey> = names
+            .iter()
+            .map(|&m| vec![KeyValue::from("ceded"), KeyValue::from(m)])
+            .collect();
+        components.push(vec![KeyValue::from("net"), KeyValue::from("retained")]);
+        if with_gross {
+            components.push(vec![KeyValue::from("gross"), KeyValue::from("gross")]);
+        }
+        let mut draws = Vec::with_capacity(n * components.len());
+        let mut row = vec![0.0; names.len()];
+        for (x, c) in gross.iter().zip(ceded) {
+            row.iter_mut().for_each(|v| *v = 0.0);
+            for (&j, v) in column.iter().zip(c) {
+                row[j] += v;
+            }
+            draws.extend_from_slice(&row);
+            draws.push(x - row.iter().sum::<f64>());
+            if with_gross {
+                draws.push(*x);
+            }
+        }
+        PredictiveDistribution::from_draws(
+            vec!["kind".into(), "layer".into()],
+            components,
+            draws,
+            Provenance::new("pnl_bad_debt"),
+        )
+    };
+    // Without a gross component a panel applies only with a driver of one
+    // value per year: the ledger ranks on the gross loss, so refuse it.
+    if panel.by_reinsurer(&years(false)?, 0).is_ok() {
+        return Err(Error::Data(
+            "the ledger ranks the years by the gross loss: a panel with a driver (one value per \
+             simulated year) does not apply to a source's atoms"
+                .into(),
+        ));
+    }
+    let by = panel.by_reinsurer(&years(true)?, 0)?;
+    let bounds = rank_bounds(gross, probs);
+    let mut out = vec![0.0; n];
+    for re in panel.reinsurers() {
+        let key = vec![KeyValue::from("exposure"), KeyValue::from(re.name.as_str())];
+        let j = by
+            .component_index(&key)
+            .ok_or_else(|| Error::Data(format!("no exposure for reinsurer {:?}", re.name)))?;
+        let q = norm_quantile(re.probability);
+        for (k, (o, &(lo, hi))) in out.iter_mut().zip(&bounds).enumerate() {
+            let exposure = by.row(k).expect("a row per atom")[j];
+            if exposure > 0.0 {
+                *o += (1.0 - re.recovery)
+                    * exposure
+                    * default_given_rank(re.probability, q, re.correlation, lo, hi);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Each atom's interval of ranks `(F(x-), F(x)]` of `values` under the
+/// masses `probs`: atoms with equal values share one interval, as ties
+/// broken at random share their ranks (`reinsurer-default.md` decision
+/// (h)).
+fn rank_bounds(values: &[f64], probs: &[f64]) -> Vec<(f64, f64)> {
+    let n = values.len();
+    let total: f64 = probs.iter().sum();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+    let mut out = vec![(0.0, 0.0); n];
+    let (mut i, mut below) = (0, 0.0);
+    while i < n {
+        let mut j = i;
+        let mut mass = 0.0;
+        while j < n && values[order[j]] == values[order[i]] {
+            mass += probs[order[j]];
+            j += 1;
+        }
+        let lo = below / total;
+        below += mass;
+        let hi = if j == n { 1.0 } else { below / total };
+        for &k in &order[i..j] {
+            out[k] = (lo, hi);
+        }
+        i = j;
+    }
+    out
+}
+
+/// The average over `U` in `(lo, hi]` of the one-factor probability of
+/// default `Phi((q + sqrt(rho) Phi^-1(U)) / sqrt(1 - rho))`, `q =
+/// Phi^-1(p)`, as [`Panel::apply`] draws it: `P(a < X <= b, Y <= q) / (hi
+/// - lo)` with `(X, Y)` standard bivariate normal at correlation
+/// `-sqrt(rho)`, `a = Phi^-1(lo)` and `b = Phi^-1(hi)`, so the averages
+/// over a partition of `[0, 1]` weighted by width sum to `p`. An interval
+/// narrower than `1e-12` takes the value at its midpoint.
+fn default_given_rank(p: f64, q: f64, rho: f64, lo: f64, hi: f64) -> f64 {
+    if p == 0.0 || p == 1.0 || rho == 0.0 {
+        return p;
+    }
+    let s = rho.sqrt();
+    if hi - lo <= 1e-12 {
+        let u = 0.5 * (lo + hi);
+        return if u <= 0.0 {
+            0.0
+        } else if u >= 1.0 {
+            1.0
+        } else {
+            norm_cdf((q + s * norm_quantile(u)) / (1.0 - rho).sqrt())
+        };
+    }
+    let joint = |u: f64| {
+        if u <= 0.0 {
+            0.0
+        } else if u >= 1.0 {
+            p
+        } else {
+            bivariate_norm_cdf(norm_quantile(u), q, -s)
+        }
+    };
+    ((joint(hi) - joint(lo)) / (hi - lo)).clamp(0.0, 1.0)
 }
 
 /// A stitched peel's step: its label, premium, commission, recovery and
