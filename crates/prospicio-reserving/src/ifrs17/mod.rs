@@ -517,10 +517,11 @@ pub struct Balances {
     pub present_value_locked_in: f64,
     /// The same present value at the rates of the group's
     /// [`FinanceAllocation`], whose change profit or loss takes under the
-    /// OCI option: `present_value_locked_in` under the locked-in allocation,
-    /// except between [`Group::add_contracts`] and the next period end, when
-    /// it is the group's previous value plus the added contracts' own
-    /// measurement.
+    /// OCI option: `present_value_locked_in` under the locked-in allocation
+    /// until [`Group::add_contracts`] adds contracts at another curve. From
+    /// then on it is the group's previous value plus the added contracts'
+    /// own measurement, accreted at the averaged locked-in curve's rates
+    /// times a constant, so that it runs off to nil with the cash flows.
     pub present_value_allocated: f64,
     /// The RA for non-financial risk.
     pub risk_adjustment: f64,
@@ -1009,19 +1010,26 @@ impl Group {
     /// present values of the claims and expenses of the contracts already
     /// in the group and of those added. The group's present value at the
     /// locked-in curve is measured again at the average; the change is
-    /// insurance finance income or expense of the next period, and the CSM
-    /// accretes at the average from then on. The present value at the
-    /// allocation's rates adds the contracts' own measurement, as the current
-    /// one does, so the accumulated OCI does not move when they join and the
-    /// periods' OCI sums to nil over the group's life (B130(b)): under
-    /// [`GroupOptions::oci`] the change is in profit or loss, the balancing
-    /// OCI beside it.
+    /// insurance finance income or expense, and the CSM accretes at the
+    /// average from then on. The present value at the allocation's rates
+    /// ([`Balances::present_value_allocated`]) adds the contracts' own
+    /// measurement, as the current one does, so the accumulated OCI does not
+    /// move when they join. From then on it accretes at the average curve's
+    /// rates times a constant `K`, set so that it is the present value of
+    /// the group's cash flows at those rates: under [`GroupOptions::oci`]
+    /// the finance expense in profit or loss is the accretion at these
+    /// rates, period by period, so the difference between the group's two
+    /// measurements runs off over its remaining life rather than in one
+    /// period, the rest of the finance expense is in OCI, and the periods'
+    /// OCI sums to nil when the group expires (B130(b)).
     ///
     /// Fails when the contracts are added a year or more after the group's
     /// recognition (paragraph 22), when the cash flows' timings differ from
     /// the group's, when the inputs are not finite, the RA negative or the
-    /// coverage units of a different length from the cash flows, and under
-    /// the effective yield or projected crediting allocations.
+    /// coverage units of a different length from the cash flows, when no
+    /// constant `K` gives the allocated present value for the group's cash
+    /// flows, and under the effective yield or projected crediting
+    /// allocations. A failed addition leaves the group as it was.
     pub fn add_contracts(
         &mut self,
         expected: ExpectedCashFlows,
@@ -1135,19 +1143,34 @@ impl Group {
             ..v.clone()
         };
         let units = pad(&self.coverage_units, &coverage_units);
+        let locked_in: f64 = self
+            .flows(&view, s)
+            .map(|(u, cf)| cf * blended.factor(u) / blended.factor(s))
+            .sum();
+        // The present value at the allocation's rates adds the contracts at
+        // their own curve, as the current one does, so the accumulated OCI
+        // does not move when they join. It accretes from then on at the
+        // average curve's rates times a constant `K` that makes it the
+        // present value of the group's cash flows, so the difference from
+        // the locked-in present value runs off in profit or loss over the
+        // group's remaining life rather than at once, and the periods' OCI
+        // sums to nil (B130(b)).
+        let allocated = self.balances.present_value_allocated + added.present_value_allocated;
+        let tolerance = 1e-9 * allocated.abs().max(1.0);
+        let allocation_factor = if (allocated - locked_in).abs() <= tolerance {
+            1.0
+        } else {
+            let rates = curve_rates(&blended, s, l, view.periods());
+            solve_factor(&view, &rates, allocated, self.allocation_factor)?
+        };
         self.curve = blended;
-        let locked_in = self.present_value(&view, s);
         self.view = view;
         self.coverage_units = units;
+        self.allocation_factor = allocation_factor;
         let b = &mut self.balances;
         b.present_value += added.present_value;
         b.present_value_locked_in = locked_in;
-        // The present value at the allocation's rates adds the contracts at
-        // their own curve, as the current one does, so the accumulated OCI
-        // does not move when they join (B130(b)); the group's measurement
-        // again at the average curve is the next period's finance expense in
-        // profit or loss, the balancing OCI beside it.
-        b.present_value_allocated += added.present_value_allocated;
+        b.present_value_allocated = allocated;
         b.risk_adjustment += added.risk_adjustment;
         b.csm += added.csm;
         b.loss_component += added.loss_component;
@@ -1224,7 +1247,8 @@ impl Group {
     /// loss over the remaining periods, the next first: the effective yield
     /// in each (IFRS 17 Example 15A's 7.42% after the change), or the
     /// crediting rates times the constant, `(1 + c) K - 1`. Empty under the
-    /// locked-in allocation.
+    /// locked-in allocation, also after [`Group::add_contracts`], whose
+    /// constant multiplies the averaged locked-in curve's rates.
     pub fn allocation_rates(&self) -> Vec<f64> {
         self.crediting
             .iter()
@@ -1446,6 +1470,16 @@ impl Group {
         // the changes for future service and the cash flows is the finance
         // expense in profit or loss (B131, B132(a)).
         let (closing_allocated, crediting, allocation_factor) = match self.options.allocation {
+            // After an addition at another curve, the average curve's rates
+            // times the constant `K` that `add_contracts` set.
+            FinanceAllocation::LockedIn if self.allocation_factor != 1.0 => {
+                let rates = curve_rates(&self.curve, e, l, inputs.expected.periods());
+                (
+                    present_value_allocated(&inputs.expected, &rates, self.allocation_factor),
+                    Vec::new(),
+                    self.allocation_factor,
+                )
+            }
             FinanceAllocation::LockedIn => (closing_locked_in, Vec::new(), 1.0),
             allocation => self.allocate(allocation, view, inputs, start.present_value_allocated)?,
         };
@@ -1705,6 +1739,17 @@ fn present_value_allocated(view: &ExpectedCashFlows, crediting: &[f64], factor: 
         accumulated /= g;
     }
     pv
+}
+
+/// The rate of each of `periods` periods of `period_years` from `at` on a
+/// curve: `factor(start) / factor(end) - 1`.
+fn curve_rates(curve: &DiscountCurve, at: f64, period_years: f64, periods: usize) -> Vec<f64> {
+    (0..periods)
+        .map(|k| {
+            let a = at + k as f64 * period_years;
+            curve.factor(a) / curve.factor(a + period_years) - 1.0
+        })
+        .collect()
 }
 
 /// The constant `K` whose present value of a view at the allocation's rates

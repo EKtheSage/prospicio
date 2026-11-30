@@ -7,14 +7,18 @@
 
 ### Reserving
 
-- `Triangle::grain` marks a coarsened cell observed only if a source cell was
-  observed in its own development period, so a missing diagonal or an
-  unobserved coarsened period stays missing instead of repeating the last
-  cumulative value (a Chain Ladder reserve of 240 had become 80) (#1210).
+- `Triangle::grain` marks a coarsened cell observed only if every sub-origin
+  that has reported by its valuation is observed at that valuation, so a
+  missing diagonal, an unobserved coarsened period or one sub-origin's
+  missing cell stays missing instead of repeating the last cumulative value
+  or counting as nil (a Chain Ladder reserve of 240 had become 80); a
+  sub-origin with no rows or no cell yet still adds nothing (#1210).
 - `ifrs17::Group::add_contracts` adds the new contracts' own measurement to
   the allocated present value, so the accumulated OCI does not jump when
-  they join and the periods' OCI sums to nil over the group's life (B130(b));
-  the averaged locked-in curve's effect is the next period's finance expense
-  in profit or loss (#1210).
+  they join, and from then on accretes it at the averaged locked-in curve's
+  rates times a constant: under the OCI option the finance expense in profit
+  or loss stays a smooth accretion, the gap between the two measurements
+  runs off over the group's life, and the periods' OCI sums to nil (B130(b))
+  (#1210).
 - `Separation` and `ApcGlm` check that every consecutive age and origin is one
   origin period apart, not only the first two ages (#1210).

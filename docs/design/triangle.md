@@ -62,11 +62,15 @@ pub struct Triangle {
   monthly or quarterly data. Development ages are recomputed from the new
   grain and valuation date, matching chainladder-python's `grain()`. Requesting
   the current grains preserves each observed value and missing cell. A
-  coarsened cell is observed only if a source cell of one of its sub-origins
-  was observed within its own development period (the valuation window of
-  one new development period ending at it), so a missing diagonal or an
-  unobserved coarsened period stays missing rather than repeating the last
-  cumulative value.
+  coarsened cell at a valuation is the sum of its sub-origins' cumulative
+  values then. A sub-origin with no rows, a later start or no observed cell
+  yet adds nothing, as in chainladder-python; every other sub-origin must be
+  observed at the valuation itself, or the cell is missing. So a missing
+  diagonal, an unobserved coarsened period and a single sub-origin's missing
+  cell all stay missing rather than counting as nil or repeating an earlier
+  value. An incremental triangle is coarsened through its cumulative values;
+  `from_long` has already filled an incremental table's missing rows up to
+  the valuation with zero increments.
 
 ## Transformations
 

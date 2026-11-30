@@ -590,15 +590,44 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      present values of their claims and expenses; IFRS 17 leaves the
      weights to the entity, and outflows weight a group whose premiums are
      mostly received at once;
-   * the group's locked-in present value is measured again at the average;
-     the change is finance income or expense of the next period, so the
-     current measurement of the liability does not move, and the CSM
-     accretes at the average from then on; under `GroupOptions::oci` the
-     present value at the allocation's rates adds the contracts' own
-     measurement, as the current one does, so the accumulated OCI does not
-     move when they join and the periods' OCI sums to nil over the group's
-     life (B130(b)): the change is in profit or loss, the balancing OCI
-     beside it (v0.5.0 fix, branch `claude/v050-reserving-fixes`);
+   * the group's locked-in present value is measured again at the average,
+     so the current measurement of the liability does not move, and the CSM
+     accretes at the average from then on;
+   * under `GroupOptions::oci` the present value at the allocation's rates
+     (`present_value_allocated`) adds the contracts' own measurement, as the
+     current one does, so the accumulated OCI does not move when they join.
+     From then on it accretes at the average curve's rates times a constant
+     `K` (kept in the group's `allocation_factor`), solved at the addition
+     so that it is the present value of the group's cash flows at those
+     rates. The finance expense in profit or loss is that accretion, period
+     by period; the rest of the finance expense is in OCI. The gap between
+     the two measurements runs off over the group's remaining life, and the
+     allocated present value reaches nil with the cash flows, so the
+     accumulated OCI and the periods' OCI sum to nil at expiry (B130(b)).
+     `K` stays fixed between additions, so a revision of financial
+     assumptions reaches profit or loss at once, as under the locked-in
+     curve; an addition at the group's own curve leaves `K` at 1 (v0.5.0
+     fix, branch `claude/v050-reserving-fixes`);
+   * worked numbers (`validation/tests/reserving_v050_fixes.rs`, no current
+     curve): a group at 2% with a premium of 400 and claims of 80 a quarter
+     for four quarters takes, a quarter on, contracts at 8% with a premium
+     of 1,200 and claims of 80 a quarter for twelve. At the addition the
+     allocated present value is -113.348 and the locked-in one at the
+     average -101.725, a gap of -11.623, and the accumulated OCI is
+     unchanged. In the next quarter the two groups standing alone would
+     have a finance expense on the present value of 17.673 in profit or
+     loss. Resetting the allocated value to the locked-in one at that
+     period end (a first fix) gave 29.465, the whole gap in one quarter;
+     the constant spread gives 19.839, with an OCI of -9.626, and stays
+     within a fifth of the gap of the two groups in every quarter. Over the
+     group's life the finance expense in profit or loss is 113.35, for the
+     pooled group as for the two alone, and the OCI sums to nil;
+   * taking only the locked-in accretion in profit or loss and putting the
+     gap in OCI cannot satisfy B130(b) with an unchanged accumulated OCI at
+     the addition: either the allocated value keeps a permanent offset, so
+     the accumulated OCI is not nil at expiry, or a period's OCI no longer
+     equals the change in the accumulated OCI. The gap has to pass through
+     profit or loss, and the constant spreads it;
    * additions are refused under the effective yield and projected
      crediting allocations, whose rates are set at recognition from the
      group's own cash flows.
