@@ -127,8 +127,8 @@ fn unpaid() -> (usize, [Vec<f64>; 2]) {
 /// Year `i`'s credit loss if `r` defaults in period `k` (from 0), by layer.
 fn loss_by_layer(r: &Re, x: [f64; 2], tails: &[Vec<f64>; 2], k: usize) -> [f64; 2] {
     let owed = [
-        r.lines[0] * tails[0][k] * x[0],
-        r.lines[1] * tails[1][k] * x[1],
+        r.lines[0] * x[0] * tails[0][k],
+        r.lines[1] * x[1] * tails[1][k],
     ];
     let e = owed[0] + owed[1];
     if e <= 0.0 {

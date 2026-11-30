@@ -148,9 +148,15 @@ A reinsurer pays its shares in full in each period before it defaults; if
 it first defaults in period `k` it owes what is still unpaid on all its
 layers,
 
-`E_k = sum over l of s_l T_lk X_l`, with `T_lk = sum over m >= k of w_lm`
+`E_k = sum over l of s_l X_l T_lk`, with `T_lk = (sum over m >= k of w_lm) / (sum over m of w_lm)`
 
-(`T_l1 = 1`, so `E_1` is the one-year exposure). The collateral, untouched
+(`T_l1 = 1`, so `E_1` is the one-year exposure). A pattern sums to 1 only
+to 1e-9, so the tails are divided by the pattern's own sum (both summed
+from the last period back): then `1 = T_l1 >= T_l2 >= ... >= 0`, a period
+after only zero shares owes everything exactly, and a default never loses
+more than the ceded loss. `s_l X_l` is multiplied before `T_lk`, so a tiny
+line and tail on a huge loss do not underflow; and a layer's credit loss
+is capped at its ceded loss, against lines that sum to 1 only to 1e-9. The collateral, untouched
 until then, covers up to `E_k`, and the credit loss is
 `(1 - R) (E_k - C)^+`, split over the layers in proportion to
 `s_l T_lk X_l` (decision (f)). A reinsurer defaults at most once.

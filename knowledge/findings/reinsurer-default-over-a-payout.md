@@ -40,6 +40,15 @@ sources:
   to 1 within an ulp, not exactly) and the exposure and the split over
   layers keep the one-year expression `s * x` for a period-1
   default.[^panel]
+* The later periods' unpaid shares must be divided by the pattern's own
+  sum: a pattern is accepted when it sums to 1 within 1e-9, and summed
+  tails alone let `[0.0, 0.6, 0.4000000005]` owe `1.0000000005` of the
+  ceded loss in period 2, so a 1e9 cession recovered `-0.5`. With tails
+  and total both summed from the last period back, `1 = u_1 >= u_2 >= ...
+  >= 0` holds in floating point, and a period after only zero shares owes
+  exactly everything. The line's loss `s * x` is formed before the unpaid
+  share multiplies it, since `(1e-200 * 1e-150) * 1e300` underflows to 0
+  where `(1e-200 * 1e300) * 1e-150` is 1e-50.[^panel]
 * Because period 1's draws are those of `by_reinsurer`, the payout's
   `default` less `by_reinsurer`'s at the same seed is exactly the
   defaults in the later periods, with no extra component. The joint
