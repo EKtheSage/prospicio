@@ -289,15 +289,22 @@ where
         };
         let current = net.valid();
         let out = evaluate(&current, &holdout)?;
-        let score = holdout
-            .iter()
-            .zip(&out)
-            .map(|(&i, c)| {
-                let mu = t.link.inverse(t.offset[i] + c);
-                t.weights[i] * t.family.unit_deviance(t.y[i], mu)
-            })
-            .sum::<f64>()
-            / held_weight;
+        let score = if held_weight <= 0.0 {
+            0.0
+        } else {
+            // Rows of weight 0 are left out, as in fitting: 0 times an
+            // infinite or undefined deviance would make the score NaN.
+            holdout
+                .iter()
+                .zip(&out)
+                .filter(|(i, _)| t.weights[**i] > 0.0)
+                .map(|(&i, c)| {
+                    let mu = t.link.inverse(t.offset[i] + c);
+                    t.weights[i] * t.family.unit_deviance(t.y[i], mu)
+                })
+                .sum::<f64>()
+                / held_weight
+        };
         history.push(score);
         let improved = best.as_ref().is_none_or(|(_, s, _)| score < *s);
         if improved {
@@ -702,5 +709,59 @@ mod tests {
                 .fit(&d, &y)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn zero_weight_holdout_rows_do_not_poison_early_stopping() {
+        use burn::tensor::{Tensor, TensorData};
+        let (_, mut y, _) = data(40, 7);
+        // Give every second row weight 0, a positive count, and an extreme
+        // negative offset so mu underflows to 0 (infinite Poisson deviance):
+        // whichever rows fall in the holdout split, 0 * inf must not poison
+        // the early-stopping history with NaN.
+        let mut weights = vec![1.0; 40];
+        let mut offset = vec![0.0; 40];
+        for i in (0..40).step_by(2) {
+            weights[i] = 0.0;
+            y[i] = 5.0;
+            offset[i] = -1000.0;
+        }
+        let device = Default::default();
+        let net: super::Net<super::Train> =
+            super::seeded(&device, 7, || super::Net::new(1, &[4], &device));
+        let training = super::Training {
+            family: Family::Poisson,
+            link: Link::Log,
+            epochs: 4,
+            batch_size: 16,
+            learning_rate: 1e-2,
+            seed: 7,
+            early_stopping: Some(EarlyStopping {
+                validation_share: 0.5,
+                patience: 3,
+            }),
+            y: &y,
+            weights: &weights,
+            offset: &offset,
+        };
+        let trained = super::train(
+            &training,
+            net,
+            |net: &super::Net<super::Train>, rows| {
+                let xb = TensorData::new(vec![0.5; rows.len()], [rows.len(), 1]);
+                net.forward(Tensor::from_data(xb, &device))
+            },
+            |net: &super::Net<super::Cpu>, rows| {
+                let xb = TensorData::new(vec![0.5; rows.len()], [rows.len(), 1]);
+                Ok(net
+                    .forward(Tensor::from_data(xb, &device))
+                    .into_data()
+                    .to_vec::<f64>()
+                    .unwrap())
+            },
+        )
+        .unwrap();
+        assert_eq!(trained.history.len(), 4);
+        assert!(trained.history.iter().all(|s| s.is_finite()));
     }
 }

@@ -23,8 +23,8 @@
 - Models: a row of weight 0 adds nothing to `metrics::deviance` and
   `mean_deviance`, even where its deviance is infinite; such a row used to
   turn the total into NaN (0 times infinity). An undefined deviance still
-  fails at weight 0. The tabular network's early-stopping score leaves
-  rows of weight 0 out, as its fit does (#1212).
+  fails at weight 0. The CANN and tabular networks' early-stopping scores
+  leave rows of weight 0 out, as their fits do (#1212).
 
 ### Models
 
