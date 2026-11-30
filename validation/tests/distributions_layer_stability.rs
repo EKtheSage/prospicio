@@ -5,7 +5,7 @@
 
 use prospicio_prob::evt::Gpd;
 use prospicio_prob::{
-    Affine, Beta, Burr, Dist, Distribution, Exponential, Gamma, InverseGamma, InverseGaussian,
+    Grid, Affine, Beta, Burr, Dist, Distribution, Exponential, Gamma, InverseGamma, InverseGaussian,
     Loglogistic, Lognormal, Mixture, Pareto, PolicyLimits, Severity, SeverityDist, Truncated,
     Weibull,
 };
@@ -456,4 +456,49 @@ fn moderate_layers_below_the_attachment_keep_the_closed_form() {
         let got = d.layer_second_moment(l, a);
         assert!(close(got, want, 1e-12), "{name}: {got} vs {want}");
     }
+}
+
+#[test]
+fn truncated_layers_with_limits_that_round_keep_their_variance() {
+    // Limits that `a + limit` rounds, on windows far from zero.
+    let windows = [
+        (Exponential::new(1e6).unwrap(), 1e8, 1e8 + 1.0),
+        (Exponential::new(1e4).unwrap(), 1e6, 1e6 + 1e-3),
+        (Exponential::new(1e4).unwrap(), 1e6, 1e6 + 10.0),
+    ];
+    for (inner, lower, upper) in windows {
+        let t = Truncated::new(sev(inner), lower, upper).unwrap();
+        let w = upper - lower;
+        let full = t.variance();
+        for (l, a) in [(0.3 * w, lower), (0.3 * w, lower + 0.25 * w), (0.7 * w, lower + 0.1 * w)] {
+            let v = t.layer_variance(l, a);
+            assert!(v >= 0.0 && v <= full * (1.0 + 1e-9), "{lower} {upper} {l} {a}: {v} vs {full}");
+            let m = t.layer(l, a);
+            assert!(m > 0.0 && m <= l, "{lower} {upper} {l} {a}: {m}");
+            assert!(t.layer_second_moment(l, a) >= m * m, "{lower} {upper} {l} {a}");
+        }
+    }
+}
+
+#[test]
+fn narrow_layers_over_many_atoms_are_exact_sums() {
+    // A grid of 100000 atoms with step 1: the layer 50.3 xs 60000.2 spans
+    // 51 atoms, and its moments are sums over them.
+    let n = 100_000;
+    let probs: Vec<f64> = (0..n)
+        .map(|k| (-(k as f64) / 2e4).exp())
+        .collect();
+    let total: f64 = probs.iter().sum();
+    let probs: Vec<f64> = probs.iter().map(|p| p / total).collect();
+    let g = Grid::new(1.0, probs.clone()).unwrap();
+    let (l, a) = (50.3, 60_000.2);
+    let want = |j: i32| -> f64 {
+        probs
+            .iter()
+            .enumerate()
+            .map(|(k, p)| (k as f64 - a).clamp(0.0, l).powi(j) * p)
+            .sum()
+    };
+    assert!(close(g.layer(l, a), want(1), 1e-12), "{}", g.layer(l, a));
+    assert!(close(g.layer_second_moment(l, a), want(2), 1e-12));
 }

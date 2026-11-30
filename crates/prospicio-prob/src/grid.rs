@@ -520,6 +520,20 @@ impl Severity for Grid {
             .sum()
     }
 
+    /// `Σ p min((x - a)⁺, l)` over the points, exact however narrow the
+    /// layer is against its attachment.
+    fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        if limit <= 0.0 {
+            return 0.0;
+        }
+        self.points()
+            .map(|(x, p)| (x - attachment).max(0.0).min(limit) * p)
+            .sum()
+    }
+
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
