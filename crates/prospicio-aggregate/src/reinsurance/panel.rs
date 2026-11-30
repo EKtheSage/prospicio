@@ -596,12 +596,14 @@ impl Panel {
     ///
     /// A reinsurer pays its shares in full in each period before it
     /// defaults. Defaulting in period `k`, it owes what is unpaid on all
-    /// its layers, `E_k = sum over l of s_rl T_lk X_l` with `T_lk` the
-    /// shares of layer `l`'s pattern from period `k` on (`T_l1 = 1`, so
-    /// `E_1` is [`apply`](Self::apply)'s exposure); the collateral, untouched
-    /// until then, covers part of it, and the credit loss is
-    /// `(1 - R) (E_k - C)^+`, split over its layers in proportion to
-    /// `s_rl T_lk X_l` (decision (f)). A reinsurer defaults at most once.
+    /// its layers, `E_k = sum over l of s_rl X_l T_lk` with `T_lk` the
+    /// shares of layer `l`'s pattern from period `k` on, divided by the
+    /// pattern's sum so that no period owes more than everything
+    /// (`T_l1 = 1`, so `E_1` is [`apply`](Self::apply)'s exposure); the
+    /// collateral, untouched until then, covers part of it, and the credit
+    /// loss is `(1 - R) (E_k - C)^+`, split over its layers in proportion
+    /// to `s_rl X_l T_lk` (decision (f)) and capped at each layer's ceded
+    /// loss. A reinsurer defaults at most once.
     ///
     /// The result has [`apply`](Self::apply)'s components, with the credit
     /// loss over all periods (`"recovered"` is the ceded loss less it), and
