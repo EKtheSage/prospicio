@@ -20,6 +20,7 @@
 use prospicio_aggregate::{EventSet, Layer};
 use prospicio_core::{Error, Result};
 use prospicio_prob::{Distortion, Distribution, Empirical, Grid, Sampled};
+use rayon::prelude::*;
 
 use crate::risk_load::{PremiumRule, priced};
 
@@ -205,34 +206,49 @@ fn from_samples(
     limits: &[f64],
     price: &CededPrice,
     risk: RetainedRisk,
-    ceded_of: impl Fn(f64, f64) -> Result<Vec<f64>>,
+    ceded_of: impl Fn(f64, f64) -> Result<Vec<f64>> + Sync,
 ) -> Result<Frontier> {
     check_inputs(retentions, limits, price, risk)?;
-    let mut points = Vec::with_capacity(retentions.len() * limits.len());
-    for &r in retentions {
-        for &l in limits {
-            let ceded = ceded_of(r, l)?;
-            let net: Vec<f64> = gross.iter().zip(&ceded).map(|(g, c)| g - c).collect();
-            let ceded = Sampled::new(ceded)?;
-            let net = Sampled::new(net)?;
-            let expected = ceded.mean();
-            let p = premium(expected, |d| ceded.distortion(d), price);
-            let net_risk = match risk {
-                RetainedRisk::Var(q) => net.var(q)?,
-                RetainedRisk::Tvar(q) => net.tvar(q)?,
-            };
-            points.push(FrontierPoint {
-                retention: r,
-                limit: l,
-                premium: p,
-                expected_ceded: expected,
-                margin: p - expected,
-                net_risk,
-                efficient: false,
-            });
-        }
-    }
-    Ok(Frontier::new(points))
+    structures(retentions, limits, |r, l| {
+        let ceded = ceded_of(r, l)?;
+        let net: Vec<f64> = gross.iter().zip(&ceded).map(|(g, c)| g - c).collect();
+        let ceded = Sampled::new(ceded)?;
+        let net = Sampled::new(net)?;
+        let expected = ceded.mean();
+        let p = premium(expected, |d| ceded.distortion(d), price);
+        let net_risk = match risk {
+            RetainedRisk::Var(q) => net.var(q)?,
+            RetainedRisk::Tvar(q) => net.tvar(q)?,
+        };
+        Ok(FrontierPoint {
+            retention: r,
+            limit: l,
+            premium: p,
+            expected_ceded: expected,
+            margin: p - expected,
+            net_risk,
+            efficient: false,
+        })
+    })
+}
+
+/// The frontier of every structure, `point(retention, limit)` each, in the
+/// order of the retentions, then the limits. The structures are evaluated
+/// in parallel (#970), each from its own inputs, so the points are the same
+/// bits whatever the number of threads; on `wasm32` Rayon runs them on the
+/// calling thread. The error is the first failing structure's in that
+/// order, as in a serial loop.
+fn structures(
+    retentions: &[f64],
+    limits: &[f64],
+    point: impl Fn(f64, f64) -> Result<FrontierPoint> + Sync,
+) -> Result<Frontier> {
+    let width = limits.len();
+    let points: Vec<Result<FrontierPoint>> = (0..retentions.len() * width)
+        .into_par_iter()
+        .map(|j| point(retentions[j / width], limits[j % width]))
+        .collect();
+    Ok(Frontier::new(points.into_iter().collect::<Result<_>>()?))
 }
 
 /// The frontier on simulated years with their events: each structure a
@@ -329,42 +345,38 @@ pub fn frontier_grid(
         Ok(k as usize)
     };
     let probs = annual.probs();
-    let mut points = Vec::with_capacity(retentions.len() * limits.len());
-    for &r in retentions {
+    structures(retentions, limits, |r, l| {
         let kr = steps(r, "retentions")?;
-        for &l in limits {
-            let kl = if l.is_finite() {
-                steps(l, "limits")?
-            } else {
-                usize::MAX
-            };
-            let mut ceded = vec![0.0; probs.len()];
-            let mut net = vec![0.0; probs.len()];
-            for (k, &p) in probs.iter().enumerate() {
-                let c = k.saturating_sub(kr).min(kl);
-                ceded[c] += p;
-                net[k - c] += p;
-            }
-            let ceded = Grid::new(h, ceded)?;
-            let net = Grid::new(h, net)?;
-            let expected = ceded.mean();
-            let p = premium(expected, |d| ceded.distortion(d), price);
-            let net_risk = match risk {
-                RetainedRisk::Var(q) => net.quantile(q)?,
-                RetainedRisk::Tvar(q) => net.tvar(q)?,
-            };
-            points.push(FrontierPoint {
-                retention: r,
-                limit: l,
-                premium: p,
-                expected_ceded: expected,
-                margin: p - expected,
-                net_risk,
-                efficient: false,
-            });
+        let kl = if l.is_finite() {
+            steps(l, "limits")?
+        } else {
+            usize::MAX
+        };
+        let mut ceded = vec![0.0; probs.len()];
+        let mut net = vec![0.0; probs.len()];
+        for (k, &p) in probs.iter().enumerate() {
+            let c = k.saturating_sub(kr).min(kl);
+            ceded[c] += p;
+            net[k - c] += p;
         }
-    }
-    Ok(Frontier::new(points))
+        let ceded = Grid::new(h, ceded)?;
+        let net = Grid::new(h, net)?;
+        let expected = ceded.mean();
+        let p = premium(expected, |d| ceded.distortion(d), price);
+        let net_risk = match risk {
+            RetainedRisk::Var(q) => net.quantile(q)?,
+            RetainedRisk::Tvar(q) => net.tvar(q)?,
+        };
+        Ok(FrontierPoint {
+            retention: r,
+            limit: l,
+            premium: p,
+            expected_ceded: expected,
+            margin: p - expected,
+            net_risk,
+            efficient: false,
+        })
+    })
 }
 
 #[cfg(test)]
