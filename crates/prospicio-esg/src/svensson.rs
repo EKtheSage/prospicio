@@ -44,6 +44,16 @@ fn f2(x: f64) -> f64 {
     f1(x) - (-x).exp()
 }
 
+/// `x e^-x`, the humps' shape, 0 at `x = ∞` (where the product would be
+/// `∞ · 0`).
+fn hump(x: f64) -> f64 {
+    if x == f64::INFINITY {
+        0.0
+    } else {
+        x * (-x).exp()
+    }
+}
+
 /// The four loadings of the betas at maturity `m`.
 fn loadings(m: f64, tau: [f64; 2]) -> [f64; 4] {
     [1.0, f1(m / tau[0]), f2(m / tau[0]), f2(m / tau[1])]
@@ -90,14 +100,35 @@ impl Svensson {
         let (x1, x2) = (m / self.tau[0], m / self.tau[1]);
         self.beta[0]
             + self.beta[1] * (-x1).exp()
-            + self.beta[2] * x1 * (-x1).exp()
-            + self.beta[3] * x2 * (-x2).exp()
+            + self.beta[2] * hump(x1)
+            + self.beta[3] * hump(x2)
     }
 
     /// The price of a zero-coupon bond paying 1 in `m` years, `e^(-m y(m))`
     /// (1 at 0). A negative or NaN maturity gives NaN.
+    ///
+    /// `m y(m)`, the integrated forward rate, is evaluated as
+    /// `β0 m + β1 τ1 (1 - e^-x1) + β2 τ1 (1 - (1 + x1) e^-x1)
+    /// + β3 τ2 (1 - (1 + x2) e^-x2)`, `x = m / τ`, which stays finite where
+    /// `m` or `m / τ` is infinite: at `m = ∞` the price is 0 for `β0 > 0`,
+    /// `∞` for `β0 < 0` and `e^(-(β1 + β2) τ1 - β3 τ2)` for `β0 = 0`.
     pub fn discount(&self, m: f64) -> f64 {
-        (-m * self.spot(m)).exp()
+        if m.is_nan() || m < 0.0 {
+            return f64::NAN;
+        }
+        let [t1, t2] = self.tau;
+        let (x1, x2) = (m / t1, m / t2);
+        let (e1, e2) = (-(-x1).exp_m1(), -(-x2).exp_m1());
+        let long = if self.beta[0] == 0.0 {
+            0.0
+        } else {
+            self.beta[0] * m
+        };
+        let integral = long
+            + self.beta[1] * t1 * e1
+            + self.beta[2] * t1 * (e1 - hump(x1))
+            + self.beta[3] * t2 * (e2 - hump(x2));
+        (-integral).exp()
     }
 
     /// Least squares fit to continuously compounded `yields` at

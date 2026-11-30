@@ -1,9 +1,10 @@
 //! Numerical stability of the ESG near Ho-Lee and at the edges of the
 //! curve's domain: Hull-White bond prices and simulated paths as the mean
-//! reversion goes to 0, and the Svensson curve at negative and NaN
-//! maturities.
+//! reversion goes to 0, inflation's log index variance as its speed goes
+//! to 0 and at long horizons, and the Svensson curve at negative, NaN and
+//! infinite maturities.
 
-use prospicio_esg::{Esg, HullWhite, InitialCurve, Step, Svensson};
+use prospicio_esg::{Esg, HullWhite, InitialCurve, Inflation, Step, Svensson};
 use prospicio_math::linalg::semidefinite_cholesky;
 
 fn flat() -> InitialCurve {
@@ -170,4 +171,77 @@ fn the_semidefinite_factor_draws_from_a_singular_covariance() {
         }
     }
     assert!(l[8].abs() < 1e-8);
+}
+
+#[test]
+fn the_log_index_variance_tends_to_its_small_speed_limit() {
+    // sigma^2 t^3 r(x), x = kappa t, r(x) = 1/3 - x/4 + 7 x^2 / 60 - ...:
+    // the closed form cancelled to nothing as kappa went to 0.
+    let (sigma, t) = (0.01, 10.0);
+    let limit = sigma * sigma * t * t * t / 3.0;
+    for kappa in [1e-4, 1e-6, 1e-9, 1e-12, 1e-16, 1e-300] {
+        let cpi = Inflation::new(kappa, 0.025, sigma, 0.04).unwrap();
+        let x = kappa * t;
+        let ratio = cpi.log_index_variance(t) / (sigma * sigma * t * t * t);
+        let series = 1.0 / 3.0 - x / 4.0 + 7.0 * x * x / 60.0;
+        assert!((ratio - series).abs() < 1e-15 + x * x * x, "kappa {kappa}: {ratio}");
+        assert!((cpi.log_index_variance(t) / limit - 1.0).abs() < x + 1e-15);
+        // The index's mean stays finite and tends to exp(i0 t + v / 2).
+        let mean = cpi.index_mean(t);
+        let ho_lee = (0.04 * t + 0.5 * limit).exp();
+        assert!((mean / ho_lee - 1.0).abs() < 1e-14 + 10.0 * x, "{mean}");
+    }
+    // An ordinary speed matches the closed form, which is accurate there.
+    let (kappa, b) = (0.5f64, |c: f64, t: f64| -(-c * t).exp_m1() / c);
+    let closed = sigma * sigma / (kappa * kappa) * (t - 2.0 * b(kappa, t) + b(2.0 * kappa, t));
+    let cpi = Inflation::new(kappa, 0.025, sigma, 0.04).unwrap();
+    assert!((cpi.log_index_variance(t) / closed - 1.0).abs() < 1e-14);
+    // Continuous across the series' cutoff, kappa t = 1/2.
+    let v = |k: f64| Inflation::new(k, 0.025, sigma, 0.04).unwrap().log_index_variance(t);
+    let (below, above) = (v(0.05 - 1e-15), v(0.05 + 1e-15));
+    assert!(((below - above) / below).abs() < 1e-13, "{below} {above}");
+}
+
+#[test]
+fn the_log_index_variance_is_finite_at_long_horizons() {
+    // About sigma^2 / kappa^2 (t - 3 / (2 kappa)), where t^3 overflows.
+    for (kappa, sigma, t) in [(1.0, 1.0, 1e110), (1.0, 1.0, 1e160), (0.5, 0.01, 1e300)] {
+        let cpi = Inflation::new(kappa, 0.025, sigma, 0.04).unwrap();
+        let v = cpi.log_index_variance(t);
+        let expected = (sigma / kappa) * (sigma / kappa) * t;
+        assert!((v / expected - 1.0).abs() < 1e-15, "{t}: {v}");
+    }
+    let cpi = Inflation::new(0.5, 0.025, 0.01, 0.04).unwrap();
+    assert_eq!(cpi.log_index_variance(0.0), 0.0);
+    assert_eq!(cpi.log_index_variance(f64::INFINITY), f64::INFINITY);
+}
+
+#[test]
+fn svensson_has_its_limits_at_infinite_maturities() {
+    let (beta, tau) = ([0.04, -0.02, 0.01, 0.015], [1.5, 9.0]);
+    let curve = Svensson::new(beta, tau).unwrap();
+    assert_eq!(curve.spot(f64::INFINITY), 0.04);
+    assert_eq!(curve.forward(f64::INFINITY), 0.04);
+    assert_eq!(curve.discount(f64::INFINITY), 0.0);
+    // m / tau overflows although m is finite.
+    let thin = Svensson::new(beta, [1e-300, 9.0]).unwrap();
+    assert_eq!(thin.forward(1e10), 0.04);
+    // The second hump decays like tau2 / m.
+    assert!((thin.spot(1e10) - 0.04).abs() < 2e-11);
+    let negative = Svensson::new([-0.01, 0.02, 0.0, 0.0], tau).unwrap();
+    assert_eq!(negative.forward(f64::INFINITY), -0.01);
+    assert_eq!(negative.discount(f64::INFINITY), f64::INFINITY);
+    // With no long rate the integrated forward converges:
+    // (beta1 + beta2) tau1 + beta3 tau2.
+    let level = Svensson::new([0.0, -0.02, 0.01, 0.015], tau).unwrap();
+    let limit = (-((-0.02f64 + 0.01) * 1.5 + 0.015 * 9.0)).exp();
+    assert_eq!(level.forward(f64::INFINITY), 0.0);
+    assert!((level.discount(f64::INFINITY) - limit).abs() < 1e-15);
+    assert!((level.discount(1e300) - limit).abs() < 1e-15);
+    assert!((level.discount(1e4) - limit).abs() < 1e-15);
+    // At ordinary maturities the price is still e^(-m y(m)).
+    for m in [1e-12, 0.25, 1.0, 5.0, 30.0, 100.0] {
+        let p = curve.discount(m);
+        assert!((p / (-m * curve.spot(m)).exp() - 1.0).abs() < 1e-15, "{m}: {p}");
+    }
 }

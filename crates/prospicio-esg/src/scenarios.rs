@@ -551,6 +551,9 @@ impl Plan {
             sd = (1.0 - explained).max(0.0).sqrt();
         }
         let n = noises.len();
+        // Semidefinite by construction, as semidefinite_cholesky requires:
+        // the elementwise product of the correlation, checked positive
+        // definite by `correlation`, and the kernels' Gram matrix.
         let cov: Vec<f64> = (0..n * n)
             .map(|ij| {
                 let (f, g) = (noises[ij / n], noises[ij % n]);

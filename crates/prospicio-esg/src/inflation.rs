@@ -5,7 +5,7 @@
 
 use prospicio_core::{Error, Result};
 
-use crate::short_rate::loading;
+use crate::short_rate::{integrated_variance, loading};
 
 fn check(name: &'static str, value: f64, ok: bool, reason: &'static str) -> Result<()> {
     if value.is_finite() && ok {
@@ -81,10 +81,12 @@ impl Inflation {
     }
 
     /// The variance of `ln I_t`,
-    /// `σ²/κ² [t - 2B(t) + (1 - e^(-2κt)) / (2κ)]`.
+    /// `σ²/κ² [t - 2B(t) + (1 - e^(-2κt)) / (2κ)]`, which tends to
+    /// `σ² t³ / 3` as `κ` goes to 0. A series replaces the closed form
+    /// where `κ t` is small, since it cancels catastrophically there, and
+    /// neither form overflows an intermediate at a long horizon.
     pub fn log_index_variance(&self, t: f64) -> f64 {
-        let k = self.kappa;
-        self.sigma * self.sigma / (k * k) * (t - 2.0 * loading(k, t) + loading(2.0 * k, t))
+        integrated_variance(self.kappa, self.sigma, t)
     }
 
     /// The mean of the price index, `E I_t = exp(m + v / 2)` from the

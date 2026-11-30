@@ -86,6 +86,14 @@ pub fn cholesky_solve(l: &[f64], b: &[f64]) -> Vec<f64> {
 /// variables, such as the correlated noises of a short simulation step,
 /// still yields a factor that draws from it.
 ///
+/// The input must be symmetric positive semidefinite, with any negative
+/// pivot only rounding noise: the lower triangle alone is read, and a
+/// negative pivot is clamped to zero rather than reported. For a matrix
+/// that is not semidefinite, such as `[[1, 2], [2, 1]]` (whose second
+/// pivot is -3), the factor's `l lᵀ` is `[[1, 2], [2, 4]]`, not `a`; check
+/// definiteness first (by [`cholesky`] or an eigenvalue) unless the input
+/// is semidefinite by construction, as a covariance is.
+///
 /// ```
 /// use prospicio_math::linalg::semidefinite_cholesky;
 ///
