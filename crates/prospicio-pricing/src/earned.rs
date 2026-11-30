@@ -108,6 +108,11 @@ fn days_in_month(year: i32, month: u8) -> u8 {
     }
 }
 
+/// The day numbers of 0001-01-01 and 9999-12-31, the first and last dates
+/// [`Date::new`] accepts.
+const FIRST_DAY: i64 = -719_162;
+const LAST_DAY: i64 = 2_932_896;
+
 fn is_leap(year: i32) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
@@ -203,10 +208,27 @@ impl Date {
     }
 
     /// The date `days` days later, or earlier for a negative number.
-    pub fn plus_days(self, days: i64) -> Date {
-        Date {
-            days: (i64::from(self.days) + days) as i32,
-        }
+    ///
+    /// Fails when the result would fall outside 0001-01-01 to 9999-12-31,
+    /// the years [`new`](Self::new) accepts.
+    ///
+    /// ```
+    /// use prospicio_pricing::earned::Date;
+    ///
+    /// let d = Date::new(2024, 2, 28).unwrap();
+    /// assert_eq!(d.plus_days(2).unwrap().to_string(), "2024-03-01");
+    /// assert!(Date::new(9999, 12, 31).unwrap().plus_days(1).is_err());
+    /// ```
+    pub fn plus_days(self, days: i64) -> Result<Date> {
+        i64::from(self.days)
+            .checked_add(days)
+            .filter(|d| (FIRST_DAY..=LAST_DAY).contains(d))
+            .map(|d| Date { days: d as i32 })
+            .ok_or(Error::InvalidParameter {
+                name: "days",
+                value: days as f64,
+                reason: "the date would fall outside 0001-01-01 to 9999-12-31",
+            })
     }
 
     /// The date on the half-month grid of
@@ -479,7 +501,12 @@ impl Policy {
             amount = next;
         }
         if let Some(date) = self.cancellation {
-            out.push((date.plus_days(-1), -amount * to_run(date)));
+            // `cancelled` puts the date after the effective date, so the
+            // day before is a valid date.
+            let last_day = date
+                .plus_days(-1)
+                .expect("a cancellation falls after the effective date");
+            out.push((last_day, -amount * to_run(date)));
         }
         out
     }

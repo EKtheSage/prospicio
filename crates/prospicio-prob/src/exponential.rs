@@ -101,6 +101,9 @@ impl Distribution for Exponential {
 impl Severity for Exponential {
     /// `−θ expm1(−u/θ)`.
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -112,6 +115,9 @@ impl Severity for Exponential {
 
     /// `θ S(d)`.
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean - retention;
         }
@@ -119,14 +125,23 @@ impl Severity for Exponential {
     }
 
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         self.layer_moment(1, limit, attachment.max(0.0))
     }
 
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         self.layer_moment(2, limit, attachment.max(0.0))
     }
 
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         self.layer_moment(3, limit, attachment.max(0.0))
     }
 

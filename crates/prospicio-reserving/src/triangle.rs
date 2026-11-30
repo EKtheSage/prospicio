@@ -1193,16 +1193,66 @@ impl Triangle {
         }
     }
 
+    /// The cumulative value at `valuation` of a coarsened cell whose
+    /// sub-origins are `subs`, or NaN if it is not observed. A sub-origin
+    /// counts once it has an observed cell at or before the valuation (one
+    /// with no cell yet, or none at all, has reported nothing). Each one
+    /// that counts must be observed at the valuation itself, at its latest
+    /// cell within one source development period of it, or the coarsened
+    /// cell is unknown: a sum that left it out would treat its missing value
+    /// as nil.
+    fn coarsened_cell(
+        &self,
+        cum: &Self,
+        i: usize,
+        c: usize,
+        subs: &[usize],
+        valuation: Month,
+        source_step: i64,
+    ) -> f64 {
+        let window_start = valuation.add_months(-source_step);
+        let mut sum = 0.0;
+        let mut any = false;
+        for &o in subs {
+            // The sub-origin's latest grid cell at or before the valuation.
+            let Some(d) = (0..self.shape[3])
+                .rev()
+                .find(|&d| self.valuation_of(o, d) <= valuation)
+            else {
+                continue;
+            };
+            if (0..=d).all(|k| cum.get(i, c, o, k).is_none()) {
+                continue;
+            }
+            match cum.get(i, c, o, d) {
+                Some(x) if self.valuation_of(o, d) > window_start => {
+                    sum += x;
+                    any = true;
+                }
+                _ => return f64::NAN,
+            }
+        }
+        if any { sum } else { f64::NAN }
+    }
+
     /// Coarsens the origin and development periods, as chainladder-python's
     /// `grain()`. Both new grains must be multiples of the current ones, and
     /// the development grain must divide the origin grain.
     ///
     /// The cumulative value of a new origin at a valuation is the sum of its
-    /// sub-origins' increments valued by then, so a sub-origin with no rows
-    /// or a later start contributes nothing rather than masking the cell. A
-    /// cell is observed if any of those increments is. Valuations are kept
-    /// every development period back from the triangle's valuation, so a
-    /// partial latest period keeps its exact latest diagonal and ages are
+    /// sub-origins' cumulative values then. A sub-origin with no rows, a
+    /// later start or no observed cell yet contributes nothing rather than
+    /// masking the cell. Every other sub-origin must be observed at the
+    /// valuation itself, or the cell is not observed: a missing diagonal, an
+    /// unobserved coarsened period or one sub-origin's missing cell stays
+    /// missing rather than counting as nil or repeating an earlier value.
+    /// An incremental triangle is coarsened through its cumulative values,
+    /// so it agrees with its cumulative twin and a masked cell is missing in
+    /// the same way; `from_long` has already filled an incremental table's
+    /// missing rows up to the valuation with zero increments, so such a row
+    /// counts as nil. Valuations are
+    /// kept every development period back from the triangle's valuation, so
+    /// a partial latest period keeps its exact latest diagonal and ages are
     /// measured from the new origin start.
     pub fn grain(&self, origin_grain: Grain, development_grain: Grain) -> Result<Self> {
         if !origin_grain.is_multiple_of(self.origin_grain) {
@@ -1218,27 +1268,20 @@ impl Triangle {
         if (origin_grain, development_grain) == (self.origin_grain, self.development_grain) {
             return Ok(self.clone());
         }
-        let inc = self.to_incremental();
+        let cum = self.to_cumulative();
         let [ni, nc, no, nd] = self.shape;
         let dev_step = development_grain.months() as i64;
+        let source_step = self.development_grain.months() as i64;
 
-        // (index, new origin start) -> observed increments as (valuation,
-        // column, value).
-        type Increments = Vec<(Month, usize, f64)>;
-        let mut increments: BTreeMap<(usize, Month), Increments> = BTreeMap::new();
+        // (index, new origin start) -> the sub-origins with an observed cell.
+        let mut groups: BTreeMap<(usize, Month), Vec<usize>> = BTreeMap::new();
         for i in 0..ni {
-            for o in 0..no {
-                let new_origin = self.origins[o].floor(origin_grain);
-                for c in 0..nc {
-                    for d in 0..nd {
-                        if let Some(v) = inc.get(i, c, o, d) {
-                            increments.entry((i, new_origin)).or_default().push((
-                                self.valuation_of(o, d),
-                                c,
-                                v,
-                            ));
-                        }
-                    }
+            for (o, &orig) in self.origins.iter().enumerate().take(no) {
+                if (0..nc).any(|c| (0..nd).any(|d| cum.get(i, c, o, d).is_some())) {
+                    groups
+                        .entry((i, orig.floor(origin_grain)))
+                        .or_default()
+                        .push(o);
                 }
             }
         }
@@ -1247,20 +1290,14 @@ impl Triangle {
         let mut origin = Vec::new();
         let mut ages = Vec::new();
         let mut columns: Vec<Vec<f64>> = vec![Vec::new(); nc];
-        for ((i, new_origin), cells) in increments {
+        for ((i, new_origin), subs) in groups {
             let mut valuation = self.valuation;
             while valuation >= new_origin {
-                let mut sums = vec![f64::NAN; nc];
-                for &(v, c, x) in &cells {
-                    if v <= valuation {
-                        sums[c] = if sums[c].is_nan() { x } else { sums[c] + x };
-                    }
-                }
                 index.push(i);
                 origin.push(new_origin);
                 ages.push((valuation.months_since(new_origin) + 1) as Lag);
-                for (column, sum) in columns.iter_mut().zip(sums) {
-                    column.push(sum);
+                for (c, column) in columns.iter_mut().enumerate() {
+                    column.push(self.coarsened_cell(&cum, i, c, &subs, valuation, source_step));
                 }
                 valuation = valuation.add_months(-dev_step);
             }
@@ -1457,6 +1494,38 @@ impl Segment {
 
     pub(crate) fn get(&self, origin: usize, dev: usize) -> Option<f64> {
         self.cells[origin * self.n_dev + dev]
+    }
+
+    /// Why the segment is not on a square calendar grid, if it is not: its
+    /// first age must be one origin period, and every consecutive age and
+    /// origin one origin period apart, so that origin plus age is a calendar
+    /// period (the separation method and the APC model index diagonals so).
+    pub(crate) fn square_grid_error(&self) -> Option<String> {
+        let step = self.origins.first()?.grain().months();
+        if self.ages.first().is_some_and(|&a| a != step) {
+            return Some(format!(
+                "the first age must be one development period ({step} months), not {}",
+                self.ages[0]
+            ));
+        }
+        if let Some(w) = self.ages.windows(2).find(|w| w[1] - w[0] != step) {
+            return Some(format!(
+                "the development grain must be the origin grain ({step} months), but ages {} and {} are {} months apart",
+                w[0],
+                w[1],
+                w[1] - w[0]
+            ));
+        }
+        let gap = |w: &[Period]| w[1].start().months_since(w[0].start());
+        if let Some(w) = self.origins.windows(2).find(|w| gap(w) != step as i64) {
+            return Some(format!(
+                "consecutive origins must be one origin period ({step} months) apart, but {} and {} are {} months apart",
+                w[0].start(),
+                w[1].start(),
+                gap(w)
+            ));
+        }
+        None
     }
 
     /// Latest observed development position and value of `origin`.

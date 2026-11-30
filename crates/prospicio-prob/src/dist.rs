@@ -350,22 +350,37 @@ impl Distribution for SeverityDist {
 
 impl Severity for SeverityDist {
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         each_severity!(self, d => d.lev(limit))
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         each_severity!(self, d => d.stop_loss(retention))
     }
 
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         each_severity!(self, d => d.layer(limit, attachment))
     }
 
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         each_severity!(self, d => d.layer_second_moment(limit, attachment))
     }
 
     fn layer_variance(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         each_severity!(self, d => d.layer_variance(limit, attachment))
     }
 

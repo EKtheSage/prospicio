@@ -398,6 +398,9 @@ impl Severity for Tweedie {
     }
 
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -408,6 +411,9 @@ impl Severity for Tweedie {
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean - retention;
         }
@@ -418,6 +424,9 @@ impl Severity for Tweedie {
     }
 
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         self.poisson_sum(self.claims_to_reach(a + limit.min(1e300)), |g| {
             g.layer(limit, a)
@@ -425,6 +434,9 @@ impl Severity for Tweedie {
     }
 
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         self.poisson_sum(self.claims_to_reach(a + limit.min(1e300)), |g| {
             g.layer_second_moment(limit, a)

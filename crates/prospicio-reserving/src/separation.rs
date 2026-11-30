@@ -317,7 +317,6 @@ impl Separation {
 
     fn fit_segment(&self, seg: &Segment) -> Result<SeparationFit> {
         let n = seg.n_origins;
-        let step = seg.origins[0].grain().months();
         if seg.n_dev != n {
             return sep_err(format!(
                 "a full triangle has as many ages as origins; this has {} ages and {n} origins with a value (an origin with no value yet is left out)",
@@ -330,17 +329,8 @@ impl Separation {
                 found: n,
             });
         }
-        if seg.ages[0] != step {
-            return sep_err(format!(
-                "the first age must be one development period ({step} months), not {}",
-                seg.ages[0]
-            ));
-        }
-        if seg.ages[1] - seg.ages[0] != step {
-            return sep_err(format!(
-                "the development grain ({} months) must be the origin grain ({step} months)",
-                seg.ages[1] - seg.ages[0]
-            ));
+        if let Some(why) = seg.square_grid_error() {
+            return sep_err(why);
         }
         let normaliser = match &self.normaliser {
             None => vec![1.0; n],
@@ -1050,5 +1040,52 @@ mod tests {
         let ragged = annual(2001, &[&[1.0, 2.0, 3.0], &[1.0, 2.0, 3.0], &[1.0]]);
         assert!(ChainLadder::default().fit(&ragged, "values").is_ok());
         assert!(arithmetic_at(0.0).fit(&ragged, "values").is_err());
+    }
+
+    /// Three annual origins whose ages skip 36 months: `[12, 24, 48]`.
+    fn skipping_an_age() -> Segment {
+        Segment::from_cells(
+            (2020..=2022).map(Period::year).collect(),
+            vec![12, 24, 48],
+            vec![
+                Some(100.0),
+                Some(150.0),
+                Some(160.0),
+                Some(110.0),
+                Some(160.0),
+                None,
+                Some(120.0),
+                None,
+                None,
+            ],
+        )
+    }
+
+    /// Three annual origins, the middle year missing: 2020, 2022, 2023.
+    fn skipping_an_origin() -> Segment {
+        Segment::from_cells(
+            [2020, 2022, 2023].map(Period::year).to_vec(),
+            vec![12, 24, 36],
+            vec![
+                Some(100.0),
+                Some(150.0),
+                Some(160.0),
+                Some(110.0),
+                Some(160.0),
+                None,
+                Some(120.0),
+                None,
+                None,
+            ],
+        )
+    }
+
+    #[test]
+    fn every_age_and_origin_must_be_one_period_apart() {
+        let sep = arithmetic_at(0.10);
+        let err = sep.fit_segment(&skipping_an_age()).unwrap_err();
+        assert!(err.to_string().contains("ages 24 and 48"), "{err}");
+        let err = sep.fit_segment(&skipping_an_origin()).unwrap_err();
+        assert!(err.to_string().contains("consecutive origins"), "{err}");
     }
 }
