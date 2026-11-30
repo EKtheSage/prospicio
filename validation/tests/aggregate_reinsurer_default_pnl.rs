@@ -12,9 +12,10 @@
 //! nets, the grand result and the total impact) hold at every atom and in
 //! every scenario column to `1e-12`.
 
-use prospicio_aggregate::pnl::{Book, Expense, Face, LADDER, Ledger, LegKind, RowKind, Side, Source};
+use prospicio_aggregate::pnl::{Group, Layout, Leg, Book, Expense, Face, LADDER, Ledger, LegKind, RowKind, Side, Source};
 use prospicio_aggregate::{Layer, Panel, Reinsurer, Tower};
 use prospicio_math::special::norm_quantile;
+use prospicio_prob::KeyValue;
 use prospicio_validation::{Case, reference};
 
 /// The tower's layers, as the generator names them.
@@ -249,7 +250,7 @@ fn the_bad_debt_foots_on_every_face() {
                 );
             }
             for r in without.rows() {
-                if matches!(r.kind, RowKind::Leg { .. }) && face != Face::Consolidated {
+                if matches!(r.kind, RowKind::Leg { .. }) {
                     assert_eq!(
                         l.row(&r.label).unwrap().values(),
                         r.values(),
@@ -424,4 +425,97 @@ fn a_panel_is_refused_where_it_cannot_apply() {
         with.occurrence_ledger(&joint, &tower, None, Face::Walk)
             .is_err()
     );
+}
+
+/// The row counts in the ratios' `L` and leaves the card whole, and the
+/// `All aggregate` span of a peel is the covers' alone.
+#[test]
+fn the_bad_debt_in_the_views() {
+    let cases = reference("reinsurer_default.csv");
+    let case = cases
+        .iter()
+        .find(|c| c.get("distribution") == "c_two_reinsurers")
+        .unwrap();
+    let tower = tower(case);
+    let source = gross(case, 400);
+    for face in [Face::Walk, Face::PeelTopDown, Face::Consolidated] {
+        let l = book()
+            .panel(panel(case))
+            .ledger(&source, Some(&tower), face)
+            .unwrap();
+        let without = book().ledger(&source, Some(&tower), face).unwrap();
+        let debt = mean(&bad_debt(&l), l.probs());
+        let (with_r, without_r) = (l.ratios(), without.ratios());
+        let (a, b) = (with_r.last().unwrap(), without_r.last().unwrap());
+        let what = face.name();
+        close(a.l - b.l, debt, b.l.abs(), &format!("{what}: L"));
+        close(a.m - b.m, -debt, b.m.abs(), &format!("{what}: M"));
+        close(a.p, b.p, b.p.abs(), &format!("{what}: P"));
+        assert!(with_r.iter().all(|r| r.l.is_finite() && r.m.is_finite()));
+        let card = l.card().unwrap();
+        assert!(!card.is_empty());
+        if face == Face::PeelTopDown {
+            let span = |l: &Ledger| -> Vec<Vec<f64>> {
+                l.rows()
+                    .iter()
+                    .filter(|r| matches!(r.kind, RowKind::SpanResult(_)))
+                    .map(|r| r.values().to_vec())
+                    .collect()
+            };
+            assert!(!span(&l).is_empty());
+            assert_eq!(span(&l), span(&without));
+        }
+    }
+}
+
+/// A ledger built by hand from simulated credit losses: `Panel::apply`'s
+/// `credit_loss` by layer as a contra-recovery leg in each cover's group
+/// foots everywhere, and the cover's net recovery is its `recovered`.
+#[test]
+fn a_hand_built_ledger_of_simulated_credit_losses() {
+    let cases = reference("reinsurer_default.csv");
+    let case = cases
+        .iter()
+        .find(|c| c.get("distribution") == "c_two_reinsurers")
+        .unwrap();
+    let source = gross(case, 2_000);
+    let tower = tower(case);
+    let years = tower.apply_annual(source.values()).unwrap();
+    let after = panel(case).apply(&years, 7).unwrap();
+    let column = |kind: &str, layer: &str| -> Vec<f64> {
+        let j = after
+            .component_index(&vec![KeyValue::from(kind), KeyValue::from(layer)])
+            .unwrap();
+        (0..after.n_sims()).map(|i| after.row(i).unwrap()[j]).collect()
+    };
+    let mut groups = vec![
+        Group::sell("Book")
+            .consideration(Leg::constant("Premium", 40.0).kind(LegKind::Premium))
+            .obligation(Leg::of("Loss", |x| x).kind(LegKind::Loss)),
+    ];
+    for l in LAYERS {
+        let credit = column("credit_loss", l);
+        assert!(credit.iter().any(|&c| c > 0.0), "{l}: no default drawn");
+        groups.push(
+            Group::buy(l)
+                .consideration(Leg::constant(format!("{l} premium"), 2.0).kind(LegKind::Premium))
+                .obligation(Leg::values(format!("{l} recovery"), column("ceded", l)).kind(LegKind::Recovery))
+                .obligation(
+                    Leg::values(format!("{l} bad debt"), credit.iter().map(|c| -c).collect())
+                        .kind(LegKind::Loss),
+                ),
+        );
+    }
+    let ledger = Ledger::new(&source, groups, Layout::new("simulated")).unwrap();
+    foots_everywhere(&ledger, "simulated");
+    for l in LAYERS {
+        let recovered = column("recovered", l);
+        let (rec, debt) = (
+            ledger.row(&format!("{l} recovery")).unwrap().values(),
+            ledger.row(&format!("{l} bad debt")).unwrap().values(),
+        );
+        for k in 0..recovered.len() {
+            close(rec[k] + debt[k], recovered[k], recovered[k], &format!("{l} at {k}"));
+        }
+    }
 }
