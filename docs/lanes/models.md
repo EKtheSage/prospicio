@@ -10,5 +10,3 @@ Finished items are in [done/models.md](done/models.md), which agents read when t
 
 - [survival-models] survival models, parked with claim-level reserving by the user on 2026-10-29 until the user has researched how to approach them; no lane works on them until the user picks them up (`docs/design/models.md`)
 - [triangle-design-bridge] The triangle-to-design bridge and the diagonal backtest stay in the Reserving lane
-- [glm-gam-edf-trace] the GAM's effective degrees of freedom take `tr(A⁻¹ JᵀWJ)` from a full `cholesky_inverse` of the penalised information at each REML step (`gam.rs`, both the shape-constrained and the plain path), O(p³) a step; triangular solves for the trace instead, when a GAM with many basis columns makes it matter (left out of #969, whose benchmarks had p of 10 to 30)
-- [977-numerics] #977 the numerical routines left in domain crates, into `prospicio-math`: `gauss_hermite` (`glmm.rs`) into `integrate`, `solve_semidefinite` (`monthly_reading.rs`) into `linalg`, the Levenberg-Marquardt `gauss_newton` (`curve.rs`) into `optimize`
