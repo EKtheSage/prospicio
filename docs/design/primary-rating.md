@@ -305,7 +305,9 @@ Proposed for the user's acceptance; each has a recommendation.
   endorsement the share kept applies to the unearned premium at the
   amount then in effect. The return less the share kept is written on the
   last day in force, and the share kept is earned that day, in the window
-  that holds it whatever the method. A penalty of 0 gives the pro-rata
+  that holds it whatever the method, so nothing stays unearned past it
+  (the twenty-fourths rule, which takes a cancellation to the middle of
+  its month, still earns pro rata up to there). A penalty of 0 gives the pro-rata
   cancellation bit for bit. `audited(date, adjustment)` books a signed
   audit adjustment on or after the effective date, written and earned on
   its date: a calendar period holds it in the window of its date, a

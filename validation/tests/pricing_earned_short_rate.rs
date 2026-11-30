@@ -402,3 +402,20 @@ fn bad_short_rates_and_audits_are_refused() {
     assert!(p.clone().audited(d(2022, 12, 31), 10.0).is_err());
     assert!(p.audited(d(2023, 1, 1), -10.0).is_ok());
 }
+
+#[test]
+fn the_half_month_grid_counts_the_elapsed_share_on_its_own_axis() {
+    // 1,200 for 2023 cancelled on 1 July: on the half-month grid exactly
+    // half the term has run and 600 is unearned pro rata.
+    let years = Windows::years(2023, 2024).unwrap();
+    let base = Policy::new(d(2023, 1, 1), d(2024, 1, 1), 1200.0).unwrap();
+    let table_rate = ShortRate::Table(ShortRateTable::new(vec![(0.0, 0.1), (0.5, 0.6), (1.0, 1.0)]).unwrap());
+    // A 10% penalty keeps 60; the table earns 0.6, keeping 120 of 600.
+    for (rate, total) in [(ShortRate::Penalty(0.1), 660.0), (table_rate, 720.0)] {
+        let policy = base.clone().cancelled_short_rate(d(2023, 7, 1), &rate).unwrap();
+        let rows = table(&[policy], &years, PeriodKind::Calendar, EarningMethod::HalfMonth, None);
+        assert!(near(rows[0].written, total, 1e-12), "{rate:?}: {}", rows[0].written);
+        assert!(near(rows[0].earned, total, 1e-12), "{rate:?}: {}", rows[0].earned);
+        assert!(rows[0].unearned.abs() < 1e-9);
+    }
+}
