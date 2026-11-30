@@ -62,13 +62,16 @@ What the numbers say:
 
 - The event loss table is slow per year (a beta quantile per event, about
   20 microseconds a year), so it gains most: 12 times on 16 threads.
+  Its 1,000-year run gains four times because 1,000 years make only four
+  blocks of 256: the block size, not the scaling, sets that limit.
 - `simulate_events` was already parallel by year; one buffer per block of
   256 years instead of a vector per year took 15% off on 16 threads and a
   little on one. Its 1,000-year runs are within the noise, so the block
   size of 256 costs a small run nothing.
 - A frontier's structure sorts tens of thousands of values, so a task of
   one structure is large enough and needs no minimum length, and a
-  frontier of four structures stays below 0.1 ms either way.
+  frontier of four structures stays below 0.1 ms either way. Many cheap
+  structures (hundreds on a small grid) were not timed.
 
 A rebuilt test binary gets a new hashed file name (`validation-<hash>.exe`)
 and the old one stays in the target directory, so copy the binary to time
