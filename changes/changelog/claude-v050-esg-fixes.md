@@ -3,7 +3,7 @@
 - ESG (Rust, Python, R): `Svensson::spot`, `forward` and `discount` return
   NaN at a negative or NaN maturity instead of clamping it to 0, which gave
   the short rate for NaN and a discount factor above 1 for a negative
-  maturity (#PR).
+  maturity (#1209).
 
 ### Aggregate and reinsurance
 
@@ -14,8 +14,8 @@
   lost), and the step covariances of correlated factors and their
   integrals no longer cancel at small speeds or short steps; seeded
   Vasicek, Hull-White, CIR and inflation paths change in their last digits
-  (#PR).
+  (#1209).
 - `prospicio_math::linalg::semidefinite_cholesky`, the Cholesky factor of
   a positive semidefinite matrix that gives a zero column for a pivot that
-  rounding takes to zero (moved from the ESG) (#PR).
-- Python: `Svensson.fit` releases the GIL while it fits (#PR).
+  rounding takes to zero (moved from the ESG) (#1209).
+- Python: `Svensson.fit` releases the GIL while it fits (#1209).
