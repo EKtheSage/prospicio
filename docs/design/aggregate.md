@@ -122,7 +122,13 @@ an `EventSet` keeps whatever dependence its events carry (#491).
 - `prospicio_aggregate::{Panel, Reinsurer}`: reinsurer default on a
   tower's one-year result (`Panel::apply`, `Panel::by_reinsurer`), one
   Gaussian factor ranked on the gross loss for wrong-way risk
-  (`docs/design/reinsurer-default.md`, #980). Rust only until PR 5.
+  (`docs/design/reinsurer-default.md`, #980), saved to JSON alone or in
+  a tower's document, and booked as a `reinsurance bad debt` row on a
+  `pnl::Book`'s ledger (`Book::panel`, #1215). Python `Panel`,
+  `Reinsurer`, `Panel.to_json` / `Panel.from_json` and
+  `Book(..., panel=)`; R `reinsurer_panel()`, `reinsurer()`,
+  `panel_to_json()` / `panel_from_json()` and `pnl_book(panel = )`
+  (#1220).
 - `prospicio_aggregate::solvency2`: the Solvency II standard formula's
   counterparty default module for type 1 exposures as pure functions
   (`probability_by_step`, `probability_by_ratio`, `reinsurance_lgd`,
@@ -551,7 +557,14 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   programme with every kind of term round-trips to an equal tower and the
   same document, and cedes the same on simulated events with sums insured
   and times. Python `Tower.to_json` / `Tower.from_json` (and pickle), R
-  `tower_to_json()` / `tower_from_json()`.
+  `tower_to_json()` / `tower_from_json()`. A tower saved with its
+  reinsurer panel (`Tower::to_json_with_panel`) carries it under
+  `"panel"` at format version 11, the oldest version that reads it;
+  `Tower::from_json_with_panel` reads both, and `Tower::from_json` reads
+  the tower alone (#1217). Python `Tower.to_json_with_panel` /
+  `Tower.from_json_with_panel` (a `(Tower, Panel or None)` pair), R
+  `tower_to_json_with_panel()` / `tower_from_json_with_panel()`
+  (`list(tower, panel)`, the panel `NULL` when absent) (#1220).
 - **Towers also run exactly on the grid.** `Tower::on_grid(frequency,
   severity, points)` returns `TowerGrids`: gross, each layer's ceded loss
   and, where defined, net, as grids by FFT with no sampling error. A

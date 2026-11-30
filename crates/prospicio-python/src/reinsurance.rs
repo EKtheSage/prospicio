@@ -1562,27 +1562,9 @@ impl PyTower {
         Ok(Self { inner })
     }
 
-    /// A tower whose stages inure in order.
-    ///
-    /// Each stage's layers see the losses net of all earlier stages, event
-    /// by event, with annual terms used up in event order.
-    ///
-    /// Parameters
-    /// ----------
-    /// stages : list of list of Layer
-    ///     No stage may be empty; names must be unique across stages.
-    ///
-    /// Returns
-    /// -------
-    /// Tower
-    ///
-    /// Examples
-    /// --------
-    /// >>> from prospicio.reinsurance import Layer, Tower
-    /// >>> tower = Tower.inuring([[Layer.quota_share("QS", 0.5)], [Layer("5x5", 5.0, 5.0)]])
-    /// >>> tower.ceded([30.0])
-    /// [15.0, 5.0]
-    /// Reads a document written by ``Tower.to_json``.
+    /// Reads a document written by ``Tower.to_json`` or
+    /// ``Tower.to_json_with_panel`` (whose panel it skips; read it with
+    /// ``Tower.from_json_with_panel``).
     ///
     /// Parameters
     /// ----------
@@ -1621,6 +1603,61 @@ impl PyTower {
     /// True
     fn to_json(&self) -> String {
         self.inner.to_json()
+    }
+
+    /// The programme and its reinsurer panel as one JSON document: the
+    /// tower's document (``Tower.to_json``) with the panel under
+    /// ``"panel"``, at format version 11. ``Tower.from_json_with_panel``
+    /// reads both back; ``Tower.from_json`` reads the tower alone. The
+    /// panel is written as it is: whether its lines name this tower's
+    /// layers and sum to 1 is checked when it is applied (``Panel.apply``).
+    ///
+    /// Parameters
+    /// ----------
+    /// panel : Panel
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Layer, Panel, Reinsurer, Tower
+    /// >>> tower = Tower([Layer("5x5", 5.0, 5.0)])
+    /// >>> panel = (Panel([Reinsurer("Re A", 0.02, 0.4), Reinsurer("Re B", 0.01, 0.4, collateral=2.0)])
+    /// ...          .with_line("Re A", "5x5", 0.6)
+    /// ...          .with_line("Re B", "5x5", 0.4))
+    /// >>> text = tower.to_json_with_panel(panel)
+    /// >>> back, read = Tower.from_json_with_panel(text)
+    /// >>> back.to_json() == tower.to_json(), read.to_json() == panel.to_json()
+    /// (True, True)
+    fn to_json_with_panel(&self, panel: PyRef<'_, PyPanel>) -> String {
+        self.inner.to_json_with_panel(&panel.inner)
+    }
+
+    /// Reads a document written by ``Tower.to_json_with_panel`` or
+    /// ``Tower.to_json``: the tower, and its panel if the document has
+    /// one.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// tuple of (Tower, Panel or None)
+    ///     The panel is ``None`` when the document has no ``"panel"``.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     Where ``Tower.from_json`` fails, on a ``"panel"`` that is not a
+    ///     JSON object, and on a panel that ``Panel``, ``Panel.with_line``
+    ///     or ``Panel.with_driver`` refuses.
+    #[staticmethod]
+    fn from_json_with_panel(text: &str) -> PyResult<(Self, Option<PyPanel>)> {
+        let (inner, panel) = Tower::from_json_with_panel(text).map_err(to_py)?;
+        Ok((Self { inner }, panel.map(|inner| PyPanel { inner })))
     }
 
     fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
@@ -3560,6 +3597,54 @@ impl PyPanel {
     fn with_driver(&self, by_year: Vec<f64>) -> PyResult<Self> {
         let inner = self.inner.clone().driver(by_year).map_err(to_py)?;
         Ok(Self { inner })
+    }
+
+    /// The panel as a versioned JSON document: its reinsurers in panel
+    /// order, its lines in the order given and its driver if it has one,
+    /// numbers bit for bit. ``Panel.from_json`` reads it back to an equal
+    /// panel, through the same checks as ``Panel``, ``Panel.with_line`` and
+    /// ``Panel.with_driver``; panels also pickle this way. To keep a panel
+    /// with its tower, use ``Tower.to_json_with_panel``.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Panel, Reinsurer
+    /// >>> panel = Panel([Reinsurer("Re A", 0.02, 0.4, correlation=0.2)]).with_line("Re A", "5x5", 1.0)
+    /// >>> Panel.from_json(panel.to_json()).to_json() == panel.to_json()
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Reads a document written by ``Panel.to_json``.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// Panel
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     On malformed JSON, another format, a newer format version, or a
+    ///     panel that ``Panel``, ``Panel.with_line`` or ``Panel.with_driver``
+    ///     refuses.
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        let inner = Panel::from_json(text).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
+        let from_json = slf.get_type().getattr("from_json")?;
+        Ok((from_json, (slf.borrow().inner.to_json(),)))
     }
 
     /// The panel's reinsurers, in panel order (the order they draw in).

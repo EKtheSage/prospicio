@@ -588,6 +588,25 @@ impl ReinsuranceTower {
         self.inner.to_json()
     }
 
+    /// The tower's document with `panel`, a `ReinsurerPanel`, under
+    /// `"panel"` (format version 11).
+    fn to_json_with_panel(&self, panel: Robj) -> Result<String> {
+        let panel = <&ReinsurerPanel>::try_from(&panel)
+            .map_err(|_| Error::Other("panel must be a reinsurer_panel".into()))?;
+        Ok(self.inner.to_json_with_panel(&panel.inner))
+    }
+
+    /// `list(tower, panel)` from a document, the panel NULL when the
+    /// document has none.
+    fn from_json_with_panel(text: &str) -> Result<List> {
+        let (inner, panel) = Tower::from_json_with_panel(text).map_err(to_r)?;
+        let panel = match panel {
+            Some(inner) => Robj::from(ReinsurerPanel { inner }),
+            None => Robj::from(()),
+        };
+        Ok(list!(tower = Robj::from(Self { inner }), panel = panel))
+    }
+
     fn layer_names(&self) -> Vec<String> {
         self.inner.layers.iter().map(|l| l.name.clone()).collect()
     }
@@ -1258,6 +1277,15 @@ impl ReinsurerPanel {
 
     fn driver(&self, by_year: &[f64]) -> Result<Self> {
         let inner = self.inner.clone().driver(by_year.to_vec()).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    fn from_json(text: &str) -> Result<Self> {
+        let inner = Panel::from_json(text).map_err(to_r)?;
         Ok(Self { inner })
     }
 

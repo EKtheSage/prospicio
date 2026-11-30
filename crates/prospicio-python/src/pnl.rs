@@ -15,7 +15,7 @@ use pyo3::types::{PyDict, PyTuple};
 use crate::aggregate::{AnyCount, PyBivariateReport};
 use crate::discrete::PyDiscrete;
 use crate::distributions::PyGrid;
-use crate::reinsurance::{PyLossSensitivePremium, PyTower};
+use crate::reinsurance::{PyLossSensitivePremium, PyPanel, PyTower};
 use crate::to_py;
 
 fn kind_of(name: Option<&str>) -> PyResult<Option<LegKind>> {
@@ -859,6 +859,18 @@ pub(crate) fn derive_premium(technical: f64, expenses: Vec<PyExpense>) -> PyResu
 ///     gross loss, as ``aggregate``'s guaranteed-cost builder does, rather
 ///     than at each year's gross loss (which makes the consolidated margin
 ///     the walk's net margin year by year).
+/// panel : prospicio.reinsurance.Panel, optional
+///     Place the annual covers with this reinsurer panel, so ``ledger``
+///     books the panel's expected credit loss as a ``reinsurance bad
+///     debt`` row: at each atom, the sum over the reinsurers of one less
+///     the recovery, times the exposure after collateral, times the
+///     probability of default given the year's gross loss rank, so its
+///     mean is the panel's expected credit loss on the source. On a walk
+///     or a peel it is a buy group of its own after the covers, its one
+///     leg booked negative; on the consolidated face it is an obligation
+///     of the net position. Only ``ledger`` with a tower takes a panel: a
+///     panel with a driver (``Panel.with_driver``) is refused, and so are
+///     the occurrence ledgers.
 ///
 /// Examples
 /// --------
@@ -880,7 +892,7 @@ pub(crate) struct PyBook {
 impl PyBook {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (name, premium, expenses=None, *, premium_label=None, loss_label=None, step_label=None, retro=None, expense_at_expected_loss=false))]
+    #[pyo3(signature = (name, premium, expenses=None, *, premium_label=None, loss_label=None, step_label=None, retro=None, expense_at_expected_loss=false, panel=None))]
     fn new(
         name: String,
         premium: f64,
@@ -890,6 +902,7 @@ impl PyBook {
         step_label: Option<String>,
         retro: Option<PyRef<'_, PyLossSensitivePremium>>,
         expense_at_expected_loss: bool,
+        panel: Option<PyRef<'_, PyPanel>>,
     ) -> Self {
         let mut b = RsBook::new(name, premium);
         if expense_at_expected_loss {
@@ -897,6 +910,9 @@ impl PyBook {
         }
         if let Some(r) = retro {
             b = b.retro(r.inner);
+        }
+        if let Some(p) = panel {
+            b = b.panel(p.inner.clone());
         }
         for e in expenses.unwrap_or_default() {
             b = b.expense(e.inner);
@@ -938,7 +954,8 @@ impl PyBook {
     /// ------
     /// ValueError
     ///     A peel without a tower, a layer that needs each event, or one
-    ///     with loss-sensitive terms.
+    ///     with loss-sensitive terms; with a ``panel``, no tower, a panel
+    ///     with a driver, or a panel whose lines do not fit the tower.
     #[pyo3(signature = (source, tower=None, face="consolidated"))]
     fn ledger(
         &self,

@@ -3,20 +3,31 @@
 \name{tower_to_json}
 \alias{tower_to_json}
 \alias{tower_from_json}
+\alias{tower_to_json_with_panel}
+\alias{tower_from_json_with_panel}
 \title{Save and load reinsurance towers as JSON}
 \usage{
 tower_to_json(tower)
 
 tower_from_json(text)
+
+tower_to_json_with_panel(tower, panel)
+
+tower_from_json_with_panel(text)
 }
 \arguments{
 \item{tower}{A \link{reinsurance_tower}.}
 
-\item{text}{A document written by \code{tower_to_json()}.}
+\item{text}{A document written by \code{tower_to_json()} or
+\code{tower_to_json_with_panel()}.}
+
+\item{panel}{A \link{reinsurer_panel}.}
 }
 \value{
-\code{tower_to_json()}: a single string. \code{tower_from_json()}: a
-\link{reinsurance_tower}.
+\code{tower_to_json()} and \code{tower_to_json_with_panel()}: a single
+string. \code{tower_from_json()}: a \link{reinsurance_tower}.
+\code{tower_from_json_with_panel()}: \code{list(tower, panel)}, the panel \code{NULL}
+when the document has none.
 }
 \description{
 \code{tower_to_json()} writes a programme as a versioned JSON document: every
@@ -25,9 +36,20 @@ stage and layer with all its terms, numbers bit for bit.
 layer through the same checks as \code{\link[=xol_layer]{xol_layer()}}, so a document with an
 impossible term is refused.
 }
+\details{
+\code{tower_to_json_with_panel()} writes the tower's document with a
+\link{reinsurer_panel} under \code{"panel"}, at format version 11, and
+\code{tower_from_json_with_panel()} reads both back; \code{tower_from_json()}
+reads such a document's tower alone. The panel is written as it is:
+whether its lines name the tower's layers and sum to 1 is checked when
+it is applied (\code{\link[=apply_panel]{apply_panel()}}).
+}
 \examples{
 tw <- inuring_tower(list(list(surplus_treaty("S", 1e6, 4)),
                          list(xol_layer("XL", 2e6, 1e6))))
 text <- tower_to_json(tw)
 identical(tower_to_json(tower_from_json(text)), text)
+panel <- panel_line(reinsurer_panel(list(reinsurer("Re A", 0.02, 0.4))), "Re A", "XL", 1)
+both <- tower_from_json_with_panel(tower_to_json_with_panel(tw, panel))
+identical(panel_to_json(both$panel), panel_to_json(panel))
 }

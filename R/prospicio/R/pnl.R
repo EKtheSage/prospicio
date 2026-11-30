@@ -267,6 +267,17 @@ pnl_flat_expenses <- function(expenses) {
 #'   guaranteed-cost builder does, rather than at each year's gross loss
 #'   (which makes the consolidated margin the walk's net margin year by
 #'   year).
+#' @param panel `NULL`, or a [reinsurer_panel] placing the annual covers,
+#'   so `book_ledger()` books the panel's expected credit loss as a
+#'   `reinsurance bad debt` row: at each atom, the sum over the reinsurers
+#'   of one less the recovery, times the exposure after collateral, times
+#'   the probability of default given the year's gross loss rank, so its
+#'   mean is the panel's expected credit loss on the source. On a walk or
+#'   a peel it is a buy group of its own after the covers, its one leg
+#'   booked negative; on the consolidated face it is an obligation of the
+#'   net position. Only `book_ledger()` with a tower takes a panel: a panel
+#'   with a driver ([panel_driver()]) is refused, and so are
+#'   [book_occurrence_ledger()] and [book_occurrence_peel()].
 #' @param basis `"fixed"`, `"premium"` or `"loss"`, or a list of
 #'   `list(basis, value)` terms.
 #' @param value The amount or rate, with a single `basis`.
@@ -288,7 +299,9 @@ pnl_flat_expenses <- function(expenses) {
 #' walk <- book_ledger(book, gross, reinsurance_tower(list(cover)), "walk")
 #' mean(ledger_result(walk))
 pnl_book <- function(name, premium, expenses = list(), premium_label = NULL, loss_label = NULL,
-                     step_label = NULL, retro = NULL, expense_at_expected_loss = FALSE) {
+                     step_label = NULL, retro = NULL, expense_at_expected_loss = FALSE,
+                     panel = NULL) {
+  if (!is.null(panel)) check_panel(panel)
   if (!is.null(retro)) {
     retro <- as.double(retro)
     if (length(retro) == 2) retro <- c(retro, NA, NA)
@@ -297,9 +310,13 @@ pnl_book <- function(name, premium, expenses = list(), premium_label = NULL, los
   }
   structure(list(name = as.character(name), premium = as.double(premium), expenses = expenses,
                  premium_label = premium_label, loss_label = loss_label, step_label = step_label,
-                 retro = retro, expense_at_expected_loss = isTRUE(expense_at_expected_loss)),
+                 retro = retro, expense_at_expected_loss = isTRUE(expense_at_expected_loss),
+                 panel = panel),
             class = "pnl_book")
 }
+
+# The native panel of a book, NULL without one.
+pnl_book_panel <- function(book) if (is.null(book$panel)) NULL else book$panel@ptr
 
 #' @rdname pnl_book
 #' @export
@@ -324,7 +341,8 @@ book_ledger <- function(book, source, tower = NULL, face = "consolidated") {
     src$values, src$probs, book$name, book$premium, e$index, e$basis, e$value, e$label,
     lbl(book$premium_label), lbl(book$loss_label), lbl(book$step_label),
     if (is.null(tower)) NULL else tower@ptr, as.character(face),
-    if (is.null(book$retro)) double() else book$retro, isTRUE(book$expense_at_expected_loss)
+    if (is.null(book$retro)) double() else book$retro, isTRUE(book$expense_at_expected_loss),
+    pnl_book_panel(book)
   ))
   structure(list(ptr = ptr), class = "pnl_ledger")
 }
@@ -428,7 +446,7 @@ book_occurrence_ledger <- function(book, joint, occurrence, aggregate = NULL, fa
     book$name, book$premium, e$index, e$basis, e$value, e$label,
     lbl(book$premium_label), lbl(book$loss_label), lbl(book$step_label),
     occurrence@ptr, if (is.null(aggregate)) NULL else aggregate@ptr, as.character(face),
-    isTRUE(book$expense_at_expected_loss)
+    isTRUE(book$expense_at_expected_loss), pnl_book_panel(book)
   ))
   structure(list(ptr = ptr), class = "pnl_ledger")
 }
@@ -551,7 +569,7 @@ book_occurrence_peel <- function(book, frequency, severity, occurrence, aggregat
     book$name, book$premium, e$index, e$basis, e$value, e$label,
     lbl(book$premium_label), lbl(book$loss_label), lbl(book$step_label),
     occurrence@ptr, if (is.null(aggregate)) NULL else aggregate@ptr, as.character(face),
-    as.double(points)
+    as.double(points), pnl_book_panel(book)
   ))
   structure(list(ptr = ptr), class = "pnl_ledger")
 }

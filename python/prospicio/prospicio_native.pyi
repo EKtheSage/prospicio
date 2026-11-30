@@ -4894,6 +4894,18 @@ class Book:
         gross loss, as ``aggregate``'s guaranteed-cost builder does, rather
         than at each year's gross loss (which makes the consolidated margin
         the walk's net margin year by year).
+    panel : prospicio.reinsurance.Panel, optional
+        Place the annual covers with this reinsurer panel, so ``ledger``
+        books the panel's expected credit loss as a ``reinsurance bad
+        debt`` row: at each atom, the sum over the reinsurers of one less
+        the recovery, times the exposure after collateral, times the
+        probability of default given the year's gross loss rank, so its
+        mean is the panel's expected credit loss on the source. On a walk
+        or a peel it is a buy group of its own after the covers, its one
+        leg booked negative; on the consolidated face it is an obligation
+        of the net position. Only ``ledger`` with a tower takes a panel: a
+        panel with a driver (``Panel.with_driver``) is refused, and so are
+        the occurrence ledgers.
     
     Examples
     --------
@@ -4907,7 +4919,7 @@ class Book:
     >>> round(walk.result.mean(), 12), walk.sheet()["step"][-1]
     (4.54, 'All')
     """
-    def __new__(cls, /, name: str, premium: float, expenses: Sequence[Expense] |None = None, *, premium_label: str |None = None, loss_label: str |None = None, step_label: str |None = None, retro: LossSensitivePremium |None = None, expense_at_expected_loss: bool = False) -> Book: ...
+    def __new__(cls, /, name: str, premium: float, expenses: Sequence[Expense] |None = None, *, premium_label: str |None = None, loss_label: str |None = None, step_label: str |None = None, retro: LossSensitivePremium |None = None, expense_at_expected_loss: bool = False, panel: Panel |None = None) -> Book: ...
     def __repr__(self, /) -> str: ...
     def ledger(self, /, source: Any, tower: Tower |None = None, face: str = "consolidated") -> Ledger:
         """
@@ -4930,7 +4942,8 @@ class Book:
         ------
         ValueError
             A peel without a tower, a layer that needs each event, or one
-            with loss-sensitive terms.
+            with loss-sensitive terms; with a ``panel``, no tower, a panel
+            with a driver, or a panel whose lines do not fit the tower.
         """
     def occurrence_ledger(self, /, joint: Any, occurrence: Tower, aggregate: Tower |None = None, face: str = "consolidated") -> Ledger:
         """
@@ -29985,6 +29998,7 @@ class Panel:
     [5.0, 11.5, 23.0]
     """
     def __new__(cls, /, reinsurers: Sequence[Reinsurer]) -> Panel: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     def apply(self, /, result: PredictiveDistribution, seed: int = 0) -> PredictiveDistribution:
         """
@@ -30167,10 +30181,50 @@ class Panel:
         >>> [list(by.marginal(["exposure", "Re A", t]).draws) for t in (1, 2)]
         [[0.0], [7.0]]
         """
+    @staticmethod
+    def from_json(text: str) -> Panel:
+        """
+        Reads a document written by ``Panel.to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        Panel
+        
+        Raises
+        ------
+        ValueError
+            On malformed JSON, another format, a newer format version, or a
+            panel that ``Panel``, ``Panel.with_line`` or ``Panel.with_driver``
+            refuses.
+        """
     @property
     def reinsurers(self, /) -> list[Reinsurer]:
         """
         The panel's reinsurers, in panel order (the order they draw in).
+        """
+    def to_json(self, /) -> str:
+        """
+        The panel as a versioned JSON document: its reinsurers in panel
+        order, its lines in the order given and its driver if it has one,
+        numbers bit for bit. ``Panel.from_json`` reads it back to an equal
+        panel, through the same checks as ``Panel``, ``Panel.with_line`` and
+        ``Panel.with_driver``; panels also pickle this way. To keep a panel
+        with its tower, use ``Tower.to_json_with_panel``.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Panel, Reinsurer
+        >>> panel = Panel([Reinsurer("Re A", 0.02, 0.4, correlation=0.2)]).with_line("Re A", "5x5", 1.0)
+        >>> Panel.from_json(panel.to_json()).to_json() == panel.to_json()
+        True
         """
     def with_driver(self, /, by_year: Sequence[float]) -> Panel:
         """
@@ -37687,27 +37741,9 @@ class Tower:
     @staticmethod
     def from_json(text: str) -> Tower:
         """
-        A tower whose stages inure in order.
-        
-        Each stage's layers see the losses net of all earlier stages, event
-        by event, with annual terms used up in event order.
-        
-        Parameters
-        ----------
-        stages : list of list of Layer
-            No stage may be empty; names must be unique across stages.
-        
-        Returns
-        -------
-        Tower
-        
-        Examples
-        --------
-        >>> from prospicio.reinsurance import Layer, Tower
-        >>> tower = Tower.inuring([[Layer.quota_share("QS", 0.5)], [Layer("5x5", 5.0, 5.0)]])
-        >>> tower.ceded([30.0])
-        [15.0, 5.0]
-        Reads a document written by ``Tower.to_json``.
+        Reads a document written by ``Tower.to_json`` or
+        ``Tower.to_json_with_panel`` (whose panel it skips; read it with
+        ``Tower.from_json_with_panel``).
         
         Parameters
         ----------
@@ -37722,6 +37758,29 @@ class Tower:
         ValueError
             On malformed JSON, another format, a newer format version, or a
             term a layer refuses.
+        """
+    @staticmethod
+    def from_json_with_panel(text: str) -> tuple[Tower, Panel |None]:
+        """
+        Reads a document written by ``Tower.to_json_with_panel`` or
+        ``Tower.to_json``: the tower, and its panel if the document has
+        one.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        tuple of (Tower, Panel or None)
+            The panel is ``None`` when the document has no ``"panel"``.
+        
+        Raises
+        ------
+        ValueError
+            Where ``Tower.from_json`` fails, on a ``"panel"`` that is not a
+            JSON object, and on a panel that ``Panel``, ``Panel.with_line``
+            or ``Panel.with_driver`` refuses.
         """
     @property
     def interlocking(self, /) -> bool:
@@ -37854,6 +37913,35 @@ class Tower:
         >>> back = Tower.from_json(tower.to_json())
         >>> back.to_json() == tower.to_json()
         True
+        """
+    def to_json_with_panel(self, /, panel: Panel) -> str:
+        """
+        The programme and its reinsurer panel as one JSON document: the
+        tower's document (``Tower.to_json``) with the panel under
+        ``"panel"``, at format version 11. ``Tower.from_json_with_panel``
+        reads both back; ``Tower.from_json`` reads the tower alone. The
+        panel is written as it is: whether its lines name this tower's
+        layers and sum to 1 is checked when it is applied (``Panel.apply``).
+        
+        Parameters
+        ----------
+        panel : Panel
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Panel, Reinsurer, Tower
+        >>> tower = Tower([Layer("5x5", 5.0, 5.0)])
+        >>> panel = (Panel([Reinsurer("Re A", 0.02, 0.4), Reinsurer("Re B", 0.01, 0.4, collateral=2.0)])
+        ...          .with_line("Re A", "5x5", 0.6)
+        ...          .with_line("Re B", "5x5", 0.4))
+        >>> text = tower.to_json_with_panel(panel)
+        >>> back, read = Tower.from_json_with_panel(text)
+        >>> back.to_json() == tower.to_json(), read.to_json() == panel.to_json()
+        (True, True)
         """
     def with_cover_basis(self, /, basis: str) -> Tower:
         """

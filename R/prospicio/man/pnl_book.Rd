@@ -15,7 +15,8 @@ pnl_book(
   loss_label = NULL,
   step_label = NULL,
   retro = NULL,
-  expense_at_expected_loss = FALSE
+  expense_at_expected_loss = FALSE,
+  panel = NULL
 )
 
 pnl_expense(basis, value = NULL, label = NULL)
@@ -45,6 +46,18 @@ consolidated face at the expected gross loss, as \code{aggregate}'s
 guaranteed-cost builder does, rather than at each year's gross loss
 (which makes the consolidated margin the walk's net margin year by
 year).}
+
+\item{panel}{\code{NULL}, or a \link{reinsurer_panel} placing the annual covers,
+so \code{book_ledger()} books the panel's expected credit loss as a
+\verb{reinsurance bad debt} row: at each atom, the sum over the reinsurers
+of one less the recovery, times the exposure after collateral, times
+the probability of default given the year's gross loss rank, so its
+mean is the panel's expected credit loss on the source. On a walk or
+a peel it is a buy group of its own after the covers, its one leg
+booked negative; on the consolidated face it is an obligation of the
+net position. Only \code{book_ledger()} with a tower takes a panel: a panel
+with a driver (\code{\link[=panel_driver]{panel_driver()}}) is refused, and so are
+\code{\link[=book_occurrence_ledger]{book_occurrence_ledger()}} and \code{\link[=book_occurrence_peel]{book_occurrence_peel()}}.}
 
 \item{basis}{\code{"fixed"}, \code{"premium"} or \code{"loss"}, or a list of
 \code{list(basis, value)} terms.}
