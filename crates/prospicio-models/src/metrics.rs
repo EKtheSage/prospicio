@@ -18,7 +18,9 @@ use crate::family::Family;
 /// missing or infinite response or mean, a mean outside the family's
 /// support or a response outside its range. A zero count or proportion
 /// mean is a degenerate prediction, not an undefined one: its deviance is 0
-/// where the response agrees and infinite where it does not.
+/// where the response agrees and infinite where it does not. A row of
+/// weight 0 adds nothing, even an infinite deviance, but an undefined one
+/// still fails.
 ///
 /// ```
 /// use prospicio_models::{Family, metrics};
@@ -38,7 +40,12 @@ pub fn deviance(family: Family, y: &[f64], mu: &[f64], weights: Option<&[f64]>) 
                 family.name()
             )));
         }
-        total += weights.map_or(1.0, |w| w[i]) * d;
+        // A row of weight 0 adds nothing, even where its deviance is
+        // infinite (0 * inf would be NaN).
+        let w = weights.map_or(1.0, |w| w[i]);
+        if w > 0.0 {
+            total += w * d;
+        }
     }
     Ok(total)
 }
@@ -705,11 +712,13 @@ pub struct Roc {
 /// ```
 ///
 /// Fails when the lengths differ, a response is not 0 or 1, a score is NaN
-/// (an infinite one still ranks), a weight is negative or not finite, or
-/// either class has no weight.
+/// or infinite, a weight is negative or not finite, or either class has no
+/// weight. Scores are finite so that the first threshold, `+∞`, given to
+/// [`confusion_matrix`], predicts nothing positive, as its point on the
+/// curve does.
 pub fn roc(y: &[f64], score: &[f64], weights: Option<&[f64]>) -> Result<Roc> {
     same_length(y.len(), score.len(), "score")?;
-    check_rank_scores(score, "score")?;
+    check_finite(score, "score")?;
     check_weights(weights, y.len(), "weights", false)?;
     if let Some(&bad) = y.iter().find(|&&v| v != 0.0 && v != 1.0) {
         return Err(Error::InvalidParameter {
@@ -782,9 +791,10 @@ impl Confusion {
 /// predicted positive when its score is at least the threshold. `y` holds
 /// 0 and 1; `weights` default to 1.
 ///
-/// Fails when the lengths differ, a response is not 0 or 1, a score or the
-/// threshold is NaN, or a weight is negative or not finite. Infinite
-/// scores and thresholds are kept: [`roc`]'s first threshold is `+∞`.
+/// Fails when the lengths differ, a response is not 0 or 1, a score is NaN
+/// or infinite, the threshold is NaN, or a weight is negative or not
+/// finite. An infinite threshold is kept: [`roc`]'s first threshold, `+∞`,
+/// predicts nothing positive and `-∞` everything.
 pub fn confusion_matrix(
     y: &[f64],
     score: &[f64],
@@ -792,7 +802,7 @@ pub fn confusion_matrix(
     weights: Option<&[f64]>,
 ) -> Result<Confusion> {
     same_length(y.len(), score.len(), "score")?;
-    check_rank_scores(score, "score")?;
+    check_finite(score, "score")?;
     check_not_nan(&[threshold], "threshold")?;
     check_weights(weights, y.len(), "weights", false)?;
     let mut c = Confusion {

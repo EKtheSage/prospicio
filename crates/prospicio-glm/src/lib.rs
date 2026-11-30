@@ -120,16 +120,7 @@ impl Glm {
     /// fixed dispersion finite and positive.
     pub(crate) fn check_settings(&self) -> Result<()> {
         self.family.validate()?;
-        if !(self.tolerance.is_finite() && self.tolerance > 0.0) {
-            return Err(invalid(
-                "tolerance",
-                self.tolerance,
-                "must be finite and positive",
-            ));
-        }
-        if self.max_iterations == 0 {
-            return Err(invalid("max_iterations", 0.0, "must be at least 1"));
-        }
+        check_iterations(self.tolerance, self.max_iterations)?;
         if let Dispersion::Fixed(phi) = self.dispersion
             && !(phi.is_finite() && phi > 0.0)
         {
@@ -772,6 +763,23 @@ pub(crate) fn simulate_responses(
             }
         },
     )
+}
+
+/// Fails unless an iterative fit can run: a finite positive `tolerance`
+/// and at least one iteration. Shared by the GLM and the estimators built
+/// on it.
+pub(crate) fn check_iterations(tolerance: f64, max_iterations: usize) -> Result<()> {
+    if !(tolerance.is_finite() && tolerance > 0.0) {
+        return Err(invalid(
+            "tolerance",
+            tolerance,
+            "must be finite and positive",
+        ));
+    }
+    if max_iterations == 0 {
+        return Err(invalid("max_iterations", 0.0, "must be at least 1"));
+    }
+    Ok(())
 }
 
 fn invalid(name: &'static str, value: f64, reason: &'static str) -> Error {

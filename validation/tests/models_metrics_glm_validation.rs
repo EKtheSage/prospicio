@@ -2,8 +2,12 @@
 //! settings, and the GAM's effective degrees of freedom pinned across the
 //! change from a full inverse to triangular solves (`[glm-gam-edf-trace]`).
 
-use prospicio_core::Error;
+use prospicio_core::{Error, Result};
+use prospicio_glm::dglm::DoubleGlm;
 use prospicio_glm::gam::{Gam, PSpline, Smoothing, TensorSpline};
+use prospicio_glm::glmm::{Glmm, Grouping};
+use prospicio_glm::negbin::NegativeBinomialGlm;
+use prospicio_glm::net::ElasticNet;
 use prospicio_glm::{Dispersion, Glm};
 use prospicio_models::{Design, Family, Link, Model, metrics};
 
@@ -302,4 +306,126 @@ fn predictive_scores_reject_missing_outcomes_and_bad_dispersion() {
     assert!(metrics::pit(f, &[f64::NAN], &[1.0], 1.0, None, 0).is_err());
     assert!(metrics::quantile_residuals(f, &[1.0], &[f64::INFINITY], 1.0, None, 0).is_err());
     assert!(metrics::pit(f, &[1.0], &[1.0], 1.0, None, 0).is_ok());
+}
+
+/// The parameter an `InvalidParameter` error names.
+fn refused<T>(result: Result<T>) -> &'static str {
+    match result {
+        Err(Error::InvalidParameter { name, .. }) => name,
+        Err(e) => panic!("another error: {e}"),
+        Ok(_) => panic!("accepted"),
+    }
+}
+
+#[test]
+fn a_zero_weight_adds_nothing_to_the_deviance() {
+    // Row 0's deviance is infinite (a count at a zero mean), but its
+    // weight is 0: 0 * inf would make the total NaN.
+    let y = [1.0, 1.0];
+    let mu = [0.0, 1.0];
+    let poisson = |w: [f64; 2]| metrics::deviance(Family::Poisson, &y, &mu, Some(&w));
+    assert_eq!(poisson([0.0, 1.0]).unwrap(), 0.0);
+    assert_eq!(poisson([1.0, 1.0]).unwrap(), f64::INFINITY);
+    let mean = metrics::mean_deviance(Family::Poisson, &y, &mu, Some(&[0.0, 2.0]));
+    assert_eq!(mean.unwrap(), 0.0);
+    // An undefined deviance still fails at weight 0: a missing response is
+    // not a degenerate one.
+    let zero = Some(&[0.0, 1.0][..]);
+    let nan = [f64::NAN, 1.0];
+    assert!(metrics::deviance(Family::Gaussian, &nan, &[1.0, 1.0], zero).is_err());
+    assert!(metrics::deviance(Family::Gamma, &[0.0, 1.0], &[1.0, 1.0], zero).is_err());
+}
+
+#[test]
+fn the_roc_thresholds_reproduce_its_points_in_the_confusion_matrix() {
+    // Infinite scores are refused, so the first threshold, +inf, predicts
+    // nothing positive.
+    for bad in [f64::INFINITY, f64::NEG_INFINITY] {
+        let s = [bad, 0.0];
+        assert_eq!(refused(metrics::roc(&[1.0, 0.0], &s, None)), "score");
+        let c = metrics::confusion_matrix(&[1.0, 0.0], &s, 0.5, None);
+        assert_eq!(refused(c), "score");
+    }
+    let y = [1.0, 0.0, 1.0, 0.0, 1.0];
+    let s = [1e300, -1e300, 0.4, 0.4, 0.9];
+    let w = [1.0, 2.0, 0.5, 1.0, 0.0];
+    let curve = metrics::roc(&y, &s, Some(&w)).unwrap();
+    assert_eq!(curve.thresholds[0], f64::INFINITY);
+    for (k, &t) in curve.thresholds.iter().enumerate() {
+        let c = metrics::confusion_matrix(&y, &s, t, Some(&w)).unwrap();
+        let tpr = c.true_positive / (c.true_positive + c.false_negative);
+        let fpr = c.false_positive / (c.false_positive + c.true_negative);
+        let point = (curve.false_positive_rate[k], curve.true_positive_rate[k]);
+        assert_eq!((fpr, tpr), point, "threshold {t}");
+    }
+    // An infinite threshold is kept: -inf predicts every finite score
+    // positive.
+    let all = metrics::confusion_matrix(&y, &s, f64::NEG_INFINITY, None).unwrap();
+    assert_eq!((all.true_positive, all.false_positive), (3.0, 2.0));
+    assert_eq!((all.true_negative, all.false_negative), (0.0, 0.0));
+}
+
+#[test]
+fn glm_estimator_settings_are_checked() {
+    let d = glm_design();
+    let counts = [1.0, 3.0, 4.0, 7.0, 9.0, 12.0];
+    let bad_tolerances = [f64::NAN, 0.0, -1e-8, f64::INFINITY];
+    // Negative binomial.
+    let nb = NegativeBinomialGlm::new(Link::Log);
+    for tolerance in bad_tolerances {
+        let spec = NegativeBinomialGlm { tolerance, ..nb };
+        assert_eq!(refused(spec.fit(&d, &counts)), "tolerance");
+    }
+    let spec = NegativeBinomialGlm {
+        max_iterations: 0,
+        ..nb
+    };
+    assert_eq!(refused(spec.fit(&d, &counts)), "max_iterations");
+    // Double GLM, its dispersion on an intercept.
+    let one = Design::new(vec!["(Intercept)".into()], vec![vec![1.0; 6]]).unwrap();
+    let dglm = || DoubleGlm::new(Family::Gaussian, Link::Identity);
+    for tolerance in bad_tolerances {
+        let mut spec = dglm();
+        spec.tolerance = tolerance;
+        assert_eq!(refused(spec.fit(&d, &one, &GLM_Y)), "tolerance");
+    }
+    let mut spec = dglm();
+    spec.max_iterations = 0;
+    assert_eq!(refused(spec.fit(&d, &one, &GLM_Y)), "max_iterations");
+    // GLMM.
+    let labels = ["a", "a", "b", "b", "c", "c"].map(String::from).to_vec();
+    let groups = [Grouping::new("g", labels)];
+    for tolerance in bad_tolerances {
+        let mut spec = Glmm::new(Family::Poisson);
+        spec.tolerance = tolerance;
+        assert_eq!(refused(spec.fit(&d, &groups, &counts)), "tolerance");
+    }
+    let mut spec = Glmm::new(Family::Poisson);
+    spec.max_iterations = 0;
+    assert_eq!(refused(spec.fit(&d, &groups, &counts)), "max_iterations");
+    let no_nodes = Glmm::new(Family::Poisson).quadrature(0);
+    assert!(no_nodes.fit(&d, &groups, &counts).is_err());
+    // Elastic net.
+    let net = || ElasticNet::new(Family::Gaussian, Link::Identity, 0.5, 0.1);
+    for tolerance in bad_tolerances {
+        let mut spec = net();
+        spec.tolerance = tolerance;
+        assert_eq!(refused(spec.fit(&d, &GLM_Y)), "tolerance");
+    }
+    let mut spec = net();
+    spec.max_iterations = 0;
+    assert_eq!(refused(spec.fit(&d, &GLM_Y)), "max_iterations");
+    for alpha in [f64::NAN, -0.1, 1.1] {
+        let spec = ElasticNet::new(Family::Gaussian, Link::Identity, alpha, 0.1);
+        assert_eq!(refused(spec.fit(&d, &GLM_Y)), "alpha");
+    }
+    for lambda in [f64::NAN, -1.0, f64::INFINITY] {
+        let spec = ElasticNet::new(Family::Gaussian, Link::Identity, 0.5, lambda);
+        assert_eq!(refused(spec.fit(&d, &GLM_Y)), "lambda");
+        assert_eq!(refused(net().path(&d, &GLM_Y, &[0.1, lambda])), "lambda");
+    }
+    // Valid settings still fit.
+    assert!(net().fit(&d, &GLM_Y).is_ok());
+    assert!(dglm().fit(&d, &one, &GLM_Y).is_ok());
+    assert!(Glmm::new(Family::Poisson).fit(&d, &groups, &counts).is_ok());
 }

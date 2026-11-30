@@ -205,14 +205,7 @@ impl ElasticNet {
                 reason: "must be between 0 and 1",
             });
         }
-        if self.tolerance.is_nan() || self.tolerance <= 0.0 {
-            return Err(Error::InvalidParameter {
-                name: "tolerance",
-                value: self.tolerance,
-                reason: "must be positive",
-            });
-        }
-        Ok(())
+        crate::check_iterations(self.tolerance, self.max_iterations)
     }
 
     /// Validates the data and standardizes the columns.

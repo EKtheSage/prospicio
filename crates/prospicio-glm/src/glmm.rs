@@ -314,11 +314,13 @@ impl Glmm {
     /// factor, a factor has no term, a factor's labels or slopes do not
     /// match the rows, a response is outside the family's range, the
     /// design is collinear, quadrature is asked for with more than one
-    /// factor or term or with no nodes, or the optimization cannot leave
+    /// factor or term or with no nodes, the tolerance is not finite and
+    /// positive, `max_iterations` is 0, or the optimization cannot leave
     /// its start; a fit that stops at the iteration limit is returned with
     /// [`converged`](GlmmFit::converged) false.
     pub fn fit(&self, design: &Design, groups: &[Grouping], y: &[f64]) -> Result<GlmmFit> {
         let (power, free_dispersion) = self.power()?;
+        crate::check_iterations(self.tolerance, self.max_iterations)?;
         let n = design.n_rows();
         if y.len() != n {
             return Err(Error::Data(format!(

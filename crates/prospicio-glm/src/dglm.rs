@@ -109,8 +109,10 @@ impl DoubleGlm {
     /// the log dispersion on `dispersion` (its offset applies; its weights
     /// must be 1). Starts from the GLM at a constant dispersion. Fails on
     /// another family, a response the family does not allow, designs of
-    /// different lengths, a singular design, or no convergence.
+    /// different lengths, a tolerance that is not finite and positive,
+    /// `max_iterations` of 0, a singular design, or no convergence.
     pub fn fit(&self, mean: &Design, dispersion: &Design, y: &[f64]) -> Result<DoubleGlmFit> {
+        crate::check_iterations(self.tolerance, self.max_iterations)?;
         let family = self.family;
         match family {
             Family::Gaussian | Family::Poisson | Family::Gamma => {}
