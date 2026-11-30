@@ -13,6 +13,13 @@ use crate::family::Family;
 
 /// `Σ w d(y, μ)`, the family's deviance.
 ///
+/// Fails when the lengths differ, a weight is negative or not finite, or a
+/// row's deviance is undefined ([`Family::unit_deviance`] is NaN): a
+/// missing or infinite response or mean, a mean outside the family's
+/// support or a response outside its range. A zero count or proportion
+/// mean is a degenerate prediction, not an undefined one: its deviance is 0
+/// where the response agrees and infinite where it does not.
+///
 /// ```
 /// use prospicio_models::{Family, metrics};
 ///
@@ -21,9 +28,7 @@ use crate::family::Family;
 /// ```
 pub fn deviance(family: Family, y: &[f64], mu: &[f64], weights: Option<&[f64]>) -> Result<f64> {
     same_length(y.len(), mu.len(), "mu")?;
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_weights(weights, y.len(), "weights", false)?;
     let mut total = 0.0;
     for (i, (&response, &mean)) in y.iter().zip(mu).enumerate() {
         let d = family.unit_deviance(response, mean);
@@ -39,20 +44,24 @@ pub fn deviance(family: Family, y: &[f64], mu: &[f64], weights: Option<&[f64]>) 
 }
 
 /// Weighted mean deviance, `Σ w d / Σ w`: the score to compare models on
-/// held-out data.
+/// held-out data. Fails as [`deviance`], or when the total weight is not
+/// positive (no rows, or every weight 0).
 pub fn mean_deviance(
     family: Family,
     y: &[f64],
     mu: &[f64],
     weights: Option<&[f64]>,
 ) -> Result<f64> {
-    let total = weights.map_or(y.len() as f64, |w| w.iter().sum());
-    Ok(deviance(family, y, mu, weights)? / total)
+    let d = deviance(family, y, mu, weights)?;
+    let total = check_weights(weights, y.len(), "weights", false)?;
+    positive_total(total, "weights")?;
+    Ok(d / total)
 }
 
-/// Root mean squared error.
+/// Root mean squared error. Fails when the lengths differ, the input is
+/// empty or a value is not finite.
 pub fn rmse(y: &[f64], pred: &[f64]) -> Result<f64> {
-    same_length(y.len(), pred.len(), "pred")?;
+    check_pairs(y, pred)?;
     let n = y.len() as f64;
     Ok((y
         .iter()
@@ -63,9 +72,9 @@ pub fn rmse(y: &[f64], pred: &[f64]) -> Result<f64> {
         .sqrt())
 }
 
-/// Mean absolute error.
+/// Mean absolute error. Fails as [`rmse`].
 pub fn mae(y: &[f64], pred: &[f64]) -> Result<f64> {
-    same_length(y.len(), pred.len(), "pred")?;
+    check_pairs(y, pred)?;
     let n = y.len() as f64;
     Ok(y.iter().zip(pred).map(|(a, b)| (a - b).abs()).sum::<f64>() / n)
 }
@@ -82,6 +91,9 @@ pub fn mae(y: &[f64], pred: &[f64]) -> Result<f64> {
 /// // Under-predicting the 90% quantile by 1 costs 0.9; over-predicting, 0.1.
 /// assert!((pinball(&[1.0, 0.0], &[0.0, 1.0], 0.9, None).unwrap() - 0.5).abs() < 1e-15);
 /// ```
+///
+/// Fails when the lengths differ, a value is not finite, `alpha` is not in
+/// `(0, 1)`, a weight is negative or not finite, or the total weight is 0.
 pub fn pinball(y: &[f64], pred: &[f64], alpha: f64, weights: Option<&[f64]>) -> Result<f64> {
     same_length(y.len(), pred.len(), "pred")?;
     if !(alpha > 0.0 && alpha < 1.0) {
@@ -91,9 +103,12 @@ pub fn pinball(y: &[f64], pred: &[f64], alpha: f64, weights: Option<&[f64]>) -> 
             reason: "must be in (0, 1)",
         });
     }
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_finite(y, "y")?;
+    check_finite(pred, "pred")?;
+    positive_total(
+        check_weights(weights, y.len(), "weights", false)?,
+        "weights",
+    )?;
     let (mut loss, mut total) = (0.0, 0.0);
     for (i, (&y, &q)) in y.iter().zip(pred).enumerate() {
         let w = weights.map_or(1.0, |w| w[i]);
@@ -108,7 +123,11 @@ pub fn pinball(y: &[f64], pred: &[f64], alpha: f64, weights: Option<&[f64]>) -> 
 /// ascending, cumulative exposure share against cumulative loss share.
 /// Twice the area between the diagonal and the curve, so 0 for a model
 /// that ranks no better than chance and larger for sharper ranking.
-/// Exposure defaults to 1 per row. Tied predictions form one group. NaN predictions return an error.
+/// Exposure defaults to 1 per row. Tied predictions form one group.
+///
+/// Fails when the lengths differ, a prediction is NaN (an infinite one
+/// still ranks), a loss is not finite, an exposure is negative or not
+/// finite, the total exposure is not positive or the total loss is 0.
 ///
 /// ```
 /// use prospicio_models::metrics::gini;
@@ -120,10 +139,9 @@ pub fn pinball(y: &[f64], pred: &[f64], alpha: f64, weights: Option<&[f64]>) -> 
 /// ```
 pub fn gini(y: &[f64], pred: &[f64], exposure: Option<&[f64]>) -> Result<f64> {
     same_length(y.len(), pred.len(), "pred")?;
-    if let Some(e) = exposure {
-        same_length(y.len(), e.len(), "exposure")?;
-    }
+    check_weights(exposure, y.len(), "exposure", false)?;
     check_rank_scores(pred, "pred")?;
+    check_finite(y, "y")?;
     let e = |i: usize| exposure.map_or(1.0, |e| e[i]);
     let mut order: Vec<usize> = (0..y.len()).collect();
     order.sort_by(|&a, &b| pred[a].total_cmp(&pred[b]));
@@ -175,6 +193,10 @@ impl LiftBand {
 /// into `bands` groups of about equal exposure, each with its exposure,
 /// expected and actual totals. A calibrated model has `actual / expected`
 /// near 1 in every band; a sharp one spreads the expected rates widely.
+///
+/// Fails when the lengths differ, `bands` is 0, a loss or prediction is
+/// not finite, or an exposure is not finite and positive (the rate divides
+/// by it).
 pub fn lift(
     y: &[f64],
     pred: &[f64],
@@ -182,9 +204,9 @@ pub fn lift(
     bands: usize,
 ) -> Result<Vec<LiftBand>> {
     same_length(y.len(), pred.len(), "pred")?;
-    if let Some(e) = exposure {
-        same_length(y.len(), e.len(), "exposure")?;
-    }
+    check_weights(exposure, y.len(), "exposure", true)?;
+    check_finite(y, "y")?;
+    check_finite(pred, "pred")?;
     if bands == 0 {
         return Err(Error::InvalidParameter {
             name: "bands",
@@ -196,6 +218,7 @@ pub fn lift(
     let mut order: Vec<usize> = (0..y.len()).collect();
     order.sort_by(|&a, &b| (pred[a] / e(a)).total_cmp(&(pred[b] / e(b))));
     let total: f64 = (0..y.len()).map(e).sum();
+    positive_total(total, "exposure")?;
     let mut out = vec![
         LiftBand {
             exposure: 0.0,
@@ -227,14 +250,12 @@ pub fn lift(
 /// // One draw: the absolute error.
 /// assert_eq!(crps(&[3.0], 1.0).unwrap(), 2.0);
 /// ```
+///
+/// Fails when `draws` is empty or a draw or `y` is not finite.
 pub fn crps(draws: &[f64], y: f64) -> Result<f64> {
-    if draws.is_empty() {
-        return Err(Error::InvalidParameter {
-            name: "draws",
-            value: 0.0,
-            reason: "must not be empty",
-        });
-    }
+    non_empty(draws.len(), "draws")?;
+    check_finite(draws, "draws")?;
+    check_finite(&[y], "y")?;
     let m = draws.len() as f64;
     let mut sorted = draws.to_vec();
     sorted.sort_by(f64::total_cmp);
@@ -248,10 +269,18 @@ pub fn crps(draws: &[f64], y: f64) -> Result<f64> {
     Ok(abs_err - spread / (m * m))
 }
 
-/// Share of outcomes inside their intervals `[lo, hi]`.
+/// Share of outcomes inside their intervals `[lo, hi]`. A bound may be
+/// infinite (a one-sided interval).
+///
+/// Fails when the lengths differ, the input is empty, an outcome is not
+/// finite or a bound is NaN.
 pub fn coverage(y: &[f64], lo: &[f64], hi: &[f64]) -> Result<f64> {
     same_length(y.len(), lo.len(), "lo")?;
     same_length(y.len(), hi.len(), "hi")?;
+    non_empty(y.len(), "y")?;
+    check_finite(y, "y")?;
+    check_not_nan(lo, "lo")?;
+    check_not_nan(hi, "hi")?;
     let inside = (0..y.len())
         .filter(|&i| lo[i] <= y[i] && y[i] <= hi[i])
         .count();
@@ -270,6 +299,10 @@ pub fn coverage(y: &[f64], lo: &[f64], hi: &[f64]) -> Result<f64> {
 /// // Poisson(1) at y = 0: -log e^-1 = 1.
 /// assert!((metrics::log_score(Family::Poisson, &[0.0], &[1.0], 1.0, None).unwrap() - 1.0).abs() < 1e-15);
 /// ```
+///
+/// Fails when the lengths differ, the input is empty, an outcome or mean
+/// is not finite, the dispersion is not finite and positive, a weight is
+/// negative or not finite, or the family rejects a mean.
 pub fn log_score(
     family: Family,
     y: &[f64],
@@ -277,10 +310,8 @@ pub fn log_score(
     dispersion: f64,
     weights: Option<&[f64]>,
 ) -> Result<f64> {
-    same_length(y.len(), mu.len(), "mu")?;
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_predictive(y, mu, dispersion, weights)?;
+    non_empty(y.len(), "y")?;
     let mut total = 0.0;
     for i in 0..y.len() {
         let w = weights.map_or(1.0, |w| w[i]);
@@ -296,6 +327,10 @@ pub fn log_score(
 /// from stream 0 of `seed` in row order (Czado, Gneiting and Held, 2009),
 /// so it is still uniform under the model. Check it with
 /// [`pit_histogram`] or [`ks_uniform`].
+///
+/// Fails when the lengths differ, an outcome or mean is not finite, the
+/// dispersion is not finite and positive, a weight is negative or not
+/// finite, or the family rejects a mean.
 pub fn pit(
     family: Family,
     y: &[f64],
@@ -304,10 +339,7 @@ pub fn pit(
     weights: Option<&[f64]>,
     seed: u64,
 ) -> Result<Vec<f64>> {
-    same_length(y.len(), mu.len(), "mu")?;
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_predictive(y, mu, dispersion, weights)?;
     let mut rng = StreamRng::new(seed, 0);
     (0..y.len())
         .map(|i| {
@@ -338,6 +370,8 @@ pub fn pit(
 /// let r = quantile_residuals(Family::Gaussian, &[3.0], &[1.0], 4.0, None, 0).unwrap();
 /// assert!((r[0] - 1.0).abs() < 1e-12);
 /// ```
+///
+/// Fails as [`pit`].
 pub fn quantile_residuals(
     family: Family,
     y: &[f64],
@@ -346,10 +380,7 @@ pub fn quantile_residuals(
     weights: Option<&[f64]>,
     seed: u64,
 ) -> Result<Vec<f64>> {
-    same_length(y.len(), mu.len(), "mu")?;
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_predictive(y, mu, dispersion, weights)?;
     // The same stream as `pit`: a uniform only where the bounds differ.
     let mut rng = StreamRng::new(seed, 0);
     (0..y.len())
@@ -376,14 +407,14 @@ pub fn quantile_residuals(
 ///
 /// assert_eq!(pit_from_draws(&[1.0, 2.0, 3.0, 4.0], 2.5, 0.5).unwrap(), 0.5);
 /// ```
+///
+/// Fails when `draws` is empty, a draw or `y` is not finite, or `u` is not
+/// in `[0, 1]`.
 pub fn pit_from_draws(draws: &[f64], y: f64, u: f64) -> Result<f64> {
-    if draws.is_empty() {
-        return Err(Error::InvalidParameter {
-            name: "draws",
-            value: 0.0,
-            reason: "must not be empty",
-        });
-    }
+    non_empty(draws.len(), "draws")?;
+    check_finite(draws, "draws")?;
+    check_finite(&[y], "y")?;
+    check_unit_interval(&[u], "u")?;
     let below = draws.iter().filter(|&&x| x < y).count() as f64;
     let ties = draws.iter().filter(|&&x| x == y).count() as f64;
     Ok((below + u * ties) / draws.len() as f64)
@@ -391,6 +422,9 @@ pub fn pit_from_draws(draws: &[f64], y: f64, u: f64) -> Result<f64> {
 
 /// Counts of PIT values in `bins` equal-width bins of `[0, 1]`: flat for a
 /// calibrated model, U-shaped when it is too sharp, humped when too wide.
+/// A value of exactly 1 falls in the last bin.
+///
+/// Fails when `bins` is 0 or a value is NaN or outside `[0, 1]`.
 pub fn pit_histogram(pit: &[f64], bins: usize) -> Result<Vec<usize>> {
     if bins == 0 {
         return Err(Error::InvalidParameter {
@@ -399,6 +433,7 @@ pub fn pit_histogram(pit: &[f64], bins: usize) -> Result<Vec<usize>> {
             reason: "must be positive",
         });
     }
+    check_unit_interval(pit, "pit")?;
     let mut counts = vec![0; bins];
     for &p in pit {
         let b = ((p * bins as f64) as usize).min(bins - 1);
@@ -410,14 +445,11 @@ pub fn pit_histogram(pit: &[f64], bins: usize) -> Result<Vec<usize>> {
 /// Kolmogorov–Smirnov distance between the empirical distribution of
 /// `values` and the uniform on `[0, 1]`: `max |F̂(x) − x|`. Under
 /// uniformity it is about `1.36 / √n` or less 95% of the time.
+///
+/// Fails when `values` is empty or a value is NaN or outside `[0, 1]`.
 pub fn ks_uniform(values: &[f64]) -> Result<f64> {
-    if values.is_empty() {
-        return Err(Error::InvalidParameter {
-            name: "values",
-            value: 0.0,
-            reason: "must not be empty",
-        });
-    }
+    non_empty(values.len(), "values")?;
+    check_unit_interval(values, "values")?;
     let mut v = values.to_vec();
     v.sort_by(f64::total_cmp);
     let n = v.len() as f64;
@@ -440,9 +472,11 @@ pub fn ks_uniform(values: &[f64]) -> Result<f64> {
 /// assert!((normalized_gini(&y, &y, None).unwrap() - 1.0).abs() < 1e-15);
 /// ```
 ///
-/// Fails as [`gini`], or when the actual rates are all equal.
+/// Fails as [`gini`], when an exposure is 0 (the actual rate divides by
+/// it), or when the actual rates are all equal.
 pub fn normalized_gini(y: &[f64], pred: &[f64], exposure: Option<&[f64]>) -> Result<f64> {
     let g = gini(y, pred, exposure)?;
+    check_weights(exposure, y.len(), "exposure", true)?;
     let rate: Vec<f64> = match exposure {
         Some(e) => y.iter().zip(e).map(|(y, e)| y / e).collect(),
         None => y.to_vec(),
@@ -485,8 +519,10 @@ pub struct DoubleLiftBand {
 /// show). The model whose relativities follow the actual's better is the
 /// better one where the two disagree.
 ///
-/// Fails when the lengths differ, `bands` is 0, a prediction of the second
-/// model is not positive, or a total is 0.
+/// Fails when the lengths differ, `bands` is 0, a loss or a prediction of
+/// the first model is not finite, a prediction of the second model is not
+/// finite and positive, an exposure is negative or not finite, or a total
+/// is 0.
 pub fn double_lift(
     y: &[f64],
     pred_a: &[f64],
@@ -496,11 +532,13 @@ pub fn double_lift(
 ) -> Result<Vec<DoubleLiftBand>> {
     same_length(y.len(), pred_a.len(), "pred_a")?;
     same_length(y.len(), pred_b.len(), "pred_b")?;
-    if let Some(&bad) = pred_b.iter().find(|&&p| p.is_nan() || p <= 0.0) {
+    check_finite(y, "y")?;
+    check_finite(pred_a, "pred_a")?;
+    if let Some(&bad) = pred_b.iter().find(|&&p| !p.is_finite() || p <= 0.0) {
         return Err(Error::InvalidParameter {
             name: "pred_b",
             value: bad,
-            reason: "must be positive",
+            reason: "must be finite and positive",
         });
     }
     let ratio: Vec<f64> = pred_a.iter().zip(pred_b).map(|(a, b)| a / b).collect();
@@ -574,8 +612,9 @@ impl LossRatioBand {
 /// actual loss ratio. A model that finds what the current rates miss shows
 /// actual loss ratios rising across the bands.
 ///
-/// Fails when the lengths differ, `bands` is 0 or a premium is not
-/// positive.
+/// Fails when the lengths differ, `bands` is 0, a loss or prediction is
+/// not finite, a premium is not finite and positive, an exposure is
+/// negative or not finite, or the total exposure is 0.
 pub fn loss_ratio_chart(
     y: &[f64],
     pred: &[f64],
@@ -585,11 +624,13 @@ pub fn loss_ratio_chart(
 ) -> Result<Vec<LossRatioBand>> {
     same_length(y.len(), pred.len(), "pred")?;
     same_length(y.len(), premium.len(), "premium")?;
-    if let Some(&bad) = premium.iter().find(|&&p| p.is_nan() || p <= 0.0) {
+    check_finite(y, "y")?;
+    check_finite(pred, "pred")?;
+    if let Some(&bad) = premium.iter().find(|&&p| !p.is_finite() || p <= 0.0) {
         return Err(Error::InvalidParameter {
             name: "premium",
             value: bad,
-            reason: "must be positive",
+            reason: "must be finite and positive",
         });
     }
     let ratio: Vec<f64> = pred.iter().zip(premium).map(|(p, q)| p / q).collect();
@@ -614,9 +655,7 @@ fn banded(
     n: usize,
     bands: usize,
 ) -> Result<Vec<Vec<usize>>> {
-    if let Some(e) = exposure {
-        same_length(n, e.len(), "exposure")?;
-    }
+    let total = check_weights(exposure, n, "exposure", false)?;
     if bands == 0 {
         return Err(Error::InvalidParameter {
             name: "bands",
@@ -624,10 +663,10 @@ fn banded(
             reason: "must be positive",
         });
     }
+    positive_total(total, "exposure")?;
     let e = |i: usize| exposure.map_or(1.0, |e| e[i]);
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| key[a].total_cmp(&key[b]));
-    let total: f64 = (0..n).map(e).sum();
     let mut out = vec![Vec::new(); bands];
     let mut cum = 0.0;
     for &i in &order {
@@ -665,14 +704,13 @@ pub struct Roc {
 /// assert!((r.auc - 0.75).abs() < 1e-15);
 /// ```
 ///
-/// Fails when the lengths differ, a response is not 0 or 1, or either
-/// class has no weight, or a score is NaN.
+/// Fails when the lengths differ, a response is not 0 or 1, a score is NaN
+/// (an infinite one still ranks), a weight is negative or not finite, or
+/// either class has no weight.
 pub fn roc(y: &[f64], score: &[f64], weights: Option<&[f64]>) -> Result<Roc> {
     same_length(y.len(), score.len(), "score")?;
     check_rank_scores(score, "score")?;
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_weights(weights, y.len(), "weights", false)?;
     if let Some(&bad) = y.iter().find(|&&v| v != 0.0 && v != 1.0) {
         return Err(Error::InvalidParameter {
             name: "y",
@@ -744,7 +782,9 @@ impl Confusion {
 /// predicted positive when its score is at least the threshold. `y` holds
 /// 0 and 1; `weights` default to 1.
 ///
-/// Fails when the lengths differ or a response is not 0 or 1.
+/// Fails when the lengths differ, a response is not 0 or 1, a score or the
+/// threshold is NaN, or a weight is negative or not finite. Infinite
+/// scores and thresholds are kept: [`roc`]'s first threshold is `+∞`.
 pub fn confusion_matrix(
     y: &[f64],
     score: &[f64],
@@ -752,9 +792,9 @@ pub fn confusion_matrix(
     weights: Option<&[f64]>,
 ) -> Result<Confusion> {
     same_length(y.len(), score.len(), "score")?;
-    if let Some(w) = weights {
-        same_length(y.len(), w.len(), "weights")?;
-    }
+    check_rank_scores(score, "score")?;
+    check_not_nan(&[threshold], "threshold")?;
+    check_weights(weights, y.len(), "weights", false)?;
     let mut c = Confusion {
         true_positive: 0.0,
         false_positive: 0.0,
@@ -845,12 +885,133 @@ pub fn vif(design: &Design) -> Result<Vec<f64>> {
         .collect())
 }
 
+/// Fails on a NaN threshold or interval bound; an infinite one still
+/// orders.
+fn check_not_nan(values: &[f64], name: &'static str) -> Result<()> {
+    if values.iter().any(|v| v.is_nan()) {
+        return Err(Error::InvalidParameter {
+            name,
+            value: f64::NAN,
+            reason: "must not be NaN",
+        });
+    }
+    Ok(())
+}
+
+/// Fails on a NaN score: a ranking needs every row's score, while an
+/// infinite one still orders.
 fn check_rank_scores(scores: &[f64], name: &'static str) -> Result<()> {
     if scores.iter().any(|score| score.is_nan()) {
         return Err(Error::InvalidParameter {
             name,
             value: f64::NAN,
             reason: "ranking requires a score for every row",
+        });
+    }
+    Ok(())
+}
+
+/// Fails on a NaN or infinite value: a response, a prediction or a draw.
+fn check_finite(values: &[f64], name: &'static str) -> Result<()> {
+    match values.iter().find(|v| !v.is_finite()) {
+        Some(&bad) => Err(Error::InvalidParameter {
+            name,
+            value: bad,
+            reason: "must be finite",
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Responses and predictions of a point-prediction error: as many of each,
+/// at least one, all finite.
+fn check_pairs(y: &[f64], pred: &[f64]) -> Result<()> {
+    same_length(y.len(), pred.len(), "pred")?;
+    non_empty(y.len(), "y")?;
+    check_finite(y, "y")?;
+    check_finite(pred, "pred")
+}
+
+/// Fails on an empty input, whose mean is undefined.
+fn non_empty(n: usize, name: &'static str) -> Result<()> {
+    if n == 0 {
+        Err(Error::InvalidParameter {
+            name,
+            value: 0.0,
+            reason: "must not be empty",
+        })
+    } else {
+        Ok(())
+    }
+}
+
+/// Checks optional weights (or exposures) against `n` rows: one per row,
+/// each finite and at least 0, or above 0 when `positive`; returns their
+/// total, `n` when absent.
+fn check_weights(
+    weights: Option<&[f64]>,
+    n: usize,
+    name: &'static str,
+    positive: bool,
+) -> Result<f64> {
+    let Some(w) = weights else {
+        return Ok(n as f64);
+    };
+    same_length(n, w.len(), name)?;
+    if let Some(&bad) = w
+        .iter()
+        .find(|&&v| !v.is_finite() || v < 0.0 || (positive && v == 0.0))
+    {
+        return Err(Error::InvalidParameter {
+            name,
+            value: bad,
+            reason: if positive {
+                "must be finite and positive"
+            } else {
+                "must be finite and not negative"
+            },
+        });
+    }
+    Ok(w.iter().sum())
+}
+
+/// Fails unless a total weight (or exposure) is positive.
+fn positive_total(total: f64, name: &'static str) -> Result<()> {
+    if total > 0.0 {
+        Ok(())
+    } else {
+        Err(Error::InvalidParameter {
+            name,
+            value: total,
+            reason: "must have a positive total",
+        })
+    }
+}
+
+/// Fails unless every value is a probability in `[0, 1]` (a PIT value).
+fn check_unit_interval(values: &[f64], name: &'static str) -> Result<()> {
+    match values.iter().find(|v| !(0.0..=1.0).contains(*v)) {
+        Some(&bad) => Err(Error::InvalidParameter {
+            name,
+            value: bad,
+            reason: "must be in [0, 1]",
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The inputs of a predictive score: finite outcomes and means, a finite
+/// positive dispersion and finite weights that are not negative.
+fn check_predictive(y: &[f64], mu: &[f64], dispersion: f64, weights: Option<&[f64]>) -> Result<()> {
+    same_length(y.len(), mu.len(), "mu")?;
+    check_weights(weights, y.len(), "weights", false)?;
+    check_finite(y, "y")?;
+    check_finite(mu, "mu")?;
+    if !(dispersion.is_finite() && dispersion > 0.0) {
+        return Err(Error::InvalidParameter {
+            name: "dispersion",
+            value: dispersion,
+            reason: "must be finite and positive",
         });
     }
     Ok(())

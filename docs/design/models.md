@@ -244,7 +244,12 @@ models and compares them.
   full Newton steps). The edf is scam's, `tr((JᵀWJ − E + S)⁻¹ JᵀWJ)` with
   the Newton Hessian (`E` diagonal on the monotone columns,
   `Σᵢ wᵢ (yᵢ − μᵢ) μ'ᵢ/Vᵢ Xᵢⱼ exp(γⱼ)`), so GCV and UBRE select as scam
-  does; REML is refused, as scam has none. The fit reports `β = exp(γ)`
+  does; REML is refused, as scam has none. Both edf paths take the trace
+  directly, `tr(A⁻¹ XᵀWX)` or `tr(A⁻¹ JᵀWJ)`, from the columns of `L⁻¹`
+  (`A = L Lᵀ`) by forward substitution, not from the full inverse; the
+  form `p − tr(A⁻¹ S)` lost digits at large smoothing parameters
+  (`[glm-gam-edf-trace]`, `knowledge/findings/gam-edf-trace.md`).
+  The fit reports `β = exp(γ)`
   on the monotone columns, so prediction stays linear in the expanded
   design, and their covariance by the delta method from
   `φ (JᵀWJ + S)⁻¹`. New data outside the training range is clamped to
@@ -1577,6 +1582,10 @@ indicators (0.317480 against 0.317189 after 15 epochs).
 ## Scoring boundaries
 
 A Poisson prediction of -1 and a missing Gaussian prediction have undefined deviance. At a zero Poisson mean the deviance is zero for a zero response and infinite for a positive response. Negative quasi-Poisson increments retain their signed quasi-deviance.
+
+A response outside the family's range is undefined as well: a missing or infinite response, an inverse Gaussian or gamma response of 0 or below, a binomial response outside [0, 1], and a negative Tweedie or negative binomial response. A negative quasi-Poisson increment is defined only at a positive mean. A count's or proportion's mean on its boundary (0, or 1 for the binomial) stays a degenerate prediction rather than an undefined one, so a model that predicts 0 for a positive count loses with infinite deviance rather than being refused. `metrics::deviance` also refuses a negative or non-finite weight, and `mean_deviance` a total weight of 0.
+
+The other scores refuse NaN everywhere and infinities in amounts: losses, predictions, draws, outcomes, exposures, premiums and weights must be finite, and weights and exposures not negative with a positive total (positive each in `lift` and `normalized_gini`, whose rates divide by them). An infinite ranking score, threshold or interval bound is kept, since it still orders: the ROC's first threshold is +inf and a one-sided interval has an infinite bound. PIT values must lie in [0, 1], with exactly 1 in the last histogram bin. `Glm` refuses a tolerance that is not finite and positive, `max_iterations` of 0 and a fixed dispersion that is not finite and positive, in `Glm::fit` and `Gam::fit`.
 
 Gini, normalized Gini and ROC require every ranking score to be present. Equal scores enter a single group, including signed zero. Two tied scores for opposite outcomes give Gini zero and ROC AUC 0.5.
 

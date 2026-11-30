@@ -115,6 +115,29 @@ impl Glm {
         Self::new(Family::Poisson, Link::Log).dispersion(Dispersion::Pearson)
     }
 
+    /// Fails unless the settings can run IRLS: the family's parameters
+    /// valid, a finite positive tolerance, at least one iteration, and a
+    /// fixed dispersion finite and positive.
+    pub(crate) fn check_settings(&self) -> Result<()> {
+        self.family.validate()?;
+        if !(self.tolerance.is_finite() && self.tolerance > 0.0) {
+            return Err(invalid(
+                "tolerance",
+                self.tolerance,
+                "must be finite and positive",
+            ));
+        }
+        if self.max_iterations == 0 {
+            return Err(invalid("max_iterations", 0.0, "must be at least 1"));
+        }
+        if let Dispersion::Fixed(phi) = self.dispersion
+            && !(phi.is_finite() && phi > 0.0)
+        {
+            return Err(invalid("dispersion", phi, "must be finite and positive"));
+        }
+        Ok(())
+    }
+
     /// Whether `y` is a response this GLM can fit: the family's range, and
     /// for the Poisson with an estimated dispersion (quasi-Poisson) any
     /// finite value.
@@ -152,8 +175,10 @@ impl Model for Glm {
     /// weighted least-squares system by Cholesky each step, halves a step
     /// that raises the deviance or leaves the family's range, and stops
     /// when the relative change in deviance is below the tolerance (R's
-    /// rule). Fails if the design is collinear (not positive definite), a
-    /// response is outside the family's range, or IRLS does not converge.
+    /// rule). Fails if the tolerance is not finite and positive, no
+    /// iteration is allowed, a fixed dispersion is not finite and positive,
+    /// the design is collinear (not positive definite), a response is
+    /// outside the family's range, or IRLS does not converge.
     fn fit(&self, design: &Design, y: &[f64]) -> Result<GlmFit> {
         self.fit_from(design, y, None)
     }
@@ -168,7 +193,7 @@ impl Glm {
         y: &[f64],
         start: Option<&[f64]>,
     ) -> Result<GlmFit> {
-        self.family.validate()?;
+        self.check_settings()?;
         let n = design.n_rows();
         let p = design.n_cols();
         if y.len() != n {
