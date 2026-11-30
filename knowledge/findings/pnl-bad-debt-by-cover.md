@@ -5,6 +5,7 @@ description: Decision (f) of reinsurer-default.md splits a panel's expected cred
 tags: [reinsurance, credit-risk, reinsurer-default, pnl, ledger, occurrence]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-30T00:00:00Z }
+verified: { by: process:ci, at: 2026-11-30T00:00:00Z }
 sources:
   - id: test
     resource: ../validation/tests/aggregate_reinsurer_default_pnl.rs

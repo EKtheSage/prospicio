@@ -971,6 +971,54 @@ fn the_stitched_peel_books_a_linear_bad_debt() {
             face.name()
         );
     }
+    // A flat commission on a layer: its bad debt leg follows the
+    // commission, each row its own, and the group and span results carry
+    // the bad debt.
+    let commissioned = Tower::new(vec![
+        Layer::xol("O1", 5.0, 5.0)
+            .unwrap()
+            .deposit_premium(1.0)
+            .unwrap()
+            .ceding_commission(0.1)
+            .unwrap(),
+        Layer::xol("O2", 10.0, 10.0).unwrap().deposit_premium(0.5).unwrap(),
+    ])
+    .unwrap();
+    let stitched = |b: Book| {
+        b.occurrence_peel(&frequency, &severity, &commissioned, None, Face::PeelBottomUp, points)
+            .unwrap()
+    };
+    let (l, plain) = (stitched(book().panel(linear(0.6, 0.3))), stitched(book()));
+    close(l.row("O1 commission").unwrap().mean(), 0.1, 0.1, "the commission");
+    let rec = l.row("O1 recovery").unwrap().mean();
+    let leg = l.row("O1 bad debt").unwrap().mean();
+    close(leg, -0.6 * 0.2 * 0.6 * rec, rec, "O1: leg after the commission");
+    let results = |l: &Ledger, kind: fn(&RowKind) -> bool| -> Vec<f64> {
+        l.rows().iter().filter(|r| kind(&r.kind)).map(|r| r.mean()).collect()
+    };
+    let debt: f64 = ["O1", "O2"]
+        .iter()
+        .map(|c| -l.row(&format!("{c} bad debt")).unwrap().mean())
+        .sum();
+    let (with_g, plain_g) = (
+        results(&l, |k| matches!(k, RowKind::GroupResult(g) if *g > 0)),
+        results(&plain, |k| matches!(k, RowKind::GroupResult(g) if *g > 0)),
+    );
+    assert_eq!(with_g.len(), 2);
+    let group_debt = with_g.iter().sum::<f64>() - plain_g.iter().sum::<f64>();
+    close(group_debt, -debt, debt, "the group results");
+    let (with_s, plain_s) = (
+        results(&l, |k| matches!(k, RowKind::SpanResult(_))),
+        results(&plain, |k| matches!(k, RowKind::SpanResult(_))),
+    );
+    assert_eq!(with_s.len(), 1);
+    assert!(
+        (with_s[0] - (plain_s[0] - debt)).abs() < 1e-9 * plain_s[0].abs().max(1.0),
+        "the span: {} against {} less {debt}",
+        with_s[0],
+        plain_s[0]
+    );
+
     // Even lines: the joint source's occurrence ledger books the same mean.
     let l = peel(book().panel(linear(0.5, 0.5)), None, Face::PeelTopDown).unwrap();
     let stitched: f64 = ["O1", "O2"]
