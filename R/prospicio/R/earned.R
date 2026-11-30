@@ -50,7 +50,8 @@
 #' @param label A label a policy; the table has a set of rows for each.
 #' @param changes Mid-term changes: a data frame with columns `policy` (the
 #'   position of the policy, from 1), `date` and `amount` (the full-term
-#'   amount from that date); `NULL` for none.
+#'   amount from that date); `NULL` for none. The policy is a number, not a
+#'   factor or a label, and a missing or unknown column is an error.
 #' @param cancellation A cancellation date a policy, the first day not in
 #'   force, `NA` for a policy not cancelled; `NULL` for none.
 #' @param short_rate A short-rate cancellation a policy: a numeric vector of
@@ -59,7 +60,8 @@
 #'   rate needs a `cancellation` date; `NULL` for none.
 #' @param audits Audit adjustments: a data frame with columns `policy` (the
 #'   position of the policy, from 1), `date` and `amount` (signed); `NULL`
-#'   for none.
+#'   for none. As for `changes`, the policy is a number and the columns are
+#'   exactly these.
 #' @param at Dates at which to take the in-force amount.
 #' @param first_year,last_year The first and last calendar year.
 #' @param by `"year"`, `"quarter"` or `"month"`.
@@ -95,9 +97,9 @@ earned_exposure <- function(effective, expiration, amount, windows, kind = "cale
                             method = "daily", valuation = NULL, label = NULL,
                             changes = NULL, cancellation = NULL, short_rate = NULL,
                             audits = NULL) {
-  ch <- earned_changes(changes)
+  ch <- earned_changes(changes, "changes")
   sr <- earned_short_rates(short_rate, length(amount))
-  au <- earned_changes(audits)
+  au <- earned_changes(audits, "audits")
   r <- rust_result(earned_exposure_rust(
     iso_dates(effective), iso_dates(expiration), as.double(amount), iso_dates(windows),
     kind, method, if (is.null(valuation)) "" else iso_dates(valuation),
@@ -114,7 +116,7 @@ earned_exposure <- function(effective, expiration, amount, windows, kind = "cale
 #' @export
 in_force_amount <- function(effective, expiration, amount, at, changes = NULL,
                             cancellation = NULL) {
-  ch <- earned_changes(changes)
+  ch <- earned_changes(changes, "changes")
   rust_result(in_force_amount_rust(
     iso_dates(effective), iso_dates(expiration), as.double(amount), iso_dates(at),
     ch$policy, ch$date, ch$amount, earned_cancellation(cancellation)
@@ -133,13 +135,48 @@ iso_dates <- function(x) {
   if (inherits(x, "Date") || inherits(x, "POSIXt")) format(as.Date(x), "%Y-%m-%d") else as.character(x)
 }
 
-# The changes' columns, empty for none.
-earned_changes <- function(changes) {
+# The columns of the changes or the audits (`what`), empty for none. The
+# policy is a position, so a factor (whose codes are not its labels), text or
+# NA is refused, as is a missing or unknown column.
+earned_changes <- function(changes, what) {
   if (is.null(changes)) {
     return(list(policy = numeric(), date = character(), amount = numeric()))
   }
+  columns <- c("policy", "date", "amount")
+  if (!is.data.frame(changes)) {
+    stop(sprintf("%s must be a data frame with the columns policy, date and amount", what),
+         call. = FALSE)
+  }
+  missing <- setdiff(columns, names(changes))
+  unknown <- setdiff(names(changes), columns)
+  if (length(missing) || length(unknown)) {
+    stop(sprintf("%s must have the columns policy, date and amount%s%s", what,
+                 if (length(missing)) paste0("; missing: ", paste(missing, collapse = ", ")) else "",
+                 if (length(unknown)) paste0("; unknown: ", paste(unknown, collapse = ", ")) else ""),
+         call. = FALSE)
+  }
+  if (!is.numeric(changes$policy)) {
+    stop(sprintf("the %s' policy must be the position of the policy (a number, from 1), not %s",
+                 what, class(changes$policy)[1]), call. = FALSE)
+  }
+  if (anyNA(changes$policy)) {
+    stop(sprintf("the %s' policy has a missing value", what), call. = FALSE)
+  }
+  if (!is.numeric(changes$amount)) {
+    stop(sprintf("the %s' amount must be numeric, not %s", what, class(changes$amount)[1]),
+         call. = FALSE)
+  }
   list(policy = as.double(changes$policy), date = iso_dates(changes$date),
        amount = as.double(changes$amount))
+}
+
+# A short-rate table's knots as doubles: integer storage is fine, text, a
+# factor or NA is not.
+table_knots <- function(x, name) {
+  if (!is.numeric(x) || anyNA(x)) {
+    stop(sprintf("a short_rate_table's %s knots must be numbers without NA", name), call. = FALSE)
+  }
+  as.double(x)
 }
 
 # Cancellation dates as strings, "" for a policy not cancelled.
@@ -175,8 +212,8 @@ earned_short_rates <- function(short_rate, n) {
       next
     }
     if (inherits(item, "short_rate_table")) {
-      elapsed[[k]] <- item$elapsed
-      earned[[k]] <- item$earned
+      elapsed[[k]] <- table_knots(item$elapsed, "elapsed")
+      earned[[k]] <- table_knots(item$earned, "earned")
     } else if (is.numeric(item) && length(item) == 1) {
       penalty[k] <- as.double(item)
     } else {
@@ -232,14 +269,17 @@ short_rate_table <- function(elapsed, earned) {
 #' @rdname short_rate_table
 #' @export
 short_rate_earned_share <- function(table, elapsed) {
-  rust_result(short_rate_earned_share_rust(table$elapsed, table$earned, as.double(elapsed)))
+  rust_result(short_rate_earned_share_rust(table_knots(table$elapsed, "elapsed"),
+                                           table_knots(table$earned, "earned"),
+                                           as.double(elapsed)))
 }
 
 #' @rdname short_rate_table
 #' @export
 short_rate_retained <- function(short_rate, elapsed) {
   if (inherits(short_rate, "short_rate_table")) {
-    rust_result(short_rate_retained_rust(NaN, short_rate$elapsed, short_rate$earned,
+    rust_result(short_rate_retained_rust(NaN, table_knots(short_rate$elapsed, "elapsed"),
+                                         table_knots(short_rate$earned, "earned"),
                                          as.double(elapsed)))
   } else {
     rust_result(short_rate_retained_rust(as.double(short_rate), double(), double(),

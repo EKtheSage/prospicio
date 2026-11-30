@@ -317,3 +317,28 @@ def test_bad_dividend_inputs_are_refused():
     for threshold in [-1.0, math.nan, math.inf]:
         with pytest.raises(ValueError):
             plan.evaluate(table, threshold)
+
+
+def test_a_target_written_at_a_bound_balances():
+    # 100 (1 - 0.07) is 93, an ulp above 100 - 0.07 * 100.
+    table = InsuranceCharge.from_sample([1.0])
+    plan = DividendPlan(100.0, 0.5, 0.07)
+    balanced = plan.balance(table, 93.0)
+    assert balanced.threshold == 0.0
+    assert balanced.net_premium == pytest.approx(93.0, abs=1e-12)
+    with pytest.raises(ValueError, match="no threshold balances"):
+        plan.balance(table, 93.000001)
+    # 100 - 98.8 is a few ulps above the most the plan pays, 0.01 * 100 + 0.2.
+    capped = DividendPlan(100.0, 1.0, 0.01, 0.2)
+    balanced = capped.balance(InsuranceCharge.from_sample([10.0]), 98.8)
+    assert balanced.threshold == pytest.approx(10.2, abs=1e-9)
+
+
+def test_a_missing_loss_or_threshold_is_refused():
+    plan = DividendPlan(100.0, 0.5, 0.1)
+    assert plan.dividend(60.0, 40.0) == 20.0
+    for bad in [math.nan, math.inf, -math.inf]:
+        with pytest.raises(ValueError, match="loss must be finite"):
+            plan.dividend(60.0, bad)
+        with pytest.raises(ValueError, match="threshold must be finite"):
+            plan.dividend(bad, 40.0)

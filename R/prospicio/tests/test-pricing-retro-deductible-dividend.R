@@ -163,4 +163,18 @@ for (net in c(NaN, Inf)) {
 for (th in c(-1, NaN, Inf)) {
   expect_error_like(dividend_evaluate(years, 150, 0.5, th, flat = 0.04, maximum = 30), "threshold")
 }
+
+# A target written at a bound balances: 100 (1 - 0.07) is 93, an ulp above
+# 100 - 0.07 * 100, and 100 - 98.8 a few ulps above 0.01 * 100 + 0.2.
+stopifnot(dividend_balance(1, 100, 0.5, 93, flat = 0.07)$threshold == 0)
+expect_error_like(dividend_balance(1, 100, 0.5, 93.000001, flat = 0.07), "no threshold balances")
+stopifnot(near_abs(dividend_balance(10, 100, 1, 98.8, flat = 0.01, maximum = 0.2)$threshold, 10.2, 1e-9))
+
+# A missing or infinite loss or threshold is refused, not paid the flat dividend.
+stopifnot(dividend_paid(100, 0.5, 60, 40, flat = 0.1) == 20)
+for (bad in c(NA_real_, NaN, Inf, -Inf)) {
+  expect_error_like(dividend_paid(100, 0.5, 60, c(40, bad), flat = 0.1), "loss must be finite")
+  expect_error_like(dividend_paid(100, 0.5, bad, 40, flat = 0.1), "threshold must be finite")
+}
+expect_error_like(dividend_paid(100, 0.5, 60, NA, flat = 0.1), "loss must be finite")
 cat("ok\n")

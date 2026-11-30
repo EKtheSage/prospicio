@@ -167,4 +167,45 @@ expect_error_like(bad("2024-03-15", NaN), "finite")
 expect_error_like(bad("2024-03-15", Inf), "finite")
 expect_error_like(bad("2024-03-15", 10, policy = 2), "an audit names policy 2, and there are 1")
 expect_error_like(bad("2024-03-15", 10, policy = 0), "an audit names policy 0, and there are 1")
+expect_error_like(bad("2024-03-15", 10, policy = 1.5), "whole number")
+expect_error_like(bad("2024-03-15", 10, policy = NA_real_), "missing value")
+expect_error_like(bad("2024-03-15", 10, policy = "1"), "position of the policy")
+
+# A factor's codes are not its labels: factor("2") would be policy 1, so it is
+# refused, while the number 2 books to the second policy.
+two <- function(audits) {
+  earned_exposure(rep("2023-01-01", 2), rep("2024-01-01", 2), c(1000, 1000), w3,
+                  kind = "policy", label = c("A", "B"), audits = audits)
+}
+base <- two(NULL)
+t <- two(data.frame(policy = 2, date = "2024-03-15", amount = 50))
+stopifnot(identical(t$written[t$label == "A"], base$written[base$label == "A"]))
+stopifnot(near_abs(sum(t$written[t$label == "B"]) - sum(base$written[base$label == "B"]), 50, 1e-12))
+expect_error_like(two(data.frame(policy = factor("2"), date = "2024-03-15", amount = 50)),
+                  "not factor")
+# Misnamed or missing columns are refused, not ignored, even with no rows.
+expect_error_like(two(data.frame(id = 1, when = "2024-03-15", delta = 50)),
+                  "missing: policy, date, amount; unknown: id, when, delta")
+expect_error_like(two(data.frame(policy = 1, date = "2024-03-15", amount = 50, note = "x")),
+                  "unknown: note")
+expect_error_like(two(data.frame(id = numeric(), when = character(), delta = numeric())), "missing")
+expect_error_like(two(list(policy = 1, date = "2024-03-15", amount = 50)), "data frame")
+expect_error_like(earned_exposure("2023-01-01", "2024-01-01", 1000, w3,
+                                  changes = data.frame(policy = factor("1"), date = "2023-06-01",
+                                                       amount = 2000)),
+                  "the changes' policy")
+
+# A table whose knots are stored as integers is the same table.
+whole <- structure(list(elapsed = c(0L, 1L), earned = c(0L, 1L)), class = "short_rate_table")
+stopifnot(identical(annual(short_rate = list(whole)), annual(short_rate = list(flat))))
+stopifnot(short_rate_earned_share(whole, 0.5) == 0.5, short_rate_retained(whole, 0.5) == 0)
+# A table earning everything at once keeps the whole premium on cancellation,
+# not the pro-rata 1,810 a dropped table would give.
+all_at_once <- structure(list(elapsed = c(0L, 1L), earned = c(1L, 1L)), class = "short_rate_table")
+stopifnot(near_abs(annual(short_rate = list(all_at_once))$written[1], 3650, 1e-9))
+bad_tab <- all_at_once
+bad_tab$earned <- c(NA_integer_, 1L)
+expect_error_like(annual(short_rate = list(bad_tab)), "without NA")
+bad_tab$earned <- c("0", "1")
+expect_error_like(annual(short_rate = list(bad_tab)), "numbers")
 cat("ok\n")

@@ -37,8 +37,31 @@ struct Extras<'a> {
     audit_amount: &'a [f64],
 }
 
-fn knots(x: Robj) -> Vec<f64> {
-    x.as_real_vector().unwrap_or_default()
+/// A short-rate table's knots: real or integer, empty (or `NULL`) for none.
+fn knots(x: Robj) -> Result<Vec<f64>> {
+    if x.is_null() {
+        return Ok(Vec::new());
+    }
+    if let Some(real) = x.as_real_vector() {
+        return Ok(real);
+    }
+    if let Some(int) = x.as_integer_vector() {
+        return int
+            .into_iter()
+            .map(|k| {
+                if k == i32::MIN {
+                    Err(Error::Other(
+                        "a short-rate table's knots must not be NA".into(),
+                    ))
+                } else {
+                    Ok(f64::from(k))
+                }
+            })
+            .collect();
+    }
+    Err(Error::Other(
+        "a short-rate table's knots must be numbers".into(),
+    ))
 }
 
 fn table_of(elapsed: &[f64], earned: &[f64]) -> Result<ShortRateTable> {
@@ -79,7 +102,7 @@ fn short_rates(extras: &Extras, n: usize) -> Result<Vec<Option<ShortRate>>> {
         .zip(extras.earned.values())
         .zip(extras.penalty)
         .map(|((elapsed, earned), &penalty)| {
-            let (elapsed, earned) = (knots(elapsed), knots(earned));
+            let (elapsed, earned) = (knots(elapsed)?, knots(earned)?);
             if !elapsed.is_empty() || !earned.is_empty() {
                 Ok(Some(ShortRate::Table(table_of(&elapsed, &earned)?)))
             } else if penalty.is_nan() {

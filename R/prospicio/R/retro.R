@@ -187,7 +187,8 @@ deductible_quote <- function(aggregate, expected_loss, aggregate_limit, expense,
 #' @param maximum The cap `D_max` on the sliding dividend; `Inf` for none.
 #' @param threshold The threshold loss `L_0`, non-negative.
 #' @param net_premium The expected net premium to balance to.
-#' @param loss Losses at which to take the dividend.
+#' @param loss Losses at which to take the dividend. `dividend_paid()`
+#'   refuses a loss or a threshold that is `NA` or not finite.
 #' @param unlimited_expected For losses held to a per-occurrence limit, the
 #'   expected aggregate loss without it (a Table L); `NULL` otherwise.
 #' @returns `dividend_evaluate()` and `dividend_balance()`: a list with

@@ -187,6 +187,16 @@ fn dividend_paid_rust(
     loss: &[f64],
 ) -> Result<Vec<f64>> {
     let plan = DividendPlan::new(premium, share, flat, maximum).map_err(to_r)?;
+    if !threshold.is_finite() {
+        return Err(Error::Other(format!(
+            "threshold must be finite, got {threshold}"
+        )));
+    }
+    if let Some(bad) = loss.iter().find(|l| !l.is_finite()) {
+        return Err(Error::Other(format!(
+            "every loss must be finite (not NA), got {bad}"
+        )));
+    }
     Ok(loss.iter().map(|&l| plan.dividend(threshold, l)).collect())
 }
 

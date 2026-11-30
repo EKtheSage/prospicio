@@ -5,6 +5,7 @@
 use prospicio_pricing::retro::{
     DeductiblePlan, DeductibleQuote, DividendPlan, DividendResult, InsuranceCharge, RetroPlan,
 };
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -513,46 +514,57 @@ pub(crate) struct PyDeductibleQuote {
 
 #[pymethods]
 impl PyDeductibleQuote {
+    /// The entry ratio of the aggregate limit, ``M / E``; infinite with no
+    /// aggregate limit.
     #[getter]
     fn entry_ratio(&self) -> f64 {
         self.inner.entry_ratio
     }
 
+    /// The insurer's expected losses above the per-occurrence deductible.
     #[getter]
     fn per_occurrence_excess(&self) -> f64 {
         self.inner.per_occurrence_excess
     }
 
+    /// The insurer's expected losses above the aggregate limit.
     #[getter]
     fn aggregate_excess(&self) -> f64 {
         self.inner.aggregate_excess
     }
 
+    /// The insurer's whole expected loss: the per-occurrence and the
+    /// aggregate excess.
     #[getter]
     fn insurer_loss(&self) -> f64 {
         self.inner.insurer_loss
     }
 
+    /// The insured's expected reimbursement ``R``.
     #[getter]
     fn reimbursement(&self) -> f64 {
         self.inner.reimbursement
     }
 
+    /// What the insured is expected to be billed for it, ``c R``.
     #[getter]
     fn billed(&self) -> f64 {
         self.inner.billed
     }
 
+    /// The part of the bill the insurer expects not to collect.
     #[getter]
     fn uncollectible(&self) -> f64 {
         self.inner.uncollectible
     }
 
+    /// The premium ``P = T (e + E - (1 - u) c R)``.
     #[getter]
     fn premium(&self) -> f64 {
         self.inner.premium
     }
 
+    /// The insured's expected cost, ``P + c R``.
     #[getter]
     fn insured_cost(&self) -> f64 {
         self.inner.insured_cost
@@ -637,8 +649,20 @@ impl PyDividendPlan {
     /// Returns
     /// -------
     /// float
-    fn dividend(&self, threshold: f64, loss: f64) -> f64 {
-        self.inner.dividend(threshold, loss)
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the threshold or the losses are not finite.
+    fn dividend(&self, threshold: f64, loss: f64) -> PyResult<f64> {
+        for (name, value) in [("threshold", threshold), ("loss", loss)] {
+            if !value.is_finite() {
+                return Err(PyValueError::new_err(format!(
+                    "{name} must be finite, got {value}"
+                )));
+            }
+        }
+        Ok(self.inner.dividend(threshold, loss))
     }
 
     /// The expected dividend at the threshold ``L_0`` under the losses'
@@ -734,31 +758,38 @@ pub(crate) struct PyDividendResult {
 
 #[pymethods]
 impl PyDividendResult {
+    /// The threshold loss ``L_0`` below which the sliding dividend is paid.
     #[getter]
     fn threshold(&self) -> f64 {
         self.inner.threshold
     }
 
+    /// The entry ratio of the threshold, ``L_0 / E``.
     #[getter]
     fn entry_ratio(&self) -> f64 {
         self.inner.entry_ratio
     }
 
+    /// The entry ratio at and below which the cap on the sliding dividend
+    /// binds; 0 when it never binds.
     #[getter]
     fn entry_ratio_cap(&self) -> f64 {
         self.inner.entry_ratio_cap
     }
 
+    /// The expected dividend ``E[D]``, flat part included.
     #[getter]
     fn expected_dividend(&self) -> f64 {
         self.inner.expected_dividend
     }
 
+    /// The expected net premium ``P - E[D]``.
     #[getter]
     fn net_premium(&self) -> f64 {
         self.inner.net_premium
     }
 
+    /// The expected dividend ratio ``E[D] / P``.
     #[getter]
     fn dividend_ratio(&self) -> f64 {
         self.inner.dividend_ratio

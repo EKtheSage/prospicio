@@ -95,8 +95,8 @@ fn policies(
     }
     if let Some(bad) = audits.iter().find(|a| a.0 >= effective.len()) {
         return Err(PyValueError::new_err(format!(
-            "an audit names policy {}, and there are {}",
-            bad.0 + 1,
+            "an audit names policy {} (counting from 0), and there are {}",
+            bad.0,
             effective.len()
         )));
     }

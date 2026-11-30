@@ -489,7 +489,9 @@ Proposed for the user's acceptance; each has a recommendation.
   from the premium less the flat dividend down to and including the premium
   less the flat dividend and the cap (a bounded loss distribution reaches
   the cap at a finite threshold; an unbounded one only approaches it, and a
-  target it never reaches in `f64` is refused); solving for the
+  target it never reaches in `f64` is refused; a target within four ulps of
+  the premium of either bound is taken as on it, since `P (1 - f)` and
+  `P - f P` can differ in the last place); solving for the
   share or the premium is left until a plan needs it. Python and R
   (#1219): `DeductiblePlan(expected_loss, aggregate_limit, expense,
   loss_conversion, tax_multiplier, uncollectible)` with `quote(charge)`
@@ -498,8 +500,11 @@ Proposed for the user's acceptance; each has a recommendation.
   `balance(charge, net_premium)` giving a `DividendResult`, all fields
   properties; R follows `retro_balance()` in taking the aggregate and the
   plan's parameters in one call: `deductible_quote()`, `dividend_evaluate()`,
-  `dividend_balance()` and `dividend_paid()`, each with the `unlimited_expected`
-  that turns the aggregate into a Table L.
+  `dividend_balance()`, each with the `unlimited_expected` that turns the
+  aggregate into a Table L, and `dividend_paid()`, which takes losses rather
+  than an aggregate. The realized dividend in Python and R refuses a loss or
+  a threshold that is missing or not finite (NaN would otherwise read as no
+  sliding dividend and pay the flat one); in Rust a NaN gives NaN.
 
 ## Validation
 

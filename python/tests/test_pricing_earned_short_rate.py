@@ -296,7 +296,11 @@ def test_bad_audits_are_refused():
         run({**book, "audits": [(0, "2024-03-15", math.nan)]})
     with pytest.raises(ValueError, match="finite"):
         run({**book, "audits": [(0, "2024-03-15", math.inf)]})
-    with pytest.raises(ValueError, match="an audit names policy 2, and there are 1"):
+    # The index counts from 0, as Python's do, and the message repeats it.
+    with pytest.raises(ValueError, match=r"an audit names policy 1 \(counting from 0\), and there are 1"):
         run({**book, "audits": [(1, "2024-03-15", 10.0)]})
+    big = 2**64 - 1
+    with pytest.raises(ValueError, match=f"an audit names policy {big} "):
+        run({**book, "audits": [(big, "2024-03-15", 10.0)]})
     with pytest.raises(ValueError, match="date"):
         run({**book, "audits": [(0, "not a date", 10.0)]})
