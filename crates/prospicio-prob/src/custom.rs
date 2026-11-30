@@ -316,6 +316,9 @@ impl Severity for Custom {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         self.or_nan(self.integrate(a, a + limit, |x, s| 2.0 * (x - a) * s))
     }
 }

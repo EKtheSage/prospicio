@@ -434,6 +434,9 @@ impl Severity for Gpd {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let below = (b.min(self.location) - a).max(0.0);
         below + self.excess_moments(a.max(self.location), b).0
@@ -445,6 +448,9 @@ impl Severity for Gpd {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let below = (b.min(self.location) - a).max(0.0);
         let m = a.max(self.location);

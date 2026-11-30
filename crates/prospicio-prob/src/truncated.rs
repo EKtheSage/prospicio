@@ -305,6 +305,16 @@ impl Truncated {
     fn layer_moments(&self, limit: f64, attachment: f64) -> (f64, f64) {
         let a = attachment.max(0.0);
         let b = a + limit;
+        // Where `a + limit` rounds, the window clamped from it would lose
+        // the limit's low bits (all of a limit below `ulp(a)`); otherwise
+        // the moments centred at the median keep their accuracy against the
+        // rounding noise in `S` that a quadrature from `a` would carry.
+        if b - a != limit {
+            let narrow = |j| crate::severity::narrow_layer(self, j, limit, a);
+            if let (Some(first), Some(second)) = (narrow(1), narrow(2)) {
+                return (first, (second - first * first).max(0.0));
+            }
+        }
         let c = (b.min(self.lower) - a).max(0.0);
         let (lo, hi) = self.clamp(a, b);
         if hi <= lo {

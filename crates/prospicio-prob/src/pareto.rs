@@ -250,6 +250,9 @@ impl Severity for Pareto {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         self.integral(0, a, a + limit)
     }
 
@@ -259,6 +262,9 @@ impl Severity for Pareto {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         2.0 * (self.integral(1, a, b) - a * self.integral(0, a, b))
     }

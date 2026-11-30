@@ -159,6 +159,9 @@ impl Severity for Lognormal {
         }
         let (mu, s) = (self.meanlog, self.sdlog);
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let z = |x: f64| {
             if x <= 0.0 {

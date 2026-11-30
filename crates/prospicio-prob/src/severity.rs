@@ -33,6 +33,9 @@ pub trait Severity: Distribution {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
         }
+        if let Some(m) = narrow_layer(self, 1, limit, attachment.max(0.0)) {
+            return m;
+        }
         self.stop_loss(attachment) - self.stop_loss(attachment + limit)
     }
 
@@ -84,9 +87,13 @@ pub trait Severity: Distribution {
         {
             return f64::INFINITY;
         }
-        // Beyond the support the integrand is zero.
-        let end = (a + limit).min(self.quantile(1.0).unwrap_or(f64::INFINITY));
-        survival_moment(self, 3, a, end - a, Some(self.stop_loss(a)))
+        // Beyond the support the integrand is zero. The width is clamped
+        // directly: `(a + limit) - a` drops a limit below `ulp(a)`.
+        let upper = self.quantile(1.0).unwrap_or(f64::INFINITY);
+        if a >= upper {
+            return 0.0;
+        }
+        survival_moment(self, 3, a, limit.min(upper - a), Some(self.stop_loss(a)))
     }
 
     /// The third raw moment `E[X^3]` (not central): `Some(f64::INFINITY)`
@@ -258,6 +265,26 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
         step = if w.is_finite() { w } else { a.max(1.0) };
     }
     let jf = f64::from(j);
+    if w == f64::INFINITY {
+        // The support is unbounded (`layer_third_moment` clamps to
+        // `quantile(1)`), so a survival function that reaches zero has
+        // underflowed, which a power-law tail does long before the octaves
+        // stop contributing. It is cut at `floor`, still a normal number,
+        // and `decaying_faded` carries the octaves on from there.
+        let floor = (s_a * 1e-250).max(f64::MIN_POSITIVE);
+        let g = |u: f64| {
+            let s = d.survival(a + u);
+            if s <= floor {
+                0.0
+            } else {
+                jf * u.powi(j - 1) * s
+            }
+        };
+        // Faded rather than cut off: `S` was already near the floor half
+        // way back, as it is not where the support ends from a moderate `S`.
+        let faded = |u: f64| d.survival(a + 0.5 * u) <= floor * 1e50;
+        return decaying_faded(&g, w, step / 4.0, &cuts, &faded);
+    }
     let g = |u: f64| {
         let s = d.survival(a + u);
         if s == 0.0 {
@@ -269,11 +296,35 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
     decaying(&g, w, step / 4.0, &cuts)
 }
 
+/// The `j`-th moment of the layer `limit` xs `a` when the layer is narrow
+/// against its attachment (`0 < limit < 1e-3 a`), integrated in distance
+/// from `a` ([`survival_moment`]); `None` for a wider layer. There `a + limit`
+/// drops the low bits of `limit` (all of them below `ulp(a)`), and closed
+/// forms in `a` and `a + limit` cancel.
+pub(crate) fn narrow_layer<D: Severity + ?Sized>(d: &D, j: i32, limit: f64, a: f64) -> Option<f64> {
+    (limit > 0.0 && limit < 1e-3 * a).then(|| survival_moment(d, j, a, limit, Some(d.stop_loss(a))))
+}
+
 /// `∫_0^extent g(u) du` for an integrand that vanishes from wherever it first
 /// does (a survival function times a power), on panels at `step 2^k` and at
 /// `cuts`. An infinite `extent` is followed until the panels stop
 /// contributing; an integral that keeps growing is infinite.
 pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f64]) -> f64 {
+    decaying_faded(g, extent, step, cuts, &|_| false)
+}
+
+/// [`decaying`], where on an infinite `extent` an integrand that has
+/// `faded` to zero at `u` (rather than ended there) is carried on as a
+/// power law: on `S(u) ~ c u^-α` whole octaves fall by `r = 2^(j - α)`, so
+/// the octave in which `g` faded is replaced by the geometric series from
+/// the octave before it, `o r / (1 - r)`, and `r >= 1` diverges.
+pub(crate) fn decaying_faded(
+    g: &dyn Fn(f64) -> f64,
+    extent: f64,
+    step: f64,
+    cuts: &[f64],
+    faded: &dyn Fn(f64) -> bool,
+) -> f64 {
     if extent.is_nan() || step.is_nan() {
         return f64::NAN;
     }
@@ -302,6 +353,8 @@ pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f
     let mut octave = 0.0;
     let mut falling = 0;
     let mut last = f64::INFINITY;
+    // The last three whole octaves past the cuts, oldest first.
+    let mut octaves = [f64::NAN; 3];
     for _ in 0..8192 {
         if lo >= extent {
             return total;
@@ -322,6 +375,16 @@ pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f
             }
         }
         if lo > 0.0 && g(lo) == 0.0 {
+            if extent == f64::INFINITY && faded(lo) {
+                let [older, before, partial] = octaves;
+                let r = before / older;
+                if r >= 1.0 - 1e-7 {
+                    return f64::INFINITY;
+                }
+                if r > 0.0 {
+                    return total - partial + before * r / (1.0 - r);
+                }
+            }
             return total;
         }
         // Rounding noise in `g` (a survival function formed as a
@@ -344,6 +407,7 @@ pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f
             if extent == f64::INFINITY && cuts.peek().is_none() {
                 falling = if octave < last { falling + 1 } else { 0 };
                 last = octave;
+                octaves = [octaves[1], octaves[2], octave];
                 if falling >= 4 && octave <= 1e-17 * total {
                     return total;
                 }
@@ -438,23 +502,26 @@ macro_rules! severity_from_moments {
                 }
                 use $crate::severity::Moments;
                 let a = attachment.max(0.0);
+                if let Some(m) = $crate::severity::narrow_layer(self, 1, limit, a) {
+                    return m;
+                }
                 self.partial(1, a, a + limit)
             }
 
-            /// `2 ∫_a^b (x - a) S(x) dx` with `b = a + limit`.
+            /// `2 ∫_a^b (x - a) S(x) dx` with `b = a + limit`, as
+            /// `2 (p2 - a p1)` from the closed forms unless that cancels
+            /// (a layer narrow against `a`, or a loss above `a` small
+            /// against `a`), when `2 (x - a) S(x)` is integrated directly.
             fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
                 if limit.is_nan() || attachment.is_nan() {
                     return f64::NAN;
                 }
                 use $crate::severity::Moments;
                 let a = attachment.max(0.0);
-                let b = a + limit;
-                if b.is_finite() && limit > 0.0 && limit < a {
-                    // A narrow layer far from zero: `p2 - a p1` would
-                    // cancel, so integrate `2 (x - a) S(x)` directly.
-                    let excess = $crate::severity::Severity::stop_loss(self, a);
-                    return $crate::severity::survival_moment(self, 2, a, limit, Some(excess));
+                if let Some(m) = $crate::severity::narrow_layer(self, 2, limit, a) {
+                    return m;
                 }
+                let b = a + limit;
                 let p1 = self.partial(1, a, b);
                 if p1 == 0.0 {
                     return 0.0;
@@ -463,7 +530,12 @@ macro_rules! severity_from_moments {
                 if p2 == f64::INFINITY {
                     return f64::INFINITY;
                 }
-                (2.0 * (p2 - a * p1)).max(0.0)
+                let excess = p2 - a * p1;
+                if excess <= 1e-3 * p2.abs() {
+                    let stop = $crate::severity::Severity::stop_loss(self, a);
+                    return $crate::severity::survival_moment(self, 2, a, limit, Some(stop));
+                }
+                2.0 * excess
             }
 
             fn third_moment(&self) -> Option<f64> {

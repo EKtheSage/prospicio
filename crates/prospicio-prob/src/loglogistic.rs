@@ -231,6 +231,9 @@ impl Severity for Loglogistic {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         self.partial(1, a, a + limit)
     }
 
@@ -240,6 +243,9 @@ impl Severity for Loglogistic {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let p1 = self.partial(1, a, b);
         if p1 == 0.0 {

@@ -263,3 +263,197 @@ fn mixture_of_shifted_narrow_components_keeps_its_variance() {
     let raw = g.layer_second_moment(5.0, 2.0) - g.layer(5.0, 2.0).powi(2);
     assert!(close(g.layer_variance(5.0, 2.0), raw, 1e-10));
 }
+
+/// A single-parameter Pareto above 100 with shape `alpha` that implements
+/// only the required [`Severity`] methods, so its third moments come from
+/// the default quadrature of the survival function; `cutoff`, when finite,
+/// ends the support there while `quantile(1)` still reports it unbounded.
+struct PowerTail {
+    alpha: f64,
+    cutoff: f64,
+}
+
+impl PowerTail {
+    fn new(alpha: f64) -> Self {
+        Self {
+            alpha,
+            cutoff: f64::INFINITY,
+        }
+    }
+}
+
+impl Distribution for PowerTail {
+    fn mean(&self) -> f64 {
+        100.0 * self.alpha / (self.alpha - 1.0)
+    }
+
+    fn variance(&self) -> f64 {
+        f64::NAN
+    }
+
+    fn cdf(&self, x: f64) -> f64 {
+        1.0 - self.survival(x)
+    }
+
+    fn survival(&self, x: f64) -> f64 {
+        if x >= self.cutoff {
+            0.0
+        } else if x <= 100.0 {
+            1.0
+        } else {
+            (100.0 / x).powf(self.alpha)
+        }
+    }
+
+    fn quantile(&self, p: f64) -> prospicio_core::Result<f64> {
+        Ok(100.0 * (1.0 - p).powf(-1.0 / self.alpha))
+    }
+}
+
+impl Severity for PowerTail {
+    fn lev(&self, limit: f64) -> f64 {
+        if limit <= 100.0 {
+            return limit;
+        }
+        let a1 = self.alpha - 1.0;
+        100.0 + 100.0 / a1 * (1.0 - (100.0 / limit).powf(a1))
+    }
+
+    fn layer_second_moment(&self, _limit: f64, _attachment: f64) -> f64 {
+        f64::NAN
+    }
+}
+
+#[test]
+fn power_law_third_moment_diverges_past_survival_underflow() {
+    // `S(x) = (100 / x)^α` underflows near `x = 1e110`, long before the
+    // octaves stop contributing: for `α <= 3` each octave adds at least as
+    // much as the one before, so the third moment is infinite.
+    for alpha in [2.5, 3.0] {
+        let got = PowerTail::new(alpha).layer_third_moment(f64::INFINITY, 0.0);
+        assert_eq!(got, f64::INFINITY, "alpha {alpha}: {got}");
+    }
+}
+
+#[test]
+fn power_law_third_moment_converges_past_survival_underflow() {
+    // `E[X^3] = 100^3 α / (α - 3)`. Near `α = 3` much of it lies past the
+    // point where `S` underflows (at `α = 3.01` about 15% beyond 1e85).
+    for (alpha, rel) in [(4.0, 1e-10), (3.5, 1e-9), (3.05, 1e-8), (3.01, 1e-8)] {
+        let got = PowerTail::new(alpha).layer_third_moment(f64::INFINITY, 0.0);
+        let want = 1e6 * alpha / (alpha - 3.0);
+        assert!(close(got, want, rel), "alpha {alpha}: {got} vs {want}");
+    }
+}
+
+#[test]
+fn a_support_that_ends_is_not_taken_for_a_power_law() {
+    // Flat at 1 up to 1e6 (`α` tiny), then zero: the octaves grow eightfold
+    // up to the end, which must not read as a divergent tail.
+    let d = PowerTail {
+        alpha: 1e-9,
+        cutoff: 1e6,
+    };
+    let got = d.layer_third_moment(f64::INFINITY, 0.0);
+    assert!(close(got, 1e18, 1e-6), "{got}");
+    // Light tails are unchanged: `E[X^3] = 6 θ^3` for an exponential.
+    let gamma = Gamma::new(1.0, 2.0).unwrap();
+    let got = gamma.layer_third_moment(f64::INFINITY, 0.0);
+    assert!(close(got, 48.0, 1e-12), "{got}");
+}
+
+#[test]
+fn a_layer_below_the_attachment_ulp_keeps_its_moments() {
+    // At `a = 2^54`, `a + 1 == a`; the layer 1 xs a of an exponential with
+    // mean 2^54 has `E[Y^k] = e^-1` to within `2^-54` for every `k`.
+    let a = 2.0f64.powi(54);
+    let want = (-1.0f64).exp();
+    let exponential = Exponential::new(a).unwrap();
+    let gamma = Gamma::new(1.0, a).unwrap();
+    let severities: [(&str, &dyn Severity); 2] =
+        [("exponential", &exponential), ("gamma", &gamma)];
+    for (name, d) in severities {
+        let got = [
+            d.layer(1.0, a),
+            d.layer_second_moment(1.0, a),
+            d.layer_third_moment(1.0, a),
+        ];
+        for (k, m) in got.into_iter().enumerate() {
+            assert!(close(m, want, 1e-12), "{name} moment {}: {m}", k + 1);
+        }
+    }
+}
+
+#[test]
+fn narrow_layers_at_the_median_keep_their_moments() {
+    // For `l = 1e-10 a`, `E[Y^k] = l^k S(a) (1 + O(l h(a)))`; a width
+    // formed as `(a + l) - a` would be off by up to `ulp(a) / l`, 2e-6.
+    let gamma = || sev(Gamma::new(2.0, 500.0).unwrap());
+    let severities: Vec<(&str, Box<dyn Severity>)> = vec![
+        ("gamma", Box::new(Gamma::new(2.0, 3.0).unwrap())),
+        ("lognormal", Box::new(Lognormal::new(5.0, 1.0).unwrap())),
+        ("weibull", Box::new(Weibull::new(0.7, 3.0).unwrap())),
+        ("pareto", Box::new(Pareto::new(100.0, 2.5).unwrap())),
+        ("burr", Box::new(Burr::new(3.0, 2.0, 10.0).unwrap())),
+        ("beta", Box::new(Beta::new(2.0, 3.0, 10.0).unwrap())),
+        ("loglogistic", Box::new(Loglogistic::new(3.0, 10.0).unwrap())),
+        ("inverse gamma", Box::new(InverseGamma::new(5.0, 10.0).unwrap())),
+        ("inverse gaussian", Box::new(InverseGaussian::new(5.0, 2.0).unwrap())),
+        ("gpd", Box::new(Gpd::new(0.3, 10.0).unwrap())),
+        (
+            "truncated",
+            Box::new(Truncated::new(gamma(), 100.0, 3000.0).unwrap()),
+        ),
+        ("affine", Box::new(Affine::new(gamma(), 2.0, 10.0).unwrap())),
+        ("power tail", Box::new(PowerTail::new(3.5))),
+    ];
+    for (name, d) in &severities {
+        let a = d.quantile(0.5).unwrap();
+        let l = 1e-10 * a;
+        let s = d.survival(a);
+        let got = [
+            d.layer(l, a) / l,
+            d.layer_second_moment(l, a) / (l * l),
+            d.layer_third_moment(l, a) / (l * l * l),
+        ];
+        for (k, m) in got.into_iter().enumerate() {
+            if name == &"power tail" && k == 1 {
+                continue;
+            }
+            assert!(close(m, s, 1e-8), "{name} moment {}: {m} vs {s}", k + 1);
+        }
+    }
+}
+
+#[test]
+fn moderate_layers_below_the_attachment_keep_the_closed_form() {
+    // Gamma(2, θ) has `S(x) = e^(-x/θ) (1 + x/θ)`, so with `t = l / θ`,
+    // `E[Y^2] = 2 e^(-a/θ) θ² [(1 + a/θ) P1 + P2]`, where
+    // `P1 = 1 - e^-t (1 + t)` and `P2 = 2 - e^-t (2 + 2t + t²)`.
+    let (theta, a, l) = (3.0, 100.0, 99.0);
+    let t: f64 = l / theta;
+    let p1 = 1.0 - (-t).exp() * (1.0 + t);
+    let p2 = 2.0 - (-t).exp() * (2.0 + 2.0 * t + t * t);
+    let want = 2.0 * (-a / theta).exp() * theta * theta * ((1.0 + a / theta) * p1 + p2);
+    let got = Gamma::new(2.0, theta).unwrap().layer_second_moment(l, a);
+    assert!(close(got, want, 1e-12), "{got} vs {want}");
+
+    // The families with closed limited moments: `E[Y^2]` for `l < a`
+    // matches the difference of limited second moments,
+    // `E[min(X, a + l)^2] - E[min(X, a)^2] - 2 a E[Y]`.
+    let severities: Vec<(&str, Box<dyn Severity>)> = vec![
+        ("burr", Box::new(Burr::new(3.0, 2.0, 10.0).unwrap())),
+        ("inverse gamma", Box::new(InverseGamma::new(5.0, 10.0).unwrap())),
+        ("inverse gaussian", Box::new(InverseGaussian::new(5.0, 2.0).unwrap())),
+        ("beta", Box::new(Beta::new(2.0, 3.0, 10.0).unwrap())),
+    ];
+    for (name, d) in &severities {
+        let a = d.quantile(0.3).unwrap();
+        let l = 0.99 * a;
+        let want = d.layer_second_moment(a + l, 0.0)
+            - d.layer_second_moment(a, 0.0)
+            - 2.0 * a * d.layer(l, a);
+        let got = d.layer_second_moment(l, a);
+        assert!(close(got, want, 1e-12), "{name}: {got} vs {want}");
+    }
+}

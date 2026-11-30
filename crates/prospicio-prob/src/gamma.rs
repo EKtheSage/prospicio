@@ -256,6 +256,9 @@ impl Severity for Gamma {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         if a <= self.mean() {
             self.lev(a + limit) - self.lev(a)
         } else {
@@ -271,6 +274,9 @@ impl Severity for Gamma {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let t = |k: i32, u: f64| self.tail_moment(k, u);
         (t(2, a) - t(2, b) - 2.0 * a * (t(1, a) - t(1, b))).max(0.0)

@@ -233,6 +233,9 @@ impl Severity for Ogive {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let shift = a - attachment;
         // 2 ∫_a^(a+l) (x − a) S(x) dx, with a negative attachment carried
         // as the sure part below 0.

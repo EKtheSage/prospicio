@@ -152,6 +152,9 @@ impl Severity for Affine {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         let (below, lo, hi) = self.split(a, a + limit);
         if hi <= lo {
             return below;
@@ -168,6 +171,9 @@ impl Severity for Affine {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let (c, lo, hi) = self.split(a, a + limit);
         if hi <= lo {
             return c * c;
