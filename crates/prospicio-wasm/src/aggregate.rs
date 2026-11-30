@@ -400,7 +400,9 @@ impl Tower {
     /// commissions and sliding scales that carry deficits forward read the
     /// path's earlier years. The result has dims `["kind", "layer",
     /// "year"]` with years 1 to `nYears`, the input of `Panel.applyTerm`
-    /// and `Panel.byReinsurerTerm`. The same as Rust's
+    /// and `Panel.byReinsurerTerm`. `nYears` is a whole number from 1 to
+    /// `Number.MAX_SAFE_INTEGER`; a value that is not a number throws a
+    /// `TypeError` rather than being converted. The same as Rust's
     /// `Tower::apply_term(&events.term_years(n_years)?)`.
     #[wasm_bindgen(js_name = applyTerm)]
     pub fn apply_term(
