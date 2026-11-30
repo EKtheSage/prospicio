@@ -318,3 +318,55 @@ fn refusals() {
     assert!(derive_premium(1.0, &[Expense::loss(0.1)]).is_err());
     assert!(derive_premium(1.0, &[Expense::premium(1.0)]).is_err());
 }
+
+/// Ties share one interval of ranks, unsorted atoms get their own, and the
+/// intervals partition [0, 1].
+#[test]
+fn rank_bounds_share_ties() {
+    let b = rank_bounds(&[3.0, 1.0, 3.0, 2.0], &[0.25, 0.25, 0.25, 0.25]);
+    assert_eq!(b, vec![(0.5, 1.0), (0.0, 0.25), (0.5, 1.0), (0.25, 0.5)]);
+}
+
+/// The factor's probability of default averaged over a rank interval is
+/// the midpoint-rule integral of `p(u)` over it, the widths-weighted
+/// averages over a partition sum to `p`, and they rise with the rank.
+#[test]
+fn the_default_given_rank_averages_the_factor() {
+    let (p, rho) = (0.1_f64, 0.5_f64);
+    let q = norm_quantile(p);
+    let given = |u: f64| norm_cdf((q + rho.sqrt() * norm_quantile(u)) / (1.0 - rho).sqrt());
+    for (lo, hi) in [(0.2, 0.3), (0.9, 0.95), (0.0, 0.01), (0.99, 1.0)] {
+        let n = 200_000;
+        let h = (hi - lo) / n as f64;
+        let quad: f64 = (0..n)
+            .map(|i| given(lo + (i as f64 + 0.5) * h))
+            .sum::<f64>()
+            / n as f64;
+        let got = default_given_rank(p, q, rho, lo, hi);
+        assert!(
+            (got - quad).abs() < 1e-6 * quad.max(1e-3),
+            "({lo}, {hi}]: {got} vs {quad}"
+        );
+    }
+    let cuts = [0.0, 0.1, 0.35, 0.5, 0.8, 0.97, 0.999, 1.0];
+    let averages: Vec<f64> = cuts
+        .windows(2)
+        .map(|w| default_given_rank(p, q, rho, w[0], w[1]))
+        .collect();
+    let total: f64 = cuts
+        .windows(2)
+        .zip(&averages)
+        .map(|(w, a)| (w[1] - w[0]) * a)
+        .sum();
+    assert!((total - p).abs() < 1e-14, "{total}");
+    assert!(averages.windows(2).all(|w| w[0] < w[1]), "{averages:?}");
+    // Without the factor, or at a certain probability, it is p.
+    assert_eq!(default_given_rank(p, q, 0.0, 0.2, 0.3), p);
+    assert_eq!(default_given_rank(1.0, f64::INFINITY, rho, 0.2, 0.3), 1.0);
+    assert_eq!(
+        default_given_rank(0.0, f64::NEG_INFINITY, rho, 0.2, 0.3),
+        0.0
+    );
+    // A point interval takes the value at the point.
+    assert!((default_given_rank(p, q, rho, 0.5, 0.5) - given(0.5)).abs() < 1e-15);
+}
