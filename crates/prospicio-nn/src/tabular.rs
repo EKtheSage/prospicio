@@ -677,9 +677,12 @@ fn train_heads(
             if held_weight[k] <= 0.0 {
                 continue;
             }
+            // Rows of weight 0 are left out, as in fitting: 0 times an
+            // infinite or undefined deviance would make the score NaN.
             let dev = holdout
                 .iter()
                 .zip(&out)
+                .filter(|(i, _)| d.weights[**i] > 0.0)
                 .map(|(&i, c)| {
                     let mu = h.link.inverse(d.offset[i] + c);
                     d.weights[i] * h.family.unit_deviance(d.y[i], mu)
@@ -1331,5 +1334,33 @@ mod tests {
             .embedding("brand", 0)
             .head(Head::new("f", Family::Poisson));
         assert!(s.fit_heads(&b.design, &t).is_err());
+    }
+    #[test]
+    fn zero_weight_rows_stay_out_of_the_holdout_score() {
+        // A severity head on policies without claims: response 0, outside
+        // the gamma's range, at weight 0. The early-stopping score skips
+        // those rows as fitting does, so it stays finite.
+        let b = book(400, 52);
+        let mut s = TabularNet::new()
+            .embedding("brand", 1)
+            .hidden(&[4])
+            .head(Head::new("sev", Family::Gamma));
+        s.epochs = 4;
+        s.batch_size = 64;
+        s.seed = 5;
+        s.early_stopping = Some(EarlyStopping {
+            validation_share: 0.5,
+            patience: 10,
+        });
+        assert!(
+            b.severity
+                .iter()
+                .zip(&b.counts)
+                .any(|(y, c)| *y == 0.0 && *c == 0.0)
+        );
+        let t = [Target::new(&b.severity).weights(&b.counts)];
+        let fit = s.fit_heads(&b.design, &t).unwrap();
+        assert!(!fit.validation_history().is_empty());
+        assert!(fit.validation_history().iter().all(|v| v.is_finite()));
     }
 }

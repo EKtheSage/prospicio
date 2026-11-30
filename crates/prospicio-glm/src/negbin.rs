@@ -54,9 +54,11 @@ impl Model for NegativeBinomialGlm {
 
     /// Starts from the Poisson GLM's means and `θ` by the method of
     /// moments, then alternates as in the [module](self). Fails if the
+    /// tolerance is not finite and positive, `max_iterations` is 0, the
     /// response is not a count or `θ` does not settle (an overdispersion
     /// too small to estimate drives it to infinity: use the Poisson GLM).
     fn fit(&self, design: &Design, y: &[f64]) -> Result<NegativeBinomialFit> {
+        crate::check_iterations(self.tolerance, self.max_iterations)?;
         let w = design.weights();
         let mut fit = Glm::new(Family::Poisson, self.link).fit(design, y)?;
         let mut theta = theta_ml(y, fit.fitted(), w)?;

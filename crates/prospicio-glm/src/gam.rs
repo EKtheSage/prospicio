@@ -934,6 +934,41 @@ struct Trial {
     deviance: f64,
 }
 
+/// `tr(A⁻¹ M)` for `A = L Lᵀ`, with `l` its `p × p` row-major Cholesky
+/// factor and `m` a `p × p` matrix.
+///
+/// With `gⱼ = L⁻¹ eⱼ`, column `j` of `L⁻¹` (zero above row `j`),
+/// `(A⁻¹)ᵢⱼ = gᵢ · gⱼ`: one forward substitution per column, from row `j`
+/// down, and the dot products of the pairs, about `p³/3` operations
+/// against about `2p³/3` for the full inverse, which also back-substitutes
+/// every column. The sum has the full inverse's terms.
+fn inverse_trace(l: &[f64], p: usize, m: &[f64]) -> f64 {
+    let g: Vec<Vec<f64>> = (0..p)
+        .map(|j| {
+            let mut x = vec![0.0; p];
+            x[j] = 1.0 / l[j * p + j];
+            for i in j + 1..p {
+                let dot: f64 = (j..i).map(|k| l[i * p + k] * x[k]).sum();
+                x[i] = -dot / l[i * p + i];
+            }
+            x
+        })
+        .collect();
+    let mut trace = 0.0;
+    for i in 0..p {
+        for j in 0..=i {
+            // gᵢ is zero above row i ≥ j.
+            let inv: f64 = (i..p).map(|k| g[i][k] * g[j][k]).sum();
+            trace += if i == j {
+                inv * m[i * p + i]
+            } else {
+                inv * (m[i * p + j] + m[j * p + i])
+            };
+        }
+    }
+    trace
+}
+
 /// Penalized IRLS where the columns `exp_cols` enter as `exp(θ)`:
 /// `η = X β(θ)` with `βⱼ = exp(θⱼ)` there and `βⱼ = θⱼ` elsewhere, the
 /// deviance plus `θᵀ S θ` minimized over `θ` by Gauss–Newton (Fisher
@@ -1085,7 +1120,7 @@ impl Model for Gam {
 
     fn fit(&self, design: &Design, y: &[f64]) -> Result<GamFit> {
         let glm = self.glm;
-        glm.family.validate()?;
+        glm.check_settings()?;
         if self.smooths.is_empty() && self.tensors.is_empty() {
             return Err(Error::InvalidParameter {
                 name: "smooths",
@@ -1200,7 +1235,8 @@ impl Model for Gam {
                 let (fit, hessian) = irls_exp(&glm, &x, y, &theta0, &s, &exp_cols)?;
                 *warm_theta.borrow_mut() = Some(fit.beta.clone());
                 // edf = tr((JᵀWJ − E + S)⁻¹ JᵀWJ), scam's influence with the
-                // Newton Hessian.
+                // Newton Hessian, taken directly: p − tr(A⁻¹ (S − E)) lost
+                // most of its digits at large smoothing parameters.
                 let mut a = hessian;
                 for (v, si) in a.iter_mut().zip(&s) {
                     *v += si;
@@ -1208,14 +1244,7 @@ impl Model for Gam {
                 let l = cholesky(&a, p).ok_or_else(|| {
                     Error::Data("the penalized Hessian is not positive definite".into())
                 })?;
-                let inv = cholesky_inverse(&l, p);
-                let edf: f64 = (0..p)
-                    .map(|i| {
-                        (0..p)
-                            .map(|k| inv[i * p + k] * fit.information[k * p + i])
-                            .sum::<f64>()
-                    })
-                    .sum();
+                let edf = inverse_trace(&l, p, &fit.information);
                 let deviance = dev(glm.family, y, &fit.mu, w);
                 return Ok(Trial {
                     irls: fit,
@@ -1236,22 +1265,21 @@ impl Model for Gam {
                 Some(&s),
             )?;
             *warm.borrow_mut() = Some(fit.mu.clone());
-            // edf = tr((XᵀWX + S)⁻¹ XᵀWX) = p - tr((XᵀWX + S)⁻¹ S).
+            // edf = tr((XᵀWX + S)⁻¹ XᵀWX), taken directly: p - tr((XᵀWX +
+            // S)⁻¹ S) subtracts nearly equal numbers at large smoothing
+            // parameters (to 4e-6 relative on the parity tests' trials).
             let mut a = fit.information.clone();
             for (v, si) in a.iter_mut().zip(&s) {
                 *v += si;
             }
             let l = cholesky(&a, p)
                 .ok_or_else(|| Error::Data("the penalized system is singular".into()))?;
-            let inv = cholesky_inverse(&l, p);
-            let trace: f64 = (0..p)
-                .map(|i| (0..p).map(|k| inv[i * p + k] * s[k * p + i]).sum::<f64>())
-                .sum();
+            let edf = inverse_trace(&l, p, &fit.information);
             let deviance = dev(glm.family, y, &fit.mu, w);
             Ok(Trial {
                 irls: fit,
                 penalty: s,
-                edf: p as f64 - trace,
+                edf,
                 deviance,
             })
         };
