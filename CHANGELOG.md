@@ -43,6 +43,33 @@ under "Unreleased" until then.
   rounding takes to zero (moved from the ESG); its input must be
   semidefinite, a negative pivot being taken for rounding noise (#1209).
 - Python: `Svensson.fit` releases the GIL while it fits (#1209).
+- `simulate_events`, `simulate_events_weighted`, `EventLossTable::simulate`,
+  `Hawkes::annual_counts` and `Hawkes::event_set` simulate their years in
+  parallel blocks, each block into one buffer instead of a vector per year,
+  and `prospicio-pricing`'s `frontier_events`, `frontier_annual` and
+  `frontier_grid` evaluate their structures in parallel; every result is
+  the same bits as before and on any number of threads (#970, #1218).
+- A reinsurer panel saves to JSON: `Panel::to_json` and `Panel::from_json`
+  (`"format": "risk_rs.panel"`, version 1), and in the tower's document
+  with `Tower::to_json_with_panel` and `Tower::from_json_with_panel`, which
+  write and read a `"panel"` key beside the stages at tower format version
+  11. `Tower::to_json` writes what it wrote before, and `Tower::from_json`
+  reads a version 11 document and leaves the panel out. Builds older than
+  this one refuse a version 11 document. A loaded panel equals the saved
+  one bit for bit and draws the same defaults (#1217).
+- JavaScript: `Tower.fromJson` keeps the panel a tower's document carries
+  (`tower.panel`, `withPanel`, `withoutPanel`, written back by `toJson`),
+  and a new `Panel` class has `fromJson`, `toJson`, `reinsurers`, `apply`
+  and `byReinsurer`, with the core's draws for the same seed (#1217).
+- `Book::panel` places a book's annual covers with a reinsurer `Panel`, and
+  `Book::ledger` with a tower then books a `reinsurance bad debt` row: the
+  panel's expected credit loss at each atom of the gross source,
+  `(1 - R) (E - C)^+` times each reinsurer's probability of default given
+  the atom's gross-loss rank (the one-factor model averaged exactly over
+  the rank interval), so the row's mean is the expected credit loss that
+  `Panel::apply` simulates. On a walk or a peel it is a buy group of its
+  own after the covers; on the consolidated face an obligation of the net
+  position. A ledger without a panel is unchanged. (#1215)
 
 ### Breaking changes
 
@@ -75,6 +102,10 @@ under "Unreleased" until then.
   `ifrs17::reinsurance::ReinsuranceHeld::recognise` refuse coverage units
   whose length differs from the cash flows' periods with
   `Error::LengthMismatch`, as `Group::add_contracts` already did (#1210).
+- Aggregate: `Hawkes::event_set` asks `Sync` of its severity, as
+  `simulate_events` does, since its years now run in parallel; every
+  distribution of `prospicio-prob` is `Sync`, and an R function as the
+  severity still runs the years in order (#1218).
 
 ### Fixes
 
@@ -83,6 +114,8 @@ under "Unreleased" until then.
   turn the total into NaN (0 times infinity). An undefined deviance still
   fails at weight 0. The CANN and tabular networks' early-stopping scores
   leave rows of weight 0 out, as their fits do (#1212).
+- The Python site's user guide sidebar sections collapse again when their
+  chevron is clicked; they used to spring back open (#1224).
 
 ### Models
 
@@ -129,6 +162,26 @@ under "Unreleased" until then.
   (#1210).
 - `Separation` and `ApcGlm` check that every consecutive age and origin is one
   origin period apart, not only the first two ages (#1210).
+
+### Pricing
+
+- Short-rate cancellations and audit premium adjustments in
+  `prospicio_pricing::earned`: `Policy::cancelled_short_rate` keeps a
+  penalty share of the pro-rata unearned premium (`ShortRate::Penalty`)
+  or reads a caller's short-rate table (`ShortRate::Table`,
+  `ShortRateTable`), earned on the last day in force, and
+  `Policy::audited` books an audit adjustment written and earned on its
+  date; `earned_exposure`, `earned_between` and `unearned_at` carry both,
+  and unearned premium still rolls forward as opening plus written less
+  earned (#1216).
+- `retro::DeductiblePlan` prices a large deductible policy with a
+  per-occurrence deductible and an aggregate limit from a Table L: the
+  insurer's per-occurrence and aggregate excess, the insured's expected
+  reimbursement, the premium with a loss conversion factor, tax multiplier
+  and uncollectible loading, and the insured's expected cost.
+  `retro::DividendPlan` gives a participating policy's expected dividend
+  (flat, sliding and capped) from the savings, and balances its threshold
+  to a target net premium. Not yet bound in Python or R (#1214).
 
 ## 0.4.0 (2026-11-29)
 
