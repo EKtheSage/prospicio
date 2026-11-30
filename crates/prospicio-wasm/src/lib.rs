@@ -30,7 +30,9 @@ mod predictive;
 mod pricing;
 mod prob;
 mod reserving;
-pub use aggregate::{Count, EventSet, Grid, Tower, fft, occurrence_pml, oep, simulate_events};
+pub use aggregate::{
+    Count, EventSet, Grid, Panel, Tower, fft, occurrence_pml, oep, simulate_events,
+};
 pub use predictive::Predictive;
 pub use pricing::{Distortion, price, price_at_cost_of_capital};
 

@@ -1,5 +1,7 @@
 //! Saving and loading reinsurance programmes: [`Tower::to_json`] and
-//! [`Tower::from_json`], a versioned JSON document per tower.
+//! [`Tower::from_json`], a versioned JSON document per tower, and a
+//! reinsurer panel ([`Panel`]) on its own ([`Panel::to_json`]) or in the
+//! tower's document ([`Tower::to_json_with_panel`]).
 //!
 //! The document lists the stages in inuring order, each a list of layers
 //! with every term. Loading rebuilds each layer through the same validated
@@ -56,6 +58,36 @@
 //! A disappearing deductible ([`Layer::disappearing`]) is
 //! `"disappearing": end` (format version 10); a layer without the key has
 //! none.
+//!
+//! # The panel
+//!
+//! A reinsurer panel stays a value of its own, applied to the tower's
+//! result (`docs/design/reinsurer-default.md`, decision (a)), but it can
+//! travel in the tower's document, so that a front end reads the programme
+//! and its security from one file: [`Tower::to_json_with_panel`] writes a
+//! `"panel"` key beside the stages (format version 11) and
+//! [`Tower::from_json_with_panel`] reads the tower and the panel, if there
+//! is one. [`Tower::from_json`] reads a version 11 document and leaves the
+//! panel out. The panel's own document, [`Panel::to_json`], is
+//! `{"format": "risk_rs.panel", "format_version": 1, ...}` with the keys of
+//! the `"panel"` object:
+//!
+//! ```json
+//! {"reinsurers": [{"name": "Re A", "probability": 0.02, "recovery": 0.4,
+//!                  "collateral": 0.0, "correlation": 0.2}, ...],
+//!  "lines": [{"reinsurer": "Re A", "layer": "5x5", "line": 0.5}, ...],
+//!  "driver": [...]}
+//! ```
+//!
+//! Reinsurers are listed in panel order (the order they draw in) and lines
+//! in the order they were given, each naming its reinsurer; `"driver"`
+//! ([`Panel::driver`]) is written only when the panel has one, and a
+//! missing `"collateral"` or `"correlation"` reads as 0. Loading rebuilds
+//! the panel through [`Panel::new`], [`Panel::line`] and [`Panel::driver`],
+//! so a panel those refuse is refused, and a loaded panel equals the saved
+//! one bit for bit. As with a panel built in code, whether its lines name
+//! the tower's layers and sum to 1 is checked when it is applied
+//! ([`Panel::apply`]), not when it is saved or loaded.
 
 use prospicio_core::{Error, Result};
 use prospicio_prob::serial::json::{self, float, num, object, to_f64};
@@ -63,19 +95,26 @@ use serde_json::{Map, Value, json};
 
 use crate::deal::{DealScale, Deduction};
 use crate::pnl::ExpenseBasis;
-use crate::reinsurance::{Basis, Commission, Layer, LimitAllocation, LossSensitivePremium, Tower};
+use crate::reinsurance::{
+    Basis, Commission, Layer, LimitAllocation, LossSensitivePremium, Panel, Reinsurer, Tower,
+};
 use crate::timeline::CoverBasis;
 
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
-/// the oldest version that reads it: 10 with a disappearing deductible, 9
+/// the oldest version that reads it: 11 with a panel
+/// ([`Tower::to_json_with_panel`]), 10 with a disappearing deductible, 9
 /// with a franchise, nth-event or
 /// top-and-drop cover, 8 with a no-claims bonus, 7 with a scoped layer, 6 with interlocking, 5 with a cover basis, 4 with a deal scale, 3 when a layer has brokerage,
 /// deductions or a scale read before annual terms, 2 when a layer carries
 /// deficits or credits over a term (which older readers would drop), else
 /// 1.
-const FORMAT_VERSION: u64 = 10;
+const FORMAT_VERSION: u64 = 11;
+/// Value of a panel document's `format` field.
+const PANEL_FORMAT: &str = "risk_rs.panel";
+/// The newest panel format version this build reads.
+const PANEL_FORMAT_VERSION: u64 = 1;
 
 impl Tower {
     /// The programme as a JSON document; [`from_json`](Self::from_json)
@@ -94,6 +133,64 @@ impl Tower {
     /// assert_eq!(back, tower);
     /// ```
     pub fn to_json(&self) -> String {
+        serde_json::to_string(&self.document()).expect("a JSON value serializes")
+    }
+
+    /// The programme and its reinsurer panel as one JSON document: the
+    /// tower's document ([`to_json`](Self::to_json)) with the panel under
+    /// `"panel"`, at format version 11.
+    /// [`from_json_with_panel`](Self::from_json_with_panel) reads both
+    /// back; [`from_json`](Self::from_json) reads the tower alone. The
+    /// panel is written as it is: whether its lines name this tower's
+    /// layers and sum to 1 is checked when it is applied ([`Panel::apply`]).
+    ///
+    /// ```
+    /// use prospicio_aggregate::{Layer, Panel, Reinsurer, Tower};
+    ///
+    /// let tower = Tower::new(vec![Layer::xol("5x5", 5.0, 5.0).unwrap()]).unwrap();
+    /// let panel = Panel::new(vec![
+    ///     Reinsurer::new("Re A", 0.02, 0.4).unwrap(),
+    ///     Reinsurer::new("Re B", 0.01, 0.4).unwrap().collateral(2.0).unwrap(),
+    /// ])
+    /// .unwrap()
+    /// .line("Re A", "5x5", 0.6)
+    /// .unwrap()
+    /// .line("Re B", "5x5", 0.4)
+    /// .unwrap();
+    /// let text = tower.to_json_with_panel(&panel);
+    /// let (back, read) = Tower::from_json_with_panel(&text).unwrap();
+    /// assert_eq!(back, tower);
+    /// assert_eq!(read, Some(panel));
+    /// assert_eq!(Tower::from_json(&text).unwrap(), tower);
+    /// ```
+    pub fn to_json_with_panel(&self, panel: &Panel) -> String {
+        let mut doc = self.document();
+        doc["format_version"] = Value::from(11);
+        doc["panel"] = Value::Object(panel_json(panel));
+        serde_json::to_string(&doc).expect("a JSON value serializes")
+    }
+
+    /// Reads a document written by
+    /// [`to_json_with_panel`](Self::to_json_with_panel) or
+    /// [`to_json`](Self::to_json): the tower, and its panel if the document
+    /// has one (`None` without a `"panel"` key). Fails where
+    /// [`from_json`](Self::from_json) fails, on a `"panel"` that is not an
+    /// object, and on a panel that [`Panel::new`], [`Panel::line`] or
+    /// [`Panel::driver`] refuses.
+    pub fn from_json_with_panel(text: &str) -> Result<(Self, Option<Panel>)> {
+        let doc = parse(text)?;
+        let top = object(&doc, "document")?;
+        let tower = Self::from_document(top)?;
+        let panel = match top.get("panel") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(m)) => Some(panel_from(m)?),
+            Some(_) => return Err(Error::Data("the panel must be a JSON object".into())),
+        };
+        Ok((tower, panel))
+    }
+
+    /// The tower's document as a JSON value.
+    fn document(&self) -> Value {
         let mut stages: Vec<Value> = Vec::new();
         for (layer, &stage) in self.layers.iter().zip(&self.stages) {
             if stage == stages.len() {
@@ -150,16 +247,22 @@ impl Tower {
         if self.interlocking {
             doc["interlocking"] = Value::Bool(true);
         }
-        serde_json::to_string(&doc).expect("a JSON value serializes")
+        doc
     }
 
     /// Reads a document written by [`to_json`](Self::to_json). Fails on
     /// malformed JSON, another format, a newer format version, an unknown
-    /// basis, or a term the layer builders refuse.
+    /// basis, or a term the layer builders refuse. A document with a panel
+    /// ([`to_json_with_panel`](Self::to_json_with_panel)) gives its tower;
+    /// [`from_json_with_panel`](Self::from_json_with_panel) reads the panel
+    /// too.
     pub fn from_json(text: &str) -> Result<Self> {
-        let doc: Value = serde_json::from_str(text)
-            .map_err(|e| Error::Data(format!("not a JSON document: {e}")))?;
-        let top = object(&doc, "document")?;
+        let doc = parse(text)?;
+        Self::from_document(object(&doc, "document")?)
+    }
+
+    /// The tower of a parsed document.
+    fn from_document(top: &Map<String, Value>) -> Result<Self> {
         match top.get("format").and_then(Value::as_str) {
             Some(FORMAT) => {}
             other => {
@@ -211,6 +314,141 @@ impl Tower {
         }
         Ok(tower)
     }
+}
+
+impl Panel {
+    /// The panel as a JSON document of its own (`"format":
+    /// "risk_rs.panel"`, version 1); [`from_json`](Self::from_json) reads it
+    /// back to an equal panel. The keys are those of the `"panel"` object
+    /// in a tower's document ([`Tower::to_json_with_panel`]).
+    ///
+    /// ```
+    /// use prospicio_aggregate::{Panel, Reinsurer};
+    ///
+    /// let panel = Panel::new(vec![
+    ///     Reinsurer::new("Re A", 0.02, 0.4).unwrap().correlation(0.2).unwrap(),
+    /// ])
+    /// .unwrap()
+    /// .line("Re A", "5x5", 1.0)
+    /// .unwrap();
+    /// assert_eq!(Panel::from_json(&panel.to_json()).unwrap(), panel);
+    /// ```
+    pub fn to_json(&self) -> String {
+        let mut doc = Map::new();
+        doc.insert("format".into(), Value::from(PANEL_FORMAT));
+        doc.insert("format_version".into(), Value::from(PANEL_FORMAT_VERSION));
+        doc.extend(panel_json(self));
+        serde_json::to_string(&doc).expect("a JSON value serializes")
+    }
+
+    /// Reads a document written by [`to_json`](Self::to_json). Fails on
+    /// malformed JSON, another format, a newer format version, and a panel
+    /// that [`Panel::new`], [`Panel::line`] or [`Panel::driver`] refuses.
+    pub fn from_json(text: &str) -> Result<Self> {
+        let doc = parse(text)?;
+        let top = object(&doc, "document")?;
+        match top.get("format").and_then(Value::as_str) {
+            Some(PANEL_FORMAT) => {}
+            other => {
+                return Err(Error::Data(format!(
+                    "not a panel document: format {other:?}, expected {PANEL_FORMAT:?}"
+                )));
+            }
+        }
+        json::format_version(top, PANEL_FORMAT_VERSION)?;
+        panel_from(top)
+    }
+}
+
+fn parse(text: &str) -> Result<Value> {
+    serde_json::from_str(text).map_err(|e| Error::Data(format!("not a JSON document: {e}")))
+}
+
+/// The panel's keys: its reinsurers in panel order, its lines in the order
+/// given, and its driver when it has one.
+fn panel_json(p: &Panel) -> Map<String, Value> {
+    let reinsurers: Vec<Value> = p
+        .reinsurers
+        .iter()
+        .map(|r| {
+            json!({
+                "name": r.name,
+                "probability": num(r.probability),
+                "recovery": num(r.recovery),
+                "collateral": num(r.collateral),
+                "correlation": num(r.correlation),
+            })
+        })
+        .collect();
+    let lines: Vec<Value> = p
+        .lines
+        .iter()
+        .map(|l| {
+            json!({
+                "reinsurer": p.reinsurers[l.reinsurer].name,
+                "layer": l.layer,
+                "line": num(l.line),
+            })
+        })
+        .collect();
+    let mut m = Map::new();
+    m.insert("reinsurers".into(), Value::Array(reinsurers));
+    m.insert("lines".into(), Value::Array(lines));
+    if let Some(d) = &p.driver {
+        m.insert(
+            "driver".into(),
+            Value::Array(d.iter().map(|&x| num(x)).collect()),
+        );
+    }
+    m
+}
+
+/// A panel from its keys, through the validated builders.
+fn panel_from(m: &Map<String, Value>) -> Result<Panel> {
+    let text = |m: &Map<String, Value>, name: &str, what: &str| -> Result<String> {
+        m.get(name)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| Error::Data(format!("each {what} needs a {name} as text")))
+    };
+    let or_zero = |m: &Map<String, Value>, name: &str| match m.get(name) {
+        None | Some(Value::Null) => Ok(0.0),
+        Some(v) => to_f64(v, name),
+    };
+    let reinsurers = array(m, "reinsurers")?
+        .iter()
+        .map(|r| {
+            let r = object(r, "reinsurer")?;
+            Reinsurer::new(
+                &text(r, "name", "reinsurer")?,
+                float(r, "probability")?,
+                float(r, "recovery")?,
+            )?
+            .collateral(or_zero(r, "collateral")?)?
+            .correlation(or_zero(r, "correlation")?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut panel = Panel::new(reinsurers)?;
+    for l in array(m, "lines")? {
+        let l = object(l, "line")?;
+        panel = panel.line(
+            &text(l, "reinsurer", "line")?,
+            &text(l, "layer", "line")?,
+            float(l, "line")?,
+        )?;
+    }
+    match m.get("driver") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(d)) => {
+            panel = panel.driver(
+                d.iter()
+                    .map(|x| to_f64(x, "driver"))
+                    .collect::<Result<Vec<_>>>()?,
+            )?;
+        }
+        Some(_) => return Err(Error::Data("driver must be a list".into())),
+    }
+    Ok(panel)
 }
 
 fn pairs_json(anchors: &[(f64, f64)]) -> Value {
@@ -1097,7 +1335,7 @@ mod tests {
         assert!(Tower::from_json("not json").is_err());
         assert!(Tower::from_json(&good.replace("risk_rs.tower", "risk_rs.distribution")).is_err());
         assert!(
-            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":11"))
+            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":12"))
                 .is_err()
         );
         assert!(Tower::from_json(&good.replace("\"loss\"", "\"cat\"")).is_err());
@@ -1141,5 +1379,152 @@ mod tests {
         assert!(Tower::from_json(&terms(r#""sliding_scale":[[0.3]]"#)).is_err());
         assert!(Tower::from_json(&terms(r#""profit_commission":{"share":0.2}"#)).is_err());
         assert!(Tower::from_json(&good.replace("\"stages\":[[", "\"stages\":[[],[")).is_err());
+    }
+
+    fn panel() -> Panel {
+        Panel::new(vec![
+            Reinsurer::new("Re A", 0.1 + 0.2, 1.0 / 3.0)
+                .unwrap()
+                .collateral(1e-300)
+                .unwrap()
+                .correlation(0.2)
+                .unwrap(),
+            Reinsurer::new("Re B", 0.0, 0.4).unwrap(),
+        ])
+        .unwrap()
+        .line("Re B", "2x1", 0.7)
+        .unwrap()
+        .line("Re A", "free", 1.0)
+        .unwrap()
+        .line("Re A", "2x1", 0.3)
+        .unwrap()
+    }
+
+    #[test]
+    fn a_panel_round_trips_bit_for_bit() {
+        let bits = |p: &Panel| -> Vec<u64> {
+            p.reinsurers
+                .iter()
+                .flat_map(|r| [r.probability, r.recovery, r.collateral, r.correlation])
+                .chain(p.lines.iter().map(|l| l.line))
+                .chain(p.driver.iter().flatten().copied())
+                .map(f64::to_bits)
+                .collect()
+        };
+        let plain = panel();
+        let text = plain.to_json();
+        assert!(text.starts_with(r#"{"format":"risk_rs.panel","format_version":1,"#));
+        assert!(!text.contains("driver"));
+        let back = Panel::from_json(&text).unwrap();
+        assert_eq!(back, plain);
+        assert_eq!(bits(&back), bits(&plain));
+        assert_eq!(back.to_json(), text);
+        // Lines keep the order they were given in, across reinsurers.
+        let layers: Vec<&str> = back.lines.iter().map(|l| l.layer.as_str()).collect();
+        assert_eq!(layers, ["2x1", "free", "2x1"]);
+        let driven = plain.driver(vec![0.1, -2.5, 1e300, 1.0 / 7.0]).unwrap();
+        let back = Panel::from_json(&driven.to_json()).unwrap();
+        assert_eq!(back, driven);
+        assert_eq!(bits(&back), bits(&driven));
+    }
+
+    #[test]
+    fn a_tower_carries_its_panel_at_version_11() {
+        let tower = programme();
+        let plain = tower.to_json();
+        let text = tower.to_json_with_panel(&panel());
+        assert!(text.contains("\"format_version\":11"));
+        assert!(!plain.contains("panel") && plain.contains("\"format_version\":2"));
+        let (back, read) = Tower::from_json_with_panel(&text).unwrap();
+        assert_eq!(back, tower);
+        assert_eq!(read, Some(panel()));
+        assert_eq!(back.to_json_with_panel(&panel()), text);
+        // The tower alone reads the same tower and leaves the panel out.
+        assert_eq!(Tower::from_json(&text).unwrap(), tower);
+        // A document without a panel gives none.
+        assert_eq!(
+            Tower::from_json_with_panel(&plain).unwrap(),
+            (tower.clone(), None)
+        );
+        let null = plain.replacen('{', r#"{"panel":null,"#, 1);
+        assert_eq!(Tower::from_json_with_panel(&null).unwrap().1, None);
+        // The panel's keys are the same in both documents.
+        let own: Value = serde_json::from_str(&panel().to_json()).unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        for key in ["reinsurers", "lines"] {
+            assert_eq!(own[key], doc["panel"][key], "{key}");
+        }
+    }
+
+    #[test]
+    fn a_panel_reads_missing_collateral_and_correlation_as_zero() {
+        let text = r#"{"format":"risk_rs.panel","format_version":1,
+            "reinsurers":[{"name":"Re A","probability":0.01,"recovery":0.5}],
+            "lines":[{"reinsurer":"Re A","layer":"L","line":1.0}]}"#;
+        let p = Panel::from_json(text).unwrap();
+        let want = Panel::new(vec![Reinsurer::new("Re A", 0.01, 0.5).unwrap()])
+            .unwrap()
+            .line("Re A", "L", 1.0)
+            .unwrap();
+        assert_eq!(p, want);
+    }
+
+    #[test]
+    fn refuses_bad_panels() {
+        let good = panel().to_json();
+        let bad = |from: &str, to: &str| {
+            assert!(good.contains(from), "{from}");
+            Panel::from_json(&good.replacen(from, to, 1))
+        };
+        assert!(Panel::from_json("[]").is_err());
+        assert!(Panel::from_json(&programme().to_json()).is_err());
+        assert!(bad("risk_rs.panel", "risk_rs.tower").is_err());
+        assert!(bad("\"format_version\":1", "\"format_version\":2").is_err());
+        assert!(bad("\"format_version\":1", "\"format_version\":0").is_err());
+        assert!(bad("\"format_version\":1,", "").is_err());
+        // Out of range for the builders.
+        assert!(bad("\"probability\":0.0", "\"probability\":1.5").is_err());
+        assert!(bad("\"recovery\":0.4", "\"recovery\":\"NaN\"").is_err());
+        assert!(bad("\"correlation\":0.2", "\"correlation\":1.0").is_err());
+        assert!(bad("\"collateral\":0.0", "\"collateral\":-1.0").is_err());
+        assert!(bad("\"collateral\":0.0", "\"collateral\":\"inf\"").is_err());
+        // Names: missing, empty, twice; a line to no reinsurer; a line twice.
+        assert!(bad("\"name\":\"Re B\",", "").is_err());
+        assert!(bad("\"name\":\"Re B\"", "\"name\":\"\"").is_err());
+        assert!(bad("\"name\":\"Re B\"", "\"name\":\"Re A\"").is_err());
+        assert!(bad("\"reinsurer\":\"Re B\"", "\"reinsurer\":\"Re C\"").is_err());
+        assert!(bad("\"layer\":\"free\"", "\"layer\":\"2x1\"").is_err());
+        assert!(bad("\"line\":0.7", "\"line\":0.0").is_err());
+        assert!(bad("\"line\":0.7", "\"line\":1.5").is_err());
+        assert!(bad("\"lines\":[", "\"lines\":3,\"x\":[").is_err());
+        assert!(bad("\"reinsurers\":[", "\"reinsurers\":[],\"x\":[").is_err());
+        // The driver: a list of finite values.
+        assert!(good.ends_with('}'));
+        let driven = |d: &str| {
+            let at = good.len() - 1;
+            Panel::from_json(&format!("{},\"driver\":{d}}}", &good[..at]))
+        };
+        assert!(driven("[1.0,2.0]").is_ok());
+        assert!(driven("[1.0,\"inf\"]").is_err());
+        assert!(driven("[]").is_err());
+        assert!(driven("3").is_err());
+        assert!(driven("[\"x\"]").is_err());
+        // In a tower's document, the panel must be an object.
+        let tower = programme().to_json_with_panel(&panel());
+        assert!(
+            Tower::from_json_with_panel(&tower.replacen(
+                "\"reinsurer\":\"Re A\"",
+                "\"reinsurer\":\"Re C\"",
+                1
+            ))
+            .is_err()
+        );
+        let at = tower.find("\"panel\":").unwrap();
+        let no_object = format!("{}\"panel\":[],\"x\":{}", &tower[..at], &tower[at + 8..]);
+        assert!(Tower::from_json_with_panel(&no_object).is_err());
+        // A tower's own errors come first.
+        assert!(
+            Tower::from_json_with_panel(&tower.replace("risk_rs.tower", "risk_rs.panel")).is_err()
+        );
     }
 }

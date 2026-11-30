@@ -91,6 +91,16 @@ written at `d_end`. A **cancellation** at `d_c` ends every segment at
 is how a calendar year's written premium goes negative for a policy
 cancelled in the next year.
 
+A **short-rate cancellation** (`[earned-short-rate]`) keeps a share `p`
+of the pro-rata unearned premium `U` at `d_c`: the return written on the
+last day in force is `(1 - p) U`, and `p U` is earned that day, so nothing
+is unearned from `d_c` on. `p` is a fixed penalty (0.1 returns 90% of pro
+rata) or comes from a short-rate table of the earned share `s(t)` by the
+share `t` of the term elapsed, `p = (s(t) - t) / (1 - t)`. An **audit**
+adjusts the premium on its date by a signed amount, written and earned at
+once: never unearned, never in force. Both keep unearned rolling forward
+as opening plus written less earned.
+
 Two methods:
 
 - **Daily**: exact days, as above.
@@ -342,7 +352,30 @@ Proposed for the user's acceptance; each has a recommendation.
   earned, and unearned rolls forward as opening plus written less earned.
 - (d) **A cancellation earns pro rata to its date.** The return premium
   under a short-rate table is a premium accounting matter, not an
-  exposure one; it stays a Next item. *Recommended.*
+  exposure one; it stays a Next item. *Recommended.* As built
+  (`[earned-short-rate]`): `cancelled` stays pro rata, for exposures and
+  premiums alike, and `cancelled_short_rate(date, &ShortRate)` is the
+  premium's short-rate cancellation. `ShortRate::Penalty(p)` keeps a share
+  `p` in `[0, 1]` of the pro-rata unearned premium; `ShortRate::Table`
+  takes a caller's `ShortRateTable` (knots of earned share by elapsed
+  share of the term, from `(0, s_0)` to `(1, 1)`, linear between, never
+  below pro rata), so no bureau table is shipped (decision (b)). The
+  elapsed share is counted on the earning method's axis, and after an
+  endorsement the share kept applies to the unearned premium at the
+  amount then in effect. The return less the share kept is written on the
+  last day in force, and the share kept is earned that day, in the window
+  that holds it whatever the method, so nothing stays unearned past it
+  (the twenty-fourths rule, which takes a cancellation to the middle of
+  its month, still earns pro rata up to there). A penalty of 0 gives the pro-rata
+  cancellation bit for bit. `audited(date, adjustment)` books a signed
+  audit adjustment on or after the effective date, written and earned on
+  its date: a calendar period holds it in the window of its date, a
+  policy period in the policy's own window, each once the date is before
+  the valuation date; it is never unearned or in force, so
+  `unearned_at` leaves it out. Tests in
+  `validation/tests/pricing_earned_short_rate.rs` check hand-computed
+  cases and the roll-forward in every year, quarter and month for all
+  three methods.
 - (e) **Endorsements are changes in the annual amount from a date.** A
   change of exposure and a change of premium are both this. An
   endorsement that changes the expiration date is a cancellation followed
