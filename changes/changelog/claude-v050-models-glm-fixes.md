@@ -11,7 +11,7 @@
   predictions, draws, exposures, premiums and weights. `Glm::fit` and
   `Gam::fit` refuse a tolerance that is not finite and positive,
   `max_iterations` of 0 and a fixed dispersion that is not finite and
-  positive.
+  positive (#1212).
 
 ### Models
 
@@ -20,4 +20,4 @@
   of the penalized information: 2.5 to 2.8 times faster per smoothing
   trial, the same to 1e-12 at moderate fixed smoothing parameters, and
   more accurate at large ones, where the former `p - tr(A^-1 S)` was off
-  by up to 4e-6 relative.
+  by up to 4e-6 relative (#1212).
