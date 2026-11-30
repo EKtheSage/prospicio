@@ -54,7 +54,8 @@ month" rule: every policy date at mid-month).}
 
 \item{changes}{Mid-term changes: a data frame with columns \code{policy} (the
 position of the policy, from 1), \code{date} and \code{amount} (the full-term
-amount from that date); \code{NULL} for none.}
+amount from that date); \code{NULL} for none. The policy is a number, not a
+factor or a label, and a missing or unknown column is an error.}
 
 \item{cancellation}{A cancellation date a policy, the first day not in
 force, \code{NA} for a policy not cancelled; \code{NULL} for none.}
@@ -66,7 +67,8 @@ rate needs a \code{cancellation} date; \code{NULL} for none.}
 
 \item{audits}{Audit adjustments: a data frame with columns \code{policy} (the
 position of the policy, from 1), \code{date} and \code{amount} (signed); \code{NULL}
-for none.}
+for none. As for \code{changes}, the policy is a number and the columns are
+exactly these.}
 
 \item{at}{Dates at which to take the in-force amount.}
 

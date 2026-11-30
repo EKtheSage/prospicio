@@ -226,6 +226,9 @@ dividend_balance <- function(aggregate, premium, share, net_premium, flat = 0, m
 #' @rdname dividend_evaluate
 #' @export
 dividend_paid <- function(premium, share, threshold, loss, flat = 0, maximum = Inf) {
+  if (!is.numeric(threshold) || length(threshold) != 1 || !is.finite(threshold)) {
+    stop("threshold must be finite, a number and not NA", call. = FALSE)
+  }
   rust_result(dividend_paid_rust(
     as.double(premium), as.double(share), as.double(flat), as.double(maximum),
     as.double(threshold), as.double(loss)

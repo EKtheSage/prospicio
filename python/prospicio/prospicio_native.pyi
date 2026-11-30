@@ -11665,23 +11665,52 @@ class DeductibleQuote:
     """
     def __repr__(self, /) -> str: ...
     @property
-    def aggregate_excess(self, /) -> float: ...
+    def aggregate_excess(self, /) -> float:
+        """
+        The insurer's expected losses above the aggregate limit.
+        """
     @property
-    def billed(self, /) -> float: ...
+    def billed(self, /) -> float:
+        """
+        What the insured is expected to be billed for it, ``c R``.
+        """
     @property
-    def entry_ratio(self, /) -> float: ...
+    def entry_ratio(self, /) -> float:
+        """
+        The entry ratio of the aggregate limit, ``M / E``; infinite with no
+        aggregate limit.
+        """
     @property
-    def insured_cost(self, /) -> float: ...
+    def insured_cost(self, /) -> float:
+        """
+        The insured's expected cost, ``P + c R``.
+        """
     @property
-    def insurer_loss(self, /) -> float: ...
+    def insurer_loss(self, /) -> float:
+        """
+        The insurer's whole expected loss: the per-occurrence and the
+        aggregate excess.
+        """
     @property
-    def per_occurrence_excess(self, /) -> float: ...
+    def per_occurrence_excess(self, /) -> float:
+        """
+        The insurer's expected losses above the per-occurrence deductible.
+        """
     @property
-    def premium(self, /) -> float: ...
+    def premium(self, /) -> float:
+        """
+        The premium ``P = T (e + E - (1 - u) c R)``.
+        """
     @property
-    def reimbursement(self, /) -> float: ...
+    def reimbursement(self, /) -> float:
+        """
+        The insured's expected reimbursement ``R``.
+        """
     @property
-    def uncollectible(self, /) -> float: ...
+    def uncollectible(self, /) -> float:
+        """
+        The part of the bill the insurer expects not to collect.
+        """
 
 @final
 class Design:
@@ -13531,6 +13560,11 @@ class DividendPlan:
         Returns
         -------
         float
+        
+        Raises
+        ------
+        ValueError
+            If the threshold or the losses are not finite.
         """
     def evaluate(self, /, charge: InsuranceCharge, threshold: float) -> DividendResult:
         """
@@ -13583,17 +13617,36 @@ class DividendResult:
     """
     def __repr__(self, /) -> str: ...
     @property
-    def dividend_ratio(self, /) -> float: ...
+    def dividend_ratio(self, /) -> float:
+        """
+        The expected dividend ratio ``E[D] / P``.
+        """
     @property
-    def entry_ratio(self, /) -> float: ...
+    def entry_ratio(self, /) -> float:
+        """
+        The entry ratio of the threshold, ``L_0 / E``.
+        """
     @property
-    def entry_ratio_cap(self, /) -> float: ...
+    def entry_ratio_cap(self, /) -> float:
+        """
+        The entry ratio at and below which the cap on the sliding dividend
+        binds; 0 when it never binds.
+        """
     @property
-    def expected_dividend(self, /) -> float: ...
+    def expected_dividend(self, /) -> float:
+        """
+        The expected dividend ``E[D]``, flat part included.
+        """
     @property
-    def net_premium(self, /) -> float: ...
+    def net_premium(self, /) -> float:
+        """
+        The expected net premium ``P - E[D]``.
+        """
     @property
-    def threshold(self, /) -> float: ...
+    def threshold(self, /) -> float:
+        """
+        The threshold loss ``L_0`` below which the sliding dividend is paid.
+        """
 
 @final
 class DoubleGlm:

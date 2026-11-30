@@ -48,7 +48,8 @@ expected aggregate loss without it (a Table L); \code{NULL} otherwise.}
 
 \item{net_premium}{The expected net premium to balance to.}
 
-\item{loss}{Losses at which to take the dividend.}
+\item{loss}{Losses at which to take the dividend. \code{dividend_paid()}
+refuses a loss or a threshold that is \code{NA} or not finite.}
 }
 \value{
 \code{dividend_evaluate()} and \code{dividend_balance()}: a list with
