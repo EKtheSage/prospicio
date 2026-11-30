@@ -1819,8 +1819,11 @@ Decisions:
 
 Status: built for the tower's paths (`Tower::apply`, `apply_aggregate`,
 `apply_annual`, `ceded_events`, `apply_term`, `apply_aggregate_term` and
-`apply_timeline` through them); the other simulation loops the issue lists
-are the lane's Next item `[970-other-loops]`.
+`apply_timeline` through them) and for the other simulation loops the issue
+lists (`simulate_events`, `simulate_events_weighted`,
+`EventLossTable::simulate`, `Hawkes::annual_counts` and `event_set`, and
+`prospicio-pricing`'s `frontier_events`, `frontier_annual` and
+`frontier_grid`; `[970-other-loops]`, decisions (e) and (f)).
 
 Decisions:
 
@@ -1845,6 +1848,25 @@ Decisions:
   keep their label combinations by index into the original set's sorted
   combinations, so no label string is copied or sorted per event; the
   result is the same set.
+- (e) *Simulated years in blocks, joined in order.* The loops that draw
+  year `i` from `StreamRng::new(seed, i)` (`simulate_events`,
+  `simulate_events_weighted`, `EventLossTable::simulate`, `Hawkes::event_set`)
+  run blocks of at least 256 years in parallel, each block writing its
+  losses (and times) into one buffer of its own, and join the blocks in
+  year order: the same bits on any number of threads and the same numbers
+  as before, with a buffer per block instead of a vector per year. A
+  severity that must stay on its thread (an R function) runs the blocks in
+  order, so `Hawkes::event_set` now asks `Sync` of its severity, as
+  `simulate_events` does. The error is the first failing year's, as in a
+  serial loop. `Hawkes::annual_counts` maps the years in parallel the same
+  way and counts a year's events without collecting them.
+- (f) *A frontier's structures in parallel.* Each retention and limit is
+  evaluated from its own inputs, in parallel, and the points kept in the
+  order of the retentions, then the limits, so the frontier and its
+  efficient flags are the same bits on any number of threads; the error is
+  the first failing structure's in that order. `prospicio-pricing` takes
+  Rayon as a plain dependency, as `prospicio-aggregate` does (decision
+  (c)).
 
 ## Validation
 
