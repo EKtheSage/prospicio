@@ -181,6 +181,14 @@ impl Family {
     /// the quasi-deviance. It has the Poisson's derivative in `μ`, so it
     /// gives the same quasi-likelihood estimates, but no saturated model
     /// exists and it can be negative; it is not a distance.
+    ///
+    /// NaN where the deviance is undefined: a mean that is not finite or
+    /// is outside the family's support, or a response that is not finite or
+    /// is outside its range ([`valid_y`](Self::valid_y)), the Poisson's
+    /// negative response at a positive mean excepted. A count's or
+    /// proportion's mean may sit on its boundary (0, or 1 for the
+    /// binomial), a degenerate prediction whose deviance is 0 where the
+    /// response agrees and infinite where it does not.
     pub fn unit_deviance(&self, y: f64, mu: f64) -> f64 {
         // At a boundary, a count or proportion can have a degenerate prediction.
         let supported = match self {
@@ -189,7 +197,11 @@ impl Family {
             Self::Gamma | Self::InverseGaussian => mu > 0.0,
             Self::Gaussian => true,
         };
-        if !mu.is_finite() || !supported {
+        let response = match self {
+            Self::Poisson => y.is_finite() && (y >= 0.0 || mu > 0.0),
+            _ => self.valid_y(y),
+        };
+        if !mu.is_finite() || !supported || !response {
             return f64::NAN;
         }
         if matches!(self, Self::Tweedie { .. }) && mu == 0.0 && y >= 0.0 {
