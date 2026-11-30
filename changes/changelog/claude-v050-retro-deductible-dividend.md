@@ -7,4 +7,4 @@
   and uncollectible loading, and the insured's expected cost.
   `retro::DividendPlan` gives a participating policy's expected dividend
   (flat, sliding and capped) from the savings, and balances its threshold
-  to a target net premium. Not yet bound in Python or R.
+  to a target net premium. Not yet bound in Python or R (#1214).
