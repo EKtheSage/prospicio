@@ -45,6 +45,7 @@ fn third_moment_of_a_wide_layer_keeps_the_mass_near_the_attachment() {
     // The task's case: every node of one panel over [0, 1e8] lands where
     // S is zero.
     assert!(close(g.layer_third_moment(1e8, 0.0), 48.0, 1e-10));
+    assert!(close(g.layer_third_moment(f64::INFINITY, 0.0), 48.0, 1e-12));
     for a in [0.0, 5.0, 50.0] {
         for l in [1.0, 1e2, 1e4, 1e8, 1e12, 1e100, 1e300] {
             let want = exponential_third(2.0, l, a);

@@ -299,18 +299,25 @@ pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f
     cuts.sort_by(f64::total_cmp);
     let mut cuts = cuts.into_iter().peekable();
     let (mut total, mut lo, mut next) = (0.0, 0.0, step);
+    let mut octave = 0.0;
     let mut falling = 0;
     let mut last = f64::INFINITY;
     for _ in 0..8192 {
         if lo >= extent {
             return total;
         }
+        if extent == f64::INFINITY && !next.is_finite() {
+            return f64::INFINITY;
+        }
         let mut hi = next.min(extent);
+        let span = hi - lo;
         while let Some(&c) = cuts.peek() {
-            if c <= lo {
+            if c <= lo + 0.0625 * span {
                 cuts.next();
+            } else if c < hi - 0.0625 * span {
+                hi = c;
+                break;
             } else {
-                hi = hi.min(c);
                 break;
             }
         }
@@ -328,16 +335,21 @@ pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f
             return part;
         }
         total += part;
-        if hi >= next {
-            next *= 2.0;
-        }
+        octave += part;
         lo = hi;
-        if extent == f64::INFINITY {
-            falling = if part < last { falling + 1 } else { 0 };
-            last = part;
-            if falling >= 4 && part <= 1e-17 * total {
-                return total;
+        while cuts.peek().is_some_and(|&c| c <= lo) {
+            cuts.next();
+        }
+        if hi >= next {
+            if extent == f64::INFINITY && cuts.peek().is_none() {
+                falling = if octave < last { falling + 1 } else { 0 };
+                last = octave;
+                if falling >= 4 && octave <= 1e-17 * total {
+                    return total;
+                }
             }
+            octave = 0.0;
+            next *= 2.0;
         }
     }
     if extent == f64::INFINITY {
@@ -461,3 +473,36 @@ macro_rules! severity_from_moments {
     };
 }
 pub(crate) use severity_from_moments;
+
+#[cfg(test)]
+mod tests {
+    use super::decaying;
+
+    #[test]
+    fn decaying_ignores_ulp_sliver_before_doubling_boundary() {
+        // On glibc libm, Gamma(1, 2)'s 1 - 2^-16 quantile lands 1 ulp below
+        // the doubling boundary 16 * 2 ln 2; a 1-ulp sub-panel used to trip
+        // the infinite-tail stopping rule at 47.946102 instead of 48.
+        let step = 0.5 * 2.0f64.ln();
+        let boundary = step * 64.0;
+        let cuts = [
+            step * 4.0,
+            step * 12.0,
+            step * 24.0,
+            step * 40.0,
+            f64::from_bits(boundary.to_bits() - 1),
+            step * 96.0,
+        ];
+        let got = decaying(
+            &|u| 3.0 * u * u * (-0.5 * u).exp(),
+            f64::INFINITY,
+            step,
+            &cuts,
+        );
+        assert!((got / 48.0 - 1.0).abs() < 1e-12, "{got}");
+
+        // Divergent integral returns +inf once octave boundaries overflow f64.
+        let div = decaying(&|u| 1.0 / (1.0 + u).sqrt(), f64::INFINITY, 1.0, &[]);
+        assert_eq!(div, f64::INFINITY);
+    }
+}
