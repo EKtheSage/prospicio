@@ -169,9 +169,9 @@ fn moments(r: &Re, x: [f64; 2], tails: &[Vec<f64>; 2], probs: &[f64]) -> Moments
     for (k, &pk) in probs.iter().enumerate() {
         let by = loss_by_layer(r, x, tails, k);
         let total = by[0] + by[1];
-        for l in 0..2 {
-            m.mean[l] += pk * by[l];
-            m.second[l] += pk * by[l] * by[l];
+        for (l, &c) in by.iter().enumerate() {
+            m.mean[l] += pk * c;
+            m.second[l] += pk * c * c;
         }
         m.total_mean += pk * total;
         m.total_second += pk * total * total;
