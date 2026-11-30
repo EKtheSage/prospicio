@@ -37,9 +37,17 @@ def run(next_bullets, done_bullets, *, lane_extra="", done_file=True, what="erro
         root = pathlib.Path(tmp)
         (root / "done").mkdir()
         lane = root / "test.md"
-        lane.write_text(LANE.format(next="\n".join(next_bullets)) + lane_extra)
+        # LF on every platform, as the real lane files have: on Windows the
+        # default newline would write CRLF, which the pruned text keeps.
+        lane.write_text(
+            LANE.format(next="\n".join(next_bullets)) + lane_extra,
+            encoding="utf-8",
+            newline="\n",
+        )
         if done_file:
-            (root / "done" / "test.md").write_text(DONE.format(done="\n".join(done_bullets)))
+            (root / "done" / "test.md").write_text(
+                DONE.format(done="\n".join(done_bullets)), encoding="utf-8", newline="\n"
+            )
         if what == "finished":
             return check_lanes.finished(lane)
         if what == "pruned":
