@@ -41,6 +41,15 @@
 //! period's written amount can be negative, while a policy period holds
 //! everything its policies wrote, net.
 //!
+//! A premium policy can instead be cancelled short rate
+//! ([`Policy::cancelled_short_rate`]): the insurer keeps a share of the
+//! pro-rata unearned premium ([`ShortRate`]), so the return written on the
+//! last day in force is smaller, and the share kept is earned that day.
+//! An audit ([`Policy::audited`]) books an adjustment to the premium on
+//! its date, written and earned at once: it is never unearned and never in
+//! force. Unearned premium still rolls forward as opening plus written
+//! less earned.
+//!
 //! [`EarningMethod`] says how time is counted: by exact days, on the
 //! half-month grid the ratemaking exhibits use, or by the "15th of the
 //! month" rule (twenty-fourths) for data summarized by month.
@@ -287,6 +296,193 @@ pub struct Policy {
     changes: Vec<(Date, f64)>,
     /// The first day the policy is no longer in force, if cancelled.
     cancellation: Option<Date>,
+    /// How much of the pro-rata unearned the insurer keeps at a
+    /// cancellation; `None` for a pro-rata one.
+    short_rate: Option<ShortRate>,
+    /// Audit adjustments: the date each is booked on and its amount, in
+    /// date order.
+    audits: Vec<(Date, f64)>,
+}
+
+/// Short-rate earned shares by the share of the term elapsed, for a
+/// cancellation that keeps more than the pro-rata premium: a short-rate
+/// table, as a bureau or a company files it.
+///
+/// The table is a list of knots `(elapsed, earned)`, both shares of the
+/// term, read by linear interpolation between knots. The first knot is at
+/// `elapsed = 0` and the last at `(1, 1)`; the elapsed shares increase, the
+/// earned shares do not decrease, and every earned share is at least its
+/// elapsed share (a short rate never earns less than pro rata). A table
+/// stated by days, as for an annual policy, divides them by the term's
+/// days. No bureau's table is shipped: they are filed and licensed, and
+/// the caller supplies one (`docs/design/primary-rating.md`, decision
+/// (b)).
+///
+/// ```
+/// use prospicio_pricing::earned::ShortRateTable;
+///
+/// // A minimum of 10% earned at once, rising to the full premium.
+/// let table = ShortRateTable::new(vec![(0.0, 0.1), (0.5, 0.6), (1.0, 1.0)]).unwrap();
+/// assert!((table.earned_share(0.25) - 0.35).abs() < 1e-15);
+/// assert!(ShortRateTable::new(vec![(0.0, 0.5), (0.5, 0.4), (1.0, 1.0)]).is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShortRateTable {
+    knots: Vec<(f64, f64)>,
+}
+
+impl ShortRateTable {
+    /// The table through `knots`, each `(elapsed share, earned share)` of
+    /// the term.
+    ///
+    /// Fails unless there are at least two knots, every share is finite
+    /// and in `[0, 1]`, the first elapsed share is 0, the last knot is
+    /// `(1, 1)`, the elapsed shares strictly increase, the earned shares
+    /// do not decrease, and no earned share is below its elapsed share.
+    pub fn new(knots: Vec<(f64, f64)>) -> Result<Self> {
+        let bad = |reason: String| Err(Error::Data(format!("a short-rate table {reason}")));
+        if knots.len() < 2 {
+            return bad("needs at least two knots, from elapsed 0 to (1, 1)".into());
+        }
+        if let Some(k) = knots.iter().find(|k| {
+            !(k.0.is_finite()
+                && k.1.is_finite()
+                && (0.0..=1.0).contains(&k.0)
+                && (0.0..=1.0).contains(&k.1))
+        }) {
+            return bad(format!("has a knot ({}, {}) outside [0, 1]", k.0, k.1));
+        }
+        if knots[0].0 != 0.0 {
+            return bad(format!("starts at elapsed {}, not 0", knots[0].0));
+        }
+        if knots[knots.len() - 1] != (1.0, 1.0) {
+            let last = knots[knots.len() - 1];
+            return bad(format!("ends at ({}, {}), not (1, 1)", last.0, last.1));
+        }
+        if let Some(w) = knots.windows(2).find(|w| w[1].0 <= w[0].0) {
+            return bad(format!(
+                "has elapsed shares that do not increase: {} then {}",
+                w[0].0, w[1].0
+            ));
+        }
+        if let Some(w) = knots.windows(2).find(|w| w[1].1 < w[0].1) {
+            return bad(format!(
+                "has earned shares that decrease: {} then {}",
+                w[0].1, w[1].1
+            ));
+        }
+        if let Some(k) = knots.iter().find(|k| k.1 < k.0) {
+            return bad(format!(
+                "earns {} at elapsed {}, less than pro rata",
+                k.1, k.0
+            ));
+        }
+        Ok(Self { knots })
+    }
+
+    /// The knots, as given.
+    pub fn knots(&self) -> &[(f64, f64)] {
+        &self.knots
+    }
+
+    /// The short-rate earned share of the term when `elapsed` of it has
+    /// run, interpolated linearly; `elapsed` is clamped to `[0, 1]`.
+    pub fn earned_share(&self, elapsed: f64) -> f64 {
+        let t = elapsed.clamp(0.0, 1.0);
+        let k = self
+            .knots
+            .partition_point(|k| k.0 <= t)
+            .clamp(1, self.knots.len() - 1);
+        let ((x0, y0), (x1, y1)) = (self.knots[k - 1], self.knots[k]);
+        y0 + (y1 - y0) * (t - x0) / (x1 - x0)
+    }
+}
+
+/// How much premium the insurer keeps when a policy is cancelled short
+/// rate: [`Policy::cancelled_short_rate`].
+///
+/// ```
+/// use prospicio_pricing::earned::{ShortRate, ShortRateTable};
+///
+/// // A penalty of 10% of the pro-rata unearned, whenever it is cancelled.
+/// assert!((ShortRate::Penalty(0.1).retained_share(0.3).unwrap() - 0.1).abs() < 1e-15);
+/// // A table: 40% earned when 25% of the term has run keeps a fifth of the
+/// // 75% unearned.
+/// let table = ShortRateTable::new(vec![(0.0, 0.1), (0.25, 0.4), (1.0, 1.0)]).unwrap();
+/// let kept = ShortRate::Table(table).retained_share(0.25).unwrap();
+/// assert!((kept - 0.2).abs() < 1e-15);
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ShortRate {
+    /// The share of the pro-rata unearned premium kept as a penalty, in
+    /// `[0, 1]`, whenever the policy is cancelled: 0.1 keeps a tenth (the
+    /// return is 90% of pro rata), 0 is a pro-rata cancellation, and 1
+    /// returns nothing.
+    Penalty(f64),
+    /// A short-rate table of the earned share by the share of the term
+    /// elapsed.
+    Table(ShortRateTable),
+}
+
+impl ShortRate {
+    /// The share of the pro-rata unearned premium the insurer keeps when
+    /// `elapsed` of the term has run, in `[0, 1]`. For a table earning `s`
+    /// at `elapsed = t`, it is `(s - t) / (1 - t)`, so that the pro-rata
+    /// earned share plus what is kept is `s`; at the end of the term
+    /// nothing is unearned and it is 0.
+    ///
+    /// Fails when a penalty is not finite or outside `[0, 1]`, or
+    /// `elapsed` is not finite.
+    pub fn retained_share(&self, elapsed: f64) -> Result<f64> {
+        if !elapsed.is_finite() {
+            return Err(Error::InvalidParameter {
+                name: "elapsed",
+                value: elapsed,
+                reason: "must be finite",
+            });
+        }
+        match self {
+            Self::Penalty(p) => {
+                if p.is_finite() && (0.0..=1.0).contains(p) {
+                    Ok(*p)
+                } else {
+                    Err(Error::InvalidParameter {
+                        name: "penalty",
+                        value: *p,
+                        reason: "must be a share of the unearned premium, in [0, 1]",
+                    })
+                }
+            }
+            Self::Table(table) => {
+                let t = elapsed.clamp(0.0, 1.0);
+                if t >= 1.0 {
+                    return Ok(0.0);
+                }
+                let s = table.earned_share(t).max(t);
+                Ok(((s - t) / (1.0 - t)).clamp(0.0, 1.0))
+            }
+        }
+    }
+}
+
+/// What a booking records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Booked {
+    Inception,
+    Change,
+    Cancellation,
+    Audit,
+}
+
+/// A policy's booking: what is written on a date and what of it is
+/// earned at once (a short-rate penalty, an audit adjustment).
+#[derive(Debug, Clone, Copy)]
+struct Booking {
+    kind: Booked,
+    date: Date,
+    written: f64,
+    earned: f64,
 }
 
 fn check_amount(amount: f64) -> Result<f64> {
@@ -321,6 +517,8 @@ impl Policy {
             label: String::new(),
             changes: Vec::new(),
             cancellation: None,
+            short_rate: None,
+            audits: Vec::new(),
         })
     }
 
@@ -358,7 +556,47 @@ impl Policy {
     ///
     /// Fails unless `date` is after the effective date, after any change
     /// and before the expiration, or if the policy is already cancelled.
-    pub fn cancelled(mut self, date: Date) -> Result<Self> {
+    pub fn cancelled(self, date: Date) -> Result<Self> {
+        self.cancel(date, None)
+    }
+
+    /// The policy cancelled short rate: `date` is the first day it is no
+    /// longer in force, as for [`cancelled`](Self::cancelled), and the
+    /// insurer keeps a share of the pro-rata unearned premium, by
+    /// `short_rate` ([`ShortRate::retained_share`] at the share of the term
+    /// elapsed by `date`, counted on the earning method's time axis). On
+    /// the last day in force the return written is the pro-rata unearned
+    /// premium less the share kept, and the share kept is earned that day,
+    /// so nothing is unearned from `date` on.
+    ///
+    /// After an endorsement the share applies to the unearned premium at
+    /// the full-term amount then in effect; a table is read at the share of
+    /// the whole term elapsed. A penalty of 0 is the pro-rata cancellation,
+    /// exactly.
+    ///
+    /// Fails as [`cancelled`](Self::cancelled) does, and when a penalty is
+    /// not finite or outside `[0, 1]`.
+    ///
+    /// ```
+    /// use prospicio_pricing::earned::{Date, Policy, ShortRate};
+    ///
+    /// let d = |y, m, day| Date::new(y, m, day).unwrap();
+    /// // 3,650 for 2023, cancelled on 1 July with a 10% penalty: 184 of 365
+    /// // days are unearned, 1,840 pro rata, of which 184 is kept.
+    /// let policy = Policy::new(d(2023, 1, 1), d(2024, 1, 1), 3650.0)
+    ///     .unwrap()
+    ///     .cancelled_short_rate(d(2023, 7, 1), &ShortRate::Penalty(0.1))
+    ///     .unwrap();
+    /// let earned = policy.earned_between(d(2023, 1, 1), d(2024, 1, 1));
+    /// assert!((earned - (1810.0 + 184.0)).abs() < 1e-9);
+    /// assert_eq!(policy.unearned_at(d(2023, 7, 1)), 0.0);
+    /// ```
+    pub fn cancelled_short_rate(self, date: Date, short_rate: &ShortRate) -> Result<Self> {
+        short_rate.retained_share(0.0)?;
+        self.cancel(date, Some(short_rate.clone()))
+    }
+
+    fn cancel(mut self, date: Date, short_rate: Option<ShortRate>) -> Result<Self> {
         if self.cancellation.is_some() {
             return Err(Error::Data("the policy is already cancelled".into()));
         }
@@ -370,6 +608,55 @@ impl Policy {
             )));
         }
         self.cancellation = Some(date);
+        self.short_rate = short_rate;
+        Ok(self)
+    }
+
+    /// The policy with an audit adjustment: on `date` the premium changes
+    /// by `adjustment` (positive for additional premium, negative for a
+    /// return), as a final audit of payroll or sales finds. It is written
+    /// and earned on `date` at once, so it is never unearned nor in force:
+    /// a calendar period holds it in the window of `date`, and a policy
+    /// period in the policy's own window, once `date` is before the
+    /// valuation date.
+    ///
+    /// An audit is usually at or after the expiration or cancellation,
+    /// and a policy can have several (interim audits). Since the
+    /// adjustment is earned on its date, [`unearned_at`](Self::unearned_at)
+    /// never includes it, so `earned_between(a, b)` exceeds
+    /// `unearned_at(a) - unearned_at(b)` by the audits in `[a, b)`.
+    ///
+    /// Fails unless `adjustment` is finite and `date` is on or after the
+    /// effective date.
+    ///
+    /// ```
+    /// use prospicio_pricing::earned::{Date, Policy};
+    ///
+    /// let d = |y, m, day| Date::new(y, m, day).unwrap();
+    /// // A deposit premium of 1,000 for 2023, audited at 1,150 in March 2024.
+    /// let policy = Policy::new(d(2023, 1, 1), d(2024, 1, 1), 1000.0)
+    ///     .unwrap()
+    ///     .audited(d(2024, 3, 15), 150.0)
+    ///     .unwrap();
+    /// assert_eq!(policy.earned_between(d(2024, 1, 1), d(2025, 1, 1)), 150.0);
+    /// assert_eq!(policy.unearned_at(d(2024, 1, 1)), 0.0);
+    /// ```
+    pub fn audited(mut self, date: Date, adjustment: f64) -> Result<Self> {
+        if !adjustment.is_finite() {
+            return Err(Error::InvalidParameter {
+                name: "adjustment",
+                value: adjustment,
+                reason: "must be finite",
+            });
+        }
+        if date < self.effective {
+            return Err(Error::Data(format!(
+                "an audit on {date} is before the effective date {}",
+                self.effective
+            )));
+        }
+        let at = self.audits.partition_point(|a| a.0 <= date);
+        self.audits.insert(at, (date, adjustment));
         Ok(self)
     }
 
@@ -392,6 +679,17 @@ impl Policy {
     /// The mid-term changes: each date with the full-term amount from it.
     pub fn changes(&self) -> &[(Date, f64)] {
         &self.changes
+    }
+
+    /// The short rate of a short-rate cancellation; `None` for a policy
+    /// cancelled pro rata or not cancelled.
+    pub fn short_rate(&self) -> Option<&ShortRate> {
+        self.short_rate.as_ref()
+    }
+
+    /// The audit adjustments: each date with its amount, in date order.
+    pub fn audits(&self) -> &[(Date, f64)] {
+        &self.audits
     }
 
     /// The full-term amount at inception.
@@ -426,22 +724,6 @@ impl Policy {
             .rev()
             .find(|c| c.0 <= date)
             .map_or(self.amount, |c| c.1)
-    }
-
-    /// The amount earned in `[from, to)` by exact days: each day of the
-    /// term in the window earns the full-term amount then in effect over
-    /// the term's days. Zero when they do not overlap.
-    pub fn earned_between(&self, from: Date, to: Date) -> f64 {
-        let m = EarningMethod::Daily;
-        self.earned_in(m, m.bound(from), m.bound(to))
-    }
-
-    /// The amount still to be earned from `date` on, by exact days: all
-    /// that the policy earns before its effective date, nothing from its
-    /// expiration or cancellation on.
-    pub fn unearned_at(&self, date: Date) -> f64 {
-        let m = EarningMethod::Daily;
-        self.earned_in(m, m.bound(date), f64::INFINITY)
     }
 
     /// Whether the policy is in force on `date`: effective on or before
@@ -479,11 +761,44 @@ impl Policy {
         earned
     }
 
-    /// The written transactions: the date each is booked on and its
-    /// amount. The whole amount at inception; at a change, the difference
-    /// in full-term amounts for the term still to run; at a cancellation,
-    /// on the last day in force, the return of what was not yet earned.
-    fn transactions(&self, method: EarningMethod) -> Vec<(Date, f64)> {
+    /// The amount earned in `[from, to)` by exact days: each day of the
+    /// term in the window earns the full-term amount then in effect over
+    /// the term's days, and a short-rate penalty or an audit adjustment
+    /// booked in the window is earned at once. Zero when they do not
+    /// overlap.
+    pub fn earned_between(&self, from: Date, to: Date) -> f64 {
+        let m = EarningMethod::Daily;
+        let at_once: f64 = self
+            .transactions(m)
+            .iter()
+            .filter(|t| from <= t.date && t.date < to)
+            .map(|t| t.earned)
+            .sum();
+        self.earned_in(m, m.bound(from), m.bound(to)) + at_once
+    }
+
+    /// The amount still to be earned from `date` on, by exact days: the
+    /// pro-rata part not yet earned, and a short-rate penalty kept on a
+    /// last day in force on or after `date`. An audit adjustment, earned
+    /// on its date, is never in it.
+    pub fn unearned_at(&self, date: Date) -> f64 {
+        let m = EarningMethod::Daily;
+        let kept: f64 = self
+            .transactions(m)
+            .iter()
+            .filter(|t| t.kind == Booked::Cancellation && t.date >= date)
+            .map(|t| t.earned)
+            .sum();
+        self.earned_in(m, m.bound(date), f64::INFINITY) + kept
+    }
+
+    /// The bookings: the date each is booked on, the amount written and
+    /// the amount earned at once. The whole amount at inception; at a
+    /// change, the difference in full-term amounts for the term still to
+    /// run; at a cancellation, on the last day in force, the return of
+    /// what was not yet earned, less any short-rate penalty, which is
+    /// earned that day; at an audit, its adjustment, written and earned.
+    fn transactions(&self, method: EarningMethod) -> Vec<Booking> {
         let start = method.event(self.effective);
         let expiry = method.event(self.expiration);
         let term = expiry - start;
@@ -494,10 +809,21 @@ impl Policy {
                 0.0
             }
         };
-        let mut out = vec![(self.effective, self.amount)];
+        let booked = |kind, date, written, earned| Booking {
+            kind,
+            date,
+            written,
+            earned,
+        };
+        let mut out = vec![booked(Booked::Inception, self.effective, self.amount, 0.0)];
         let mut amount = self.amount;
         for &(date, next) in &self.changes {
-            out.push((date, (next - amount) * to_run(date)));
+            out.push(booked(
+                Booked::Change,
+                date,
+                (next - amount) * to_run(date),
+                0.0,
+            ));
             amount = next;
         }
         if let Some(date) = self.cancellation {
@@ -506,7 +832,31 @@ impl Policy {
             let last_day = date
                 .plus_days(-1)
                 .expect("a cancellation falls after the effective date");
-            out.push((last_day, -amount * to_run(date)));
+            let unearned = amount * to_run(date);
+            let share = match &self.short_rate {
+                // Checked when the policy was cancelled.
+                Some(s) => s.retained_share(1.0 - to_run(date)).unwrap_or(0.0),
+                None => 0.0,
+            };
+            if share > 0.0 {
+                let kept = unearned * share;
+                out.push(booked(
+                    Booked::Cancellation,
+                    last_day,
+                    kept - unearned,
+                    kept,
+                ));
+            } else {
+                out.push(booked(
+                    Booked::Cancellation,
+                    last_day,
+                    -amount * to_run(date),
+                    0.0,
+                ));
+            }
+        }
+        for &(date, adjustment) in &self.audits {
+            out.push(booked(Booked::Audit, date, adjustment, adjustment));
         }
         out
     }
@@ -930,16 +1280,16 @@ pub fn earned_exposure(
             .entry(policy.label.as_str())
             .or_insert_with(|| vec![[0.0; 4]; n]);
         // What has been booked by the valuation date.
-        let transactions: Vec<(Date, f64)> = policy
+        let transactions: Vec<Booking> = policy
             .transactions(method)
             .into_iter()
-            .filter(|t| valuation.is_none_or(|v| t.0 < v))
+            .filter(|t| valuation.is_none_or(|v| t.date < v))
             .collect();
         match kind {
             PeriodKind::Calendar => {
-                for &(date, amount) in &transactions {
-                    if let Some(k) = window_of(date) {
-                        cells[k][0] += amount;
+                for t in &transactions {
+                    if let Some(k) = window_of(t.date) {
+                        cells[k][0] += t.written;
                     }
                 }
                 for (k, cell) in cells.iter_mut().enumerate() {
@@ -950,10 +1300,22 @@ pub fn earned_exposure(
                         continue;
                     }
                     let (a, b) = (method.bound(from), method.bound(end));
-                    cell[1] += policy.earned_in(method, a, b);
-                    // Written by the window's end, less earned by then.
-                    let written: f64 = transactions.iter().filter(|t| t.0 < end).map(|t| t.1).sum();
-                    cell[2] += written - policy.earned_in(method, f64::NEG_INFINITY, b);
+                    // What is earned at once (a short-rate penalty, an
+                    // audit) falls in the window of the day it is booked.
+                    let at_once: f64 = transactions
+                        .iter()
+                        .filter(|t| from <= t.date && t.date < end)
+                        .map(|t| t.earned)
+                        .sum();
+                    cell[1] += policy.earned_in(method, a, b) + at_once;
+                    // Written by the window's end, less earned by then; what
+                    // is earned at once nets out booking by booking.
+                    let pending: f64 = transactions
+                        .iter()
+                        .filter(|t| t.date < end)
+                        .map(|t| t.written - t.earned)
+                        .sum();
+                    cell[2] += pending - policy.earned_in(method, f64::NEG_INFINITY, b);
                     cell[3] += policy.in_force_at_close(method, end);
                 }
             }
@@ -963,14 +1325,16 @@ pub fn earned_exposure(
                     continue;
                 };
                 let cell = &mut cells[k];
-                let written: f64 = transactions.iter().map(|t| t.1).sum();
+                let written: f64 = transactions.iter().map(|t| t.written).sum();
                 cell[0] += written;
                 match valuation {
                     None => cell[1] += written,
                     Some(v) => {
-                        let earned = policy.earned_in(method, f64::NEG_INFINITY, method.bound(v));
-                        cell[1] += earned;
-                        cell[2] += written - earned;
+                        let at_once: f64 = transactions.iter().map(|t| t.earned).sum();
+                        let pending: f64 = transactions.iter().map(|t| t.written - t.earned).sum();
+                        let pro_rata = policy.earned_in(method, f64::NEG_INFINITY, method.bound(v));
+                        cell[1] += pro_rata + at_once;
+                        cell[2] += pending - pro_rata;
                         cell[3] += policy.in_force_at_close(method, v);
                     }
                 }
