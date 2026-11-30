@@ -9,4 +9,4 @@
   layer variance is never negative. `Mixture::variance` and
   `Mixture::layer_variance` use the law of total variance and are infinite
   when a component's mean is. A NaN limit, attachment or retention now
-  gives NaN from every layer method, instead of being clamped to 0.
+  gives NaN from every layer method, instead of being clamped to 0 (#1211).
