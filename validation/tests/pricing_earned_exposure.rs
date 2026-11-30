@@ -398,10 +398,10 @@ fn changes_and_cancellations_match_a_day_by_day_count() {
     let mut carried = 0.0;
     for row in &rows {
         let days = row.to.days_since(row.from);
-        let earned: f64 = (0..days).map(|i| amount_on(row.from.plus_days(i)) / term).sum();
+        let earned: f64 = (0..days).map(|i| amount_on(row.from.plus_days(i).unwrap()) / term).sum();
         assert!((row.earned - earned).abs() < 1e-9, "{}", row.from);
         // In force on the window's last day, at the amount then in effect.
-        assert_eq!(row.in_force, amount_on(row.to.plus_days(-1)), "{}", row.from);
+        assert_eq!(row.in_force, amount_on(row.to.plus_days(-1).unwrap()), "{}", row.from);
         carried += row.written - row.earned;
         assert!((row.unearned - carried).abs() < 1e-9, "{}", row.from);
     }

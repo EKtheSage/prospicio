@@ -21,12 +21,21 @@ pub trait Severity: Distribution {
 
     /// Expected excess over a retention, `E[max(X - retention, 0)]`.
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         self.mean() - self.lev(retention)
     }
 
     /// Expected loss to the layer `limit` xs `attachment`,
     /// `E[min(max(X - attachment, 0), limit)]`.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        if let Some(m) = narrow_layer(self, 1, limit, attachment.max(0.0)) {
+            return m;
+        }
         self.stop_loss(attachment) - self.stop_loss(attachment + limit)
     }
 
@@ -37,6 +46,9 @@ pub trait Severity: Distribution {
 
     /// Variance of the loss to the layer `limit` xs `attachment`.
     fn layer_variance(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let m = self.layer(limit, attachment);
         self.layer_second_moment(limit, attachment) - m * m
     }
@@ -44,8 +56,11 @@ pub trait Severity: Distribution {
     /// Third moment of the loss to the layer `limit` xs `attachment`,
     /// `E[min(max(X - attachment, 0), limit)^3] = 3 ∫_a^(a+l) (x - a)² S(x) dx`,
     /// by adaptive Gauss–Legendre quadrature of the survival function
-    /// (relative accuracy about `1e-10`). `limit = +inf` gives the unlimited
-    /// layer, infinite when the third moment is; `layer_third_moment(u, 0)`
+    /// (relative accuracy about `1e-10`), on panels that start at the scale
+    /// of the loss above `a` and double, so that a finite limit far wider
+    /// than that scale keeps its accuracy. NaN in either argument gives NaN.
+    /// `limit = +inf` gives the unlimited layer, infinite when the third
+    /// moment is; `layer_third_moment(u, 0)`
     /// is the limited third moment `E[min(X, u)^3]`.
     ///
     /// ```
@@ -60,30 +75,25 @@ pub trait Severity: Distribution {
     /// assert!((x.layer_third_moment(f64::INFINITY, 0.0) / 48.0 - 1.0).abs() < 1e-10);
     /// ```
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
-        let a = attachment.max(0.0);
-        if limit.is_nan() || limit <= 0.0 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        if limit <= 0.0 {
             return 0.0;
         }
-        let integrand = |x: f64| 3.0 * (x - a) * (x - a) * self.survival(x);
-        if limit.is_finite() {
-            // Beyond the support the integrand is zero. A panel far wider
-            // than the support can miss it with every quadrature node.
-            let end = (a + limit).min(self.quantile(1.0).unwrap_or(f64::INFINITY));
-            return adaptive(&integrand, a, end);
-        }
-        if self.third_moment() == Some(f64::INFINITY) || self.mean().is_infinite() {
+        let a = attachment.max(0.0);
+        if limit == f64::INFINITY
+            && (self.third_moment() == Some(f64::INFINITY) || self.mean().is_infinite())
+        {
             return f64::INFINITY;
         }
-        // x = a + s u / (1 − u) maps [0, 1) onto [a, ∞).
-        let s = a + self.mean().abs().max(f64::MIN_POSITIVE);
-        let mapped = |u: f64| {
-            if u >= 1.0 {
-                return 0.0;
-            }
-            let x = a + s * u / (1.0 - u);
-            integrand(x) * s / ((1.0 - u) * (1.0 - u))
-        };
-        adaptive(&mapped, 0.0, 1.0)
+        // Beyond the support the integrand is zero. The width is clamped
+        // directly: `(a + limit) - a` drops a limit below `ulp(a)`.
+        let upper = self.quantile(1.0).unwrap_or(f64::INFINITY);
+        if a >= upper {
+            return 0.0;
+        }
+        survival_moment(self, 3, a, limit.min(upper - a), Some(self.stop_loss(a)))
     }
 
     /// The third raw moment `E[X^3]` (not central): `Some(f64::INFINITY)`
@@ -157,25 +167,260 @@ impl<T: Severity + ?Sized> Severity for Box<T> {
 }
 
 /// `∫_lo^hi f` by Gauss–Legendre panels halved until two levels agree to
-/// `1e-12` relative (or 40 levels deep).
-fn adaptive(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64) -> f64 {
-    fn go(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64, whole: f64, depth: u32) -> f64 {
+/// `1e-12` relative or to `floor` absolute (shared out between the halves),
+/// 40 levels deep or after 4096 halvings in all. The floor and the budget
+/// stop the halving where rounding noise in `f` leaves nothing to resolve.
+/// A NaN or infinite estimate is returned at once.
+pub(crate) fn adaptive(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64, floor: f64) -> f64 {
+    struct Args<'a> {
+        f: &'a dyn Fn(f64) -> f64,
+        budget: std::cell::Cell<u32>,
+    }
+    fn go(args: &Args<'_>, lo: f64, hi: f64, whole: f64, floor: f64, depth: u32) -> f64 {
+        let f = args.f;
         let mid = 0.5 * (lo + hi);
         let left = panel(f, lo, mid);
         let right = panel(f, mid, hi);
         let both = left + right;
-        if depth >= 40 || (both - whole).abs() <= 1e-12 * both.abs() + f64::MIN_POSITIVE {
+        if !both.is_finite()
+            || depth >= 40
+            || args.budget.get() == 0
+            || (both - whole).abs() <= 1e-12 * both.abs() + floor + f64::MIN_POSITIVE
+        {
             return both;
         }
-        go(f, lo, mid, left, depth + 1) + go(f, mid, hi, right, depth + 1)
+        args.budget.set(args.budget.get() - 1);
+        go(args, lo, mid, left, 0.5 * floor, depth + 1)
+            + go(args, mid, hi, right, 0.5 * floor, depth + 1)
     }
     fn panel(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64) -> f64 {
         prospicio_math::integrate::gauss_legendre(|x| Ok::<_, ()>(f(x)), lo, hi).unwrap_or(f64::NAN)
     }
+    if lo.is_nan() || hi.is_nan() {
+        return f64::NAN;
+    }
     if hi <= lo {
         return 0.0;
     }
-    go(f, lo, hi, panel(f, lo, hi), 0)
+    let whole = panel(f, lo, hi);
+    if !whole.is_finite() {
+        return whole;
+    }
+    let args = Args {
+        f,
+        budget: std::cell::Cell::new(4096),
+    };
+    go(&args, lo, hi, whole, floor.max(0.0), 0)
+}
+
+/// `j ∫_0^w u^(j-1) S(a + u) du`, the `j`-th moment of the loss to the layer
+/// `w` xs `a` (`w` may be infinite), by quadrature of the survival function
+/// on panels that resolve every scale of the loss above `a`.
+///
+/// A single panel far wider than the scale on which `S` falls places every
+/// node where `S` is zero, and returns zero. The panels here start at a
+/// fraction of the mean excess `stop_loss(a) / S(a)` (from `excess`, when
+/// finite) and of the distance to the quantiles at which `S` has fallen to
+/// `S(a) / 2^k`, and double from there ([`decaying`]).
+pub(crate) fn survival_moment<D: Distribution + ?Sized>(
+    d: &D,
+    j: i32,
+    a: f64,
+    w: f64,
+    excess: Option<f64>,
+) -> f64 {
+    if a.is_nan() || w.is_nan() {
+        return f64::NAN;
+    }
+    if w <= 0.0 {
+        return 0.0;
+    }
+    let s_a = d.survival(a);
+    if s_a.is_nan() {
+        return f64::NAN;
+    }
+    if s_a <= 0.0 {
+        return 0.0;
+    }
+    let mut cuts = Vec::new();
+    for k in [1, 3, 6, 10, 16, 24, 32, 40, 48] {
+        let p = 1.0 - s_a * 0.5f64.powi(k);
+        if p >= 1.0 {
+            break;
+        }
+        if let Ok(q) = d.quantile(p)
+            && q.is_finite()
+            && q > a
+            && q - a < w
+        {
+            cuts.push(q - a);
+        }
+    }
+    let mean_excess = excess.map_or(f64::NAN, |e| e / s_a);
+    let mut step = cuts.iter().copied().fold(f64::INFINITY, f64::min);
+    if mean_excess.is_finite() && mean_excess > 0.0 {
+        step = step.min(mean_excess);
+    }
+    if !step.is_finite() {
+        step = if w.is_finite() { w } else { a.max(1.0) };
+    }
+    let jf = f64::from(j);
+    if w == f64::INFINITY {
+        // The support is unbounded (`layer_third_moment` clamps to
+        // `quantile(1)`), so a survival function that reaches zero has
+        // underflowed, which a power-law tail does long before the octaves
+        // stop contributing. It is cut at `floor`, still a normal number,
+        // and `decaying_faded` carries the octaves on from there.
+        let floor = (s_a * 1e-250).max(f64::MIN_POSITIVE);
+        let g = |u: f64| {
+            let s = d.survival(a + u);
+            if s <= floor {
+                0.0
+            } else {
+                jf * u.powi(j - 1) * s
+            }
+        };
+        // Faded rather than cut off: `S` was already near the floor half
+        // way back, as it is not where the support ends from a moderate `S`.
+        let faded = |u: f64| d.survival(a + 0.5 * u) <= floor * 1e50;
+        return decaying_faded(&g, w, step / 4.0, &cuts, &faded);
+    }
+    let g = |u: f64| {
+        let s = d.survival(a + u);
+        if s == 0.0 {
+            0.0
+        } else {
+            jf * u.powi(j - 1) * s
+        }
+    };
+    decaying(&g, w, step / 4.0, &cuts)
+}
+
+/// The `j`-th moment of the layer `limit` xs `a` when the layer is narrow
+/// against its attachment (`0 < limit < 1e-3 a`), integrated in distance
+/// from `a` ([`survival_moment`]); `None` for a wider layer. There `a + limit`
+/// drops the low bits of `limit` (all of them below `ulp(a)`), and closed
+/// forms in `a` and `a + limit` cancel.
+pub(crate) fn narrow_layer<D: Severity + ?Sized>(d: &D, j: i32, limit: f64, a: f64) -> Option<f64> {
+    (limit > 0.0 && limit < 1e-3 * a).then(|| survival_moment(d, j, a, limit, Some(d.stop_loss(a))))
+}
+
+/// `∫_0^extent g(u) du` for an integrand that vanishes from wherever it first
+/// does (a survival function times a power), on panels at `step 2^k` and at
+/// `cuts`. An infinite `extent` is followed until the panels stop
+/// contributing; an integral that keeps growing is infinite.
+pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f64]) -> f64 {
+    decaying_faded(g, extent, step, cuts, &|_| false)
+}
+
+/// [`decaying`], where on an infinite `extent` an integrand that has
+/// `faded` to zero at `u` (rather than ended there) is carried on as a
+/// power law: on `S(u) ~ c u^-α` whole octaves fall by `r = 2^(j - α)`, so
+/// the octave in which `g` faded is replaced by the geometric series from
+/// the octave before it, `o r / (1 - r)`, and `r >= 1` diverges.
+pub(crate) fn decaying_faded(
+    g: &dyn Fn(f64) -> f64,
+    extent: f64,
+    step: f64,
+    cuts: &[f64],
+    faded: &dyn Fn(f64) -> bool,
+) -> f64 {
+    if extent.is_nan() || step.is_nan() {
+        return f64::NAN;
+    }
+    if extent <= 0.0 {
+        return 0.0;
+    }
+    // At most about 2000 doublings across a finite extent.
+    let mut step = if step > 0.0 && step.is_finite() {
+        step
+    } else if extent.is_finite() {
+        extent
+    } else {
+        1.0
+    };
+    if extent.is_finite() {
+        step = step.max(extent * 1e-300).min(extent);
+    }
+    let mut cuts: Vec<f64> = cuts
+        .iter()
+        .copied()
+        .filter(|&c| c > 0.0 && c < extent)
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    let mut cuts = cuts.into_iter().peekable();
+    let (mut total, mut lo, mut next) = (0.0, 0.0, step);
+    let mut octave = 0.0;
+    let mut falling = 0;
+    let mut last = f64::INFINITY;
+    // The last three whole octaves past the cuts, oldest first.
+    let mut octaves = [f64::NAN; 3];
+    for _ in 0..8192 {
+        if lo >= extent {
+            return total;
+        }
+        if extent == f64::INFINITY && !next.is_finite() {
+            return f64::INFINITY;
+        }
+        let mut hi = next.min(extent);
+        let span = hi - lo;
+        while let Some(&c) = cuts.peek() {
+            if c <= lo + 0.0625 * span {
+                cuts.next();
+            } else if c < hi - 0.0625 * span {
+                hi = c;
+                break;
+            } else {
+                break;
+            }
+        }
+        if lo > 0.0 && g(lo) == 0.0 {
+            if extent == f64::INFINITY && faded(lo) {
+                let [older, before, partial] = octaves;
+                let r = before / older;
+                if r >= 1.0 - 1e-7 {
+                    return f64::INFINITY;
+                }
+                if r > 0.0 {
+                    return total - partial + before * r / (1.0 - r);
+                }
+            }
+            return total;
+        }
+        // Rounding noise in `g` (a survival function formed as a
+        // difference) is about `1e-16` of the integral; resolving it would
+        // halve the panel to the depth limit.
+        let coarse = prospicio_math::integrate::gauss_legendre(|x| Ok::<_, ()>(g(x)), lo, hi)
+            .unwrap_or(f64::NAN);
+        let floor = 1e-13 * total.abs().max(coarse.abs());
+        let part = adaptive(g, lo, hi, floor);
+        if !part.is_finite() {
+            return part;
+        }
+        total += part;
+        octave += part;
+        lo = hi;
+        while cuts.peek().is_some_and(|&c| c <= lo) {
+            cuts.next();
+        }
+        if hi >= next {
+            if extent == f64::INFINITY && cuts.peek().is_none() {
+                falling = if octave < last { falling + 1 } else { 0 };
+                last = octave;
+                octaves = [octaves[1], octaves[2], octave];
+                if falling >= 4 && octave <= 1e-17 * total {
+                    return total;
+                }
+            }
+            octave = 0.0;
+            next *= 2.0;
+        }
+    }
+    if extent == f64::INFINITY {
+        f64::INFINITY
+    } else {
+        total
+    }
 }
 
 /// Limited moments of a family with closed forms, from which
@@ -224,6 +469,9 @@ macro_rules! severity_from_moments {
     ($ty:ty) => {
         impl $crate::severity::Severity for $ty {
             fn lev(&self, limit: f64) -> f64 {
+                if limit.is_nan() {
+                    return f64::NAN;
+                }
                 use $crate::severity::Moments;
                 if limit <= 0.0 {
                     return limit;
@@ -234,6 +482,9 @@ macro_rules! severity_from_moments {
             /// From the tail, so it does not cancel against the mean;
             /// infinite with the mean.
             fn stop_loss(&self, retention: f64) -> f64 {
+                if retention.is_nan() {
+                    return f64::NAN;
+                }
                 use $crate::severity::Moments;
                 if retention <= 0.0 {
                     return $crate::Distribution::mean(self) - retention;
@@ -246,15 +497,30 @@ macro_rules! severity_from_moments {
 
             /// `∫_a^(a+l) S(x) dx`.
             fn layer(&self, limit: f64, attachment: f64) -> f64 {
+                if limit.is_nan() || attachment.is_nan() {
+                    return f64::NAN;
+                }
                 use $crate::severity::Moments;
                 let a = attachment.max(0.0);
+                if let Some(m) = $crate::severity::narrow_layer(self, 1, limit, a) {
+                    return m;
+                }
                 self.partial(1, a, a + limit)
             }
 
-            /// `2 ∫_a^b (x - a) S(x) dx` with `b = a + limit`.
+            /// `2 ∫_a^b (x - a) S(x) dx` with `b = a + limit`, as
+            /// `2 (p2 - a p1)` from the closed forms unless that cancels
+            /// (a layer narrow against `a`, or a loss above `a` small
+            /// against `a`), when `2 (x - a) S(x)` is integrated directly.
             fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+                if limit.is_nan() || attachment.is_nan() {
+                    return f64::NAN;
+                }
                 use $crate::severity::Moments;
                 let a = attachment.max(0.0);
+                if let Some(m) = $crate::severity::narrow_layer(self, 2, limit, a) {
+                    return m;
+                }
                 let b = a + limit;
                 let p1 = self.partial(1, a, b);
                 if p1 == 0.0 {
@@ -264,7 +530,12 @@ macro_rules! severity_from_moments {
                 if p2 == f64::INFINITY {
                     return f64::INFINITY;
                 }
-                (2.0 * (p2 - a * p1)).max(0.0)
+                let excess = p2 - a * p1;
+                if excess <= 1e-3 * p2.abs() {
+                    let stop = $crate::severity::Severity::stop_loss(self, a);
+                    return $crate::severity::survival_moment(self, 2, a, limit, Some(stop));
+                }
+                2.0 * excess
             }
 
             fn third_moment(&self) -> Option<f64> {
@@ -274,3 +545,36 @@ macro_rules! severity_from_moments {
     };
 }
 pub(crate) use severity_from_moments;
+
+#[cfg(test)]
+mod tests {
+    use super::decaying;
+
+    #[test]
+    fn decaying_ignores_ulp_sliver_before_doubling_boundary() {
+        // On glibc libm, Gamma(1, 2)'s 1 - 2^-16 quantile lands 1 ulp below
+        // the doubling boundary 16 * 2 ln 2; a 1-ulp sub-panel used to trip
+        // the infinite-tail stopping rule at 47.946102 instead of 48.
+        let step = 0.5 * 2.0f64.ln();
+        let boundary = step * 64.0;
+        let cuts = [
+            step * 4.0,
+            step * 12.0,
+            step * 24.0,
+            step * 40.0,
+            f64::from_bits(boundary.to_bits() - 1),
+            step * 96.0,
+        ];
+        let got = decaying(
+            &|u| 3.0 * u * u * (-0.5 * u).exp(),
+            f64::INFINITY,
+            step,
+            &cuts,
+        );
+        assert!((got / 48.0 - 1.0).abs() < 1e-12, "{got}");
+
+        // Divergent integral returns +inf once octave boundaries overflow f64.
+        let div = decaying(&|u| 1.0 / (1.0 + u).sqrt(), f64::INFINITY, 1.0, &[]);
+        assert_eq!(div, f64::INFINITY);
+    }
+}

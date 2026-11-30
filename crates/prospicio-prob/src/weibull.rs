@@ -114,6 +114,9 @@ impl Severity for Weibull {
 
     /// `E[min(X, u)] = λ Γ(1 + 1/k) P(1 + 1/k, z) + u e^(-z)`.
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -126,6 +129,9 @@ impl Severity for Weibull {
 
     /// From the tail, so it does not cancel against the mean.
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -134,7 +140,13 @@ impl Severity for Weibull {
 
     /// LEV differences below the mean, stop-loss differences above it.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
         if a <= self.mean() {
             self.lev(a + limit) - self.lev(a)
         } else {
@@ -144,7 +156,13 @@ impl Severity for Weibull {
 
     /// `t_2(a) - t_2(b) - 2a (t_1(a) - t_1(b))` with `b = a + limit`.
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
+        if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
+            return m;
+        }
         let b = a + limit;
         let t = |j: i32, u: f64| self.tail_moment(j, u);
         (t(2, a) - t(2, b) - 2.0 * a * (t(1, a) - t(1, b))).max(0.0)
