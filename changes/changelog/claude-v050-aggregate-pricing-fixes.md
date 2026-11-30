@@ -1,0 +1,14 @@
+### Aggregate and reinsurance
+
+- `ProjectionPaths::breach` fails on a required capital that is not
+  finite (a NaN or infinite `Fixed` amount, `ByYear` value, `PremiumRatio`
+  or `ReserveRatio`), which used to report a breach probability of 0 for
+  NaN; `Projection::new` and `Projection::run` check their dimension
+  products for overflow instead of wrapping (#PR).
+
+### Breaking changes
+
+- `prospicio_pricing::earned::Date::plus_days` returns `Result<Date>` and
+  fails when the date would fall outside 0001-01-01 to 9999-12-31, the
+  years `Date::new` accepts; it used to wrap through `i32` and make dates
+  whose `year_fraction` panicked (#PR).

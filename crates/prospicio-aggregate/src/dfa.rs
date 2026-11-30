@@ -334,10 +334,14 @@ impl Projection {
                 "a projection needs years and paths, got {years} and {n_sims}"
             )));
         }
-        if losses.len() != years * n_sims || losses.iter().any(|x| !x.is_finite()) {
+        let cells = years.checked_mul(n_sims).ok_or_else(|| {
+            data(format!(
+                "{n_sims} paths of {years} years exceed the capacity of a projection"
+            ))
+        })?;
+        if losses.len() != cells || losses.iter().any(|x| !x.is_finite()) {
             return Err(data(format!(
-                "the losses must be {} finite values ({n_sims} paths of {years} years), got {}",
-                years * n_sims,
+                "the losses must be {cells} finite values ({n_sims} paths of {years} years), got {}",
                 losses.len()
             )));
         }
@@ -502,7 +506,12 @@ impl Projection {
             )));
         }
         let per_year = scenarios.step().per_year();
-        if scenarios.n_steps() < self.years * per_year {
+        // A product that overflows needs more steps than any scenarios hold.
+        if self
+            .years
+            .checked_mul(per_year)
+            .is_none_or(|steps| scenarios.n_steps() < steps)
+        {
             return Err(data(format!(
                 "the scenarios run {} years, the projection {}",
                 scenarios.n_steps() / per_year,
@@ -904,6 +913,31 @@ pub enum RequiredCapital {
     ReserveRatio(f64),
 }
 
+impl RequiredCapital {
+    /// Fails on an amount or ratio that is not finite, which would make
+    /// every comparison with the surplus false (NaN) or decide it whatever
+    /// the paths (an infinity), and on fewer years than `horizon`.
+    fn validate(&self, horizon: usize) -> Result<()> {
+        let finite = match self {
+            Self::Fixed(k) => k.is_finite(),
+            Self::ByYear(k) => {
+                if k.len() < horizon {
+                    return Err(data(format!(
+                        "the required capital has {} years, the horizon {horizon}",
+                        k.len()
+                    )));
+                }
+                k.iter().all(|x| x.is_finite())
+            }
+            Self::PremiumRatio(r) | Self::ReserveRatio(r) => r.is_finite(),
+        };
+        if !finite {
+            return Err(data(format!("the required capital {self:?} is not finite")));
+        }
+        Ok(())
+    }
+}
+
 /// A capital breach: its probability, and the mean shortfall below the
 /// required capital at the first breach over the paths that breach.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1002,14 +1036,7 @@ impl ProjectionPaths {
     /// breach.
     pub fn breach(&self, horizon: usize, capital: &RequiredCapital) -> Result<Breach> {
         self.check_horizon(horizon)?;
-        if let RequiredCapital::ByYear(k) = capital
-            && k.len() < horizon
-        {
-            return Err(data(format!(
-                "the required capital has {} years, the horizon {horizon}",
-                k.len()
-            )));
-        }
+        capital.validate(horizon)?;
         let (surplus, premium, reserves) = (
             self.values(Line::SurplusBeforeCapital),
             self.values(Line::Premium),
