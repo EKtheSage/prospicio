@@ -645,11 +645,15 @@ impl Book {
     /// must be the same on each of its layers, and the tier's group gets
     /// the tier's share. [`Book::occurrence_peel`], whose rows are each
     /// their own marginal, takes one only where each layer's bad debt is a
-    /// fixed multiple of its recovery (no collateral and no correlation on
-    /// a reinsurer that can default, and behind an aggregate tower no line
-    /// on the occurrence layers). The ledgers rank the years by the gross
-    /// loss, so a panel with a [`Panel::driver`] is refused, and a book
-    /// with a panel needs a tower.
+    /// fixed multiple of its recovery and each row stays exact (no
+    /// collateral and no correlation on a reinsurer that can default,
+    /// behind an aggregate tower no line on the occurrence layers, and with
+    /// bad debt on an occurrence layer every occurrence layer a fixed share
+    /// of each claim). The ledgers rank the years by the gross loss, so a
+    /// panel with a [`Panel::driver`] is refused, and a book with a panel
+    /// needs a tower. The bad debt rows' labels, `reinsurance bad debt` and
+    /// `<layer> bad debt`, are the panel's: a book that labels its premium,
+    /// loss or an expense so is refused on every face.
     pub fn panel(mut self, panel: Panel) -> Self {
         self.panel = Some(panel);
         self
@@ -717,9 +721,9 @@ impl Book {
     /// As [`Book::ledger`], and a source that is not joint, annual terms or
     /// reinstatements on an occurrence tier of several layers, loss-sensitive
     /// terms on an occurrence layer, a peel through more than one
-    /// occurrence layer, or a [`Book::panel`] whose reinsurer writes
-    /// different lines on two occurrence layers or has a line on a name
-    /// both towers use.
+    /// occurrence layer, a negative or non-finite annual cession, or a
+    /// [`Book::panel`] whose reinsurer writes different lines on two
+    /// occurrence layers or has a line on a name both towers use.
     pub fn occurrence_ledger(
         &self,
         joint: &Source,
@@ -739,6 +743,19 @@ impl Book {
                  (occurrence_source)"
                     .into(),
             ));
+        }
+        // The tier's cession is what the reinsurers owe: a negative one
+        // would book a negative exposure, and a credit loss of the wrong
+        // sign, on the panel's lines.
+        if let Some(&c) = joint
+            .second()
+            .unwrap_or_default()
+            .iter()
+            .find(|c| !(c.is_finite() && **c >= 0.0))
+        {
+            return Err(Error::Data(format!(
+                "the occurrence tier's annual cession must be finite and non-negative, not {c}"
+            )));
         }
         check_events(occurrence)?;
         check_occurrence(occurrence)?;
@@ -765,6 +782,17 @@ impl Book {
     /// is the differences of the grand and gross results' statistics; a
     /// loss-basis expense is constant at the expected gross loss.
     ///
+    /// With a [`Book::panel`] each layer's bad debt is `beta_l` times its
+    /// recovery, each row of a recovery less its bad debt exact: with bad
+    /// debt on an occurrence layer every occurrence layer must cede a fixed
+    /// share `kappa_l` of each claim, and its recovery, the running nets
+    /// and the tier's total are then the gross aggregate's atoms times
+    /// `kappa_l`, `1 - sum of (1 - beta_l) kappa_l` and `sum of (1 - beta_l)
+    /// kappa_l`, with its masses; with bad debt on an aggregate layer the
+    /// aggregate rows are their values at each atom of the occurrence net,
+    /// with its masses, not moved onto the grid. Each row's mean then foots
+    /// against the rows it nets, tail mass lost on the grid included.
+    ///
     /// # Errors
     ///
     /// A face that is not a peel, a retro book, no occurrence layer with a
@@ -774,7 +802,9 @@ impl Book {
     /// `points`, or a [`Book::panel`] whose bad debt is not a fixed multiple
     /// of each layer's recovery (a reinsurer that can default with
     /// collateral or a correlation, or a line on an occurrence layer in
-    /// front of an aggregate tower).
+    /// front of an aggregate tower), whose bad debt on an occurrence layer
+    /// comes with an occurrence layer that does not cede a fixed share of
+    /// each claim, or whose bad debt row's label the book uses.
     pub fn occurrence_peel<N: Counting + ?Sized>(
         &self,
         frequency: &N,
@@ -843,6 +873,9 @@ impl Book {
         // the panel places it: the occurrence layers', then the aggregate's.
         let (occ_beta, agg_beta, occ_lined, agg_lined) =
             stitched_bad_debt(self.panel.as_ref(), occurrence, aggregate)?;
+        if self.panel.is_some() {
+            self.check_debt_labels(std::iter::once(occurrence).chain(aggregate))?;
+        }
         let h = severity.step();
         let xs: Vec<f64> = (0..points).map(|k| k as f64 * h).collect();
         // Each occurrence layer's cession of a claim at each severity point.
@@ -871,8 +904,25 @@ impl Book {
             }
             out
         };
-        let gross = compound(&|k| k as f64 * h);
-        let gross_mean = mean_of(&xs, &gross);
+        let on_grid = |probs: Vec<f64>| Atoms {
+            values: xs.clone(),
+            probs,
+        };
+        let gross = on_grid(compound(&|k| k as f64 * h));
+        let gross_mean = mean_of(&gross.values, &gross.probs);
+        // With bad debt on an occurrence layer, every occurrence layer
+        // cedes a fixed share of each claim, so each occurrence row is the
+        // gross aggregate scaled, atom by atom (stitched_shares).
+        let shares = if occ_beta.iter().any(|&b| b != 0.0) {
+            Some(stitched_shares(
+                severity,
+                &per_claim,
+                occurrence,
+                &occ_covers,
+            )?)
+        } else {
+            None
+        };
         // (label, premium, commission, recovery, running net) per step, the
         // running net that of the recoveries less their bad debt; each
         // step's bad debt multiple, and whether the panel places it.
@@ -883,41 +933,67 @@ impl Book {
             let i = idx[0];
             taken.push(i);
             let l = &occurrence.layers[i];
-            let recovery = compound(&|k| per_claim[k][i]);
-            let net = compound(&|k| {
-                k as f64 * h
-                    - taken
-                        .iter()
-                        .map(|&j| (1.0 - occ_beta[j]) * per_claim[k][j])
-                        .sum::<f64>()
-            });
+            let (recovery, net) = match &shares {
+                Some(kappa) => {
+                    let kept: f64 = taken.iter().map(|&j| (1.0 - occ_beta[j]) * kappa[j]).sum();
+                    (gross.scaled(kappa[i]), gross.scaled(1.0 - kept))
+                }
+                None => (
+                    on_grid(compound(&|k| per_claim[k][i])),
+                    on_grid(compound(&|k| {
+                        k as f64 * h
+                            - taken
+                                .iter()
+                                .map(|&j| (1.0 - occ_beta[j]) * per_claim[k][j])
+                                .sum::<f64>()
+                    })),
+                ),
+            };
             covers.push((label.clone(), l.premium, flat_commission(l), recovery, net));
             betas.push((occ_beta[i], occ_lined[i]));
         }
         let n_occ = covers.len();
-        let mut spans: Vec<(&str, usize, usize, Option<Vec<f64>>)> = Vec::new();
+        let mut spans: Vec<(&str, usize, usize, Option<Atoms>)> = Vec::new();
         // A span's recoveries less their bad debt.
-        let occ_total = (n_occ >= 2).then(|| {
-            compound(&|k| {
+        let occ_total = (n_occ >= 2).then(|| match &shares {
+            Some(kappa) => {
+                gross.scaled(taken.iter().map(|&j| (1.0 - occ_beta[j]) * kappa[j]).sum())
+            }
+            None => on_grid(compound(&|k| {
                 taken
                     .iter()
                     .map(|&j| (1.0 - occ_beta[j]) * per_claim[k][j])
                     .sum::<f64>()
-            })
+            })),
         });
         spans.push(("All occurrence", 1, 1 + n_occ, occ_total));
         // The occurrence tier's net, with no bad debt on it behind an
-        // aggregate tower (stitched_bad_debt).
-        let subject = covers[n_occ - 1].4.clone();
+        // aggregate tower (stitched_bad_debt), so on the grid.
+        let subject = covers[n_occ - 1].4.probs.clone();
         if let Some(t) = aggregate {
             let ceded = ceded_at(t, &xs);
+            // With bad debt on an aggregate layer, each aggregate row is a
+            // function of the occurrence net, atom by atom: its values at
+            // the net's atoms, with their masses, are exact, where moving
+            // them onto the grid would split a value between two points.
+            let exact = agg_beta.iter().any(|&b| b != 0.0);
+            let rows = |f: &dyn Fn(usize) -> f64| -> Atoms {
+                if exact {
+                    Atoms {
+                        values: (0..points).map(f).collect(),
+                        probs: subject.clone(),
+                    }
+                } else {
+                    on_grid(pushforward(&subject, f))
+                }
+            };
             let mut taken: Vec<usize> = Vec::new();
             for (label, idx) in &agg_steps {
                 let i = idx[0];
                 taken.push(i);
                 let l = &t.layers[i];
-                let recovery = pushforward(&subject, &|k| ceded[k][i]);
-                let net = pushforward(&subject, &|k| {
+                let recovery = rows(&|k| ceded[k][i]);
+                let net = rows(&|k| {
                     xs[k]
                         - taken
                             .iter()
@@ -928,7 +1004,7 @@ impl Book {
                 betas.push((agg_beta[i], agg_lined[i]));
             }
             let agg_total = (agg_steps.len() >= 2).then(|| {
-                pushforward(&subject, &|k| {
+                rows(&|k| {
                     taken
                         .iter()
                         .map(|&j| (1.0 - agg_beta[j]) * ceded[k][j])
@@ -989,29 +1065,24 @@ impl Book {
         let pc_total: f64 = covers.iter().map(|c| c.1).sum();
         let comm_total: f64 = covers.iter().map(|c| c.2).sum();
         let final_net = &covers[covers.len() - 1].4;
-        let affine = |probs: &[f64], sign: f64, shift: f64| Marginal::Affine {
-            values: xs.clone(),
-            probs: probs.to_vec(),
+        let affine = |a: &Atoms, sign: f64, shift: f64| Marginal::Affine {
+            values: a.values.clone(),
+            probs: a.probs.clone(),
             sign,
             shift,
         };
         // `sign × scale × X + shift`: a recovery less its bad debt, or the
-        // bad debt itself.
-        let scaled = |probs: &[f64], scale: f64, sign: f64, shift: f64| {
+        // bad debt itself, each atom's value scaled.
+        let scaled = |a: &Atoms, scale: f64, sign: f64, shift: f64| {
             if scale == 1.0 {
-                affine(probs, sign, shift)
+                affine(a, sign, shift)
             } else if scale == 0.0 {
                 Marginal::Constant(shift)
             } else {
-                Marginal::Affine {
-                    values: xs.iter().map(|x| scale * x).collect(),
-                    probs: probs.to_vec(),
-                    sign,
-                    shift,
-                }
+                affine(&a.scaled(scale), sign, shift)
             }
         };
-        let span_rec = |k: usize| -> Result<&Vec<f64>> {
+        let span_rec = |k: usize| -> Result<&Atoms> {
             spans
                 .get(k)
                 .and_then(|s| s.3.as_ref())
@@ -1116,6 +1187,29 @@ impl Book {
             if let Some((_, v)) = e.terms.iter().find(|(_, v)| !v.is_finite()) {
                 return Err(Error::Data(format!(
                     "an expense term must be finite, not {v}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// With a panel, the book's own labels (premium, loss and expenses)
+    /// may not be a bad debt row's: `reinsurance bad debt`, or `<layer>
+    /// bad debt` for a layer of `towers`. Refused on every face alike,
+    /// though only the walk and the peels book the latter.
+    fn check_debt_labels<'a>(&self, towers: impl Iterator<Item = &'a Tower>) -> Result<()> {
+        let mut reserved = vec![BAD_DEBT.to_string()];
+        for t in towers {
+            reserved.extend(t.layers.iter().map(|l| format!("{} bad debt", l.name)));
+        }
+        let own = [self.prem_key(), self.loss_key()]
+            .into_iter()
+            .chain(self.expenses.iter().filter_map(|e| e.label.clone()));
+        for label in own {
+            if reserved.contains(&label) {
+                return Err(Error::Data(format!(
+                    "the book has a row labelled {label:?}, the label of a bad debt row of its \
+                     panel; label it otherwise"
                 )));
             }
         }
@@ -1260,6 +1354,7 @@ impl Book {
         let n_agg = agg.map_or(0, |t| t.layers.len());
         let debt = match &self.panel {
             Some(p) => {
+                self.check_debt_labels(occ.into_iter().chain(agg))?;
                 let lines = ledger_lines(p, occ, agg)?;
                 let ceded: Vec<Vec<f64>> = (0..xs.len())
                     .map(|k| {
@@ -1541,12 +1636,12 @@ fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(u
 /// `occ` as one column (index `agg`'s layer count), whose cession the joint
 /// source carries only in total. A reinsurer's exposure on that column is
 /// its line on the tier's total, so its line must be the same on every
-/// occurrence layer with a share.
+/// occurrence layer with a share, exactly.
 ///
 /// # Errors
 ///
-/// As [`panel_lines`], and a reinsurer whose lines differ between two
-/// occurrence layers with a share.
+/// As [`panel_lines`], and a reinsurer whose lines differ at all between
+/// two occurrence layers with a share.
 fn ledger_lines(
     panel: &Panel,
     occ: Option<&Tower>,
@@ -1575,8 +1670,12 @@ fn ledger_lines(
                 .map(|&(_, s)| s)
                 .sum()
         };
+        // Exactly the same: the tier's columns are one total, so any
+        // difference, however small, would put a layer's cession on the
+        // wrong line (a line of 0 against one of 1e-10 on a cession of 1e12
+        // is a credit loss of 100 against 0).
         let s = live.first().map_or(0.0, |&j| on(j));
-        if let Some(&j) = live.iter().find(|&&j| (on(j) - s).abs() > LINES_TOLERANCE) {
+        if let Some(&j) = live.iter().find(|&&j| on(j) != s) {
             return Err(Error::Data(format!(
                 "reinsurer {:?} writes {} of occurrence layer {:?} and {s} of {:?}: the joint \
                  source carries the occurrence tier's total cession, so a reinsurer's line must \
@@ -1668,10 +1767,11 @@ fn bad_debt_leg(label: &str, values: &[f64]) -> Leg {
 /// of its recovery, and whether the panel places it: the layers of
 /// `occurrence`, then those of `aggregate`. Every row of the stitched peel
 /// is its own marginal, so the bad debt is booked only where it is a linear
-/// map of a layer's recovery: when every reinsurer with a line and a
-/// probability of default above 0 has no collateral and a probability of
-/// default that does not move with the gross loss (no correlation, or a
-/// certain default). Then reinsurer `r`'s credit loss is `(1 - R_r) p_r
+/// map of a layer's recovery: when every reinsurer whose credit loss can
+/// be above 0 (a line that is not 0, a probability of default above 0 and
+/// a recovery below 1) has no collateral and a probability of default that
+/// does not move with the gross loss (no correlation, or a certain
+/// default). Then reinsurer `r`'s credit loss is `(1 - R_r) p_r
 /// E_r`, and decision (f) gives layer `l` the multiple `beta_l = sum over r
 /// of (1 - R_r) p_r s_rl` of its recovery. Behind an aggregate tower the
 /// occurrence layers carry none, since the aggregate running nets would
@@ -1704,10 +1804,15 @@ fn stitched_bad_debt(
     let mut beta = vec![0.0; names.len()];
     let mut lined = vec![false; names.len()];
     for (re, lines) in panel.reinsurers.iter().zip(&lines) {
+        let mut net_lines = vec![0.0; names.len()];
         for &(i, s) in lines {
             lined[i] |= s > 0.0;
+            net_lines[i] += s;
         }
-        if lines.is_empty() || re.probability == 0.0 {
+        // A reinsurer whose credit loss is 0 at every atom (it cannot
+        // default, recovers everything, or writes nothing) adds no bad
+        // debt, whatever its collateral or correlation.
+        if re.probability == 0.0 || re.recovery == 1.0 || net_lines.iter().all(|&s| s == 0.0) {
             continue;
         }
         if re.collateral != 0.0 || (re.correlation != 0.0 && re.probability != 1.0) {
@@ -1799,8 +1904,84 @@ fn default_given_rank(p: f64, q: f64, rho: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// A stitched peel's step: its label, premium, commission, recovery and
-/// running net (masses on the grid).
-type PeelStep = (String, f64, f64, Vec<f64>, Vec<f64>);
+/// running net.
+type PeelStep = (String, f64, f64, Atoms, Atoms);
+
+/// A stitched row's atoms: values (the grid's points, or exact values off
+/// it) and their masses.
+#[derive(Clone)]
+struct Atoms {
+    values: Vec<f64>,
+    probs: Vec<f64>,
+}
+
+impl Atoms {
+    /// The same masses at each value times `scale`.
+    fn scaled(&self, scale: f64) -> Atoms {
+        Atoms {
+            values: self.values.iter().map(|x| x * scale).collect(),
+            probs: self.probs.clone(),
+        }
+    }
+}
+
+/// Each occurrence layer's fixed share `kappa_l` of a claim on the stitched
+/// peel when one of them carries bad debt: its cession of a claim `x` must
+/// be `kappa_l x` at every point of the severity's support (to `1e-12` of
+/// `x`), a quota share over the claims the severity can produce. Then its
+/// annual recovery is `kappa_l` times the gross aggregate, and the running
+/// net after the layers `T` is `1 - sum over T of (1 - beta_l) kappa_l`
+/// times it: each such row is the gross aggregate's atoms scaled, exact,
+/// with the gross aggregate's masses, so every row loses the same tail mass
+/// on the grid and the mean column foots. Any other layer would make a
+/// running net the sum of the plain net and the bad debt, two marginals
+/// whose joint no row carries, and compounding the net's per-claim values
+/// on the grid would split each between two grid points.
+///
+/// # Errors
+///
+/// An occurrence layer with a share whose cession is not such a fixed
+/// share of each claim.
+fn stitched_shares(
+    severity: &Grid,
+    per_claim: &[Vec<f64>],
+    occurrence: &Tower,
+    covers: &[(String, Vec<usize>)],
+) -> Result<Vec<f64>> {
+    let h = severity.step();
+    let support: Vec<usize> = (0..severity.len())
+        .filter(|&k| severity.probs()[k] > 0.0)
+        .collect();
+    let top = support.last().copied().unwrap_or(0);
+    let mut kappa = vec![0.0; occurrence.layers.len()];
+    for (_, idx) in covers {
+        let i = idx[0];
+        let k_top = if top == 0 {
+            0.0
+        } else {
+            per_claim[top][i] / (top as f64 * h)
+        };
+        if let Some(&k) = support.iter().find(|&&k| {
+            let x = k as f64 * h;
+            (per_claim[k][i] - k_top * x).abs() > 1e-12 * x
+        }) {
+            return Err(Error::Data(format!(
+                "occurrence layer {:?} cedes {} of a claim of {} and {} of one of {}: with bad \
+                 debt on an occurrence layer, the stitched peel needs every occurrence layer to \
+                 cede a fixed share of each claim, since a running net would otherwise be the \
+                 plain net plus the bad debt, whose joint no row carries; walk the occurrence \
+                 tier with occurrence_ledger over the joint source",
+                occurrence.layers[i].name,
+                per_claim[k][i],
+                k as f64 * h,
+                per_claim[top][i],
+                top as f64 * h
+            )));
+        }
+        kappa[i] = k_top;
+    }
+    Ok(kappa)
+}
 
 /// `mass` split linearly between the grid points around index `u`
 /// (`aggregate`'s linear `_rebucket_to_grid`), kept within the grid.
