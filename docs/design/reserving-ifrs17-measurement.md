@@ -591,10 +591,14 @@ rolled forward this quarter can be saved and rolled forward next quarter.
      weights to the entity, and outflows weight a group whose premiums are
      mostly received at once;
    * the group's locked-in present value is measured again at the average;
-     the change is finance income or expense of the next period (in OCI
-     under `GroupOptions::oci`), so the current measurement of the
-     liability does not move, and the CSM accretes at the average from
-     then on;
+     the change is finance income or expense of the next period, so the
+     current measurement of the liability does not move, and the CSM
+     accretes at the average from then on; under `GroupOptions::oci` the
+     present value at the allocation's rates adds the contracts' own
+     measurement, as the current one does, so the accumulated OCI does not
+     move when they join and the periods' OCI sums to nil over the group's
+     life (B130(b)): the change is in profit or loss, the balancing OCI
+     beside it (v0.5.0 fix, branch `claude/v050-reserving-fixes`);
    * additions are refused under the effective yield and projected
      crediting allocations, whose rates are set at recognition from the
      group's own cash flows.

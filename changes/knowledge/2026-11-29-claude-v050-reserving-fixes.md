@@ -1,0 +1,1 @@
+* **Creation**: [A coarsened triangle cell is observed only if a source cell falls in its valuation window](/findings/coarsened-grain-observation.md), from the v0.5.0 reserving fixes (branch claude/v050-reserving-fixes): `grain()` no longer fabricates observed cells past a missing diagonal, and `Group::add_contracts` keeps the accumulated OCI unchanged.

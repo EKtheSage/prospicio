@@ -183,5 +183,6 @@
 * [A uniform band's variance depends only on its width](truncated-variance.md) - Truncated severity variance retains precision on narrow bands far from zero.
 * [Zero-weight policy limits contribute no loss exposure](zero-weight-limits.md) - Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
 * [The mixture upper endpoint is the largest component endpoint](mixture-endpoint.md) - The probability-one quantile of a bounded severity mixture returns the largest component endpoint.
+* [A coarsened triangle cell is observed only if a source cell falls in its valuation window](coarsened-grain-observation.md) - grain() keeps a missing diagonal missing (a Chain Ladder reserve of 240, not 80), and contracts added to an IFRS 17 group leave its accumulated OCI where it was.
 * [Same-grain triangles retain the observed development pairs](same-grain.md) - Requesting the current triangle grains preserves the observation mask and fitted reserves.
 * [A shared paid pattern requires common segment maturities](shared-pattern-ages.md) - Incurred-basis discounting checks the development ages before sharing a paid pattern across segments.

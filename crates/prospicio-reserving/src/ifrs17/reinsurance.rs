@@ -557,6 +557,13 @@ impl ReinsuranceHeld {
             None => vec![1.0; expected.periods()],
         };
         check_units(&coverage_units, "coverage_units")?;
+        if coverage_units.len() != expected.periods() {
+            return Err(Error::LengthMismatch {
+                column: "coverage_units".into(),
+                expected: expected.periods(),
+                found: coverage_units.len(),
+            });
+        }
         if coverage_units.iter().sum::<f64>() <= 0.0 {
             return Err(invalid("the reinsurance provides no coverage units"));
         }

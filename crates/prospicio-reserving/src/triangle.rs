@@ -1200,7 +1200,11 @@ impl Triangle {
     /// The cumulative value of a new origin at a valuation is the sum of its
     /// sub-origins' increments valued by then, so a sub-origin with no rows
     /// or a later start contributes nothing rather than masking the cell. A
-    /// cell is observed if any of those increments is. Valuations are kept
+    /// cell is observed if a source cell of any of its sub-origins was
+    /// observed within the cell's own development period (the valuation
+    /// window ending at it), so a missing diagonal or an unobserved coarsened
+    /// period stays missing rather than repeating an earlier cumulative
+    /// value. Valuations are kept
     /// every development period back from the triangle's valuation, so a
     /// partial latest period keeps its exact latest diagonal and ages are
     /// measured from the new origin start.
@@ -1250,10 +1254,22 @@ impl Triangle {
         for ((i, new_origin), cells) in increments {
             let mut valuation = self.valuation;
             while valuation >= new_origin {
-                let mut sums = vec![f64::NAN; nc];
+                // A coarsened cell is observed only if a source cell was
+                // observed in its own valuation window, so a missing
+                // diagonal stays missing instead of repeating the last
+                // cumulative value.
+                let window_start = valuation.add_months(-dev_step);
+                let mut sums = vec![0.0; nc];
+                let mut observed = vec![false; nc];
                 for &(v, c, x) in &cells {
                     if v <= valuation {
-                        sums[c] = if sums[c].is_nan() { x } else { sums[c] + x };
+                        sums[c] += x;
+                        observed[c] |= v > window_start;
+                    }
+                }
+                for (sum, seen) in sums.iter_mut().zip(&observed) {
+                    if !seen {
+                        *sum = f64::NAN;
                     }
                 }
                 index.push(i);
@@ -1457,6 +1473,38 @@ impl Segment {
 
     pub(crate) fn get(&self, origin: usize, dev: usize) -> Option<f64> {
         self.cells[origin * self.n_dev + dev]
+    }
+
+    /// Why the segment is not on a square calendar grid, if it is not: its
+    /// first age must be one origin period, and every consecutive age and
+    /// origin one origin period apart, so that origin plus age is a calendar
+    /// period (the separation method and the APC model index diagonals so).
+    pub(crate) fn square_grid_error(&self) -> Option<String> {
+        let step = self.origins.first()?.grain().months();
+        if self.ages.first().is_some_and(|&a| a != step) {
+            return Some(format!(
+                "the first age must be one development period ({step} months), not {}",
+                self.ages[0]
+            ));
+        }
+        if let Some(w) = self.ages.windows(2).find(|w| w[1] - w[0] != step) {
+            return Some(format!(
+                "the development grain must be the origin grain ({step} months), but ages {} and {} are {} months apart",
+                w[0],
+                w[1],
+                w[1] - w[0]
+            ));
+        }
+        let gap = |w: &[Period]| w[1].start().months_since(w[0].start());
+        if let Some(w) = self.origins.windows(2).find(|w| gap(w) != step as i64) {
+            return Some(format!(
+                "consecutive origins must be one origin period ({step} months) apart, but {} and {} are {} months apart",
+                w[0].start(),
+                w[1].start(),
+                gap(w)
+            ));
+        }
+        None
     }
 
     /// Latest observed development position and value of `origin`.

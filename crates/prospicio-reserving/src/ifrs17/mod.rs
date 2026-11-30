@@ -517,7 +517,10 @@ pub struct Balances {
     pub present_value_locked_in: f64,
     /// The same present value at the rates of the group's
     /// [`FinanceAllocation`], whose change profit or loss takes under the
-    /// OCI option: `present_value_locked_in` under the locked-in allocation.
+    /// OCI option: `present_value_locked_in` under the locked-in allocation,
+    /// except between [`Group::add_contracts`] and the next period end, when
+    /// it is the group's previous value plus the added contracts' own
+    /// measurement.
     pub present_value_allocated: f64,
     /// The RA for non-financial risk.
     pub risk_adjustment: f64,
@@ -892,6 +895,13 @@ impl Group {
             None => vec![1.0; expected.periods()],
         };
         check_units(&coverage_units, "coverage_units")?;
+        if coverage_units.len() != expected.periods() {
+            return Err(Error::LengthMismatch {
+                column: "coverage_units".into(),
+                expected: expected.periods(),
+                found: coverage_units.len(),
+            });
+        }
         if coverage_units.iter().sum::<f64>() <= 0.0 {
             return Err(invalid("the group provides no coverage units"));
         }
@@ -999,8 +1009,13 @@ impl Group {
     /// present values of the claims and expenses of the contracts already
     /// in the group and of those added. The group's present value at the
     /// locked-in curve is measured again at the average; the change is
-    /// insurance finance income or expense of the next period (in OCI under
-    /// [`GroupOptions::oci`]), and the CSM accretes at the average from then on.
+    /// insurance finance income or expense of the next period, and the CSM
+    /// accretes at the average from then on. The present value at the
+    /// allocation's rates adds the contracts' own measurement, as the current
+    /// one does, so the accumulated OCI does not move when they join and the
+    /// periods' OCI sums to nil over the group's life (B130(b)): under
+    /// [`GroupOptions::oci`] the change is in profit or loss, the balancing
+    /// OCI beside it.
     ///
     /// Fails when the contracts are added a year or more after the group's
     /// recognition (paragraph 22), when the cash flows' timings differ from
@@ -1127,7 +1142,12 @@ impl Group {
         let b = &mut self.balances;
         b.present_value += added.present_value;
         b.present_value_locked_in = locked_in;
-        b.present_value_allocated = locked_in;
+        // The present value at the allocation's rates adds the contracts at
+        // their own curve, as the current one does, so the accumulated OCI
+        // does not move when they join (B130(b)); the group's measurement
+        // again at the average curve is the next period's finance expense in
+        // profit or loss, the balancing OCI beside it.
+        b.present_value_allocated += added.present_value_allocated;
         b.risk_adjustment += added.risk_adjustment;
         b.csm += added.csm;
         b.loss_component += added.loss_component;
