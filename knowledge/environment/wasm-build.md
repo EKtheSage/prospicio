@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: Building and testing the JavaScript package (WebAssembly)
-description: What the wasm-bindgen build of crates/prospicio-wasm needs, how its tests run under Node, and the quirks found building it (the pinned tool, serde-wasm-bindgen ignoring unknown fields, Rayon without threads, the node test runner).
+description: What the wasm-bindgen build of crates/prospicio-wasm needs, how its tests run under Node, and the quirks found building it (the pinned tool, serde-wasm-bindgen ignoring unknown fields, f64 arguments converting any value, Rayon without threads, the node test runner).
 tags: [environment, bindings, wasm, javascript, ci]
 status: stable
 stale_after: 2027-05-20T00:00:00Z
@@ -72,6 +72,23 @@ it.
 - **Whole numbers arrive as integers.** A JavaScript number that is a safe
   integer is given to serde as an `i64`, so an untagged enum of a year
   (`i32`) or text, and a `u64` seed, read from plain numbers.
+- **An `f64` argument converts whatever it is given.** The glue of an
+  exported function's `f64` or `Option<f64>` argument converts the value as
+  `Number(x)` does before Rust sees it, so `"2"` arrives as 2, `true` as 1,
+  `false` and `null` as 0 (`null` as `None` for an `Option<f64>`), and only
+  a `BigInt` throws (a `TypeError`). A check in Rust on the `f64` cannot
+  refuse them. An argument that must be a number (a seed, a count of
+  years) is taken as a `JsValue` and read with `JsValue::as_f64`, which is
+  `Some` only for a number primitive; the crate throws a `js_sys::TypeError`
+  for anything else, which needs a `Result<_, JsValue>` return, since a
+  `JsError` is always a plain `Error`. `unchecked_param_type = "number"`
+  and `unchecked_optional_param_type = "number"` keep the `.d.ts` at
+  `nYears: number` and `seed?: number`; an omitted optional argument
+  arrives as `undefined` (#1228).
+- **A `BigInt` seed reads in an options object but not as an argument.**
+  The options that `serde-wasm-bindgen` reads (`simulateEvents`) take a
+  `u64` seed from a safe-integer number or from a `BigInt` up to 2^64 - 1;
+  a seed argument takes a number only (#1222, #1228).
 - **Typed arrays are accepted as sequences.** A `Float64Array` or
   `Uint32Array` reads into a `Vec` like a plain array.
 - **Rayon without threads.** `wasm32-unknown-unknown` has no threads;

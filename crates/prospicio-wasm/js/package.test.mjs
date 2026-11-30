@@ -130,3 +130,44 @@ test("a severity, an aggregate, a tower and a price", () => {
 function towerJson() {
   return readFileSync(join(here, "tower.json"), "utf8");
 }
+
+/** A two-reinsurer panel on that tower's layers, as Rust's `Panel::to_json` writes it. */
+function panelJson() {
+  return readFileSync(join(here, "panel.json"), "utf8");
+}
+
+test("a seed or a count of years must be a number: anything else is a TypeError, never converted", () => {
+  const sev = p.Dist.fromJson({
+    format: "risk_rs.distribution", format_version: 1, family: "lognormal", meanlog: 5, sdlog: 1,
+  });
+  const events = p.simulateEvents(p.Count.poisson(3), sev, { nSims: 400, seed: 2 });
+  const tower = p.Tower.fromJson(towerJson());
+  const panel = p.Panel.fromJson(panelJson());
+  const ceded = tower.apply(events);
+  const term = tower.applyTerm(events, 2);
+  const years = [[150], [900], [40, 260]];
+  // A number argument's glue would read "2" as 2, true as 1 and null as 0.
+  const typeError = (name) => (e) => e instanceof TypeError && new RegExp(`${name} must be a number`).test(e.message);
+  for (const bad of ["2", "1", true, false, null, {}, [], 2n]) {
+    const label = typeof bad === "bigint" ? `${bad}n` : JSON.stringify(bad);
+    assert.throws(() => p.EventSet.fromYears(years, bad), typeError("seed"), label);
+    assert.throws(() => panel.apply(ceded, bad), typeError("seed"), label);
+    assert.throws(() => panel.byReinsurer(ceded, bad), typeError("seed"), label);
+    assert.throws(() => tower.applyTerm(events, bad), typeError("nYears"), label);
+    assert.throws(() => panel.applyTerm(term, bad), typeError("nYears"), label);
+    assert.throws(() => panel.applyTerm(term, 2, bad), typeError("seed"), label);
+    assert.throws(() => panel.byReinsurerTerm(term, bad), typeError("nYears"), label);
+    assert.throws(() => panel.byReinsurerTerm(term, 2, bad), typeError("seed"), label);
+  }
+  assert.throws(() => tower.applyTerm(events), typeError("nYears"));
+  // A number out of range is an Error that is not a TypeError.
+  const rangeError = (e) => e instanceof Error && !(e instanceof TypeError);
+  assert.throws(() => panel.apply(ceded, 1.5), (e) => rangeError(e) && /seed must be a whole number/.test(e.message));
+  assert.throws(() => panel.apply(ceded, 2 ** 53), rangeError);
+  assert.throws(() => tower.applyTerm(events, 0), (e) => rangeError(e) && /at least 1/.test(e.message));
+  // Numbers are taken, and an omitted seed is 0.
+  assert.deepEqual(panel.apply(ceded).draws(), panel.apply(ceded, 0).draws());
+  assert.deepEqual(panel.applyTerm(term, 2).draws(), panel.applyTerm(term, 2, 0).draws());
+  assert.equal(panel.byReinsurerTerm(term, 2, Number.MAX_SAFE_INTEGER).nSims, 200);
+  assert.equal(p.EventSet.fromYears(years, 7).nSims, 3);
+});

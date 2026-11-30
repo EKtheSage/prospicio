@@ -1,7 +1,8 @@
 # Design note: reinsurer default on a tower
 
 Status: **Done** (#980; decisions (a) to (l) accepted by the user on
-2026-11-24 as recommended; PRs 2 to 6 built, #980 done) · v0.4 ·
+2026-11-24 as recommended; PRs 2 to 6 built, #980 done; default over a long
+payout added in v0.5, `[reinsurer-default-payout]`) · v0.4 ·
 Depends on: `aggregate.md` (`Tower`, `EventSet`, the tower's simulated years
 in parallel, #970), `predictive-distribution.md`, `rng.md` · Lane: Aggregate
 
@@ -30,13 +31,15 @@ This note adds three things to `prospicio-aggregate`:
    192, 199, 200 and 201), as pure functions.
 
 Out of scope for #980, kept as Next items: default during a long payout
-(cumulative probabilities of default over a recovery pattern), the set-off
-of premiums owed to a reinsurer against its recoveries, a structural model
-in which a reinsurer fails when its own share of an industry loss exceeds
-its capital, copulas with tail dependence for the systematic factor, a
-"reinsurance bad debt" row in the P&L ledger (`pnl.md`), and the panel in
-the tower's JSON (and so in the JavaScript and Excel front ends; since
-done for JavaScript, decision (m)).
+(cumulative probabilities of default over a recovery pattern; since done,
+"Over a long payout" below and decision (e)), the set-off of premiums owed
+to a reinsurer against its recoveries, a structural model in which a
+reinsurer fails when its own share of an industry loss exceeds its
+capital, copulas with tail dependence for the systematic factor, a
+"reinsurance bad debt" row in the P&L ledger (`pnl.md`; since done,
+`pnl.md` decision 9), and the panel in the tower's JSON (and so in the
+JavaScript and Excel front ends; since done for JavaScript, decision
+(m)).
 
 ## What exists
 
@@ -134,6 +137,67 @@ reinsurers' uniforms for year 1, then for year 2, and so on. A reinsurer
 already in default still draws, so the draws do not depend on the path's
 history.
 
+### Over a long payout
+
+`Panel::apply_payout` (`[reinsurer-default-payout]`) takes a one-year
+result and a `Payout`: each layer's ceded loss from the year, `X_l`, is
+paid over settlement periods `k = 1..=K` by non-negative shares `w_lk`
+that sum to 1 (one pattern for every layer, and a layer's own where given;
+shorter patterns padded with zeros). Period 1 is the year of the losses.
+A reinsurer pays its shares in full in each period before it defaults; if
+it first defaults in period `k` it owes what is still unpaid on all its
+layers,
+
+`E_k = sum over l of s_l X_l T_lk`, with `T_lk = (sum over m >= k of w_lm) / (sum over m of w_lm)`
+
+(`T_l1 = 1`, so `E_1` is the one-year exposure). A pattern sums to 1 only
+to 1e-9, so the tails are divided by the pattern's own sum (both summed
+from the last period back): then `1 = T_l1 >= T_l2 >= ... >= 0`, a period
+after only zero shares owes everything exactly, and a default never loses
+more than the ceded loss. `s_l X_l` is multiplied before `T_lk`, so a tiny
+line and tail on a huge loss do not underflow; and a layer's credit loss
+is capped at its ceded loss, against lines that sum to 1 only to 1e-9. The collateral, untouched
+until then, covers up to `E_k`, and the credit loss is
+`(1 - R) (E_k - C)^+`, split over the layers in proportion to
+`s_l T_lk X_l` (decision (f)). A reinsurer defaults at most once.
+
+Period 1 draws exactly as `Panel::apply` does: the factor from the year's
+rank, `v_i` then one uniform per reinsurer from stream
+`DEFAULT_STREAM + i`. Each later period then draws from the same stream,
+in order, one uniform `u_k` for its own factor `Z_k = -Phi^{-1}(u_k)`, then
+one uniform per reinsurer in panel order, a reinsurer already in default
+drawing too, so the draws never depend on the year's history; a reinsurer
+still solvent defaults when its uniform is below `p_r(Z_k)`. This gives
+four properties at once:
+
+1. With one period (every pattern `[1.0]`) nothing more is drawn, and
+   `apply_payout` and `by_reinsurer_payout` are `apply` and
+   `by_reinsurer` bit for bit (provenance included: `default_payout` is
+   recorded only with more than one period).
+2. `Z_k` is standard normal, so `E[p_r(Z_k)] = p_r`: a reinsurer still
+   solvent defaults in each later period with its one-year probability,
+   first defaults in period `k` with probability `(1 - p)^{k-1} p` and is
+   in default by period `K` with probability `1 - (1 - p)^K`, while
+   reinsurers defaulting in the same period keep the Vasicek correlation
+   `sqrt(rho_r rho_s)`.
+3. The wrong-way risk is in period 1 alone: the later factors are
+   independent of the year's loss (the run-off economy is not the year's
+   catastrophe), so `P(first default in k | year) = (1 - pbar_i)
+   (1 - p)^{k-2} p` for `k >= 2`, with `pbar_i` period 1's probability
+   given the year's rank.
+4. Each year depends only on its own stream and the ranks computed once
+   before the years, so the result has the same bits on any number of
+   threads.
+
+`by_reinsurer_payout` has `by_reinsurer`'s components: the credit loss
+over all periods, the exposure after collateral, `(E_k - C)^+` in the
+period of default and `(E_1 - C)^+` if there is none, and `default`, 1
+when the reinsurer defaults in any period, even one in which it owes
+nothing. Since period 1 draws as `by_reinsurer` does, the payout's
+`default` less `by_reinsurer`'s with the same seed is the defaults in the
+later periods. A payout over a term's paths is not offered: `apply_payout`
+refuses a term as `apply` does.
+
 ## API
 
 ```rust
@@ -179,6 +243,21 @@ impl Panel {
     /// Credit loss, exposure and default by reinsurer, from the same draws.
     pub fn by_reinsurer(&self, tower: &PredictiveDistribution, seed: u64)
         -> Result<PredictiveDistribution>;
+    /// A one-year result after default over a long payout ("Over a long
+    /// payout"); one period is `apply` bit for bit.
+    pub fn apply_payout(&self, tower: &PredictiveDistribution, payout: &Payout,
+        seed: u64) -> Result<PredictiveDistribution>;
+    /// `by_reinsurer` over a long payout, from `apply_payout`'s draws.
+    pub fn by_reinsurer_payout(&self, tower: &PredictiveDistribution,
+        payout: &Payout, seed: u64) -> Result<PredictiveDistribution>;
+}
+
+/// Each layer's settlement pattern: shares by period, summing to 1.
+pub struct Payout { /* private */ }
+impl Payout {
+    pub fn new(pattern: Vec<f64>) -> Result<Self>;                 // every layer
+    pub fn layer(self, layer: &str, pattern: Vec<f64>) -> Result<Self>; // one layer's own
+    pub fn periods(&self) -> usize;                                // the longest pattern
 }
 
 /// Solvency II, Delegated Regulation (EU) 2015/35.
@@ -362,7 +441,14 @@ usually held). A Solvency II "group" is the caller's to make one reinsurer.
 (e) *One-year default at the year's level.* A reinsurer that defaults in a
 year fails on all of that year's recoveries, as in the Solvency II one-year
 view. Default part way through a long payout, with cumulative probabilities
-over a recovery pattern, is Next item `[reinsurer-default-payout]`.
+over a recovery pattern, was Next item `[reinsurer-default-payout]`, now
+`Panel::apply_payout` and `by_reinsurer_payout` with a `Payout` ("Over a
+long payout" above): the patterns are an argument, not a field of the
+panel, so the panel's JSON (decision (m)) is unchanged; period 1 is the
+one-year view, drawn as `apply` draws it, and each later period draws a
+fresh standard normal factor from the year's stream, so cumulative default
+by period `K` is `1 - (1 - p)^K` and the wrong-way risk stays in the year
+of the losses.
 
 (f) *Credit loss by layer splits a reinsurer's loss over its layers in
 proportion to its exposure on each:* layer `l` gets
@@ -496,6 +582,24 @@ a term, the documents' shape, refusals).
 - **Joint default**: the frequency of two reinsurers defaulting together
   against SciPy's `multivariate_normal.cdf` in the generator (independent
   of the Rust's `bivariate_norm_cdf`), within four standard errors.
+- **Over a long payout** (`validation/tests/aggregate_reinsurer_default_payout.rs`,
+  no reference file): on fixed gross losses (lognormal quantiles, so year
+  `i` has rank `i`) each reinsurer's credit loss given the year has mean
+  `sum_k P(k) (1 - R)(E_k - C)^+` and the matching second moment, with
+  `P(k) = (1 - p)^{k-1} p` under independent default and period 1's
+  probability averaged over the year's rank interval by Gauss-Legendre
+  quadrature under the factor. The simulated means and variances (by
+  reinsurer, by layer and for the panel) fall within four standard errors
+  of these closed forms, the standard errors from the same conditional
+  moments; default by period `K` against `1 - (1 - p)^K`; joint default in
+  the later periods against
+  `s (1 - (1 - p_a)^{K-1} - (1 - p_b)^{K-1} + s^{K-1})` with
+  `s = 1 - p_a - p_b + Phi_2(q_a, q_b; sqrt(rho_a rho_b))` from
+  `bivariate_norm_cdf`; and the bits on 1, 2, 3 and 8 threads. The unit
+  tests in `panel.rs` check one period against `apply` bit for bit, the
+  documented stream, `p = 0`, `p = 1`, `R = 1`, `C >= E`, a pattern
+  `[1.0, 0.0, 0.0]` (later defaults owe nothing), a bullet payment, the
+  layers' credit losses summing to the reinsurers', and the refusals.
 - **Solvency II**: `probability_by_step`, `probability_by_ratio`,
   `reinsurance_lgd` and `type1` against an independent implementation of
   Articles 192, 199, 200 and 201 in the generator, to 1e-12 relative.
@@ -533,6 +637,11 @@ in the PR, if it is still open):
    their tests in new files, the allow-list entries removed.
 6. Default over a term (`Panel::apply_term`, final default, collateral used
    up), in Rust, Python and R, and the Done bullet `#980`.
+7. After #980, `[reinsurer-default-payout]`: `Payout`,
+   `Panel::apply_payout` and `by_reinsurer_payout` in Rust, with the
+   unit tests and `validation/tests/aggregate_reinsurer_default_payout.rs`;
+   Python and R bindings in a separate PR (allow-list entries until
+   then).
 
 Every PR appends a Done bullet repeating its own Next id
 (`[reinsurer-default-core]` and so on) to `docs/lanes/done/aggregate.md`,
@@ -545,10 +654,11 @@ reinsurance".
 The Next items with ids in `docs/lanes/aggregate.md`:
 `[reinsurer-default-core]`, `[reinsurer-default-validation]`,
 `[reinsurer-default-solvency2]`, `[reinsurer-default-bindings]`,
-`[reinsurer-default-term]`, and after #980:
-`[reinsurer-default-payout]`, `[reinsurer-default-setoff]`,
-`[reinsurer-default-structural]`, `[reinsurer-default-tail]`,
-`[reinsurer-default-pnl]`, `[reinsurer-default-json]`.
+`[reinsurer-default-term]` (all done with #980), and after #980:
+`[reinsurer-default-setoff]`, `[reinsurer-default-structural]` and
+`[reinsurer-default-tail]`, still open; `[reinsurer-default-pnl]`
+(`pnl.md` decision 9), `[reinsurer-default-json]` (decision (m)) and
+`[reinsurer-default-payout]` ("Over a long payout"), done.
 
 ## Sources
 

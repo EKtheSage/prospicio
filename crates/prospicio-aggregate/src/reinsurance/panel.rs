@@ -4,7 +4,10 @@
 //! result ([`Tower::apply`], [`Tower::apply_aggregate`],
 //! [`Tower::apply_annual`]) with [`Panel::apply`], or to a term's paths
 //! ([`Tower::apply_term`]) with [`Panel::apply_term`], where a default is
-//! final for the rest of the path and the collateral is used up.
+//! final for the rest of the path and the collateral is used up, or to a
+//! one-year result whose recoveries are paid over several periods by a
+//! [`Payout`] with [`Panel::apply_payout`], where a reinsurer can default
+//! part way through.
 //!
 //! The model and the order of the random draws are documented on [`Panel`].
 
@@ -145,6 +148,145 @@ pub(crate) struct Line {
     pub(crate) reinsurer: usize,
     pub(crate) layer: String,
     pub(crate) line: f64,
+}
+
+/// How each layer's ceded loss from a year is paid out over settlement
+/// periods, for [`Panel::apply_payout`]: period 1 is the year of the
+/// losses, and a pattern's `k`-th share is paid in period `k`.
+///
+/// A pattern is one or more finite, non-negative shares that sum to 1 (to
+/// 1e-9). [`Payout::new`] gives every layer the same pattern, and
+/// [`Payout::layer`] gives one layer its own; a layer with no pattern of
+/// its own pays as [`Payout::new`]'s does. Patterns of different lengths
+/// are padded with zeros to the longest, whose length is the number of
+/// periods. `Payout::new(vec![1.0])` pays everything in period 1, which is
+/// [`Panel::apply`]'s model.
+///
+/// ```
+/// use prospicio_aggregate::Payout;
+///
+/// // Property pays in the year; the casualty layer over four years.
+/// let payout = Payout::new(vec![1.0])
+///     .unwrap()
+///     .layer("casualty", vec![0.1, 0.3, 0.4, 0.2])
+///     .unwrap();
+/// assert_eq!(payout.periods(), 4);
+/// assert!(Payout::new(vec![0.5, 0.4]).is_err()); // sums to 0.9
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct Payout {
+    every: Vec<f64>,
+    layers: Vec<(String, Vec<f64>)>,
+}
+
+impl Payout {
+    /// Every layer's ceded loss paid out by `pattern`, one share per
+    /// settlement period: fails on an empty pattern, a share that is
+    /// negative or not finite, or shares that do not sum to 1.
+    pub fn new(pattern: Vec<f64>) -> Result<Self> {
+        check_pattern(&pattern)?;
+        Ok(Self {
+            every: pattern,
+            layers: Vec::new(),
+        })
+    }
+
+    /// Layer `layer` paid out by its own `pattern`, checked as
+    /// [`Payout::new`]'s. Fails on an empty layer name or a layer given
+    /// twice; whether `layer` is in the tower is checked when the payout is
+    /// applied.
+    pub fn layer(mut self, layer: &str, pattern: Vec<f64>) -> Result<Self> {
+        if layer.is_empty() {
+            return Err(Error::Data("a payout pattern needs a layer name".into()));
+        }
+        if self.layers.iter().any(|(l, _)| l == layer) {
+            return Err(Error::Data(format!(
+                "the payout already has a pattern for {layer:?}"
+            )));
+        }
+        check_pattern(&pattern)?;
+        self.layers.push((layer.to_string(), pattern));
+        Ok(self)
+    }
+
+    /// The number of settlement periods: the longest pattern's length.
+    pub fn periods(&self) -> usize {
+        self.layers
+            .iter()
+            .map(|(_, p)| p.len())
+            .fold(self.every.len(), usize::max)
+    }
+
+    /// Layer `layer`'s pattern: its own, or every layer's.
+    fn pattern(&self, layer: Option<&str>) -> &[f64] {
+        layer
+            .and_then(|name| self.layers.iter().find(|(l, _)| l == name))
+            .map_or(&self.every, |(_, p)| p)
+    }
+
+    /// The provenance parameter describing the patterns.
+    fn describe(&self) -> String {
+        let mut text = format!("every layer {:?}", self.every);
+        for (l, p) in &self.layers {
+            text += &format!(", {l} {p:?}");
+        }
+        text
+    }
+}
+
+/// A payout pattern's checks: non-empty, finite and non-negative shares
+/// that sum to 1 (to 1e-9).
+fn check_pattern(pattern: &[f64]) -> Result<()> {
+    if pattern.is_empty() {
+        return Err(Error::Data(
+            "a payout pattern needs at least one period".into(),
+        ));
+    }
+    if let Some(&bad) = pattern.iter().find(|w| !(w.is_finite() && **w >= 0.0)) {
+        return Err(invalid(
+            "pattern",
+            bad,
+            "a payout pattern's shares must be finite and non-negative",
+        ));
+    }
+    let total: f64 = pattern.iter().sum();
+    if (total - 1.0).abs() > LINES_TOLERANCE {
+        return Err(invalid(
+            "pattern",
+            total,
+            "a payout pattern's shares must sum to 1",
+        ));
+    }
+    Ok(())
+}
+
+/// The share of a layer's ceded loss still unpaid at the start of each of
+/// `periods` settlement periods under `pattern` (padded with zeros), for
+/// [`Panel::apply_payout`].
+///
+/// The tails are summed from the last period back, so a small tail keeps
+/// its precision, and divided by the whole pattern's sum, summed the same
+/// way: a pattern sums to 1 only to 1e-9, and without the division a period
+/// after unpaid ones could owe more than everything (a default in period 2
+/// of `[0.0, 0.6, 0.4000000005]` lost more than the ceded loss). Adding
+/// non-negative shares and dividing by the same positive total are both
+/// monotone in floating point, so `1 = u[0] >= u[1] >= ... >= 0`, and a
+/// period after only zero shares owes everything, exactly. Period 1 owes
+/// everything, exactly, as [`Panel::apply`] does.
+fn unpaid_shares(pattern: &[f64], periods: usize) -> Vec<f64> {
+    let mut tail = vec![0.0; periods];
+    let mut unpaid = 0.0;
+    for k in (0..periods).rev() {
+        unpaid += pattern.get(k).copied().unwrap_or(0.0);
+        tail[k] = unpaid;
+    }
+    // Positive: the shares are non-negative and sum to 1 (to 1e-9).
+    let total = tail[0];
+    for t in &mut tail {
+        *t = (*t / total).min(1.0);
+    }
+    tail[0] = 1.0;
+    tail
 }
 
 /// The reinsurers on a tower and their signed lines, applied to the
@@ -431,6 +573,100 @@ impl Panel {
         Overlay::new(self, tower, seed, Some(n_years))?.by_reinsurer()
     }
 
+    /// A tower's one-year result after reinsurer default part way through
+    /// a long payout (`reinsurer-default.md` decision (e)): each layer's
+    /// ceded loss from the year is paid over the settlement periods of
+    /// `payout`, and a reinsurer can default in any of them, failing on what
+    /// it has not yet paid. With `seed` for the default draws.
+    ///
+    /// Period 1 is the year of the losses and draws exactly as
+    /// [`apply`](Self::apply) does: the factor from the year's rank, so the
+    /// worst years have the most defaults, `v_i` then one uniform per
+    /// reinsurer from stream `DEFAULT_STREAM + i`. Each later period
+    /// `k = 2..=K` then draws from the same stream, in order, one uniform
+    /// `u` for its own factor `z = -Phi^{-1}(u)`, standard normal and
+    /// independent of the year's loss, then one uniform per reinsurer in
+    /// panel order, a reinsurer already in default drawing too; a reinsurer
+    /// still solvent defaults when its uniform is below `p_r(z)`. So each
+    /// reinsurer keeps its one-year probability of default in each period
+    /// it survives to, and defaults by period `K` with probability
+    /// `1 - (1 - p)^K`, while defaults in the same period stay correlated
+    /// (Vasicek, `sqrt(rho_r rho_s)`); the wrong-way risk, through the
+    /// year's rank, is in period 1 alone.
+    ///
+    /// A reinsurer pays its shares in full in each period before it
+    /// defaults. Defaulting in period `k`, it owes what is unpaid on all
+    /// its layers, `E_k = sum over l of s_rl X_l T_lk` with `T_lk` the
+    /// shares of layer `l`'s pattern from period `k` on, divided by the
+    /// pattern's sum so that no period owes more than everything
+    /// (`T_l1 = 1`, so `E_1` is [`apply`](Self::apply)'s exposure); the
+    /// collateral, untouched until then, covers part of it, and the credit
+    /// loss is `(1 - R) (E_k - C)^+`, split over its layers in proportion
+    /// to `s_rl X_l T_lk` (decision (f)) and capped at each layer's ceded
+    /// loss. A reinsurer defaults at most once.
+    ///
+    /// The result has [`apply`](Self::apply)'s components, with the credit
+    /// loss over all periods (`"recovered"` is the ceded loss less it), and
+    /// `payout`'s patterns as the parameter `default_payout` when there is
+    /// more than one period. With one period (every pattern `[1.0]`) no
+    /// later period draws, and the result is [`apply`](Self::apply)'s, bit
+    /// for bit.
+    ///
+    /// Fails as [`apply`](Self::apply) does (a term's paths included: the
+    /// payout is of a one-year result) and on a pattern for a layer the
+    /// result does not have.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{Layer, Panel, Payout, Reinsurer, Tower};
+    /// use prospicio_prob::KeyValue;
+    ///
+    /// let tower = Tower::new(vec![Layer::xol("10x10", 10.0, 10.0).unwrap()]).unwrap();
+    /// let years = tower.apply_annual(&[15.0, 30.0]).unwrap();
+    /// // Re A certainly defaults, in period 1, before paying anything.
+    /// let panel = Panel::new(vec![Reinsurer::new("Re A", 1.0, 0.0).unwrap()])
+    ///     .unwrap()
+    ///     .line("Re A", "10x10", 1.0)
+    ///     .unwrap();
+    /// let payout = Payout::new(vec![0.25, 0.75]).unwrap();
+    /// let after = panel.apply_payout(&years, &payout, 7).unwrap();
+    /// let key = vec![KeyValue::from("credit_loss"), KeyValue::from("10x10")];
+    /// let credit = prospicio_prob::Empirical::draws(&after.marginal(&key).unwrap()).to_vec();
+    /// assert_eq!(credit, [5.0, 10.0]);
+    /// ```
+    pub fn apply_payout(
+        &self,
+        tower: &PredictiveDistribution,
+        payout: &Payout,
+        seed: u64,
+    ) -> Result<PredictiveDistribution> {
+        Overlay::new(self, tower, seed, None)?
+            .with_payout(payout)?
+            .after_default()
+    }
+
+    /// [`by_reinsurer`](Self::by_reinsurer) with a long payout, from the
+    /// same draws as [`apply_payout`](Self::apply_payout) with the same
+    /// `seed`: dims `["kind", "reinsurer"]`, with `("credit_loss", r)`, its
+    /// credit loss over all periods, `("exposure", r)`, what it owes after
+    /// collateral, `(E_k - C)^+` in the period `k` it defaults and
+    /// `(E_1 - C)^+` if it never does, and `("default", r)`, 1 when it
+    /// defaults in any period (even one in which it owes nothing) and 0
+    /// otherwise. Period 1 draws as [`by_reinsurer`](Self::by_reinsurer)
+    /// does, so this result's `default` less `by_reinsurer`'s with the same
+    /// `seed` is the defaults in the later periods; with one period the
+    /// result is `by_reinsurer`'s, bit for bit. Fails as `apply_payout`
+    /// does.
+    pub fn by_reinsurer_payout(
+        &self,
+        tower: &PredictiveDistribution,
+        payout: &Payout,
+        seed: u64,
+    ) -> Result<PredictiveDistribution> {
+        Overlay::new(self, tower, seed, None)?
+            .with_payout(payout)?
+            .by_reinsurer()
+    }
+
     /// The provenance parameter describing reinsurer `r` and its lines.
     fn terms(&self, r: usize) -> String {
         let re = &self.reinsurers[r];
@@ -469,6 +705,9 @@ struct PathDraws {
     left: Vec<f64>,
     /// One year's credit loss by layer.
     by_layer: Vec<f64>,
+    /// With a long payout, the settlement period (from 0) in which each
+    /// reinsurer defaults; 0 when it does not.
+    period: Vec<usize>,
 }
 
 /// What a panel reads from a tower's one-year result or term's paths,
@@ -494,6 +733,13 @@ struct Overlay<'a> {
     /// Each path-year's `(b, t)`, path-major: the path-years strictly
     /// below its driver, and those tied with it, itself included.
     ranks: Vec<(usize, usize)>,
+    /// The number of settlement periods of a long payout: 1 without one.
+    periods: usize,
+    /// With a long payout, each layer's shares unpaid at the start of each
+    /// period, `tails[l][k]` (`tails[l][0]` exactly 1); empty without one.
+    tails: Vec<Vec<f64>>,
+    /// The payout's patterns, for the provenance, with more than one period.
+    payout: Option<String>,
 }
 
 impl<'a> Overlay<'a> {
@@ -690,7 +936,33 @@ impl<'a> Overlay<'a> {
                 .map(|r| norm_quantile(r.probability))
                 .collect(),
             ranks,
+            periods: 1,
+            tails: Vec::new(),
+            payout: None,
         })
+    }
+
+    /// The overlay with a long payout ([`Panel::apply_payout`]): each
+    /// layer's unpaid shares by period. Fails on a pattern for a layer the
+    /// result does not have.
+    fn with_payout(mut self, payout: &Payout) -> Result<Self> {
+        for (name, _) in &payout.layers {
+            if !self.layers.iter().any(|k| text(k) == Some(name.as_str())) {
+                return Err(Error::Data(format!(
+                    "the payout has a pattern for {name:?}, which is not a layer of the tower's \
+                     result"
+                )));
+            }
+        }
+        let periods = payout.periods();
+        self.tails = self
+            .layers
+            .iter()
+            .map(|l| unpaid_shares(payout.pattern(text(l)), periods))
+            .collect();
+        self.periods = periods;
+        self.payout = (periods > 1).then(|| payout.describe());
+        Ok(self)
     }
 
     /// The number of years in a path: 1 for a one-year result.
@@ -765,6 +1037,49 @@ impl<'a> Overlay<'a> {
                 }
             }
         }
+        if self.periods > 1 {
+            self.runoff(&mut rng, w);
+        }
+    }
+
+    /// A one-year result's later settlement periods under a long payout,
+    /// after [`path`](Self::path) has drawn period 1 into `w`: each period
+    /// draws its own factor, then one uniform per reinsurer in panel order,
+    /// and a reinsurer still solvent that defaults owes what is unpaid.
+    fn runoff(&self, rng: &mut StreamRng, w: &mut PathDraws) {
+        let reinsurers = &self.panel.reinsurers;
+        w.period.clear();
+        w.period.resize(reinsurers.len(), 0);
+        for k in 1..self.periods {
+            // As in period 1, keep `u` below 1 so the factor stays finite.
+            let u = rng.next_open01().min(BELOW_ONE);
+            let z = -norm_quantile(u);
+            for (r, re) in reinsurers.iter().enumerate() {
+                // Every reinsurer draws, in default or not, so the draws
+                // do not depend on the year's history.
+                let draw = rng.next_open01();
+                if w.in_default[r] {
+                    continue;
+                }
+                let pz = re.given(self.quantiles[r], z);
+                if pz >= 1.0 || draw < pz {
+                    // The line's loss first, then its unpaid share, so a
+                    // tiny line and share cannot underflow before a large
+                    // loss scales them.
+                    let e: f64 = self.lines[r]
+                        .iter()
+                        .map(|&(l, s)| s * w.x[l] * self.tails[l][k])
+                        .sum();
+                    let uncovered = (e - re.collateral).max(0.0);
+                    w.in_default[r] = true;
+                    w.period[r] = k;
+                    w.exposure[r] = e;
+                    w.uncovered[r] = uncovered;
+                    w.default[r] = true;
+                    w.credit[r] = (1.0 - re.recovery) * uncovered;
+                }
+            }
+        }
     }
 
     /// The input with each year's credit loss and recovered by layer and
@@ -800,8 +1115,25 @@ impl<'a> Overlay<'a> {
                         if c == 0.0 || e <= 0.0 {
                             continue;
                         }
+                        // The settlement period it defaulted in: 0 without
+                        // a long payout.
+                        let k = if self.periods > 1 { w.period[r] } else { 0 };
                         for &(l, s) in lines {
-                            w.by_layer[l] += c * (s * x[l] / e);
+                            // Multiplied as `runoff` does.
+                            let owed = if k == 0 {
+                                s * x[l]
+                            } else {
+                                s * x[l] * self.tails[l][k]
+                            };
+                            w.by_layer[l] += c * (owed / e);
+                        }
+                    }
+                    // Lines that sum to 1 only to 1e-9, and rounding, must
+                    // not make a layer lose more than it ceded, so nothing
+                    // recovered is negative.
+                    for (c, &x) in w.by_layer.iter_mut().zip(x) {
+                        if *c > x && x >= 0.0 {
+                            *c = x;
                         }
                     }
                     row.extend_from_slice(&w.by_layer);
@@ -882,6 +1214,9 @@ impl<'a> Overlay<'a> {
             );
         if let Some(n) = self.term {
             p = p.param("default_term_years", n.to_string());
+        }
+        if let Some(payout) = &self.payout {
+            p = p.param("default_payout", payout.clone());
         }
         for (r, re) in self.panel.reinsurers.iter().enumerate() {
             p = p.param(format!("reinsurer:{}", re.name), self.panel.terms(r));
@@ -1615,5 +1950,484 @@ mod tests {
         // Without net components.
         let ceded_only = term.select("kind", &["ceded".into()]).unwrap();
         assert!(ok.apply_term(&ceded_only, 2, 1).is_err());
+    }
+
+    // A long payout (`Panel::apply_payout`, `[reinsurer-default-payout]`).
+
+    /// Property in the year, the casualty-like layer `b` over four periods.
+    fn long_payout() -> Payout {
+        Payout::new(vec![0.5, 0.3, 0.2])
+            .unwrap()
+            .layer("b", vec![0.1, 0.2, 0.3, 0.4])
+            .unwrap()
+    }
+
+    /// Two reinsurers that both default, on both layers.
+    fn two_on_both(p: f64, q: f64, collateral: f64, rho: f64) -> Panel {
+        Panel::new(vec![
+            Reinsurer::new("A", p, 0.4)
+                .unwrap()
+                .collateral(collateral)
+                .unwrap()
+                .correlation(rho)
+                .unwrap(),
+            Reinsurer::new("B", q, 0.1)
+                .unwrap()
+                .correlation(rho)
+                .unwrap(),
+        ])
+        .unwrap()
+        .line("A", "a", 0.6)
+        .unwrap()
+        .line("B", "a", 0.4)
+        .unwrap()
+        .line("A", "b", 0.5)
+        .unwrap()
+        .line("B", "b", 0.5)
+        .unwrap()
+    }
+
+    /// Each layer's unpaid shares by period, as `with_payout` finds them.
+    fn tails(pattern: &[f64], periods: usize) -> Vec<f64> {
+        unpaid_shares(pattern, periods)
+    }
+
+    #[test]
+    fn one_period_is_apply_bit_for_bit() {
+        let years = tower().apply_annual(&losses(600)).unwrap();
+        let one = Payout::new(vec![1.0])
+            .unwrap()
+            .layer("b", vec![1.0])
+            .unwrap();
+        assert_eq!(one.periods(), 1);
+        for panel in [panel(0.3, 0.4, 2.0, 0.5), two_on_both(0.2, 0.1, 3.0, 0.3)] {
+            for seed in [0, 8] {
+                let (want, got) = (
+                    panel.apply(&years, seed).unwrap(),
+                    panel.apply_payout(&years, &one, seed).unwrap(),
+                );
+                assert_eq!(bits(&got), bits(&want));
+                assert_eq!(got.components(), want.components());
+                assert_eq!(got.provenance(), want.provenance());
+                let (want, got) = (
+                    panel.by_reinsurer(&years, seed).unwrap(),
+                    panel.by_reinsurer_payout(&years, &one, seed).unwrap(),
+                );
+                assert_eq!(bits(&got), bits(&want));
+                assert_eq!(got.components(), want.components());
+                assert_eq!(got.provenance(), want.provenance());
+            }
+        }
+    }
+
+    #[test]
+    fn a_payout_draws_the_documented_stream() {
+        let n = 800;
+        let years = tower().apply_annual(&losses(n)).unwrap();
+        let (a, b) = (
+            column(&years, &["ceded", "a"]),
+            column(&years, &["ceded", "b"]),
+        );
+        let panel = two_on_both(0.3, 0.25, 3.0, 0.0);
+        let payout = long_payout();
+        let periods = payout.periods();
+        assert_eq!(periods, 4);
+        let tail = [tails(&[0.5, 0.3, 0.2], 4), tails(&[0.1, 0.2, 0.3, 0.4], 4)];
+        // (probability, recovery, collateral, lines on a and b)
+        let terms = [(0.3, 0.4, 3.0, [0.6, 0.5]), (0.25, 0.1, 0.0, [0.4, 0.5])];
+        let seed = 11;
+        let by = panel.by_reinsurer_payout(&years, &payout, seed).unwrap();
+        let mut later = 0;
+        for i in 0..n {
+            let x = [a[i], b[i]];
+            let owed = |r: usize, k: usize| -> f64 {
+                let s = terms[r].3;
+                [0, 1]
+                    .iter()
+                    .map(|&l| {
+                        if k == 0 {
+                            s[l] * x[l]
+                        } else {
+                            s[l] * x[l] * tail[l][k]
+                        }
+                    })
+                    .sum()
+            };
+            let mut rng = StreamRng::new(seed, (3 << 62) + i as u64);
+            let _v = rng.next_open01();
+            let mut period: [Option<usize>; 2] = [None, None];
+            for (r, t) in terms.iter().enumerate() {
+                if rng.next_open01() < t.0 {
+                    period[r] = Some(0);
+                }
+            }
+            for k in 1..periods {
+                let _u = rng.next_open01();
+                for (r, t) in terms.iter().enumerate() {
+                    let draw = rng.next_open01();
+                    if period[r].is_none() && draw < t.0 {
+                        period[r] = Some(k);
+                        later += 1;
+                    }
+                }
+            }
+            let row = by.row(i).unwrap();
+            for (r, t) in terms.iter().enumerate() {
+                let e = owed(r, period[r].unwrap_or(0));
+                let uncovered = (e - t.2).max(0.0);
+                let credit = if period[r].is_some() {
+                    (1.0 - t.1) * uncovered
+                } else {
+                    0.0
+                };
+                assert_eq!(row[r], credit, "credit, year {i}, reinsurer {r}");
+                assert_eq!(row[2 + r], uncovered, "exposure, year {i}, reinsurer {r}");
+                assert_eq!(
+                    row[4 + r],
+                    f64::from(u8::from(period[r].is_some())),
+                    "default, year {i}, reinsurer {r}"
+                );
+            }
+        }
+        assert!(later > 0, "no default in a later period");
+        let after = panel.apply_payout(&years, &payout, seed).unwrap();
+        assert!(
+            after
+                .provenance()
+                .parameters
+                .iter()
+                .any(|(k, v)| k == "default_payout" && v.contains("b [0.1, 0.2, 0.3, 0.4]"))
+        );
+    }
+
+    #[test]
+    fn period_one_defaults_as_apply_does() {
+        let years = tower().apply_annual(&losses(900)).unwrap();
+        let panel = two_on_both(0.2, 0.3, 1.0, 0.6);
+        let once = panel.by_reinsurer(&years, 4).unwrap();
+        let long = panel
+            .by_reinsurer_payout(&years, &long_payout(), 4)
+            .unwrap();
+        let mut later = 0;
+        for name in ["A", "B"] {
+            let (d1, dk) = (
+                column(&once, &["default", name]),
+                column(&long, &["default", name]),
+            );
+            let (c1, ck) = (
+                column(&once, &["credit_loss", name]),
+                column(&long, &["credit_loss", name]),
+            );
+            for i in 0..d1.len() {
+                assert!(dk[i] >= d1[i]);
+                if d1[i] == 1.0 {
+                    assert_eq!(ck[i], c1[i]);
+                } else if dk[i] == 1.0 {
+                    later += 1;
+                    assert!(ck[i] <= (1.0 - 0.4) * 26.0);
+                }
+            }
+        }
+        assert!(later > 0);
+    }
+
+    #[test]
+    fn no_probability_full_recovery_or_full_collateral_lose_nothing_with_a_payout() {
+        let years = tower().apply_annual(&losses(300)).unwrap();
+        let payout = long_payout();
+        // X's largest exposure is 0.6 * 10 + 20 = 26.
+        for panel in [
+            panel(0.0, 0.0, 0.0, 0.5),
+            panel(0.5, 1.0, 0.0, 0.5),
+            panel(0.5, 0.0, 26.0, 0.5),
+        ] {
+            let by = panel.by_reinsurer_payout(&years, &payout, 5).unwrap();
+            assert!(column(&by, &["credit_loss", "X"]).iter().all(|&c| c == 0.0));
+            let after = panel.apply_payout(&years, &payout, 5).unwrap();
+            for l in ["a", "b"] {
+                assert!(
+                    column(&after, &["credit_loss", l])
+                        .iter()
+                        .all(|&c| c == 0.0)
+                );
+                assert_eq!(
+                    column(&after, &["recovered", l]),
+                    column(&years, &["ceded", l])
+                );
+            }
+        }
+        let by = panel(0.0, 0.0, 0.0, 0.5)
+            .by_reinsurer_payout(&years, &payout, 5)
+            .unwrap();
+        assert!(column(&by, &["default", "X"]).iter().all(|&d| d == 0.0));
+    }
+
+    #[test]
+    fn certain_default_is_in_period_one() {
+        let years = tower().apply_annual(&losses(300)).unwrap();
+        let panel = panel(1.0, 0.35, 4.0, 0.2);
+        let once = panel.apply(&years, 3).unwrap();
+        let long = panel.apply_payout(&years, &long_payout(), 3).unwrap();
+        for kind in ["credit_loss", "recovered"] {
+            for l in ["a", "b"] {
+                assert_eq!(column(&long, &[kind, l]), column(&once, &[kind, l]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_payout_in_the_year_owes_nothing_later() {
+        let years = tower().apply_annual(&losses(900)).unwrap();
+        let panel = two_on_both(0.3, 0.2, 2.0, 0.4);
+        let now = Payout::new(vec![1.0, 0.0, 0.0]).unwrap();
+        let once = panel.apply(&years, 6).unwrap();
+        let long = panel.apply_payout(&years, &now, 6).unwrap();
+        for kind in ["credit_loss", "recovered"] {
+            for l in ["a", "b"] {
+                assert_eq!(column(&long, &[kind, l]), column(&once, &[kind, l]));
+            }
+        }
+        let once = panel.by_reinsurer(&years, 6).unwrap();
+        let long = panel.by_reinsurer_payout(&years, &now, 6).unwrap();
+        for name in ["A", "B"] {
+            assert_eq!(
+                column(&long, &["credit_loss", name]),
+                column(&once, &["credit_loss", name])
+            );
+        }
+        // The later periods still draw defaults, which owe nothing.
+        let defaults =
+            |by: &PredictiveDistribution| -> f64 { column(by, &["default", "A"]).iter().sum() };
+        assert!(defaults(&long) > defaults(&once));
+    }
+
+    #[test]
+    fn a_bullet_payment_defaults_by_the_last_period() {
+        let n = 40_000;
+        let years = tower().apply_annual(&losses(n)).unwrap();
+        let (p, periods) = (0.1, 5);
+        let mut bullet = vec![0.0; periods];
+        bullet[periods - 1] = 1.0;
+        let panel = Panel::new(vec![
+            Reinsurer::new("X", p, 0.3)
+                .unwrap()
+                .collateral(2.0)
+                .unwrap(),
+        ])
+        .unwrap()
+        .line("X", "a", 1.0)
+        .unwrap()
+        .line("X", "b", 1.0)
+        .unwrap();
+        let by = panel
+            .by_reinsurer_payout(&years, &Payout::new(bullet).unwrap(), 9)
+            .unwrap();
+        // Nothing is paid before the last period, so every default owes all.
+        let (a, b) = (
+            column(&years, &["ceded", "a"]),
+            column(&years, &["ceded", "b"]),
+        );
+        let (credit, default) = (
+            column(&by, &["credit_loss", "X"]),
+            column(&by, &["default", "X"]),
+        );
+        for i in 0..n {
+            let all = (1.0 - 0.3) * (a[i] + b[i] - 2.0).max(0.0);
+            assert_eq!(credit[i], default[i] * all, "year {i}");
+        }
+        let want = 1.0 - (1.0 - p).powi(periods as i32);
+        let got = default.iter().sum::<f64>() / n as f64;
+        let se = (want * (1.0 - want) / n as f64).sqrt();
+        assert!((got - want).abs() < 4.0 * se, "{got} against {want}");
+    }
+
+    #[test]
+    fn credit_loss_by_layer_sums_to_credit_loss_by_reinsurer_with_a_payout() {
+        let years = tower().apply_annual(&losses(900)).unwrap();
+        let panel = two_on_both(0.4, 0.3, 1.5, 0.3);
+        let payout = long_payout();
+        let after = panel.apply_payout(&years, &payout, 2).unwrap();
+        let by = panel.by_reinsurer_payout(&years, &payout, 2).unwrap();
+        let (ca, cb) = (
+            column(&after, &["credit_loss", "a"]),
+            column(&after, &["credit_loss", "b"]),
+        );
+        let (ra, rb) = (
+            column(&by, &["credit_loss", "A"]),
+            column(&by, &["credit_loss", "B"]),
+        );
+        let net = column(&years, &["net", "retained"]);
+        let after_net = column(&after, &["net_after_default", "retained"]);
+        for i in 0..ca.len() {
+            let (layers, reinsurers) = (ca[i] + cb[i], ra[i] + rb[i]);
+            assert!(
+                (layers - reinsurers).abs() <= 1e-12 * reinsurers.max(1.0),
+                "year {i}"
+            );
+            assert!(ca[i] >= 0.0 && cb[i] >= 0.0);
+            assert_eq!(after_net[i], net[i] + reinsurers);
+        }
+        for l in ["a", "b"] {
+            let ceded = column(&years, &["ceded", l]);
+            let credit = column(&after, &["credit_loss", l]);
+            let recovered = column(&after, &["recovered", l]);
+            for i in 0..ceded.len() {
+                assert_eq!(recovered[i], ceded[i] - credit[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn bad_payouts_are_refused() {
+        assert!(Payout::new(vec![]).is_err());
+        assert!(Payout::new(vec![0.5, -0.1, 0.6]).is_err());
+        assert!(Payout::new(vec![f64::NAN, 1.0]).is_err());
+        assert!(Payout::new(vec![f64::INFINITY]).is_err());
+        assert!(Payout::new(vec![0.5, 0.4]).is_err());
+        assert!(Payout::new(vec![0.5, 0.5 + 1e-6]).is_err());
+        assert!(Payout::new(vec![0.5, 0.5 + 1e-12]).is_ok());
+        let every = Payout::new(vec![1.0]).unwrap();
+        assert!(every.clone().layer("", vec![1.0]).is_err());
+        assert!(every.clone().layer("a", vec![0.3]).is_err());
+        assert!(every.clone().layer("a", vec![]).is_err());
+        assert!(
+            every
+                .clone()
+                .layer("a", vec![1.0])
+                .unwrap()
+                .layer("a", vec![0.5, 0.5])
+                .is_err()
+        );
+        let years = tower().apply_annual(&losses(30)).unwrap();
+        let panel = panel(0.1, 0.4, 0.0, 0.0);
+        // A pattern for a layer the result does not have.
+        let unknown = every.clone().layer("c", vec![0.5, 0.5]).unwrap();
+        let err = panel
+            .apply_payout(&years, &unknown, 1)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not a layer"), "{err}");
+        assert!(panel.by_reinsurer_payout(&years, &unknown, 1).is_err());
+        // A term's paths, and a result a panel was applied to.
+        let term = term(30, 2);
+        assert!(panel.apply_payout(&term, &long_payout(), 1).is_err());
+        assert!(panel.by_reinsurer_payout(&term, &long_payout(), 1).is_err());
+        let once = panel.apply_payout(&years, &long_payout(), 1).unwrap();
+        assert!(panel.apply_payout(&once, &long_payout(), 1).is_err());
+        assert!(panel.apply(&once, 1).is_err());
+    }
+
+    /// The settlement period (from 0) in which each of `probs.len()`
+    /// independent reinsurers first defaults in year `i`, drawn as
+    /// `a_payout_draws_the_documented_stream` draws them.
+    fn first_periods(seed: u64, i: usize, probs: &[f64], periods: usize) -> Vec<Option<usize>> {
+        let mut rng = StreamRng::new(seed, DEFAULT_STREAM + i as u64);
+        let mut period = vec![None; probs.len()];
+        for k in 0..periods {
+            let _z = rng.next_open01();
+            for (r, &p) in probs.iter().enumerate() {
+                if rng.next_open01() < p && period[r].is_none() {
+                    period[r] = Some(k);
+                }
+            }
+        }
+        period
+    }
+
+    #[test]
+    fn unpaid_shares_never_exceed_everything() {
+        for pattern in [
+            vec![0.0, 0.6, 0.4000000005],
+            vec![0.0, 0.6, 0.3999999995],
+            vec![0.0, 0.0, 1.0 + 5e-10],
+            vec![0.3, 0.3, 0.4000000005],
+            vec![0.1, 0.2, 0.3, 0.4],
+        ] {
+            Payout::new(pattern.clone()).unwrap();
+            let u = unpaid_shares(&pattern, pattern.len() + 1);
+            assert_eq!(u[0], 1.0, "{pattern:?}");
+            assert!(u.windows(2).all(|w| w[0] >= w[1]), "{pattern:?}: {u:?}");
+            assert!(u.iter().all(|&s| (0.0..=1.0).contains(&s)), "{u:?}");
+            assert_eq!(u[pattern.len()], 0.0);
+            // Everything is unpaid until the first share is paid.
+            let first = pattern.iter().position(|&w| w > 0.0).unwrap();
+            assert!(u[..=first].iter().all(|&s| s == 1.0), "{u:?}");
+        }
+        assert_eq!(unpaid_shares(&[1.0 + 5e-10], 1), vec![1.0]);
+        assert_eq!(unpaid_shares(&[1.0 - 5e-10], 3), vec![1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_default_after_unpaid_periods_loses_the_ceded_loss_and_no_more() {
+        let (n, ceded, p, seed) = (400, 1e9, 0.5, 7);
+        let one = Tower::new(vec![Layer::xol("a", 2e9, 0.0).unwrap()]).unwrap();
+        let years = one.apply_annual(&vec![ceded; n]).unwrap();
+        assert!(column(&years, &["ceded", "a"]).iter().all(|&x| x == ceded));
+        let panel = Panel::new(vec![Reinsurer::new("X", p, 0.0).unwrap()])
+            .unwrap()
+            .line("X", "a", 1.0)
+            .unwrap();
+        for pattern in [vec![0.0, 0.6, 0.4000000005], vec![0.0, 0.6, 0.3999999995]] {
+            let payout = Payout::new(pattern.clone()).unwrap();
+            let after = panel.apply_payout(&years, &payout, seed).unwrap();
+            let by = panel.by_reinsurer_payout(&years, &payout, seed).unwrap();
+            let (credit, recovered) = (
+                column(&after, &["credit_loss", "a"]),
+                column(&after, &["recovered", "a"]),
+            );
+            let by_credit = column(&by, &["credit_loss", "X"]);
+            let mut second = 0;
+            for i in 0..n {
+                assert!(recovered[i] >= 0.0, "{pattern:?}, year {i}");
+                assert!(credit[i] <= ceded, "{pattern:?}, year {i}");
+                assert_eq!(recovered[i], ceded - credit[i]);
+                if first_periods(seed, i, &[p], 3)[0] == Some(1) {
+                    second += 1;
+                    assert_eq!(by_credit[i], ceded, "{pattern:?}, year {i}");
+                    assert_eq!(credit[i], ceded, "{pattern:?}, year {i}");
+                    assert_eq!(recovered[i], 0.0, "{pattern:?}, year {i}");
+                }
+            }
+            assert!(second > 0, "no default in period 2");
+        }
+    }
+
+    #[test]
+    fn a_tiny_line_and_unpaid_share_on_a_huge_loss_do_not_underflow() {
+        let (n, ceded, line, unpaid, p, seed) = (200, 1e300, 1e-200, 1e-150, 0.5, 3);
+        let one = Tower::new(vec![Layer::xol("a", 2e300, 0.0).unwrap()]).unwrap();
+        let years = one.apply_annual(&vec![ceded; n]).unwrap();
+        let panel = Panel::new(vec![
+            Reinsurer::new("X", p, 0.0).unwrap(),
+            Reinsurer::new("Y", 0.0, 0.0).unwrap(),
+        ])
+        .unwrap()
+        .line("X", "a", line)
+        .unwrap()
+        .line("Y", "a", 1.0)
+        .unwrap();
+        let payout = Payout::new(vec![1.0, unpaid]).unwrap();
+        assert_eq!(unpaid_shares(&[1.0, unpaid], 2), vec![1.0, unpaid]);
+        let after = panel.apply_payout(&years, &payout, seed).unwrap();
+        let by = panel.by_reinsurer_payout(&years, &payout, seed).unwrap();
+        let (exposure, credit, by_layer) = (
+            column(&by, &["exposure", "X"]),
+            column(&by, &["credit_loss", "X"]),
+            column(&after, &["credit_loss", "a"]),
+        );
+        // About 1e-50; multiplied the other way, line by share first, it
+        // underflowed to 0.
+        let want = line * ceded * unpaid;
+        assert!(want > 1e-51 && line * unpaid * ceded == 0.0);
+        let mut second = 0;
+        for i in 0..n {
+            if first_periods(seed, i, &[p, 0.0], 2)[0] == Some(1) {
+                second += 1;
+                assert_eq!(exposure[i], want, "year {i}");
+                assert_eq!(credit[i], want, "year {i}");
+                assert_eq!(by_layer[i], want, "year {i}");
+            }
+        }
+        assert!(second > 0, "no default in period 2");
     }
 }
