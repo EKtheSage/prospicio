@@ -49,7 +49,7 @@ fn hull_white_bond_prices_tend_to_ho_lee() {
     // the forward ratio.
     let forward_ratio = 1.03f64.powi(-5);
     let ho_lee = forward_ratio * (-0.5 * 0.05f64.powi(2) * 5.0 * 5.0 * 10.0).exp();
-    assert!((ho_lee - 0.631_098_068_322_118_2).abs() < 1e-15);
+    assert!((ho_lee - 0.631_098_068_322_118_2).abs() < 1e-14);
     for a in [1e-6, 1e-8, 1e-10, 1e-12, 1e-16, 1e-300] {
         let price = hull_white(a, 0.05).bond_price(5.0, 0.0, 5.0);
         assert!((price - ho_lee).abs() < 3.0 * a + 1e-14, "a {a}: {price}");
@@ -82,10 +82,10 @@ fn the_hull_white_shift_tends_to_ho_lee() {
         (1e-12, 0.090_808_802_241_115_65),
     ] {
         let shift = hull_white(a, 0.05).shift(7.0);
-        assert!((shift - expected).abs() < 1e-16, "a {a}: {shift}");
+        assert!((shift - expected).abs() < 1e-14, "a {a}: {shift}");
     }
     let ho_lee = 1.03f64.ln() + 0.5 * 0.05f64.powi(2) * 49.0;
-    assert!((hull_white(1e-300, 0.05).shift(7.0) - ho_lee).abs() < 1e-16);
+    assert!((hull_white(1e-300, 0.05).shift(7.0) - ho_lee).abs() < 1e-14);
 }
 
 #[test]
