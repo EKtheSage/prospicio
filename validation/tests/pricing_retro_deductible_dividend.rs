@@ -322,9 +322,9 @@ fn a_dividend_plan_is_the_one_sided_retro_plan() {
 fn bad_inputs_are_refused() {
     let table = InsuranceCharge::from_sample(&YEARS).unwrap();
     let plan = DividendPlan::new(150.0, 0.5, 0.04, 30.0).unwrap();
-    // Above the premium less the flat dividend, at or below the floor.
+    // Above the premium less the flat dividend, below the floor (the floor itself is reached).
     assert!(plan.balance(&table, 145.0).is_err());
-    assert!(plan.balance(&table, 114.0).is_err());
+    assert!(plan.balance(&table, 113.9).is_err());
     assert!(plan.balance(&table, f64::NAN).is_err());
     assert!(plan.balance(&table, f64::INFINITY).is_err());
     assert!(plan.evaluate(&table, -1.0).is_err());
@@ -338,4 +338,61 @@ fn bad_inputs_are_refused() {
     let other = InsuranceCharge::from_sample(&[1.0, 3.0]).unwrap();
     let plan = DeductiblePlan::new(big_e, 50.0, 10.0, 1.0, 1.0).unwrap();
     assert!(plan.quote(&other).is_err());
+}
+
+#[test]
+fn a_capped_dividend_that_is_attained_balances() {
+    // Every outcome of [10] pays the whole cap of 5 once the threshold is 15.
+    let table = InsuranceCharge::from_sample(&[10.0]).unwrap();
+    let plan = DividendPlan::new(100.0, 1.0, 0.0, 5.0).unwrap();
+    let at = plan.evaluate(&table, 15.0).unwrap();
+    assert_eq!(at.net_premium, 95.0);
+    let balanced = plan.balance(&table, 95.0).unwrap();
+    assert!(near(balanced.threshold, 15.0, 1e-9), "{}", balanced.threshold);
+    assert!(near(balanced.net_premium, 95.0, 1e-12));
+    let evaluated = plan.evaluate(&table, balanced.threshold).unwrap();
+    assert!(near(evaluated.net_premium, 95.0, 1e-12));
+    // Below the most the plan pays is still refused.
+    assert!(plan.balance(&table, 94.9).is_err());
+}
+
+#[test]
+fn a_tiny_share_balances_at_a_huge_threshold() {
+    // Attained at 1 + 1e13: no fixed multiple of the mean brackets it.
+    let table = InsuranceCharge::from_sample(&[1.0]).unwrap();
+    let plan = DividendPlan::new(10.0, 1e-13, 0.0, f64::INFINITY).unwrap();
+    let balanced = plan.balance(&table, 9.0).unwrap();
+    assert!(near(balanced.threshold, 1.0 + 1e13, 1e-9), "{}", balanced.threshold);
+    assert!(near(balanced.net_premium, 9.0, 1e-9));
+}
+
+#[test]
+fn a_quote_that_overflows_is_refused_not_nan() {
+    let table = InsuranceCharge::from_sample(&[2.0]).unwrap();
+    let plan = DeductiblePlan::new(2.0, f64::INFINITY, 0.0, f64::MAX, 1.0)
+        .unwrap()
+        .with_uncollectible(1.0)
+        .unwrap();
+    assert!(plan.quote(&table).is_err());
+    let plan = DeductiblePlan::new(2.0, f64::INFINITY, 0.0, f64::MAX, 1.0).unwrap();
+    assert!(plan.quote(&table).is_err());
+}
+
+#[test]
+fn a_loss_far_above_the_limit_keeps_the_whole_limit() {
+    let big = 2f64.powi(54);
+    let table = InsuranceCharge::from_sample(&[big]).unwrap();
+    let plan = DeductiblePlan::new(big, 1.0, 0.0, 1.0, 1.0).unwrap();
+    let q = plan.quote(&table).unwrap();
+    assert_eq!(q.reimbursement, 1.0);
+    assert_eq!(q.billed, 1.0);
+}
+
+#[test]
+fn a_threshold_far_above_the_cap_pays_the_whole_cap() {
+    let big = 2f64.powi(54);
+    let table = InsuranceCharge::from_sample(&[1.0]).unwrap();
+    let plan = DividendPlan::new(10.0, 1.0, 0.0, 1.0).unwrap();
+    let result = plan.evaluate(&table, big).unwrap();
+    assert_eq!(result.expected_dividend, 1.0);
 }

@@ -438,7 +438,11 @@ Proposed for the user's acceptance; each has a recommendation.
   plan with `M = 0`. The dividend's flat part is paid whatever the losses,
   since a flat dividend paid only below `L_0` needs the distribution
   function, which the table does not hold; `D_max` caps the sliding part.
-  `DividendPlan::balance` solves for the threshold alone; solving for the
+  `DividendPlan::balance` solves for the threshold alone, for any target
+  from the premium less the flat dividend down to and including the premium
+  less the flat dividend and the cap (a bounded loss distribution reaches
+  the cap at a finite threshold; an unbounded one only approaches it, and a
+  target it never reaches in `f64` is refused); solving for the
   share or the premium is left until a plan needs it.
 
 ## Validation

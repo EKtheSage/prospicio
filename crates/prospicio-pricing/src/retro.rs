@@ -86,6 +86,10 @@ pub struct InsuranceCharge {
     /// unlimited mean of a Table L.
     expected: f64,
     stop_loss: StopLoss,
+    /// The shortfall `E[max(d − A, 0)]` in money, when the table can give it
+    /// without the cancellation `d − E[min(A, d)]` (a sample); the savings
+    /// then read it.
+    shortfall: Option<StopLoss>,
     /// A Table L's `k = (E − E*) / E`; 0 otherwise.
     loss_elimination: f64,
 }
@@ -150,6 +154,7 @@ impl InsuranceCharge {
         Ok(Self {
             expected,
             stop_loss: Arc::new(move |d| aggregate.stop_loss(d)),
+            shortfall: None,
             loss_elimination: 0.0,
         })
     }
@@ -193,6 +198,17 @@ impl InsuranceCharge {
             above[k] = above[k + 1] + sorted[k];
         }
         let expected = check_expected(above[0] / n)?;
+        // below[k] = the sum of sorted[..k], from the small end.
+        let mut below = vec![0.0; sorted.len() + 1];
+        for k in 0..sorted.len() {
+            below[k + 1] = below[k] + sorted[k];
+        }
+        let lows = sorted.clone();
+        let shortfall = move |d: f64| {
+            // The losses below d: lows[..k].
+            let k = lows.partition_point(|x| *x < d);
+            ((d * k as f64 - below[k]) / n).max(0.0)
+        };
         let stop_loss = move |d: f64| {
             // The losses above d: sorted[k..].
             let k = sorted.partition_point(|x| *x <= d);
@@ -201,6 +217,7 @@ impl InsuranceCharge {
         Ok(Self {
             expected,
             stop_loss: Arc::new(stop_loss),
+            shortfall: Some(Arc::new(shortfall)),
             loss_elimination: 0.0,
         })
     }
@@ -289,6 +306,9 @@ impl InsuranceCharge {
         }
         if entry_ratio <= 0.0 {
             return 0.0;
+        }
+        if let Some(shortfall) = &self.shortfall {
+            return (shortfall(entry_ratio * self.expected) / self.expected).max(0.0);
         }
         (self.charge(entry_ratio) + entry_ratio - 1.0).max(0.0)
     }
@@ -763,17 +783,30 @@ impl DeductiblePlan {
         }
         let k = charge.loss_elimination();
         let insurer_loss = big_e * phi;
-        let reimbursement = (big_e - insurer_loss).max(0.0);
+        // R = M − E ψ(M / E) reads the small savings when the limit is below
+        // the mean, and R = E − E φ the small charge above it: whichever is
+        // small, so a loss far above the limit does not round R away.
+        let reimbursement = if m.is_finite() && entry_ratio <= 1.0 {
+            (m - big_e * charge.savings(entry_ratio)).max(0.0)
+        } else {
+            (big_e - insurer_loss).max(0.0)
+        };
         let billed = c * reimbursement;
         let uncollectible = u * billed;
-        let premium = t * (self.expense + big_e - billed + uncollectible);
+        if !(billed.is_finite() && uncollectible.is_finite()) {
+            return Err(Error::Data(format!(
+                "the reimbursements billed ({billed}) are not finite: lower the loss \
+                 conversion factor or the expected loss"
+            )));
+        }
+        let premium = t * (self.expense + big_e - (1.0 - u) * billed);
         if premium < 0.0 {
             return Err(Error::Data(format!(
                 "the reimbursements billed ({billed}) exceed the expenses and expected losses: \
                  the premium would be negative ({premium}); lower the loss conversion factor"
             )));
         }
-        Ok(DeductibleQuote {
+        let quote = DeductibleQuote {
             entry_ratio,
             per_occurrence_excess: big_e * k,
             aggregate_excess: (big_e * (phi - k)).max(0.0),
@@ -783,7 +816,21 @@ impl DeductiblePlan {
             uncollectible,
             premium,
             insured_cost: premium + billed,
-        })
+        };
+        let amounts = [
+            quote.per_occurrence_excess,
+            quote.aggregate_excess,
+            quote.insurer_loss,
+            quote.reimbursement,
+            quote.premium,
+            quote.insured_cost,
+        ];
+        if !amounts.iter().all(|x| x.is_finite()) {
+            return Err(Error::Data(
+                "an amount of the quote is not finite: the inputs are too large for f64".into(),
+            ));
+        }
+        Ok(quote)
     }
 }
 
@@ -912,10 +959,24 @@ impl DividendPlan {
 
     fn expected_dividend(&self, charge: &InsuranceCharge, threshold: f64) -> f64 {
         let big_e = charge.expected();
-        let low = self.cap_threshold(threshold);
-        let sliding = self.share
-            * big_e
-            * (charge.savings(threshold / big_e) - charge.savings(low / big_e)).max(0.0);
+        let width = self.maximum / self.share;
+        let r_hi = threshold / big_e;
+        let sliding = if !width.is_finite() || threshold <= width {
+            // The cap never binds: no loss reaches it.
+            (self.share * big_e * charge.savings(r_hi)).min(self.maximum)
+        } else {
+            let r_lo = (threshold - width) / big_e;
+            if r_lo >= 1.0 {
+                // ψ(r_hi) − ψ(r_lo) = (r_hi − r_lo) − (φ(r_lo) − φ(r_hi)): the
+                // charges are small here, and the cap less their difference
+                // keeps the whole width when the threshold dwarfs it.
+                (self.maximum - self.share * big_e * (charge.charge(r_lo) - charge.charge(r_hi)))
+                    .clamp(0.0, self.maximum)
+            } else {
+                (self.share * big_e * (charge.savings(r_hi) - charge.savings(r_lo)))
+                    .clamp(0.0, self.maximum)
+            }
+        };
         self.flat * self.premium + sliding
     }
 
@@ -972,24 +1033,26 @@ impl DividendPlan {
         if needed == flat {
             return self.result(charge, 0.0);
         }
-        if needed >= flat + self.maximum {
+        if needed > flat + self.maximum {
             return Err(Error::Data(format!(
-                "the net premium {net_premium} is at or below the premium less the most \
+                "the net premium {net_premium} is below the premium less the most \
                  dividend the plan pays ({}): no threshold balances the plan",
                 self.premium - flat - self.maximum
             )));
         }
         let big_e = charge.expected();
         let short = |threshold: f64| self.expected_dividend(charge, threshold) < needed;
-        // The sliding dividend is at least s (L_0 − E) uncapped, and rises
-        // to the cap; double until the bracket holds the threshold.
-        let mut hi = big_e;
+        // E ψ(L_0 / E) ≥ L_0 − E, so the uncapped sliding dividend is at
+        // least s (L_0 − E) and the threshold E + (needed − f P) / s brackets
+        // the answer; a cap may push it higher, so double while it is short.
+        let mut hi = big_e + (needed - flat) / self.share;
         while short(hi) {
             hi *= 2.0;
-            if hi >= 1e12 * big_e {
-                return Err(Error::Data(
-                    "the insurance savings do not rise far enough to balance the plan".into(),
-                ));
+            if !hi.is_finite() {
+                return Err(Error::Data(format!(
+                    "no finite threshold pays a dividend of {needed}: the net premium \
+                     {net_premium} is a limit the dividend approaches without reaching"
+                )));
             }
         }
         let threshold = prospicio_math::roots::bisect(0.0, hi, short);
