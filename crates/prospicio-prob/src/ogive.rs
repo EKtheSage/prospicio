@@ -209,6 +209,9 @@ impl Distribution for Ogive {
 
 impl Severity for Ogive {
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -216,6 +219,9 @@ impl Severity for Ogive {
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -223,6 +229,9 @@ impl Severity for Ogive {
     }
 
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         let shift = a - attachment;
         // 2 ∫_a^(a+l) (x − a) S(x) dx, with a negative attachment carried

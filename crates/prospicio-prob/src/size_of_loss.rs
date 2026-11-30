@@ -182,6 +182,9 @@ impl Distribution for SizeOfLoss {
 
 impl Severity for SizeOfLoss {
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -189,6 +192,9 @@ impl Severity for SizeOfLoss {
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -198,6 +204,9 @@ impl Severity for SizeOfLoss {
     }
 
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         self.points()
             .map(|(x, p)| {
@@ -208,6 +217,9 @@ impl Severity for SizeOfLoss {
     }
 
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         self.points()
             .map(|(x, p)| (x - a).clamp(0.0, limit).powi(3) * p)
