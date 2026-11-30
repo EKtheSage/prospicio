@@ -244,11 +244,26 @@ fn structures(
     point: impl Fn(f64, f64) -> Result<FrontierPoint> + Sync,
 ) -> Result<Frontier> {
     let width = limits.len();
-    let points: Vec<Result<FrontierPoint>> = (0..retentions.len() * width)
+    let total = grid_len(retentions.len(), width)?;
+    if total == 0 {
+        return Ok(Frontier::new(Vec::new()));
+    }
+    let points: Vec<Result<FrontierPoint>> = (0..total)
         .into_par_iter()
         .map(|j| point(retentions[j / width], limits[j % width]))
         .collect();
     Ok(Frontier::new(points.into_iter().collect::<Result<_>>()?))
+}
+
+/// The number of structures, retentions times limits, refused when it does
+/// not fit in a `usize`: on `wasm32` two lists of 65,536 each would wrap the
+/// product to 0 and give an empty frontier.
+fn grid_len(n_retentions: usize, n_limits: usize) -> Result<usize> {
+    n_retentions.checked_mul(n_limits).ok_or_else(|| {
+        Error::Data(format!(
+            "{n_retentions} retentions times {n_limits} limits is too many structures"
+        ))
+    })
 }
 
 /// The frontier on simulated years with their events: each structure a
@@ -384,6 +399,25 @@ mod tests {
     use super::*;
     use prospicio_aggregate::{Tower, simulate_events};
     use prospicio_prob::{Lognormal, Poisson};
+
+    #[test]
+    fn the_number_of_structures_is_checked() {
+        assert_eq!(grid_len(3, 4).unwrap(), 12);
+        assert_eq!(grid_len(0, 4).unwrap(), 0);
+        assert_eq!(grid_len(4, 0).unwrap(), 0);
+        assert!(matches!(grid_len(usize::MAX, 2), Err(Error::Data(_))));
+        // 65,536 by 65,536 on wasm32, 2^32 by 2^32 on 64 bits: wraps to 0.
+        let half = 1usize << (usize::BITS / 2);
+        assert!(matches!(grid_len(half, half), Err(Error::Data(_))));
+    }
+
+    #[test]
+    fn an_empty_list_gives_no_structures() {
+        let never = |_: f64, _: f64| -> Result<FrontierPoint> { unreachable!() };
+        assert!(structures(&[], &[1.0], never).unwrap().points.is_empty());
+        assert!(structures(&[1.0], &[], never).unwrap().points.is_empty());
+        assert!(structures(&[], &[], never).unwrap().points.is_empty());
+    }
 
     #[test]
     fn the_stop_loss_retention_is_cai_and_tans() {
