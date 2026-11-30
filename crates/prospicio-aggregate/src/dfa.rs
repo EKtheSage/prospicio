@@ -494,8 +494,9 @@ impl Projection {
     ///
     /// Fails when the scenarios have another number of paths, fewer years,
     /// a bucket's duration not among their maturities, or a step that does
-    /// not fall on each year end; and on the checks of [`new`](Self::new)
-    /// and the builders.
+    /// not fall on each year end; on the checks of [`new`](Self::new)
+    /// and the builders; and when a simulated value is not finite, as when
+    /// the cycle's rate adequacy `exp(x_t)` overflows.
     pub fn run(&self, scenarios: &Scenarios) -> Result<ProjectionPaths> {
         self.validate()?;
         if scenarios.n_sims() != self.n_sims {
@@ -559,11 +560,12 @@ impl Projection {
             Some((dependence, seed)) => self.dependent_losses(&economy, dependence, *seed)?,
             None => self.losses.clone(),
         };
-        Ok(self.roll(&economy, &losses))
+        self.roll(&economy, &losses)
     }
 
     /// The projection with no economy: no investment return and an index of
-    /// 1 throughout (validation 5's setting).
+    /// 1 throughout (validation 5's setting). Fails as [`run`](Self::run)
+    /// does on a simulated value that is not finite.
     pub fn run_without_economy(&self) -> Result<ProjectionPaths> {
         self.validate()?;
         if !self.bonds.is_empty() {
@@ -574,7 +576,7 @@ impl Projection {
                 "the losses' dependence on the economy needs scenarios",
             ));
         }
-        Ok(self.roll(&Economy::new(self.n_sims, self.years), &self.losses))
+        self.roll(&Economy::new(self.n_sims, self.years), &self.losses)
     }
 
     /// Each year's losses reordered across the paths: the path with the
@@ -634,7 +636,11 @@ impl Projection {
         Ok(out)
     }
 
-    fn roll(&self, economy: &Economy, losses: &[f64]) -> ProjectionPaths {
+    /// Fails on the first value that is not finite (an adequacy that
+    /// overflows makes the premium infinite, or NaN on a zero premium), so
+    /// that every value of the paths is finite and the breach and ruin
+    /// tests never compare with a NaN.
+    fn roll(&self, economy: &Economy, losses: &[f64]) -> Result<ProjectionPaths> {
         let (n, years) = (self.n_sims, self.years);
         let mut lines = vec![vec![0.0; n * years]; Line::ALL.len()];
         let horizon = years + self.payout.len() + self.opening_reserve_payments.len();
@@ -729,18 +735,25 @@ impl Projection {
                     (Line::Injections, injections),
                     (Line::SurplusBeforeCapital, before),
                 ] {
+                    if !value.is_finite() {
+                        return Err(data(format!(
+                            "the {} on path {s} in year {t} is not finite ({value}): \
+                             the cycle's rate adequacy or the amounts overflow",
+                            line.name()
+                        )));
+                    }
                     lines[line as usize][i] = value;
                 }
                 index = level;
             }
         }
         let opening_reserves: f64 = self.opening_reserve_payments.iter().sum();
-        ProjectionPaths {
+        Ok(ProjectionPaths {
             n_sims: n,
             years,
             opening_surplus: self.opening_assets - opening_reserves,
             lines,
-        }
+        })
     }
 }
 
@@ -948,7 +961,8 @@ pub struct Breach {
     pub shortfall: Option<f64>,
 }
 
-/// The projection's paths: every [`Line`] by path and year.
+/// The projection's paths: every [`Line`] by path and year, each value
+/// finite ([`Projection::run`] fails otherwise).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectionPaths {
     n_sims: usize,
@@ -1034,6 +1048,10 @@ impl ProjectionPaths {
     /// falls below the required capital at some year end up to `horizon`,
     /// and the mean shortfall at the first
     /// breach.
+    ///
+    /// Fails on a required capital that is not finite, as given or as a
+    /// ratio of a year's premium or reserves, and on a mean shortfall that
+    /// overflows.
     pub fn breach(&self, horizon: usize, capital: &RequiredCapital) -> Result<Breach> {
         self.check_horizon(horizon)?;
         capital.validate(horizon)?;
@@ -1052,6 +1070,15 @@ impl ProjectionPaths {
                     RequiredCapital::PremiumRatio(r) => r * premium[i],
                     RequiredCapital::ReserveRatio(r) => r * reserves[i],
                 };
+                // A finite ratio times a finite premium or reserve can still
+                // overflow, and an infinite requirement would breach every
+                // path whatever its surplus.
+                if !k.is_finite() {
+                    return Err(data(format!(
+                        "the required capital on path {s} in year {} is not finite ({k})",
+                        t + 1
+                    )));
+                }
                 if surplus[i] < k {
                     hits += 1;
                     short += k - surplus[i];
@@ -1059,9 +1086,17 @@ impl ProjectionPaths {
                 }
             }
         }
+        let shortfall = (hits > 0).then(|| short / hits as f64);
+        if let Some(x) = shortfall
+            && !x.is_finite()
+        {
+            return Err(data(format!(
+                "the mean shortfall below {capital:?} overflows ({x})"
+            )));
+        }
         Ok(Breach {
             estimate: Estimate::of(hits, self.n_sims),
-            shortfall: (hits > 0).then(|| short / hits as f64),
+            shortfall,
         })
     }
 }

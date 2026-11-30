@@ -1,9 +1,9 @@
 //! Input checks found before 0.5.0: the DFA breach test refuses a
 //! required capital that is not finite and a projection whose dimensions
-//! overflow, and `Date::plus_days` stays within the years `Date::new`
-//! accepts.
+//! overflow, the projection refuses a simulated value that is not finite,
+//! and `Date::plus_days` stays within the years `Date::new` accepts.
 
-use prospicio_aggregate::dfa::{Projection, RequiredCapital};
+use prospicio_aggregate::dfa::{Cycle, Line, Projection, RequiredCapital};
 use prospicio_pricing::earned::{Date, EarningMethod, Policy, Windows, earned_exposure};
 use prospicio_pricing::ratemaking::PeriodKind;
 
@@ -54,6 +54,60 @@ fn a_finite_required_capital_still_counts_the_breaches() {
         .breach(2, &RequiredCapital::ByYear(vec![0.0, 0.0]))
         .unwrap();
     assert_eq!(by_year, breach);
+}
+
+#[test]
+fn a_rate_adequacy_that_overflows_is_refused() {
+    // exp(1000) overflows on every draw. On a zero premium 0 * inf is NaN,
+    // which every breach comparison would have counted as solvent; on a
+    // positive one the premium and the surplus are infinite.
+    let cycle = Cycle::new(1000.0, 0.0, 0.0, 1.0, 1000.0).unwrap();
+    for premium in [0.0, 1.0] {
+        let err = Projection::new(2, 1.0, vec![0.0; 6], 3)
+            .unwrap()
+            .with_premiums(vec![premium; 2])
+            .with_cycle(cycle, 7)
+            .run_without_economy()
+            .unwrap_err();
+        assert!(err.to_string().contains("not finite"), "{premium}: {err}");
+    }
+    // A cycle whose adequacy stays finite still projects.
+    let calm = Cycle::new(0.0, 0.0, 0.0, 0.1, 0.0).unwrap();
+    let paths = Projection::new(2, 1.0, vec![0.0; 6], 3)
+        .unwrap()
+        .with_premiums(vec![1.0; 2])
+        .with_cycle(calm, 7)
+        .run_without_economy()
+        .unwrap();
+    assert!(paths.breach(2, &RequiredCapital::Fixed(0.0)).is_ok());
+}
+
+#[test]
+fn a_required_capital_ratio_that_overflows_is_refused() {
+    // Losses of 2 paid the year after: a reserve of 2 at the first year end.
+    let paths = Projection::new(2, 10.0, vec![2.0, 0.0, 2.0, 0.0, 2.0, 0.0], 3)
+        .unwrap()
+        .with_premiums(vec![2.0; 2])
+        .with_payout(vec![0.0, 1.0])
+        .run_without_economy()
+        .unwrap();
+    assert_eq!(paths.value(Line::Premium, 0, 1).unwrap(), 2.0);
+    assert_eq!(paths.value(Line::Reserves, 0, 1).unwrap(), 2.0);
+    // f64::MAX times 2 is infinite: no path may count as breached with an
+    // infinite shortfall.
+    for rule in [
+        RequiredCapital::PremiumRatio(f64::MAX),
+        RequiredCapital::ReserveRatio(f64::MAX),
+    ] {
+        let err = paths.breach(2, &rule).unwrap_err();
+        assert!(err.to_string().contains("not finite"), "{rule:?}: {err}");
+    }
+    // A large ratio that stays finite still breaches every path.
+    let large = paths
+        .breach(2, &RequiredCapital::PremiumRatio(1e300))
+        .unwrap();
+    assert_eq!(large.estimate.probability, 1.0);
+    assert!(large.shortfall.is_some_and(f64::is_finite));
 }
 
 #[test]
