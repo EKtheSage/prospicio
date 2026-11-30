@@ -8,4 +8,4 @@
   `Policy::audited` books an audit adjustment written and earned on its
   date; `earned_exposure`, `earned_between` and `unearned_at` carry both,
   and unearned premium still rolls forward as opening plus written less
-  earned.
+  earned (#1216).
