@@ -90,3 +90,4 @@ The lane's finished items, oldest first, from [../probability.md](../probability
 - #1164 Truncated severity variance retains precision on narrow bands far from zero.
 - #1168 Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
 - #1170 The probability-one quantile of a bounded severity mixture returns the largest component endpoint.
+- [v050-prob-fixes] Layer moments across scales: the default layer third moment resolves wide finite layers over unbounded and multi-scale severities on doubling panels from the loss's own scale, truncated layer moments and variances no longer cancel on windows far from zero, mixture variances use the law of total variance (infinite with an infinite component mean), and every layer method returns NaN for a NaN limit, attachment or retention.

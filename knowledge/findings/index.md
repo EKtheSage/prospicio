@@ -181,6 +181,7 @@
 * [Boundary behavior of model scores](model-scoring-boundaries.md) - Deviance scoring reports an error for a non-finite or out-of-domain prediction.
 * [A wide layer over a bounded severity ends at the support endpoint](bounded-layer-moment.md) - Wide reinsurance layers integrate the third moment up to the severity's upper endpoint.
 * [A uniform band's variance depends only on its width](truncated-variance.md) - Truncated severity variance retains precision on narrow bands far from zero.
+* [Layer moments need panels at the loss's own scale, centred moments far from zero, and NaN guards before clamps](layer-moments-across-scales.md) - a wide layer's third moment over an unbounded severity, a far truncated window's layer variance and a shifted or heavy-tailed mixture's variance; f64::max turns a NaN attachment into zero.
 * [Zero-weight policy limits contribute no loss exposure](zero-weight-limits.md) - Policy limit profiles ignore zero-weight bands when computing moments and quantiles.
 * [The mixture upper endpoint is the largest component endpoint](mixture-endpoint.md) - The probability-one quantile of a bounded severity mixture returns the largest component endpoint.
 * [Same-grain triangles retain the observed development pairs](same-grain.md) - Requesting the current triangle grains preserves the observation mask and fitted reserves.

@@ -127,6 +127,9 @@ impl Distribution for Affine {
 
 impl Severity for Affine {
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -134,6 +137,9 @@ impl Severity for Affine {
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -142,6 +148,9 @@ impl Severity for Affine {
 
     /// `(min(b, shift) − a)⁺ + scale · layer_X((hi − lo) / scale, (lo − shift) / scale)`.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         let (below, lo, hi) = self.split(a, a + limit);
         if hi <= lo {
@@ -155,6 +164,9 @@ impl Severity for Affine {
     /// `s² m₂ + 2 (lo − a) s m₁` with `m₁`, `m₂` the inner layer's moments
     /// over `y = shift + s t`.
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         let (c, lo, hi) = self.split(a, a + limit);
         if hi <= lo {

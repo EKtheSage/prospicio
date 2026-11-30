@@ -223,6 +223,9 @@ impl Severity for Gamma {
 
     /// `E[min(X, u)] = αθ P(α + 1, u/θ) + u Q(α, u/θ)`.
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -236,6 +239,9 @@ impl Severity for Gamma {
     /// `E[(X - d)+] = αθ Q(α + 1, d/θ) - d Q(α, d/θ)`, from the tail, so
     /// it does not cancel against the mean.
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
@@ -246,6 +252,9 @@ impl Severity for Gamma {
     /// where both are small, and `stop_loss(a) - stop_loss(a + limit)`
     /// above it, where those are: neither difference cancels.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         if a <= self.mean() {
             self.lev(a + limit) - self.lev(a)
@@ -258,6 +267,9 @@ impl Severity for Gamma {
     /// `E[Y²] = t_2(a) - t_2(b) - 2a (t_1(a) - t_1(b))`, every term taken
     /// from the tail.
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
         let a = attachment.max(0.0);
         let b = a + limit;
         let t = |k: i32, u: f64| self.tail_moment(k, u);

@@ -176,57 +176,10 @@ impl Distribution for Truncated {
         self.layer(f64::INFINITY, 0.0)
     }
 
+    /// The variance of the whole window, [`Severity::layer_variance`] of
+    /// the unlimited layer from zero.
     fn variance(&self) -> f64 {
-        let width = self.upper - self.lower;
-        if width <= self.lower || self.p <= self.s_upper {
-            // Center at the median: the squared mean displacement from a
-            // median is at most the variance, so the final subtraction is
-            // well-conditioned. Integrate the two tails in distance from it.
-            let quantile = |p| self.quantile(p).expect("a valid probability");
-            let center = quantile(0.5);
-            let moments = |extent: f64, quartile: f64, tail: &dyn Fn(f64) -> f64| {
-                let (mut first, mut second) = (0.0, 0.0);
-                let mut lo = 0.0;
-                let step = (quartile - center).abs().max(center.next_up() - center);
-                let mut hi = step.min(extent);
-                // Expanding panels resolve a loss concentrated in just one
-                // corner of the window. On each panel u = distance / hi.
-                while lo < extent {
-                    let integrate = |f: &dyn Fn(f64) -> f64| {
-                        prospicio_math::integrate::adaptive_gauss_legendre(
-                            f,
-                            lo / hi,
-                            1.0,
-                            1e-10,
-                            32,
-                        )
-                    };
-                    first += integrate(&|u| tail(hi * u)) * hi;
-                    second += (integrate(&|u| 2.0 * u * tail(hi * u)) * hi) * hi;
-                    lo = hi;
-                    hi = (2.0 * hi).min(extent);
-                }
-                (first, second)
-            };
-            let (left, left2) = moments(center - self.lower, quantile(0.25), &|d| {
-                self.cdf(center - d)
-            });
-            let (right, right2) = moments(self.upper - center, quantile(0.75), &|d| {
-                if self.s_upper >= 0.5 {
-                    1.0 - self.cdf(center + d)
-                } else {
-                    self.survival(center + d)
-                }
-            });
-            return left2 + right2 - (right - left).powi(2);
-        }
-        // Subtracting the lower endpoint leaves variance unchanged.
-        let second = self.layer_second_moment(width, self.lower);
-        if second.is_infinite() {
-            return second;
-        }
-        let mean = self.layer(width, self.lower);
-        second - mean * mean
+        self.layer_variance(f64::INFINITY, 0.0)
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -286,6 +239,9 @@ impl Distribution for Truncated {
 
 impl Severity for Truncated {
     fn lev(&self, limit: f64) -> f64 {
+        if limit.is_nan() {
+            return f64::NAN;
+        }
         if limit <= 0.0 {
             return limit;
         }
@@ -293,51 +249,128 @@ impl Severity for Truncated {
     }
 
     fn stop_loss(&self, retention: f64) -> f64 {
+        if retention.is_nan() {
+            return f64::NAN;
+        }
         if retention <= 0.0 {
             return self.mean() - retention;
         }
         self.layer(f64::INFINITY, retention)
     }
 
-    /// `(min(b, lower) - a)⁺ + (∫_{a'}^{b'} S - S(upper)(b' - a')) / p`.
+    /// `c + E[Z]`, with `c = (min(b, lower) - a)⁺` the part below the
+    /// window and `Z` the loss to the layer clipped to the window
+    /// (integrated from its median where the inner moments would cancel).
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
-        let a = attachment.max(0.0);
-        let b = a + limit;
-        let below = (b.min(self.lower) - a).max(0.0);
-        let (lo, hi) = self.clamp(a, b);
-        if hi <= lo {
-            return below;
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
         }
-        let mut mid = self.inner.layer(hi - lo, lo);
-        if self.s_upper > 0.0 {
-            mid -= self.s_upper * (hi - lo);
-        }
-        below + mid.max(0.0) / self.p
+        self.layer_moments(limit, attachment).0
     }
 
-    /// `2 ∫_a^b (x - a) S_T(x) dx`: `c²` for the part `c` below `lower`,
-    /// and on the window the inner layer's second moment and mean, shifted
-    /// from `a'` to `a`, less the rectangle under `S(upper)`.
+    /// `Var(Z) + (c + E[Z])²`, a sum of non-negative terms that does not
+    /// cancel however far from zero the window lies.
     fn layer_second_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        let (mean, var) = self.layer_moments(limit, attachment);
+        if var == f64::INFINITY {
+            return f64::INFINITY;
+        }
+        var + mean * mean
+    }
+
+    /// `Var(Z)`: the part below the window is a constant.
+    fn layer_variance(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        self.layer_moments(limit, attachment).1
+    }
+}
+
+impl Truncated {
+    /// The mean and the variance of the loss `c + Z` to the layer `limit`
+    /// xs `attachment`, where `c = (min(b, lower) - a)⁺` is the part below
+    /// the window, which every loss reaches, and `Z = clamp(X, a', b') - a'`
+    /// with `[a', b']` the layer clamped to the window.
+    ///
+    /// On a finite window that is narrow against its distance from zero, or
+    /// whose probability is small against `S(upper)`, the inner layer
+    /// moments would cancel: the moments of `Z` are then integrated in
+    /// distance from its median ([`Truncated::censored`]). Otherwise they
+    /// come from the inner layer moments, less the rectangle under
+    /// `S(upper)`, over `p`.
+    fn layer_moments(&self, limit: f64, attachment: f64) -> (f64, f64) {
         let a = attachment.max(0.0);
         let b = a + limit;
         let c = (b.min(self.lower) - a).max(0.0);
         let (lo, hi) = self.clamp(a, b);
         if hi <= lo {
-            return c * c;
+            return (c, 0.0);
+        }
+        if hi.is_finite() && (hi - lo <= lo || self.p <= self.s_upper) {
+            let (mean, var) = self.censored(lo, hi);
+            return (c + mean, var);
         }
         let w = hi - lo;
-        let mut mid = self.inner.layer_second_moment(w, lo);
-        if mid == f64::INFINITY {
-            return f64::INFINITY;
-        }
-        if lo > a {
-            mid += 2.0 * (lo - a) * self.inner.layer(w, lo);
-        }
+        let mut first = self.inner.layer(w, lo);
+        let mut second = self.inner.layer_second_moment(w, lo);
         if self.s_upper > 0.0 {
-            mid -= self.s_upper * ((hi - a).powi(2) - (lo - a).powi(2));
+            first -= self.s_upper * w;
+            second -= self.s_upper * w * w;
         }
-        c * c + mid.max(0.0) / self.p
+        let first = first.max(0.0) / self.p;
+        if second == f64::INFINITY {
+            return (c + first, f64::INFINITY);
+        }
+        let second = second.max(0.0) / self.p;
+        (c + first, (second - first * first).max(0.0))
+    }
+
+    /// The mean and the variance of `clamp(X, lo, hi) - lo` for
+    /// `lower <= lo < hi <= upper`, `hi` finite. Centred at the median `m`
+    /// of the clamped loss, the squared mean displacement is at most the
+    /// variance, so `E[(Y - m)²] - (E[Y] - m)²` is well-conditioned; the
+    /// two tails are integrated in distance from `m`, on panels at the
+    /// distances to quantiles of the window that double from there.
+    fn censored(&self, lo: f64, hi: f64) -> (f64, f64) {
+        let quantile = |p: f64| self.quantile(p).expect("a valid probability").clamp(lo, hi);
+        let center = quantile(0.5);
+        let side = |extent: f64, levels: &[f64], tail: &dyn Fn(f64) -> f64| {
+            let cuts: Vec<f64> = levels
+                .iter()
+                .map(|&p| (quantile(p) - center).abs())
+                .collect();
+            let step = cuts
+                .iter()
+                .copied()
+                .filter(|&d| d > 0.0)
+                .fold(extent, f64::min);
+            let first = crate::severity::decaying(tail, extent, step / 4.0, &cuts);
+            let second =
+                crate::severity::decaying(&|d| 2.0 * d * tail(d), extent, step / 4.0, &cuts);
+            (first, second)
+        };
+        let lows: Vec<f64> = [2, 4, 8, 12, 16, 24, 32]
+            .iter()
+            .map(|&k| 0.5f64.powi(k))
+            .collect();
+        let highs: Vec<f64> = lows.iter().map(|p| 1.0 - p).collect();
+        let (left, left2) = side(center - lo, &lows, &|d| self.cdf(center - d));
+        let (right, right2) = side(hi - center, &highs, &|d| {
+            if self.s_upper >= 0.5 {
+                1.0 - self.cdf(center + d)
+            } else {
+                self.survival(center + d)
+            }
+        });
+        let shift = right - left;
+        (
+            center - lo + shift,
+            (left2 + right2 - shift * shift).max(0.0),
+        )
     }
 }
 
