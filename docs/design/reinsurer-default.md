@@ -35,7 +35,8 @@ of premiums owed to a reinsurer against its recoveries, a structural model
 in which a reinsurer fails when its own share of an industry loss exceeds
 its capital, copulas with tail dependence for the systematic factor, a
 "reinsurance bad debt" row in the P&L ledger (`pnl.md`), and the panel in
-the tower's JSON (and so in the JavaScript and Excel front ends).
+the tower's JSON (and so in the JavaScript and Excel front ends; since
+done for JavaScript, decision (m)).
 
 ## What exists
 
@@ -432,6 +433,41 @@ and `SCR_def,1`.
 from the `EventSet`, and the tower's result is unweighted, so ranks and
 closed forms here are unweighted; a caller with weights applies them to the
 result as for any other component.
+
+(m) *The panel travels in the tower's document as a key, not as a field*
+(`[reinsurer-default-json]`). `Tower::to_json_with_panel(&panel)` writes
+the tower's document with a `"panel"` key beside the stages, stamped
+format version 11, and `Tower::from_json_with_panel` returns `(Tower,
+Option<Panel>)`; `Tower::to_json` and `Tower::from_json` are unchanged
+(a tower's document without a panel is byte for byte what it was, and
+`from_json` reads a version 11 document and leaves the panel out), so (a)
+holds: no field on `Tower`, no change to how a tower applies. The panel
+also has a document of its own, `Panel::to_json` and `Panel::from_json`
+(`"format": "risk_rs.panel"`, version 1), with the keys of the
+`"panel"` object: `reinsurers` in panel order (the draw order) with
+`name`, `probability`, `recovery`, `collateral` and `correlation`;
+`lines` in the order given, each `{"reinsurer": name, "layer": name,
+"line": share}`, since lines nested under their reinsurer would lose the
+order across reinsurers and with it equality; and `driver` only when the
+panel has one, a driver being one value per simulated year and so data
+for one run rather than a term of the slip. Loading goes through
+`Panel::new`, `line` and `driver`, so it refuses what they refuse and a
+loaded panel equals the saved one bit for bit (`serde_json` with
+`float_roundtrip`). Whether the lines name the tower's layers and sum to
+1 stays an apply-time check, as for a panel built in code, so every panel
+that can be built can be saved and read back. JavaScript reads both:
+`Tower.fromJson` keeps the panel a document carries (`tower.panel`,
+`withPanel`, `withoutPanel`, and `toJson` writes it back), and `Panel`
+has `fromJson`, `toJson`, `reinsurers`, `apply` and `byReinsurer`, drawing
+what the core draws bit for bit (`crates/prospicio-wasm/tests/aggregate_panel.rs`).
+Excel has no tower document and applies no tower to simulated years
+(`xll.md` decision 24: towers built from cells and priced on the grid), so
+the panel waits there with `Tower::apply`. Python and R keep their constructors; their
+`to_json` and `from_json` are left for a later PR so as not to touch the
+shared generated files here. Tests: the unit tests in `serial.rs` and
+`validation/tests/aggregate_reinsurer_default_json.rs` (round trips with
+awkward numbers and a driver, the same defaults drawn on one year and over
+a term, the documents' shape, refusals).
 
 ## Validation
 

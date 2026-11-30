@@ -492,7 +492,10 @@ real Excel.
     cannot be combined with a sliding scale or a profit commission, which
     the crate refuses. Multi-year terms with carried deficits
     (`Tower::apply_term`) need simulated years and are left out until
-    asked. Against `aggregate` 1.0.1 the 475 values of
+    asked; so is a reinsurer panel's default (`Panel`, which the tower's
+    JSON document can carry since `[reinsurer-default-json]`), applied to
+    simulated years only, and the add-in reads no tower document either.
+    Against `aggregate` 1.0.1 the 475 values of
     `contract_terms_aggregate.csv` and the expected reinstatement premiums
     of books RI2 and RI10 match at the reference's tolerances.
 31. **A distortion with several parameters takes them in one range**
