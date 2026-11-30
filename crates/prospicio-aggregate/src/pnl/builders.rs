@@ -716,8 +716,10 @@ impl Book {
     ///
     /// As [`Book::ledger`], and a source that is not joint, annual terms or
     /// reinstatements on an occurrence tier of several layers, loss-sensitive
-    /// terms on an occurrence layer, or a peel through more than one
-    /// occurrence layer.
+    /// terms on an occurrence layer, a peel through more than one
+    /// occurrence layer, or a [`Book::panel`] whose reinsurer writes
+    /// different lines on two occurrence layers or has a line on a name
+    /// both towers use.
     pub fn occurrence_ledger(
         &self,
         joint: &Source,
@@ -768,8 +770,11 @@ impl Book {
     /// A face that is not a peel, a retro book, no occurrence layer with a
     /// share, occurrence layers with annual terms, reinstatements or
     /// loss-sensitive terms, aggregate layers with loss-sensitive terms or
-    /// reinstatements, `points` of 0, or a severity grid longer than
-    /// `points`.
+    /// reinstatements, `points` of 0, a severity grid longer than
+    /// `points`, or a [`Book::panel`] whose bad debt is not a fixed multiple
+    /// of each layer's recovery (a reinsurer that can default with
+    /// collateral or a correlation, or a line on an occurrence layer in
+    /// front of an aggregate tower).
     pub fn occurrence_peel<N: Counting + ?Sized>(
         &self,
         frequency: &N,
