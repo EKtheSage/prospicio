@@ -1,5 +1,12 @@
 # Bundle history
 
+## 2026-11-30
+
+* **Update**: [great-docs keeps sidebar sections open](/environment/docs-site-styling.md), from a report that the Python user guide's sidebar sections could not be collapsed (branch claude/project-thread-mm04ig): its theme forces `ul.collapse.sidebar-section` to `display: block !important`, so a section closed only for the animation.
+* **Creation**: [The event-loss table, Hawkes and frontier loops ran 4.6 to 12 times faster on 16 threads with the same bits once their years or structures ran in parallel](/findings/simulation-loops-in-parallel.md), from the rest of #970 (branch claude/v050-970-other-loops): `EventLossTable::simulate`, `Hawkes::annual_counts` and `event_set` and the three frontiers in parallel, `simulate_events` and `simulate_events_weighted` with one buffer per block of 256 years; every checksum unchanged on 1 and 16 threads.
+* **Creation**: [A short-rate penalty and an audit adjustment, earned on the day they are booked, keep unearned premium rolling forward on every earning grid](/findings/earned-short-rate-and-audits.md), from `[earned-short-rate]` (branch claude/v050-earned-short-rate): placed on the half-month grid instead of by date, an audit on 31 January would be earned in February and leave January's unearned off by the audit.
+* **Creation**: [On a Table L the insurer's whole expected loss under a large deductible is one reading of the charge](/findings/table-l-large-deductible.md), from the large deductible and dividend plans (branch claude/v050-retro-deductible-dividend): E phi*(M / E) is the per-occurrence excess plus the aggregate excess and equals E - E_D + E_D phi_LM(M / E_D) to 1e-14; a capped dividend's expectation is a difference of two savings.
+
 ## 2026-11-29
 
 * **Update**: [Short-rate bond prices at numerical boundaries](/findings/esg-bond-prices.md), from fixing the ESG near Ho-Lee (branch claude/v050-esg-fixes): Hull-White's closed-form integrated variance priced a bond at its forward ratio, the convexity lost, at a = 1e-8; its Taylor series in `a t` and well-conditioned step covariances keep prices and paths continuous down to a = 1e-300.
