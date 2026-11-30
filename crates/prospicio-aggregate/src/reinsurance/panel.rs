@@ -141,10 +141,10 @@ impl Reinsurer {
 /// One signed line: reinsurer `reinsurer` (its index on the panel) writes
 /// `line` of layer `layer`'s ceded loss.
 #[derive(Debug, Clone, PartialEq)]
-struct Line {
-    reinsurer: usize,
-    layer: String,
-    line: f64,
+pub(crate) struct Line {
+    pub(crate) reinsurer: usize,
+    pub(crate) layer: String,
+    pub(crate) line: f64,
 }
 
 /// The reinsurers on a tower and their signed lines, applied to the
@@ -215,9 +215,9 @@ struct Line {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Panel {
-    reinsurers: Vec<Reinsurer>,
-    lines: Vec<Line>,
-    driver: Option<Vec<f64>>,
+    pub(crate) reinsurers: Vec<Reinsurer>,
+    pub(crate) lines: Vec<Line>,
+    pub(crate) driver: Option<Vec<f64>>,
 }
 
 impl Panel {
