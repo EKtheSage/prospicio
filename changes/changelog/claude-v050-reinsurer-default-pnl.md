@@ -8,4 +8,4 @@
   the rank interval), so the row's mean is the expected credit loss that
   `Panel::apply` simulates. On a walk or a peel it is a buy group of its
   own after the covers; on the consolidated face an obligation of the net
-  position. A ledger without a panel is unchanged.
+  position. A ledger without a panel is unchanged. (#1215)
