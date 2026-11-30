@@ -1,7 +1,7 @@
 ---
 type: Finding
-title: The GAM's edf comes from columns of the inverse Cholesky factor, 2.5 to 4.8 times faster than the full inverse, but the monotone edf must stay a direct trace
-description: With A = L L^T and g_j = L^-1 e_j, (A^-1)_ij = g_i . g_j, so tr(A^-1 M) for M zero outside diagonal blocks needs one forward substitution per block column and dot products within the blocks, no back substitution. The plain edf p - tr(A^-1 S) then runs 3.5 to 4.8 times faster at p of 30 to 200, and the monotone tr(A^-1 J^T W J) 2.5 to 2.8 times. Rewriting the monotone edf as p - tr(A^-1 (S - E)) lost its digits to cancellation at smoothing parameters near 1e6, which moved GCV's path and broke a fit
+title: The GAM's edf as a direct trace from columns of the inverse Cholesky factor is 2.5 to 2.8 times faster than the full inverse and more accurate than p - tr(A^-1 S)
+description: With A = L L^T and g_j = L^-1 e_j, (A^-1)_ij = g_i . g_j, so tr(A^-1 X^T W X) needs forward substitutions only, about p^3/3 operations against 2p^3/3, 2.5 to 2.8 times faster at p of 30 to 200. On the 5,474 smoothing trials of the GAM tests it matches the full inverse's direct trace to 5e-14, while the former p - tr(A^-1 S) was off by up to 3.8e-6 relative, and on the monotone path p - tr(A^-1 (S - E)) was off by up to 100% near smoothing parameter 1e6
 tags: [models, gam, linear-algebra, performance, numerics]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-29T12:00:00Z }
@@ -18,63 +18,65 @@ sources:
     title: gams_and_elastic_nets_round_trip_and_predict_alike (the monotone Gamma fits by GCV)
 ---
 
-# The GAM's edf from columns of L^-1
+# The GAM's edf as a direct trace from columns of L^-1
 
 Each REML, GCV or UBRE trial of `Gam::fit` needs the effective degrees of
-freedom. The plain path uses `edf = p - tr(A^-1 S)` with
-`A = X^T W X + S`. The monotone path uses scam's
-`edf = tr(A^-1 J^T W J)` with `A = J^T W J - E + S`, where `E` is
-diagonal on the monotone columns. Until `[glm-gam-edf-trace]` both
-formed the full `A^-1` with `cholesky_inverse`, which runs a forward and
-a back substitution for every column.
+freedom:
+
+- the plain path: `tr(A^-1 X^T W X)` with `A = X^T W X + S`;
+- the monotone path: scam's `tr(A^-1 J^T W J)` with
+  `A = J^T W J - E + S`, where `E` is diagonal on the monotone columns.
+
+Until `[glm-gam-edf-trace]` both formed the full `A^-1` with
+`cholesky_inverse`, which runs a forward and a back substitution for
+every column. The plain path then took `p - tr(A^-1 S)`.
 
 ## The trace without the inverse
 
 Write `A = L L^T` and let `g_j = L^-1 e_j` be the j-th column of `L^-1`,
-which is zero above row j. Then `(A^-1)_ij = g_i . g_j`. For a matrix `M`
-that is zero outside some diagonal blocks,
-`tr(A^-1 M) = sum_ij (g_i . g_j) M_ji` over the pairs inside each block.
-That needs one forward substitution per block column, started at row j,
-and the dot products within each block. It needs no back substitution.
+which is zero above row j. Then `(A^-1)_ij = g_i . g_j`, and
 
-- On the plain path `M = S`, whose blocks are the smooths and tensors in
-  the last columns. The parametric columns are skipped.
-- On the monotone path `M = J^T W J` is dense, so it is one block of all
-  p columns. That costs about p^3/3 operations, against about 2p^3/3 for
-  the full inverse.
+`tr(A^-1 M) = sum_ij (g_i . g_j) M_ji`.
 
-## The cancellation to avoid
+That needs p forward substitutions, the one for column j starting at row
+j, and the dot products of the pairs. It needs no back substitution:
+about p^3/3 operations, against about 2p^3/3 for `cholesky_inverse`.
 
-Since `J^T W J = A - S + E`, the monotone edf equals
-`p - tr(A^-1 S) + sum_c E_cc (A^-1)_cc`, which would reuse the cheaper
-penalty trace. At fixed smoothing parameters near 1 it matched the full
-inverse to 1e-12.
+## Which trace
 
-At smoothing parameters near 1e6, though, it was off by up to 100%
-(2.0 against 4.0). Two terms of order p cancel to about 2 there. The
-change moved GCV onto a different path, and a monotone Gamma fit in
-`artifact.rs` then failed in IRLS. The direct trace sums the same terms
-as the full inverse and agrees with it to 3e-15 on every trial of that
-test, and to 1e-16 at a smoothing parameter of 1e6 in the pinned test.
+The penalty `S` is zero outside the smooths' blocks, so `p - tr(A^-1 S)`
+would need only the penalized columns. It is the cheaper form, but at
+large smoothing parameters it subtracts nearly equal numbers:
+
+- **Plain path:** across the 5,474 smoothing trials of the glm unit tests
+  and the validation `models` and `artifacts` modules, the old
+  `p - tr(A^-1 S)` differed from the full inverse's direct
+  `tr(A^-1 X^T W X)` by up to 3.8e-6 relative. The new direct trace
+  matched the full inverse's direct trace to 5.2e-14.
+- **Monotone path:** the same identity gives
+  `p - tr(A^-1 (S - E))`. It matched at smoothing parameters near 1 but
+  was off by up to 100% (2.0 against 4.0) near 1e6. GCV then took
+  another path, and a monotone Gamma fit in `artifact.rs` failed in IRLS.
+  The mechanism is likely the conditioning of `A` at a large smoothing
+  parameter. It was not isolated further.
+
+Both paths now take the direct trace.
 
 ## Timing
 
-The timing used a release build on the local Windows machine, one
-p by p SPD system with k parametric columns. It compared
-`cholesky_inverse` plus the trace product with `inverse_trace`. The test
-was temporary and is not committed.
+The timing used a release build on the local Windows machine, one dense
+p by p SPD system. It compared `cholesky_inverse` plus the trace product
+with `inverse_trace`. The test was temporary and is not committed.
 
-| p | case | full inverse | columns of L^-1 | ratio | relative difference |
-|---|---|---|---|---|---|
-| 30 | dense, one block (monotone) | 16.1 us | 6.5 us | 2.47 | 2.4e-16 |
-| 200 | dense, one block (monotone) | 3.46 ms | 1.24 ms | 2.79 | 1.9e-15 |
-| 30 | penalty, k = 3 | 15.7 us | 4.5 us | 3.47 | 1.2e-16 |
-| 200 | penalty, k = 40 | 3.56 ms | 0.74 ms | 4.82 | 1.3e-15 |
+| p | full inverse | columns of L^-1 | ratio | relative difference |
+|---|---|---|---|---|
+| 30 | 16.1 us | 6.5 us | 2.47 | 2.4e-16 |
+| 200 | 3.46 ms | 1.24 ms | 2.79 | 1.9e-15 |
 
 ## Parity
 
-At fixed smoothing parameters the edf values below match the full
-inverse's to 1e-12 relative, pinned in
+At fixed smoothing parameters the edf values below match those of the
+old code to 1e-12 relative. They are pinned in
 `validation/tests/models_metrics_glm_validation.rs`:
 
 - a Poisson fit with two smooths;
@@ -82,7 +84,7 @@ inverse's to 1e-12 relative, pinned in
 - a Gaussian fit with a monotone smooth;
 - a stiff monotone fit at a smoothing parameter of 1e6.
 
-When GCV selects the smoothing parameters, the optimizer carries the
-rounding into its stopping point, and the edf moved by 1.8e-8 relative.
-That is well inside the 1e-5 edf tolerance of the mgcv and scam parity
-tests, which still pass.
+When GCV selects the smoothing parameters, the stopping point moves with
+the edf's rounding. The edf moved by 9.5e-9 relative on the plain fit
+and 2e-16 on the monotone one. The mgcv and
+scam parity tests, at 1e-5 for the edf, still pass.

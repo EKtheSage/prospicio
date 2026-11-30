@@ -935,43 +935,35 @@ struct Trial {
 }
 
 /// `tr(A⁻¹ M)` for `A = L Lᵀ`, with `l` its `p × p` row-major Cholesky
-/// factor and `m` a `p × p` matrix that is zero outside the diagonal
-/// blocks `spans` (first column, width).
+/// factor and `m` a `p × p` matrix.
 ///
 /// With `gⱼ = L⁻¹ eⱼ`, column `j` of `L⁻¹` (zero above row `j`),
-/// `(A⁻¹)ᵢⱼ = gᵢ · gⱼ`. So the trace needs only the blocks' columns of
-/// `L⁻¹`, one forward substitution each from row `j` down, and their dot
-/// products within each block: about `p³/3` operations for one block of
-/// all `p` columns, half the full inverse's forward and back substitution
-/// of every column, and fewer for a penalty, whose blocks skip the
-/// parametric columns. The sum has the full inverse's terms, so it keeps
-/// its accuracy.
-fn inverse_trace(l: &[f64], p: usize, m: &[f64], spans: &[(usize, usize)]) -> f64 {
-    let mut trace = 0.0;
-    for &(at, width) in spans {
-        let g: Vec<Vec<f64>> = (at..at + width)
-            .map(|j| {
-                let mut x = vec![0.0; p];
-                x[j] = 1.0 / l[j * p + j];
-                for i in j + 1..p {
-                    let dot: f64 = (j..i).map(|k| l[i * p + k] * x[k]).sum();
-                    x[i] = -dot / l[i * p + i];
-                }
-                x
-            })
-            .collect();
-        for a in 0..width {
-            let i = at + a;
-            for b in 0..=a {
-                let j = at + b;
-                // gᵢ is zero above row i ≥ j.
-                let inv: f64 = (i..p).map(|k| g[a][k] * g[b][k]).sum();
-                trace += if a == b {
-                    inv * m[i * p + i]
-                } else {
-                    inv * (m[i * p + j] + m[j * p + i])
-                };
+/// `(A⁻¹)ᵢⱼ = gᵢ · gⱼ`: one forward substitution per column, from row `j`
+/// down, and the dot products of the pairs, about `p³/3` operations
+/// against about `2p³/3` for the full inverse, which also back-substitutes
+/// every column. The sum has the full inverse's terms.
+fn inverse_trace(l: &[f64], p: usize, m: &[f64]) -> f64 {
+    let g: Vec<Vec<f64>> = (0..p)
+        .map(|j| {
+            let mut x = vec![0.0; p];
+            x[j] = 1.0 / l[j * p + j];
+            for i in j + 1..p {
+                let dot: f64 = (j..i).map(|k| l[i * p + k] * x[k]).sum();
+                x[i] = -dot / l[i * p + i];
             }
+            x
+        })
+        .collect();
+    let mut trace = 0.0;
+    for i in 0..p {
+        for j in 0..=i {
+            // gᵢ is zero above row i ≥ j.
+            let inv: f64 = (i..p).map(|k| g[i][k] * g[j][k]).sum();
+            trace += if i == j {
+                inv * m[i * p + i]
+            } else {
+                inv * (m[i * p + j] + m[j * p + i])
+            };
         }
     }
     trace
@@ -1212,7 +1204,6 @@ impl Model for Gam {
         let y_mean = y.iter().zip(w).map(|(a, b)| a * b).sum::<f64>() / w.iter().sum::<f64>();
         // Each trial starts IRLS from the last trial's means (and, with
         // monotone smooths, its θ).
-        let spans: Vec<(usize, usize)> = blocks.iter().map(|(at, m, _)| (*at, *m)).collect();
         let warm: std::cell::RefCell<Option<Vec<f64>>> = std::cell::RefCell::new(None);
         let warm_theta: std::cell::RefCell<Option<Vec<f64>>> = std::cell::RefCell::new(None);
         let trial = |lambdas: &[f64]| -> Result<Trial> {
@@ -1244,8 +1235,8 @@ impl Model for Gam {
                 let (fit, hessian) = irls_exp(&glm, &x, y, &theta0, &s, &exp_cols)?;
                 *warm_theta.borrow_mut() = Some(fit.beta.clone());
                 // edf = tr((JᵀWJ − E + S)⁻¹ JᵀWJ), scam's influence with the
-                // Newton Hessian. Taken directly: p − tr(A⁻¹ (S − E)) loses
-                // its digits to cancellation at large smoothing parameters.
+                // Newton Hessian, taken directly: p − tr(A⁻¹ (S − E)) lost
+                // most of its digits at large smoothing parameters.
                 let mut a = hessian;
                 for (v, si) in a.iter_mut().zip(&s) {
                     *v += si;
@@ -1253,7 +1244,7 @@ impl Model for Gam {
                 let l = cholesky(&a, p).ok_or_else(|| {
                     Error::Data("the penalized Hessian is not positive definite".into())
                 })?;
-                let edf = inverse_trace(&l, p, &fit.information, &[(0, p)]);
+                let edf = inverse_trace(&l, p, &fit.information);
                 let deviance = dev(glm.family, y, &fit.mu, w);
                 return Ok(Trial {
                     irls: fit,
@@ -1274,19 +1265,21 @@ impl Model for Gam {
                 Some(&s),
             )?;
             *warm.borrow_mut() = Some(fit.mu.clone());
-            // edf = tr((XᵀWX + S)⁻¹ XᵀWX) = p - tr((XᵀWX + S)⁻¹ S).
+            // edf = tr((XᵀWX + S)⁻¹ XᵀWX), taken directly: p - tr((XᵀWX +
+            // S)⁻¹ S) subtracts nearly equal numbers at large smoothing
+            // parameters (to 4e-6 relative on the parity tests' trials).
             let mut a = fit.information.clone();
             for (v, si) in a.iter_mut().zip(&s) {
                 *v += si;
             }
             let l = cholesky(&a, p)
                 .ok_or_else(|| Error::Data("the penalized system is singular".into()))?;
-            let trace = inverse_trace(&l, p, &s, &spans);
+            let edf = inverse_trace(&l, p, &fit.information);
             let deviance = dev(glm.family, y, &fit.mu, w);
             Ok(Trial {
                 irls: fit,
                 penalty: s,
-                edf: p as f64 - trace,
+                edf,
                 deviance,
             })
         };

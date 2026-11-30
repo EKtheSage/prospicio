@@ -279,8 +279,8 @@ pub fn coverage(y: &[f64], lo: &[f64], hi: &[f64]) -> Result<f64> {
     same_length(y.len(), hi.len(), "hi")?;
     non_empty(y.len(), "y")?;
     check_finite(y, "y")?;
-    check_rank_scores(lo, "lo")?;
-    check_rank_scores(hi, "hi")?;
+    check_not_nan(lo, "lo")?;
+    check_not_nan(hi, "hi")?;
     let inside = (0..y.len())
         .filter(|&i| lo[i] <= y[i] && y[i] <= hi[i])
         .count();
@@ -793,7 +793,7 @@ pub fn confusion_matrix(
 ) -> Result<Confusion> {
     same_length(y.len(), score.len(), "score")?;
     check_rank_scores(score, "score")?;
-    check_rank_scores(&[threshold], "threshold")?;
+    check_not_nan(&[threshold], "threshold")?;
     check_weights(weights, y.len(), "weights", false)?;
     let mut c = Confusion {
         true_positive: 0.0,
@@ -885,8 +885,21 @@ pub fn vif(design: &Design) -> Result<Vec<f64>> {
         .collect())
 }
 
-/// Fails on a NaN score: a ranking, a threshold or an interval bound needs
-/// every value, while an infinite one still orders.
+/// Fails on a NaN threshold or interval bound; an infinite one still
+/// orders.
+fn check_not_nan(values: &[f64], name: &'static str) -> Result<()> {
+    if values.iter().any(|v| v.is_nan()) {
+        return Err(Error::InvalidParameter {
+            name,
+            value: f64::NAN,
+            reason: "must not be NaN",
+        });
+    }
+    Ok(())
+}
+
+/// Fails on a NaN score: a ranking needs every row's score, while an
+/// infinite one still orders.
 fn check_rank_scores(scores: &[f64], name: &'static str) -> Result<()> {
     if scores.iter().any(|score| score.is_nan()) {
         return Err(Error::InvalidParameter {

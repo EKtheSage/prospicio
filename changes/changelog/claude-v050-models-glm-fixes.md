@@ -15,7 +15,9 @@
 
 ### Models
 
-- The GAM's effective degrees of freedom come from forward substitutions
-  on columns of the inverse Cholesky factor instead of the full inverse of
-  the penalized information, 2.5 to 4.8 times faster per smoothing trial,
-  with the same edf to 1e-12 at fixed smoothing parameters.
+- The GAM's effective degrees of freedom are a direct trace from forward
+  substitutions on the inverse Cholesky factor instead of the full inverse
+  of the penalized information: 2.5 to 2.8 times faster per smoothing
+  trial, the same to 1e-12 at moderate fixed smoothing parameters, and
+  more accurate at large ones, where the former `p - tr(A^-1 S)` was off
+  by up to 4e-6 relative.

@@ -244,11 +244,10 @@ models and compares them.
   full Newton steps). The edf is scam's, `tr((JᵀWJ − E + S)⁻¹ JᵀWJ)` with
   the Newton Hessian (`E` diagonal on the monotone columns,
   `Σᵢ wᵢ (yᵢ − μᵢ) μ'ᵢ/Vᵢ Xᵢⱼ exp(γⱼ)`), so GCV and UBRE select as scam
-  does; REML is refused, as scam has none. Both edf paths take their
-  trace from columns of `L⁻¹` (`A = L Lᵀ`) by forward substitution, not
-  the full inverse: the plain one `tr(A⁻¹ S)` from the penalized blocks'
-  columns, the monotone one `tr(A⁻¹ JᵀWJ)` directly, since
-  `p − tr(A⁻¹ (S − E))` loses its digits at large smoothing parameters
+  does; REML is refused, as scam has none. Both edf paths take the trace
+  directly, `tr(A⁻¹ XᵀWX)` or `tr(A⁻¹ JᵀWJ)`, from the columns of `L⁻¹`
+  (`A = L Lᵀ`) by forward substitution, not from the full inverse; the
+  form `p − tr(A⁻¹ S)` lost digits at large smoothing parameters
   (`[glm-gam-edf-trace]`, `knowledge/findings/gam-edf-trace.md`).
   The fit reports `β = exp(γ)`
   on the monotone columns, so prediction stays linear in the expanded

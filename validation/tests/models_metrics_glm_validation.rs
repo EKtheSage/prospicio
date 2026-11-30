@@ -32,7 +32,8 @@ fn near(a: f64, b: f64, rel: f64) {
 
 #[test]
 fn gam_edf_is_pinned_across_the_triangular_trace() {
-    // Values from the full inverse (`cholesky_inverse`) before the change.
+    // Values from the full inverse (`cholesky_inverse`) before the change;
+    // the plain path then took p - tr(A^-1 S).
     let (d, g, c) = gam_design();
     let gaussian = || Glm::new(Family::Gaussian, Link::Identity);
     let plain = Gam::new(
@@ -57,15 +58,15 @@ fn gam_edf_is_pinned_across_the_triangular_trace() {
     .fit(&d, &g)
     .unwrap();
     near(monotone.edf(), 6.266543606377567, 1e-12);
-    // At a large smoothing parameter, where p - tr(A^-1 (S - E)) would lose
-    // its digits to cancellation.
+    // A parity pin at a large smoothing parameter, against the full
+    // inverse's direct trace.
     let stiff = Gam::new(gaussian(), vec![PSpline::increasing("x")])
         .smoothing(Smoothing::Fixed(vec![1e6]))
         .fit(&d, &g)
         .unwrap();
     near(stiff.edf(), 3.000003426916525, 1e-12);
-    // With the smoothing parameters chosen by GCV the optimizer carries
-    // rounding differences into its stopping point (1.8e-8 here).
+    // With the smoothing parameters chosen by GCV the stopping point moves
+    // with the edf's rounding.
     let gcv = Gam::new(gaussian(), vec![PSpline::new("x"), PSpline::new("z")])
         .fit(&d, &g)
         .unwrap();
