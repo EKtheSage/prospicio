@@ -9,4 +9,4 @@
   factor from the year's rank; each later period draws a fresh factor, so
   a reinsurer is in default by period `K` with probability
   `1 - (1 - p)^K`. A one-period payout gives `apply`'s result bit for
-  bit. Python and R bindings to follow.
+  bit. Python and R bindings to follow (#1227).
