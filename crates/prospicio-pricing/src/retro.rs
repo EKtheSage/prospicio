@@ -969,15 +969,15 @@ impl DividendPlan {
                 self.premium - flat
             )));
         }
+        if needed == flat {
+            return self.result(charge, 0.0);
+        }
         if needed >= flat + self.maximum {
             return Err(Error::Data(format!(
                 "the net premium {net_premium} is at or below the premium less the most \
                  dividend the plan pays ({}): no threshold balances the plan",
                 self.premium - flat - self.maximum
             )));
-        }
-        if needed == flat {
-            return self.result(charge, 0.0);
         }
         let big_e = charge.expected();
         let short = |threshold: f64| self.expected_dividend(charge, threshold) < needed;
@@ -1295,6 +1295,15 @@ mod tests {
         assert!(balanced.entry_ratio_minimum.abs() < 1e-12);
         assert!((mean_premium(&retro, quote.premium, &YEARS) - quote.insured_cost).abs() < 1e-9);
         assert!((quote.insured_cost - plan.guaranteed_cost()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_plan_with_no_sliding_dividend_balances_at_its_flat_dividend() {
+        let table = InsuranceCharge::from_sample(&YEARS).unwrap();
+        let plan = DividendPlan::new(100.0, 0.5, 0.1, 0.0).unwrap();
+        let r = plan.balance(&table, 90.0).unwrap();
+        assert_eq!((r.threshold, r.expected_dividend), (0.0, 10.0));
+        assert!(plan.balance(&table, 89.0).is_err());
     }
 
     #[test]
