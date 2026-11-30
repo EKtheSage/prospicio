@@ -435,7 +435,8 @@ closed forms here are unweighted; a caller with weights applies them to the
 result as for any other component.
 
 (m) *The panel travels in the tower's document as a key, not as a field*
-(`[reinsurer-default-json]`). `Tower::to_json_with_panel(&panel)` writes
+(`[reinsurer-default-json]`; proposed by the lane in that PR, not among
+the decisions the user accepted on 2026-11-24). `Tower::to_json_with_panel(&panel)` writes
 the tower's document with a `"panel"` key beside the stages, stamped
 format version 11, and `Tower::from_json_with_panel` returns `(Tower,
 Option<Panel>)`; `Tower::to_json` and `Tower::from_json` are unchanged
