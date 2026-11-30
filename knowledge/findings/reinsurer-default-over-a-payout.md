@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A fresh standard normal factor in each settlement period keeps a reinsurer's one-year probability of default over a long payout
-description: Drawing each later settlement period's factor as a fresh standard normal from the year's own stream, after period 1's draws, keeps each reinsurer's one-year probability in every period it survives to (cumulative default 1 - (1 - p)^K), keeps the Vasicek correlation within a period, leaves the wrong-way risk in the year of the losses, and makes a one-period payout Panel::apply bit for bit; 200,000 fixed years agree with the conditional closed forms within 1.96 standard errors
+description: Drawing each later settlement period's factor as a fresh standard normal from the year's own stream, after period 1's draws, keeps each reinsurer's one-year probability in every period it survives to (cumulative default 1 - (1 - p)^K), keeps the Vasicek correlation within a period, leaves the wrong-way risk in the year of the losses, and makes a one-period payout Panel::apply bit for bit; 200,000 fixed years agree with the conditional closed forms within 1.97 standard errors
 tags: [reinsurance, credit-risk, reinsurer-default, payout-pattern, vasicek, quadrature, determinism]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-30T12:00:00Z }
@@ -54,11 +54,11 @@ sources:
   variances by reinsurer, means by layer, the panel's mean and variance,
   default by period 4, the wrong-way means by Gauss-Legendre quadrature
   over the rank interval, and the joint default in the later periods
-  against `bivariate_norm_cdf`) fall within 1.96 standard errors at seeds
+  against `bivariate_norm_cdf`) fall within 1.97 standard errors at seeds
   2026 and 7, with the standard errors from the same conditional moments
   (the law of total variance over the fixed years). The bits are the same
   on 1, 2, 3 and 8 threads, and the file runs in about 0.5 s in a debug
   build.[^test]
 
-[^panel]: crates/prospicio-aggregate/src/reinsurance/panel.rs, unit tests `one_period_is_apply_bit_for_bit` and `a_payout_draws_the_documented_stream`.
+[^panel]: crates/prospicio-aggregate/src/reinsurance/panel.rs, unit tests `one_period_is_apply_bit_for_bit`, `certain_default_is_in_period_one` (a four-period payout against `apply`, exactly) and `a_payout_draws_the_documented_stream`.
 [^test]: validation/tests/aggregate_reinsurer_default_payout.rs, run 2026-11-30.

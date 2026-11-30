@@ -648,10 +648,11 @@ reinsurance".
 The Next items with ids in `docs/lanes/aggregate.md`:
 `[reinsurer-default-core]`, `[reinsurer-default-validation]`,
 `[reinsurer-default-solvency2]`, `[reinsurer-default-bindings]`,
-`[reinsurer-default-term]`, and after #980:
-`[reinsurer-default-payout]`, `[reinsurer-default-setoff]`,
-`[reinsurer-default-structural]`, `[reinsurer-default-tail]`,
-`[reinsurer-default-pnl]`, `[reinsurer-default-json]`.
+`[reinsurer-default-term]` (all done with #980), and after #980:
+`[reinsurer-default-setoff]`, `[reinsurer-default-structural]` and
+`[reinsurer-default-tail]`, still open; `[reinsurer-default-pnl]`
+(`pnl.md` decision 9), `[reinsurer-default-json]` (decision (m)) and
+`[reinsurer-default-payout]` ("Over a long payout"), done.
 
 ## Sources
 

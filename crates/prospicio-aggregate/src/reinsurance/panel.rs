@@ -4,7 +4,10 @@
 //! result ([`Tower::apply`], [`Tower::apply_aggregate`],
 //! [`Tower::apply_annual`]) with [`Panel::apply`], or to a term's paths
 //! ([`Tower::apply_term`]) with [`Panel::apply_term`], where a default is
-//! final for the rest of the path and the collateral is used up.
+//! final for the rest of the path and the collateral is used up, or to a
+//! one-year result whose recoveries are paid over several periods by a
+//! [`Payout`] with [`Panel::apply_payout`], where a reinsurer can default
+//! part way through.
 //!
 //! The model and the order of the random draws are documented on [`Panel`].
 
