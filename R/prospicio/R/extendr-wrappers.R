@@ -4087,6 +4087,22 @@ PaidIncurredFit$ultimate <- function() .Call(wrap__PaidIncurredFit__ultimate, se
 #' @export
 `[[.PaidIncurredFit` <- `$.PaidIncurredFit`
 
+PanelFactor <- new.env(parent = emptyenv())
+
+PanelFactor$df <- function() .Call(wrap__PanelFactor__df, self)
+
+PanelFactor$kind <- function() .Call(wrap__PanelFactor__kind, self)
+
+PanelFactor$new <- function(kind, parameter) rust_native_result(.Call(wrap__PanelFactor__new, kind, parameter))
+
+PanelFactor$theta <- function() .Call(wrap__PanelFactor__theta, self)
+
+#' @export
+`$.PanelFactor` <- function (self, name) { func <- PanelFactor[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.PanelFactor` <- `$.PanelFactor`
+
 PanelReinsurer <- new.env(parent = emptyenv())
 
 PanelReinsurer$collateral <- function() .Call(wrap__PanelReinsurer__collateral, self)
@@ -4106,6 +4122,28 @@ PanelReinsurer$recovery <- function() .Call(wrap__PanelReinsurer__recovery, self
 
 #' @export
 `[[.PanelReinsurer` <- `$.PanelReinsurer`
+
+PanelSetoff <- new.env(parent = emptyenv())
+
+PanelSetoff$counts <- function() .Call(wrap__PanelSetoff__counts, self)
+
+PanelSetoff$new <- function(scope, counts, unpaid_layers, unpaid_amounts, swing_layers, swing_amounts) rust_native_result(.Call(wrap__PanelSetoff__new, scope, counts, unpaid_layers, unpaid_amounts, swing_layers, swing_amounts))
+
+PanelSetoff$scope <- function() .Call(wrap__PanelSetoff__scope, self)
+
+PanelSetoff$swing_amounts <- function() .Call(wrap__PanelSetoff__swing_amounts, self)
+
+PanelSetoff$swing_layers <- function() .Call(wrap__PanelSetoff__swing_layers, self)
+
+PanelSetoff$unpaid_amounts <- function() .Call(wrap__PanelSetoff__unpaid_amounts, self)
+
+PanelSetoff$unpaid_layers <- function() .Call(wrap__PanelSetoff__unpaid_layers, self)
+
+#' @export
+`$.PanelSetoff` <- function (self, name) { func <- PanelSetoff[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.PanelSetoff` <- `$.PanelSetoff`
 
 Pareto <- new.env(parent = emptyenv())
 
@@ -4459,6 +4497,10 @@ ReinsurerPanel$by_reinsurer_term <- function(result, n_years, seed) rust_native_
 
 ReinsurerPanel$driver <- function(by_year) rust_native_result(.Call(wrap__ReinsurerPanel__driver, self, by_year))
 
+ReinsurerPanel$factor <- function(factor) rust_native_result(.Call(wrap__ReinsurerPanel__factor, self, factor))
+
+ReinsurerPanel$factor_model <- function() .Call(wrap__ReinsurerPanel__factor_model, self)
+
 ReinsurerPanel$from_json <- function(text) rust_native_result(.Call(wrap__ReinsurerPanel__from_json, text))
 
 ReinsurerPanel$line <- function(reinsurer, layer, line) rust_native_result(.Call(wrap__ReinsurerPanel__line, self, reinsurer, layer, line))
@@ -4468,6 +4510,10 @@ ReinsurerPanel$new <- function(reinsurers) rust_native_result(.Call(wrap__Reinsu
 ReinsurerPanel$reinsurer_names <- function() .Call(wrap__ReinsurerPanel__reinsurer_names, self)
 
 ReinsurerPanel$reinsurers <- function() .Call(wrap__ReinsurerPanel__reinsurers, self)
+
+ReinsurerPanel$setoff <- function(setoff) rust_native_result(.Call(wrap__ReinsurerPanel__setoff, self, setoff))
+
+ReinsurerPanel$setoff_model <- function() .Call(wrap__ReinsurerPanel__setoff_model, self)
 
 ReinsurerPanel$to_json <- function() .Call(wrap__ReinsurerPanel__to_json, self)
 

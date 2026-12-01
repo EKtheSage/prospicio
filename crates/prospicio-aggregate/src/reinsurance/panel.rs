@@ -464,6 +464,51 @@ impl Setoff {
         Ok(self)
     }
 
+    /// Whether a reinsurer's debts on all its layers are set off against
+    /// all its recoveries ([`counterparty`](Self::counterparty)), rather
+    /// than each layer's alone ([`per_layer`](Self::per_layer)).
+    ///
+    /// ```
+    /// use prospicio_aggregate::Setoff;
+    ///
+    /// let s = Setoff::counterparty()
+    ///     .brokerage()
+    ///     .reinstatement_premiums()
+    ///     .unpaid_premium("10x10", 2.0)
+    ///     .unwrap();
+    /// assert!(s.is_counterparty());
+    /// assert_eq!(s.counted_kinds(), ["reinstatement_premium", "brokerage"]);
+    /// assert_eq!(s.unpaid_premiums(), [("10x10".to_string(), 2.0)]);
+    /// assert!(s.paid_swing_premiums().is_empty());
+    /// ```
+    pub fn is_counterparty(&self) -> bool {
+        self.counterparty
+    }
+
+    /// The kinds of the tower's result the set-off counts, in the fixed
+    /// order its JSON lists them: `"reinstatement_premium"`,
+    /// `"swing_premium"`, `"ceding_commission"`, `"brokerage"`,
+    /// `"profit_commission"` and `"no_claims_bonus"`, those counted.
+    pub fn counted_kinds(&self) -> Vec<&'static str> {
+        SETOFF_KINDS
+            .iter()
+            .zip(self.counts)
+            .filter_map(|(&k, on)| on.then_some(k))
+            .collect()
+    }
+
+    /// Each layer's unpaid premium ([`unpaid_premium`](Self::unpaid_premium)),
+    /// in the order given.
+    pub fn unpaid_premiums(&self) -> &[(String, f64)] {
+        &self.unpaid
+    }
+
+    /// Each swing-rated layer's premium already paid
+    /// ([`swing_paid`](Self::swing_paid)), in the order given.
+    pub fn paid_swing_premiums(&self) -> &[(String, f64)] {
+        &self.swing_paid
+    }
+
     /// Counts kind `SETOFF_KINDS[k]`.
     fn with(mut self, k: usize) -> Self {
         self.counts[k] = true;
@@ -757,6 +802,20 @@ impl Panel {
     /// The systematic factor ([`Panel::factor`]).
     pub fn factor_model(&self) -> DefaultFactor {
         self.factor
+    }
+
+    /// The set-off ([`Panel::setoff`]), if the panel has one.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{Panel, Reinsurer, Setoff};
+    ///
+    /// let panel = Panel::new(vec![Reinsurer::new("Re A", 0.02, 0.4).unwrap()]).unwrap();
+    /// assert!(panel.setoff_model().is_none());
+    /// let panel = panel.setoff(Setoff::per_layer().ceding_commissions());
+    /// assert_eq!(panel.setoff_model(), Some(&Setoff::per_layer().ceding_commissions()));
+    /// ```
+    pub fn setoff_model(&self) -> Option<&Setoff> {
+        self.setoff.as_ref()
     }
 
     /// The panel's reinsurers, in panel order (the order they draw in).

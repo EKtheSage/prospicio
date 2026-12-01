@@ -331,6 +331,15 @@ fn string_of(value: &JsValue, name: &str) -> Result<String, JsValue> {
     })
 }
 
+/// A continuous number argument (an amount, `df`, `theta`): a number
+/// primitive, whole or not; anything else throws a `TypeError`. The value
+/// itself is checked by the core.
+fn real_of(value: &JsValue, name: &str) -> Result<f64, JsValue> {
+    value.as_f64().ok_or_else(|| {
+        js_sys::TypeError::new(&format!("{name} must be a number, got {}", kind_of(value))).into()
+    })
+}
+
 /// A share of a layer (`line`): a number primitive from above 0 to 1.
 /// Anything that is not a number throws a `TypeError`, a number outside
 /// the range (or NaN) a `RangeError`.
@@ -897,6 +906,426 @@ impl StructuralPanel {
         Ok(self
             .inner
             .by_reinsurer_term(&tower.inner, n_years, &industry)
+            .map_err(err)?
+            .into())
+    }
+}
+
+/// How each layer's ceded loss from a year is paid out over settlement
+/// periods, for `Panel.applyPayout` and `Panel.byReinsurerPayout`
+/// (`reinsurer-default.md` decision (e)). Period 1 is the year of the
+/// losses; a pattern is one or more finite, non-negative shares that sum to
+/// 1 (to 1e-9). `new Payout(shares)` gives every layer the same pattern and
+/// `withLayer` one layer its own; patterns of different lengths are padded
+/// with zeros to the longest. `new Payout([1])` pays everything in period 1,
+/// `Panel.apply`'s model. Rust's `Payout`.
+#[wasm_bindgen]
+pub struct Payout {
+    inner: core::Payout,
+    /// The patterns as given, since `Payout` does not expose them.
+    shares: Vec<f64>,
+    layers: Vec<(String, Vec<f64>)>,
+}
+
+#[wasm_bindgen]
+impl Payout {
+    /// Every layer's pattern, one share per period, as a `Float64Array`
+    /// or an array of numbers. Throws on an empty pattern, a share that is
+    /// negative or not finite, or shares that do not sum to 1, and a
+    /// `TypeError` on a share that is not a number.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        #[wasm_bindgen(unchecked_param_type = "Float64Array | number[]")] shares: JsValue,
+    ) -> Result<Payout, JsValue> {
+        let shares = numbers_of(&shares, "shares")?;
+        let inner = core::Payout::new(shares.clone()).map_err(err)?;
+        Ok(Self {
+            inner,
+            shares,
+            layers: Vec::new(),
+        })
+    }
+
+    /// The same payout with layer `layer` paid out by its own `shares`,
+    /// checked as the constructor's. Throws on an empty layer name or a
+    /// layer given twice; whether the layer is in the tower is checked
+    /// when the payout is applied.
+    #[wasm_bindgen(js_name = withLayer)]
+    pub fn with_layer(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] layer: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "Float64Array | number[]")] shares: JsValue,
+    ) -> Result<Payout, JsValue> {
+        let layer = string_of(&layer, "layer")?;
+        let layer = layer.as_str();
+        let shares = numbers_of(&shares, "shares")?;
+        let inner = self
+            .inner
+            .clone()
+            .layer(layer, shares.clone())
+            .map_err(err)?;
+        let mut layers = self.layers.clone();
+        layers.push((layer.to_string(), shares));
+        Ok(Self {
+            inner,
+            shares: self.shares.clone(),
+            layers,
+        })
+    }
+
+    /// Every layer's pattern, for a layer with no pattern of its own.
+    #[wasm_bindgen(getter)]
+    pub fn shares(&self) -> Float64Array {
+        Float64Array::from(self.shares.as_slice())
+    }
+
+    /// The layers' own patterns, in the order given, as objects
+    /// `{ layer, shares }`.
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "Array<{ layer: string, shares: Float64Array }>"
+    )]
+    pub fn layers(&self) -> Array {
+        self.layers
+            .iter()
+            .map(|(layer, shares)| {
+                Obj::new()
+                    .set("layer", layer.as_str())
+                    .numbers("shares", shares)
+                    .done()
+            })
+            .collect()
+    }
+
+    /// The number of settlement periods: the longest pattern's length.
+    #[wasm_bindgen(getter)]
+    pub fn periods(&self) -> usize {
+        self.inner.periods()
+    }
+}
+
+/// What the cedant owes a reinsurer that defaults, set off against what
+/// the reinsurer owes it, for `Panel.withSetoff` (`reinsurer-default.md`
+/// decision (c)). `Setoff.perLayer()` sets each layer's debt off against
+/// that layer's recovery alone, `Setoff.counterparty()` all of a
+/// reinsurer's debts against all its recoveries; each counts nothing until
+/// asked. Every method returns a new set-off. Rust's `Setoff`.
+#[wasm_bindgen]
+pub struct Setoff {
+    inner: core::Setoff,
+}
+
+impl Setoff {
+    fn with(&self, f: impl FnOnce(core::Setoff) -> core::Setoff) -> Setoff {
+        Setoff {
+            inner: f(self.inner.clone()),
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Setoff {
+    /// Each layer's debts against that layer's recoveries alone.
+    #[wasm_bindgen(js_name = perLayer)]
+    pub fn per_layer() -> Setoff {
+        Setoff {
+            inner: core::Setoff::per_layer(),
+        }
+    }
+
+    /// A reinsurer's debts on all its layers against all its recoveries.
+    pub fn counterparty() -> Setoff {
+        Setoff {
+            inner: core::Setoff::counterparty(),
+        }
+    }
+
+    /// Counts each layer's `("reinstatement_premium", l)`.
+    #[wasm_bindgen(js_name = withReinstatementPremiums)]
+    pub fn with_reinstatement_premiums(&self) -> Setoff {
+        self.with(core::Setoff::reinstatement_premiums)
+    }
+
+    /// Counts each layer's `("swing_premium", l)`, less what
+    /// `withSwingPaid` says is paid.
+    #[wasm_bindgen(js_name = withSwingPremiums)]
+    pub fn with_swing_premiums(&self) -> Setoff {
+        self.with(core::Setoff::swing_premiums)
+    }
+
+    /// Deducts each layer's `("ceding_commission", l)`.
+    #[wasm_bindgen(js_name = withCedingCommissions)]
+    pub fn with_ceding_commissions(&self) -> Setoff {
+        self.with(core::Setoff::ceding_commissions)
+    }
+
+    /// Deducts each layer's `("brokerage", l)`.
+    #[wasm_bindgen(js_name = withBrokerage)]
+    pub fn with_brokerage(&self) -> Setoff {
+        self.with(core::Setoff::brokerage)
+    }
+
+    /// Deducts each layer's `("profit_commission", l)`.
+    #[wasm_bindgen(js_name = withProfitCommissions)]
+    pub fn with_profit_commissions(&self) -> Setoff {
+        self.with(core::Setoff::profit_commissions)
+    }
+
+    /// Deducts each layer's `("no_claims_bonus", l)`.
+    #[wasm_bindgen(js_name = withNoClaimsBonuses)]
+    pub fn with_no_claims_bonuses(&self) -> Setoff {
+        self.with(core::Setoff::no_claims_bonuses)
+    }
+
+    /// Layer `layer`'s premium for its placed share still unpaid when a
+    /// reinsurer defaults (`amount`, a finite, non-negative number). Throws
+    /// on an empty layer name, a bad amount or a layer given twice, and a
+    /// `TypeError` on an amount that is not a number.
+    #[wasm_bindgen(js_name = withUnpaidPremium)]
+    pub fn with_unpaid_premium(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] layer: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number")] amount: JsValue,
+    ) -> Result<Setoff, JsValue> {
+        let layer = string_of(&layer, "layer")?;
+        let layer = layer.as_str();
+        let amount = real_of(&amount, "amount")?;
+        let inner = self
+            .inner
+            .clone()
+            .unpaid_premium(layer, amount)
+            .map_err(err)?;
+        Ok(Setoff { inner })
+    }
+
+    /// Swing-rated layer `layer`'s premium already paid, checked as
+    /// `withUnpaidPremium`.
+    #[wasm_bindgen(js_name = withSwingPaid)]
+    pub fn with_swing_paid(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] layer: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number")] amount: JsValue,
+    ) -> Result<Setoff, JsValue> {
+        let layer = string_of(&layer, "layer")?;
+        let layer = layer.as_str();
+        let amount = real_of(&amount, "amount")?;
+        let inner = self.inner.clone().swing_paid(layer, amount).map_err(err)?;
+        Ok(Setoff { inner })
+    }
+
+    /// `"per_layer"` or `"counterparty"`.
+    #[wasm_bindgen(getter)]
+    pub fn scope(&self) -> String {
+        if self.inner.is_counterparty() {
+            "counterparty".into()
+        } else {
+            "per_layer".into()
+        }
+    }
+
+    /// The kinds counted, in the fixed order `reinstatement_premium`,
+    /// `swing_premium`, `ceding_commission`, `brokerage`,
+    /// `profit_commission`, `no_claims_bonus`.
+    #[wasm_bindgen(getter, unchecked_return_type = "string[]")]
+    pub fn counts(&self) -> Array {
+        strings(self.inner.counted_kinds())
+    }
+
+    /// The unpaid premiums, in the order given, as objects
+    /// `{ layer, amount }`.
+    #[wasm_bindgen(
+        getter,
+        js_name = unpaidPremiums,
+        unchecked_return_type = "Array<{ layer: string, amount: number }>"
+    )]
+    pub fn unpaid_premiums(&self) -> Array {
+        amounts(self.inner.unpaid_premiums())
+    }
+
+    /// The swing premiums already paid, in the order given, as objects
+    /// `{ layer, amount }`.
+    #[wasm_bindgen(
+        getter,
+        js_name = swingPaid,
+        unchecked_return_type = "Array<{ layer: string, amount: number }>"
+    )]
+    pub fn swing_paid(&self) -> Array {
+        amounts(self.inner.paid_swing_premiums())
+    }
+
+    /// Whether `other` has the same scope, counts and amounts.
+    pub fn equals(&self, other: &Setoff) -> bool {
+        self.inner == other.inner
+    }
+}
+
+/// Layers and amounts as objects `{ layer, amount }`.
+fn amounts(pairs: &[(String, f64)]) -> Array {
+    pairs
+        .iter()
+        .map(|(layer, amount)| {
+            Obj::new()
+                .set("layer", layer.as_str())
+                .set("amount", *amount)
+                .done()
+        })
+        .collect()
+}
+
+/// The systematic factor behind a panel's defaults, for
+/// `Panel.withFactor` (`reinsurer-default.md` decisions (g) and (n)):
+/// `DefaultFactor.gaussian()` (Vasicek's model, the default),
+/// `DefaultFactor.studentT(df)` (a Student t copula, `df` finite and at
+/// least 0.25) or `DefaultFactor.clayton(theta)` (a Clayton copula across
+/// the panel, `theta` finite and at least `2.2250738585072014e-308`; the
+/// reinsurers' correlations are not used). A parameter that is not a
+/// number is a `TypeError`. Rust's `DefaultFactor`.
+#[wasm_bindgen]
+pub struct DefaultFactor {
+    inner: core::DefaultFactor,
+}
+
+#[wasm_bindgen]
+impl DefaultFactor {
+    /// Vasicek's one-factor Gaussian model.
+    pub fn gaussian() -> DefaultFactor {
+        DefaultFactor {
+            inner: core::DefaultFactor::Gaussian,
+        }
+    }
+
+    /// A Student t factor with `df` degrees of freedom.
+    #[wasm_bindgen(js_name = studentT)]
+    pub fn student_t(
+        #[wasm_bindgen(unchecked_param_type = "number")] df: JsValue,
+    ) -> Result<DefaultFactor, JsValue> {
+        let df = real_of(&df, "df")?;
+        let inner = core::DefaultFactor::student_t(df).map_err(err)?;
+        Ok(DefaultFactor { inner })
+    }
+
+    /// A Clayton factor with parameter `theta`.
+    pub fn clayton(
+        #[wasm_bindgen(unchecked_param_type = "number")] theta: JsValue,
+    ) -> Result<DefaultFactor, JsValue> {
+        let theta = real_of(&theta, "theta")?;
+        let inner = core::DefaultFactor::clayton(theta).map_err(err)?;
+        Ok(DefaultFactor { inner })
+    }
+
+    /// `"gaussian"`, `"student_t"` or `"clayton"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match self.inner {
+            core::DefaultFactor::StudentT { .. } => "student_t",
+            core::DefaultFactor::Clayton { .. } => "clayton",
+            _ => "gaussian",
+        }
+        .into()
+    }
+
+    /// The Student t factor's degrees of freedom, or `undefined`.
+    #[wasm_bindgen(getter)]
+    pub fn df(&self) -> Option<f64> {
+        match self.inner {
+            core::DefaultFactor::StudentT { df, .. } => Some(df),
+            _ => None,
+        }
+    }
+
+    /// The Clayton factor's parameter, or `undefined`.
+    #[wasm_bindgen(getter)]
+    pub fn theta(&self) -> Option<f64> {
+        match self.inner {
+            core::DefaultFactor::Clayton { theta, .. } => Some(theta),
+            _ => None,
+        }
+    }
+
+    /// Whether `other` is the same factor with the same parameter.
+    pub fn equals(&self, other: &DefaultFactor) -> bool {
+        self.inner == other.inner
+    }
+}
+
+#[wasm_bindgen]
+impl Panel {
+    /// The same panel with `setoff`: every method that applies it then
+    /// sets off what the cedant owes a reinsurer that defaults, and
+    /// `toJson` saves it (`format_version` 2, or 3 with a factor). Whether
+    /// its layers are in the tower is checked when the panel is applied.
+    /// Rust's `Panel::setoff`.
+    #[wasm_bindgen(js_name = withSetoff)]
+    pub fn with_setoff(&self, setoff: &Setoff) -> Panel {
+        Panel {
+            inner: self.inner.clone().setoff(setoff.inner.clone()),
+        }
+    }
+
+    /// The panel's set-off, or `undefined`.
+    #[wasm_bindgen(getter)]
+    pub fn setoff(&self) -> Option<Setoff> {
+        self.inner
+            .setoff_model()
+            .map(|s| Setoff { inner: s.clone() })
+    }
+
+    /// The same panel with `factor` behind its defaults:
+    /// `DefaultFactor.gaussian()` draws exactly as a panel without a
+    /// factor, and `toJson` saves a Student t or Clayton factor
+    /// (`format_version` 3). Rust's `Panel::factor`.
+    #[wasm_bindgen(js_name = withFactor)]
+    pub fn with_factor(&self, factor: &DefaultFactor) -> Result<Panel, JsError> {
+        let inner = self.inner.clone().factor(factor.inner).map_err(err)?;
+        Ok(Panel { inner })
+    }
+
+    /// The panel's systematic factor, the Gaussian unless `withFactor`
+    /// set another.
+    #[wasm_bindgen(getter)]
+    pub fn factor(&self) -> DefaultFactor {
+        DefaultFactor {
+            inner: self.inner.factor_model(),
+        }
+    }
+
+    /// A tower's one-year result after reinsurer default part way through
+    /// `payout`'s settlement periods, with `seed` for the default draws (0
+    /// if omitted, checked as for `apply`): `apply`'s components, the credit
+    /// loss over all periods. Period 1 draws exactly as `apply` does; each
+    /// later period draws its own systematic factor and one uniform per
+    /// reinsurer. A one-period payout gives `apply`'s values. Rust's
+    /// `Panel::apply_payout`.
+    #[wasm_bindgen(js_name = applyPayout)]
+    pub fn apply_payout(
+        &self,
+        tower: &Predictive,
+        payout: &Payout,
+        #[wasm_bindgen(unchecked_optional_param_type = "number")] seed: JsValue,
+    ) -> Result<Predictive, JsValue> {
+        let seed = seed_of(&seed)?;
+        Ok(self
+            .inner
+            .apply_payout(&tower.inner, &payout.inner, seed)
+            .map_err(err)?
+            .into())
+    }
+
+    /// Each reinsurer's credit loss over all periods, exposure and default
+    /// in each year, from the same draws as `applyPayout` with the same
+    /// seed, with dims `["kind", "reinsurer"]`. Rust's
+    /// `Panel::by_reinsurer_payout`.
+    #[wasm_bindgen(js_name = byReinsurerPayout)]
+    pub fn by_reinsurer_payout(
+        &self,
+        tower: &Predictive,
+        payout: &Payout,
+        #[wasm_bindgen(unchecked_optional_param_type = "number")] seed: JsValue,
+    ) -> Result<Predictive, JsValue> {
+        let seed = seed_of(&seed)?;
+        Ok(self
+            .inner
+            .by_reinsurer_payout(&tower.inner, &payout.inner, seed)
             .map_err(err)?
             .into())
     }

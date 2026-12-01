@@ -818,7 +818,11 @@ that can be built can be saved and read back. JavaScript reads both:
 has `fromJson`, `toJson`, `reinsurers`, `withDriver`, `apply`,
 `byReinsurer`, `applyTerm` and `byReinsurerTerm`, with `Tower.applyTerm`
 for the term's years, drawing what the core draws bit for bit
-(`crates/prospicio-wasm/tests/aggregate_panel.rs`; #1222, #1228).
+(`crates/prospicio-wasm/tests/aggregate_panel.rs`; #1222, #1228), and
+`withSetoff`, `setoff`, `withFactor`, `factor`, `applyPayout` and
+`byReinsurerPayout`, with the `Setoff`, `DefaultFactor` and `Payout`
+classes to build them (`wasm.md` decision 14;
+`crates/prospicio-wasm/tests/aggregate_setoff_factor.rs`; #1243).
 Excel has no tower document and applies no tower to simulated years
 (`xll.md` decision 24: towers built from cells and priced on the grid), so
 the panel waits there with `Tower::apply`. Python and R read and write
@@ -987,12 +991,17 @@ in the PR, if it is still open):
 8. `[reinsurer-default-setoff]`: `Setoff` and `Panel::setoff` in Rust,
    with its JSON (panel version 2, tower version 12), the P&L ledger's
    refusal, the unit tests and
-   `validation/tests/aggregate_reinsurer_default_setoff.rs`; Python and R
-   bindings in a separate PR (allow-list entries until then).
+   `validation/tests/aggregate_reinsurer_default_setoff.rs`; Python, R and
+   JavaScript bindings in #1243 (Python `Setoff`, R `panel_setoff()` and
+   `panel_with_setoff()`, JavaScript `Setoff`).
 9. `[reinsurer-default-tail]`: `DefaultFactor` and `Panel::factor` in Rust,
    with its JSON (panel version 3, tower version 13), the P&L ledger's refusal, the
    unit tests and `validation/tests/aggregate_reinsurer_default_tail.rs`;
-   Python and R bindings in a separate PR (allow-list entries until then).
+   Python, R and JavaScript bindings in #1243 (Python `DefaultFactor`, R
+   `panel_factor()` and `panel_with_factor()`, JavaScript `DefaultFactor`;
+   the core gained the read-only accessors `Setoff::is_counterparty`,
+   `counted_kinds`, `unpaid_premiums`, `paid_swing_premiums` and
+   `Panel::setoff_model` for the inspectors).
 
 Every PR appends a Done bullet repeating its own Next id
 (`[reinsurer-default-core]` and so on) to `docs/lanes/done/aggregate.md`,

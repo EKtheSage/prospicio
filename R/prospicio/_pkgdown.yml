@@ -213,8 +213,12 @@ reference:
       - panel_by_reinsurer_payout
       - panel_by_reinsurer_term
       - panel_driver
+      - panel_factor
       - panel_line
+      - panel_setoff
       - panel_to_json
+      - panel_with_factor
+      - panel_with_setoff
       - payout_layer
       - reinsurer
       - reinsurer_panel

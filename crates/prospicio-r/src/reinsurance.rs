@@ -5,8 +5,8 @@ use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_aggregate::pnl::ExpenseBasis;
 use prospicio_aggregate::{
-    Commission, DealScale, Deduction, Layer, LimitAllocation, LossSensitivePremium, Panel, Payout,
-    Reinsurer, StructuralPanel, StructuralReinsurer, Tower,
+    Commission, DealScale, Deduction, DefaultFactor, Layer, LimitAllocation, LossSensitivePremium,
+    Panel, Payout, Reinsurer, Setoff, StructuralPanel, StructuralReinsurer, Tower,
 };
 
 use crate::aggregate::{AnyCount, EventSet, compound_list};
@@ -1280,6 +1280,35 @@ impl ReinsurerPanel {
         Ok(Self { inner })
     }
 
+    fn setoff(&self, setoff: Robj) -> Result<Self> {
+        let s = <&PanelSetoff>::try_from(&setoff)
+            .map_err(|_| Error::Other("setoff must be a panel_setoff".into()))?;
+        Ok(Self {
+            inner: self.inner.clone().setoff(s.inner.clone()),
+        })
+    }
+
+    /// The panel's set-off, or `NULL`.
+    fn setoff_model(&self) -> Robj {
+        match self.inner.setoff_model() {
+            Some(s) => Robj::from(PanelSetoff { inner: s.clone() }),
+            None => Robj::from(()),
+        }
+    }
+
+    fn factor(&self, factor: Robj) -> Result<Self> {
+        let f = <&PanelFactor>::try_from(&factor)
+            .map_err(|_| Error::Other("factor must be a panel_factor".into()))?;
+        let inner = self.inner.clone().factor(f.inner).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn factor_model(&self) -> PanelFactor {
+        PanelFactor {
+            inner: self.inner.factor_model(),
+        }
+    }
+
     fn to_json(&self) -> String {
         self.inner.to_json()
     }
@@ -1384,6 +1413,164 @@ impl ReinsurerPanel {
             )
             .map_err(to_r)?;
         Ok(PredictiveDistribution { inner })
+    }
+}
+
+/// What the cedant owes a reinsurer that defaults, set off against what
+/// the reinsurer owes it.
+#[extendr]
+pub(crate) struct PanelSetoff {
+    pub(crate) inner: Setoff,
+}
+
+#[extendr]
+impl PanelSetoff {
+    /// `scope` is `"per_layer"` or `"counterparty"`; `counts` names the
+    /// kinds counted; the unpaid premiums and the swing premiums paid come
+    /// as layers and amounts of one length each.
+    fn new(
+        scope: &str,
+        counts: Vec<String>,
+        unpaid_layers: Vec<String>,
+        unpaid_amounts: &[f64],
+        swing_layers: Vec<String>,
+        swing_amounts: &[f64],
+    ) -> Result<Self> {
+        let mut inner = match scope {
+            "per_layer" => Setoff::per_layer(),
+            "counterparty" => Setoff::counterparty(),
+            other => {
+                return Err(Error::Other(format!(
+                    "scope must be \"per_layer\" or \"counterparty\", not {other:?}"
+                )));
+            }
+        };
+        for kind in &counts {
+            inner = match kind.as_str() {
+                "reinstatement_premium" => inner.reinstatement_premiums(),
+                "swing_premium" => inner.swing_premiums(),
+                "ceding_commission" => inner.ceding_commissions(),
+                "brokerage" => inner.brokerage(),
+                "profit_commission" => inner.profit_commissions(),
+                "no_claims_bonus" => inner.no_claims_bonuses(),
+                other => {
+                    return Err(Error::Other(format!(
+                        "a set-off counts reinstatement_premium, swing_premium, \
+                         ceding_commission, brokerage, profit_commission or no_claims_bonus, \
+                         not {other:?}"
+                    )));
+                }
+            };
+        }
+        if unpaid_layers.len() != unpaid_amounts.len() || swing_layers.len() != swing_amounts.len()
+        {
+            return Err(Error::Other("each amount needs one layer name".into()));
+        }
+        for (layer, &amount) in unpaid_layers.iter().zip(unpaid_amounts) {
+            inner = inner.unpaid_premium(layer, amount).map_err(to_r)?;
+        }
+        for (layer, &amount) in swing_layers.iter().zip(swing_amounts) {
+            inner = inner.swing_paid(layer, amount).map_err(to_r)?;
+        }
+        Ok(Self { inner })
+    }
+
+    fn scope(&self) -> &'static str {
+        if self.inner.is_counterparty() {
+            "counterparty"
+        } else {
+            "per_layer"
+        }
+    }
+
+    fn counts(&self) -> Vec<String> {
+        self.inner
+            .counted_kinds()
+            .iter()
+            .map(|k| k.to_string())
+            .collect()
+    }
+
+    fn unpaid_layers(&self) -> Vec<String> {
+        self.inner
+            .unpaid_premiums()
+            .iter()
+            .map(|(l, _)| l.clone())
+            .collect()
+    }
+
+    fn unpaid_amounts(&self) -> Vec<f64> {
+        self.inner
+            .unpaid_premiums()
+            .iter()
+            .map(|(_, a)| *a)
+            .collect()
+    }
+
+    fn swing_layers(&self) -> Vec<String> {
+        self.inner
+            .paid_swing_premiums()
+            .iter()
+            .map(|(l, _)| l.clone())
+            .collect()
+    }
+
+    fn swing_amounts(&self) -> Vec<f64> {
+        self.inner
+            .paid_swing_premiums()
+            .iter()
+            .map(|(_, a)| *a)
+            .collect()
+    }
+}
+
+/// The systematic factor behind a panel's defaults.
+#[extendr]
+pub(crate) struct PanelFactor {
+    pub(crate) inner: DefaultFactor,
+}
+
+#[extendr]
+impl PanelFactor {
+    /// `kind` is `"gaussian"` (`parameter` unused), `"student_t"`
+    /// (`parameter` the degrees of freedom) or `"clayton"` (`parameter`
+    /// theta).
+    fn new(kind: &str, parameter: f64) -> Result<Self> {
+        let inner = match kind {
+            "gaussian" => DefaultFactor::Gaussian,
+            "student_t" => DefaultFactor::student_t(parameter).map_err(to_r)?,
+            "clayton" => DefaultFactor::clayton(parameter).map_err(to_r)?,
+            other => {
+                return Err(Error::Other(format!(
+                    "kind must be \"gaussian\", \"student_t\" or \"clayton\", not {other:?}"
+                )));
+            }
+        };
+        Ok(Self { inner })
+    }
+
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            DefaultFactor::StudentT { .. } => "student_t",
+            DefaultFactor::Clayton { .. } => "clayton",
+            _ => "gaussian",
+        }
+    }
+
+    /// The degrees of freedom, or `NA`.
+    fn df(&self) -> f64 {
+        match self.inner {
+            DefaultFactor::StudentT { df, .. } => df,
+            _ => f64::NAN,
+        }
+    }
+
+    /// Theta, or `NA`.
+    fn theta(&self) -> f64 {
+        match self.inner {
+            DefaultFactor::Clayton { theta, .. } => theta,
+            _ => f64::NAN,
+        }
     }
 }
 
@@ -1618,6 +1805,8 @@ extendr_module! {
     impl PanelReinsurer;
     impl ReinsurerPanel;
     impl ReinsurerPayout;
+    impl PanelSetoff;
+    impl PanelFactor;
     impl StructuralPanelReinsurer;
     impl ReinsurerStructuralPanel;
 }

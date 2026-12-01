@@ -217,6 +217,81 @@ test("a structural panel: built from objects, applied with an industry loss, ove
   assert.throws(() => sole.applyTerm(term, "2", [0, 0, 0, 0]), TypeError);
 });
 
+test("a set-off, a default factor and a long payout: built, inspected, saved and applied", () => {
+  const tower = p.Tower.fromJson(towerJson());
+  const panel = p.Panel.fromJson(panelJson());
+  const ceded = tower.apply(p.EventSet.fromYears([[150], [900], [40, 260], [500]]));
+  assert.equal(panel.setoff, undefined);
+  assert.equal(panel.factor.kind, "gaussian");
+  const setoff = p.Setoff.counterparty()
+    .withBrokerage()
+    .withReinstatementPremiums()
+    .withUnpaidPremium("first", 2)
+    .withSwingPaid("second", 1.5);
+  assert.equal(setoff.scope, "counterparty");
+  assert.deepEqual(setoff.counts, ["reinstatement_premium", "brokerage"]);
+  assert.deepEqual(setoff.unpaidPremiums, [{ layer: "first", amount: 2 }]);
+  assert.deepEqual(setoff.swingPaid, [{ layer: "second", amount: 1.5 }]);
+  assert.equal(p.Setoff.perLayer().scope, "per_layer");
+  const t = p.DefaultFactor.studentT(4);
+  assert.deepEqual([t.kind, t.df, t.theta], ["student_t", 4, undefined]);
+  const c = p.DefaultFactor.clayton(2);
+  assert.deepEqual([c.kind, c.df, c.theta], ["clayton", undefined, 2]);
+  // Saved: a set-off at version 2, a t or Clayton factor at version 3, the
+  // Gaussian factor not at all; read back, each is the same.
+  const withSetoff = panel.withSetoff(setoff);
+  assert.equal(JSON.parse(withSetoff.toJson()).format_version, 2);
+  assert.ok(p.Panel.fromJson(withSetoff.toJson()).setoff.equals(setoff));
+  const withT = panel.withFactor(t);
+  assert.deepEqual(JSON.parse(withT.toJson()).factor, { df: 4, kind: "student_t" });
+  assert.equal(JSON.parse(withT.toJson()).format_version, 3);
+  assert.ok(p.Panel.fromJson(withT.toJson()).factor.equals(t));
+  assert.equal(panel.withFactor(p.DefaultFactor.gaussian()).toJson(), panel.toJson());
+  // A payout of one period draws as apply does; a longer one adds a period.
+  const both = withSetoff.withFactor(c);
+  const once = new p.Payout([1]);
+  assert.deepEqual(both.applyPayout(ceded, once, 7).draws(), both.apply(ceded, 7).draws());
+  const long = new p.Payout(new Float64Array([0.5, 0.5])).withLayer("second", [0.25, 0.25, 0.5]);
+  assert.equal(long.periods, 3);
+  assert.deepEqual(Array.from(long.shares), [0.5, 0.5]);
+  assert.deepEqual(long.layers.map((l) => [l.layer, Array.from(l.shares)]), [["second", [0.25, 0.25, 0.5]]]);
+  assert.equal(both.applyPayout(ceded, long, 7).nSims, 4);
+  assert.equal(both.byReinsurerPayout(ceded, long).nSims, 4);
+  assert.deepEqual(both.byReinsurerPayout(ceded, long).draws(), both.byReinsurerPayout(ceded, long, 0).draws());
+  // What JavaScript would convert is refused, and Rust's checks hold.
+  assert.throws(() => p.DefaultFactor.studentT("4"), TypeError);
+  assert.throws(() => p.DefaultFactor.clayton(null), TypeError);
+  assert.throws(() => p.DefaultFactor.studentT(0.2), /df/);
+  assert.throws(() => p.DefaultFactor.clayton(0), /theta/);
+  assert.throws(() => p.Setoff.perLayer().withUnpaidPremium("first", "2"), TypeError);
+  assert.throws(() => p.Setoff.perLayer().withSwingPaid("first", -1), /non-negative/);
+  assert.throws(() => new p.Payout([0.5, "0.5"]), TypeError);
+  assert.throws(() => new p.Payout([0.5, 0.4]), /sum/);
+  assert.throws(() => both.applyPayout(ceded, long, "7"), TypeError);
+  // Layer names must be string primitives: a number, a boolean or a boxed
+  // String throws a TypeError, and a normal name still works afterwards.
+  for (const bad of [1, true, null, undefined, new String("A"), {}]) {
+    const layerError = (e) => e instanceof TypeError && /layer must be a string/.test(e.message);
+    assert.throws(() => p.Setoff.perLayer().withUnpaidPremium(bad, 1), layerError);
+    assert.throws(() => p.Setoff.perLayer().withSwingPaid(bad, 1), layerError);
+    assert.throws(() => once.withLayer(bad, [1]), layerError);
+  }
+  assert.deepEqual(p.Setoff.perLayer().withUnpaidPremium("A", 0.5).unpaidPremiums, [{ layer: "A", amount: 0.5 }]);
+  assert.equal(once.withLayer("A", [1]).layers.length, 1);
+  // A continuous number's error does not ask for a whole number.
+  for (const call of [
+    () => p.DefaultFactor.studentT("0.5"),
+    () => p.DefaultFactor.clayton("0.5"),
+    () => p.Setoff.perLayer().withUnpaidPremium("A", "0.5"),
+    () => p.Setoff.perLayer().withSwingPaid("A", "0.5"),
+  ]) {
+    assert.throws(call, (e) => e instanceof TypeError && /must be a number, got string/.test(e.message) && !/whole/.test(e.message));
+  }
+  assert.equal(p.DefaultFactor.studentT(0.5).df, 0.5);
+  // Seeds and year counts keep their whole-number message.
+  assert.throws(() => both.applyPayout(ceded, long, "7"), /whole number/);
+});
+
 test("a labelled structural example, from the events to the panel's results", () => {
   // Year 1: a wind loss of 15 and a flood loss of 12; year 2: wind 25.
   const events = p.EventSet.fromYears([[15, 12], [25]]).withLabels({ peril: ["wind", "flood", "wind"] });

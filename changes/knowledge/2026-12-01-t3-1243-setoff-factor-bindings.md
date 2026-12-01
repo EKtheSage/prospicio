@@ -1,0 +1,2 @@
+* **Update**: [Input hazards when R and Python values cross into Rust](/environment/r-binding-input-hazards.md) now records that a class can be both a `Mapping` (or `Set`, or `Iterator`) and a `Sequence`, so the structural panel's loss check lets the forbidden protocols take precedence (branch t3/1243-setoff-factor-bindings).
+* **Update**: [Input hazards when R and Python values cross into Rust](/environment/r-binding-input-hazards.md) now records that `c(kind = x)` joins `x`'s own names into `kind.name`, which `re_flag` drops (branch t3/1243-setoff-factor-bindings).
