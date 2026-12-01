@@ -205,14 +205,18 @@ reference:
   - title: Reinsurer default
     contents:
       - apply_panel
+      - apply_panel_payout
       - apply_panel_term
       - panel_by_reinsurer
+      - panel_by_reinsurer_payout
       - panel_by_reinsurer_term
       - panel_driver
       - panel_line
       - panel_to_json
+      - payout_layer
       - reinsurer
       - reinsurer_panel
+      - reinsurer_payout
   - title: Solvency II counterparty default
     contents:
       - solvency2_probability_by_ratio

@@ -70,6 +70,64 @@ under "Unreleased" until then.
   `Panel::apply` simulates. On a walk or a peel it is a buy group of its
   own after the covers; on the consolidated face an obligation of the net
   position. A ledger without a panel is unchanged. (#1215)
+- Python and R: a reinsurer panel saves to JSON and books its bad debt on
+  the P&L ledger. Python `Panel.to_json` and `Panel.from_json` (panels
+  also pickle), `Tower.to_json_with_panel` and `Tower.from_json_with_panel`
+  (a `(Tower, Panel or None)` pair), and `Book(..., panel=)`; R
+  `panel_to_json()`, `panel_from_json()`, `tower_to_json_with_panel()`,
+  `tower_from_json_with_panel()` (`list(tower, panel)`, the panel `NULL`
+  when the document has none) and `pnl_book(panel = )`; in both, a
+  `"panel": null` reads as no panel. A book with a panel books its bad
+  debt as Rust does (#1226): one `reinsurance bad debt` row on the
+  consolidated face, and a `<cover> bad debt` leg in each placed cover's
+  group on a walk or a peel, the legs summing to the consolidated row.
+  `occurrence_ledger` (R `book_occurrence_ledger()`) takes a panel whose
+  lines are the same on every occurrence layer, and the stitched
+  `occurrence_peel` (R `book_occurrence_peel()`) one whose bad debt is a
+  fixed multiple of each layer's recovery; a panel with a driver or
+  without a tower is refused (#1220, #1229).
+- A book placed with a `Panel` now splits its reinsurance bad debt by
+  cover on a walk or a peel: each cover the panel places gets a
+  `<cover> bad debt` leg in its own group, its share of each reinsurer's
+  expected credit loss in proportion to its exposure on the cover, the
+  collateral netted across the whole tower, so a layer's share is the
+  same on both peels and the legs sum to the consolidated face's
+  `reinsurance bad debt` row. `Book::occurrence_ledger` takes a panel
+  whose lines are exactly the same across the occurrence tier, and
+  refuses a negative or non-finite annual cession. `Book::occurrence_peel`
+  takes one whose bad debt is a fixed multiple of each layer's recovery
+  (no collateral, no correlation on a reinsurer that can lose anything)
+  where each row stays exact: bad debt on an occurrence layer needs every
+  occurrence layer to cede a fixed share of each claim, and bad debt on
+  an aggregate layer books its rows at the occurrence net's own atoms, so
+  each row's mean foots on a grid that loses tail mass. (#1226)
+- `Panel::apply_payout` and `Panel::by_reinsurer_payout` apply reinsurer
+  default part way through a long payout: a `Payout` gives each layer's
+  ceded loss a settlement pattern (`Payout::new` for every layer,
+  `Payout::layer` for one layer's own), and a reinsurer that first
+  defaults in period `k` loses `(1 - R) (E_k - C)^+` on what it has not
+  yet paid. Period 1 draws as `Panel::apply` does, with the wrong-way
+  factor from the year's rank; each later period draws a fresh factor, so
+  a reinsurer is in default by period `K` with probability
+  `1 - (1 - p)^K`. A one-period payout gives `apply`'s result bit for
+  bit. Python and R bindings to follow (#1227).
+- JavaScript: `Panel` gains `withDriver`, `applyTerm` and
+  `byReinsurerTerm`, and `Tower` gains `applyTerm(events, nYears)`, which
+  splits one event set into a term's years; they draw what the core draws
+  for the same seed (#1222).
+- `Tower::from_json_with_panel` and JavaScript's `Tower.fromJson` document
+  that a `"panel"` that is `null` reads as no panel, as a missing key does,
+  and that any other value that is not an object is refused; the error now
+  says "the panel must be a JSON object, or null for none" (#1222).
+- JavaScript (breaking): a seed given as a number (`EventSet.fromYears`,
+  `Panel.apply`, `byReinsurer` and the new term methods) must be a safe
+  integer, 0 to `Number.MAX_SAFE_INTEGER`; 2^53, which was accepted, now
+  throws, since 2^53 + 1 reads as the same number (#1222).
+- JavaScript (breaking): a seed or a count of years (`nYears`) that is not
+  a number, such as `"2"`, `true`, `false`, `null`, an object or a
+  `BigInt`, throws a `TypeError` instead of being converted to a number
+  (`"2"` was read as 2, `true` as 1 and `null` as 0); an omitted seed is
+  still 0, and `nYears` must be at least 1 (#1228).
 
 ### Breaking changes
 
@@ -106,6 +164,22 @@ under "Unreleased" until then.
   `simulate_events` does, since its years now run in parallel; every
   distribution of `prospicio-prob` is `Sync`, and an R function as the
   severity still runs the years in order (#1218).
+- R: `book_occurrence_ledger()` refuses a retrospectively rated
+  `pnl_book(retro = )` with "a retrospectively rated book buys no cover
+  here", as `book_occurrence_peel()` and Rust do; it used to drop the
+  retro and book the occurrence covers on a fixed premium (#1229).
+- Aggregate (Rust): on a walk or a peel, a book with a `Panel` no longer
+  has the single `reinsurance bad debt` group of #1215 after the covers;
+  each cover's group carries its own `<cover> bad debt` leg instead, so a
+  lookup of the `reinsurance bad debt` row, or of the group, on those
+  faces finds nothing (the consolidated face keeps the row). A book with a
+  panel whose premium, loss or expense is labelled `reinsurance bad debt`
+  or `<layer> bad debt` is refused on every face (#1226).
+- R `earned_exposure()` and `in_force_amount()` refuse a `changes` (or
+  `audits`) argument that is not a data frame with exactly the columns
+  `policy`, `date` and `amount`, or whose `policy` is a factor, text or NA:
+  a factor's level codes booked a change to the wrong policy, and a
+  misnamed column was ignored (#1230).
 
 ### Fixes
 
@@ -182,6 +256,23 @@ under "Unreleased" until then.
   `retro::DividendPlan` gives a participating policy's expected dividend
   (flat, sliding and capped) from the savings, and balances its threshold
   to a target net premium. Not yet bound in Python or R (#1214).
+- Python and R bindings for the large deductible and dividend plans and for
+  short-rate cancellations and audit adjustments (#1219). Python:
+  `DeductiblePlan` with `quote` giving a `DeductibleQuote`, `DividendPlan`
+  with `evaluate` and `balance` giving a `DividendResult`, `ShortRate` and
+  `ShortRateTable`, and the `short_rate` and `audits` arguments of
+  `earned_exposure`. R: `deductible_quote()`, `dividend_evaluate()`,
+  `dividend_balance()`, `dividend_paid()`, `short_rate_table()`,
+  `short_rate_earned_share()`, `short_rate_retained()`, and the same two
+  arguments of `earned_exposure()`.
+- `DividendPlan::balance` accepts a target net premium within a few ulps of
+  either bound (`100 * (1 - 0.07)` against `100 - 0.07 * 100`), and
+  `DividendPlan::dividend` gives NaN for a NaN loss or threshold instead of
+  the flat dividend (#1230).
+- Python's `DividendPlan.dividend` and R's `dividend_paid()` refuse a loss
+  or a threshold that is NA, NaN or infinite, which read as no sliding
+  dividend and paid the flat one; a short-rate table whose knots are stored
+  as integers is read as the same table in R, not dropped (#1230).
 
 ## 0.4.0 (2026-11-29)
 

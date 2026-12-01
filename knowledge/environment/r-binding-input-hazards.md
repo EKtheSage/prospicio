@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: Input hazards when R and Python values cross into Rust
-description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; plus a float bound that P (1 - f) and P - f P place an ulp apart.
+description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart.
 tags: [environment, bindings, r, python, extendr, floating-point]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-30T00:00:00Z }
@@ -10,6 +10,9 @@ sources:
   - id: review
     resource: process:local-session, PR #1230 (branch claude/v050-pricing-bindings-1219)
     title: Fixing the review of the deductible, dividend, short-rate and audit bindings, 2026-11-30
+  - id: payout-review
+    resource: process:local-session, PR #1239 (branch claude/v050-payout-bindings-1231)
+    title: Fixing the review of the payout bindings, 2026-11-30
 ---
 
 # Input hazards when R and Python values cross into Rust
@@ -21,6 +24,12 @@ sources:
   a factor), refuses NA, and refuses a `changes` or `audits` data frame whose
   columns are not exactly `policy`, `date` and `amount`, where it used to
   read a missing column as `NULL` and drop it.
+- **A matrix is not a vector.** `is.numeric()` is true and `is.object()`
+  false for a plain matrix or array, and `as.double()` drops its `dim`, so
+  `reinsurer_payout(matrix(c(.25, .75), 1, 2))` was read as the pattern
+  `c(.25, .75)` (PR #1239's review). The payout validator now refuses any
+  value with a `dim` attribute; a wrapper that takes a vector checks
+  `is.null(dim(x))` as well as `is.numeric()`.
 - **Integer storage is not real storage.** extendr 0.9's
   `Robj::as_real_vector()` returns `None` for an integer vector such as
   `c(0L, 1L)`; `unwrap_or_default()` on it turned a short-rate table into

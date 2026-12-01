@@ -1835,6 +1835,22 @@ mod tests {
         assert!(driven("[]").is_err());
         assert!(driven("3").is_err());
         assert!(driven("[\"x\"]").is_err());
+        // A factor this build does not read is refused, not ignored; a null
+        // one is no factor.
+        assert!(driven("null").is_ok());
+        let factored = |f: &str| {
+            let at = good.len() - 1;
+            Panel::from_json(&format!("{},\"factor\":{f}}}", &good[..at]))
+        };
+        assert!(factored("null").is_ok());
+        for f in [
+            "{\"kind\":\"t\",\"degrees_of_freedom\":4.0}",
+            "\"gaussian\"",
+            "{}",
+        ] {
+            let err = factored(f).unwrap_err().to_string();
+            assert!(err.contains("factor"), "{err}");
+        }
         // In a tower's document, the panel must be an object.
         let tower = programme().to_json_with_panel(&panel());
         assert!(
@@ -1848,6 +1864,16 @@ mod tests {
         let at = tower.find("\"panel\":").unwrap();
         let no_object = format!("{}\"panel\":[],\"x\":{}", &tower[..at], &tower[at + 8..]);
         assert!(Tower::from_json_with_panel(&no_object).is_err());
+        // A factor inside a tower's panel is refused too.
+        let factored = format!(
+            "{}\"panel\":{{\"factor\":{{\"kind\":\"t\"}},{}",
+            &tower[..at],
+            &tower[at + 9..]
+        );
+        let err = Tower::from_json_with_panel(&factored)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("factor"), "{err}");
         // A tower's own errors come first.
         assert!(
             Tower::from_json_with_panel(&tower.replace("risk_rs.tower", "risk_rs.panel")).is_err()

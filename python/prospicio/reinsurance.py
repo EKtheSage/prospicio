@@ -2,8 +2,8 @@
 towers of them, applied to simulated losses or exactly on the grid, and the
 efficient frontier of retentions and limits (frontier), and cat bonds
 (CatBond), reinsurer default on a tower's recoveries (Panel, Reinsurer),
-and the Solvency II standard formula's counterparty default module for
-type 1 exposures (solvency2_*)."""
+over a long payout (Payout), and the Solvency II standard formula's
+counterparty default module for type 1 exposures (solvency2_*)."""
 
 from .prospicio_native import (
     AggregateLayerStatistics,
@@ -15,6 +15,7 @@ from .prospicio_native import (
     LayerStatistics,
     LossSensitivePremium,
     Panel,
+    Payout,
     Reinsurer,
     Solvency2Type1,
     Tower,
@@ -51,6 +52,7 @@ __all__ = [
     "aggregate_layer_statistics",
     "AggregateLayerStatistics",
     "Panel",
+    "Payout",
     "Reinsurer",
     "Solvency2Type1",
     "solvency2_probability_by_ratio",

@@ -1,0 +1,1 @@
+* **Update**: [Input hazards when R and Python values cross into Rust](/environment/r-binding-input-hazards.md) now records that `as.double()` silently flattens an R matrix or array, which a payout pattern validator has to refuse with `is.null(dim(x))` (branch claude/v050-payout-bindings-1231).

@@ -419,6 +419,14 @@ fn panel_lines_on_the_covers() {
         got,
         vec![vec![(0, 0.6), (2, 0.6)], vec![(0, 0.4), (2, 0.4)]]
     );
+    // Lines that sum to 1 only to 1e-9 are divided by their sum, as
+    // `Panel::apply` divides them.
+    let over = panel(&[("R", "A", 0.500_000_000_5), ("S", "A", 0.5)]);
+    let total = 0.500_000_000_5 + 0.5;
+    assert_eq!(
+        panel_lines(&over, &["A"], 1).unwrap(),
+        vec![vec![(0, 0.500_000_000_5 / total)], vec![(0, 0.5 / total)]]
+    );
     assert!(panel_lines(&panel(&[("R", "Z", 1.0)]), &["A"], 1).is_err());
     assert!(panel_lines(&panel(&[("R", "A", 0.6)]), &["A"], 1).is_err());
     let driven = full.clone().driver(vec![1.0, 2.0]).unwrap();
