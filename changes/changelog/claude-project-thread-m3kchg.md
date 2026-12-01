@@ -9,4 +9,4 @@
   projected cell's standard deviation and percentiles (5%, 50% and 95% by
   default). chainladder-python's `full_triangle_` is matched on GenIns and
   the CAS workers' compensation triangle. `Error` gains the variant
-  `Completed` (breaking for an exhaustive match) (#1245).
+  `Completed` (breaking for an exhaustive match) (#1245, #1254).

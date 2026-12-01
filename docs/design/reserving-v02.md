@@ -5861,8 +5861,8 @@ Using Basic Techniques* gives three simple ratio methods for the rest.
 
 ### 38. The completed triangle of a fit
 
-Status: **Built in Rust** (2026-12-01), issue #1245, branch
-`claude/cool-shannon-fqpoy8`; items 1 to 9 are proposed for the user's
+Status: **Built in Rust** (2026-12-01), issue #1245, PR #1254;
+items 1 to 9 are proposed for the user's
 acceptance. The Python and R bindings are #1253. The user's decision of
 2026-12-01: every reserving model gives its completed triangle, a model with
 a distribution gives each projected cell percentiles at default levels the
