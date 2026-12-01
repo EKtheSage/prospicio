@@ -145,13 +145,15 @@ fn matches_stan_at_the_defaults() {
 
 /// The diagnostics view of `PRO.RES.BAYES.ODP(RAA, , draws, 4, 7, 4000)`
 /// against its params view: the largest R-hat is the params view's, and
-/// there is one R-hat warning for each parameter above 1.01 and none for
-/// the others. With `must_warn`, the largest R-hat is above 1.01 too.
+/// each parameter above 1.01 has exactly one R-hat warning, reading
+/// `<name>: R-hat <its params view R-hat to four decimals> is above 1.01`,
+/// and the others none. With `must_warn`, the largest R-hat is above 1.01
+/// too.
 ///
-/// A fit is a pure function of its inputs on one machine but not across
-/// machines: the same fit's draws differed between Windows (MSVC) and
-/// Linux (glibc) (#1244). So no check leans on which side of 1.01 a
-/// statistic near it falls.
+/// A fit is a pure function of its inputs on one build but not across C
+/// runtimes or machines: the same fit's draws differed between Windows
+/// MSVC, Windows GNU and Linux (#1244). So no check leans on which side of
+/// 1.01 a statistic near it falls.
 fn check_rhat_warnings(draws: f64, must_warn: bool) {
     let args = |output: &str| vec![raa(), t(output), n(draws), n(4.0), n(7.0), n(4000.0)];
     let params = call("pro_res_bayes_odp", args("params"));
