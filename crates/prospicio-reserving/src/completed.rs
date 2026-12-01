@@ -34,7 +34,8 @@
 use std::fmt;
 
 use prospicio_core::{Lag, Period};
-use prospicio_prob::{Distribution, KeyValue, PredictiveDistribution, Sampled};
+use prospicio_prob::risk::var_sorted;
+use prospicio_prob::{KeyValue, PredictiveDistribution};
 
 use crate::bootstrap::{OdpBootstrapFit, OdpBootstrapFits};
 use crate::chain_ladder::ChainLadderFit;
@@ -405,62 +406,195 @@ pub(crate) fn from_pattern(
     })
 }
 
-/// The completed triangle of a bootstrap: each projected cell the mean of
-/// its simulated cumulative value (the latest value plus the simulation's
-/// increments up to the cell), with its standard deviation and its
-/// percentiles at `levels`, from the incremental `cells` of
-/// `fit_with_cells` (dimensions `origin` and `development`).
-pub(crate) fn from_cell_draws(
+/// The projected cells of a bootstrap fit summarised without their draws
+/// (`reserving-v02.md` decision 38 item 12, #1246): for each cell after an
+/// origin's latest age, the mean, standard deviation and percentiles of
+/// its simulated cumulative value, the latest value plus the simulation's
+/// increments up to the cell. [`OdpBootstrap`](crate::OdpBootstrap) and
+/// [`MackBootstrap`](crate::MackBootstrap) keep one per segment at their
+/// `cell_levels` (5%, 50% and 95% by default) and drop the draws, unless
+/// the fit keeps its cells; a fit's `completed` reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CellSummary {
+    /// The percentile levels, each in `[0, 1]`, in the order asked for.
+    pub levels: Vec<f64>,
+    /// The number of simulations behind each cell.
+    pub n_sims: usize,
+    /// Each projected cell's origin and age in months, origin by origin and
+    /// within an origin age by age; with a tail, one more age per origin
+    /// one development period past the oldest. Empty when no cell is
+    /// projected (a fully developed triangle with no tail).
+    pub cells: Vec<(Period, Lag)>,
+    /// The mean of each cell's simulated cumulative value.
+    pub mean: Vec<f64>,
+    /// The standard deviation of each cell's simulated cumulative value.
+    pub std_dev: Vec<f64>,
+    /// The percentiles, cell by cell and within a cell level by level
+    /// (`percentiles[cell * levels.len() + level]`), each the smallest
+    /// simulated value with at least that share of the simulations at or
+    /// below it.
+    pub percentiles: Vec<f64>,
+}
+
+impl CellSummary {
+    /// The summary of no cell.
+    pub(crate) fn empty(levels: &[f64], n_sims: usize) -> Self {
+        Self {
+            levels: levels.to_vec(),
+            n_sims,
+            cells: Vec::new(),
+            mean: Vec::new(),
+            std_dev: Vec::new(),
+            percentiles: Vec::new(),
+        }
+    }
+
+    /// The summary of one segment's incremental `cells` (dimensions
+    /// `origin` and `development`, after any key dimensions, as the
+    /// bootstraps write them), each origin's values accumulated from
+    /// `fit`'s latest value. Fails with [`Error::InvalidSetting`] for a
+    /// level outside `[0, 1]`.
+    pub(crate) fn of_cells(
+        fit: &ChainLadderFit,
+        cells: &PredictiveDistribution,
+        levels: &[f64],
+    ) -> Result<Self> {
+        let key = |j: usize| -> Result<(Period, Lag)> {
+            // A segment's cells of a fit over segments lead with its key values.
+            match &cells.components()[j][..] {
+                [.., KeyValue::Period(origin), KeyValue::Int(age)] => Ok((*origin, *age as Lag)),
+                _ => Err(err(
+                    "the cells are not keyed by origin and development age: give one segment's \
+                     cells"
+                        .into(),
+                )),
+            }
+        };
+        let keys = (0..cells.n_components())
+            .map(key)
+            .collect::<Result<Vec<_>>>()?;
+        let n = cells.n_components();
+        let rows = cells.draw_matrix();
+        Self::of_draws(fit, &keys, cells.n_sims(), |i, j| rows[i * n + j], levels)
+    }
+
+    /// The summary of one segment's incremental cells `keys` (origin and
+    /// age), `value(i, j)` the draw of simulation `i` for cell `j`, each
+    /// origin's values accumulated from `fit`'s latest value in the order
+    /// of `keys`.
+    pub(crate) fn of_draws(
+        fit: &ChainLadderFit,
+        keys: &[(Period, Lag)],
+        n_sims: usize,
+        value: impl Fn(usize, usize) -> f64,
+        levels: &[f64],
+    ) -> Result<Self> {
+        check_levels(levels)?;
+        let at =
+            keys.iter()
+                .map(|(origin, _)| {
+                    fit.origins.iter().position(|p| p == origin).ok_or_else(|| {
+                        err(format!("a cell's origin {origin} is not one of the fit's"))
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+        let mut summary = Self::empty(levels, n_sims);
+        let mut sorted = vec![0.0; n_sims];
+        for (o, origin) in fit.origins.iter().enumerate() {
+            let mut running = vec![fit.latest[o]; n_sims];
+            for (j, &(_, age)) in keys.iter().enumerate().filter(|&(j, _)| at[j] == o) {
+                for (i, total) in running.iter_mut().enumerate() {
+                    *total += value(i, j);
+                }
+                if running.iter().any(|x| !x.is_finite()) {
+                    return Err(err(format!(
+                        "origin {origin}'s simulated cells are not finite"
+                    )));
+                }
+                // As `Sampled`: the mean, the two-pass variance and the
+                // percentiles of the sorted draws.
+                let n = n_sims as f64;
+                let mean = running.iter().sum::<f64>() / n;
+                let variance = running.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / n;
+                sorted.copy_from_slice(&running);
+                sorted.sort_unstable_by(f64::total_cmp);
+                summary.cells.push((*origin, age));
+                summary.mean.push(mean);
+                summary.std_dev.push(variance.sqrt());
+                for &level in levels {
+                    summary.percentiles.push(var_sorted(&sorted, level)?);
+                }
+            }
+        }
+        Ok(summary)
+    }
+
+    /// The position in [`levels`](Self::levels) of each of `asked`, or an
+    /// error naming the levels kept.
+    fn positions(&self, asked: &[f64]) -> Result<Vec<usize>> {
+        asked
+            .iter()
+            .map(|level| {
+                self.levels.iter().position(|l| l == level).ok_or_else(|| {
+                    err(format!(
+                        "the fit kept the percentiles at {:?}, not at {level}: ask for those, or \
+                         fit with cell_levels including it, or keep the cells to read any level",
+                        self.levels
+                    ))
+                })
+            })
+            .collect()
+    }
+}
+
+/// Each level in `[0, 1]`, or [`Error::InvalidSetting`].
+pub(crate) fn check_levels(levels: &[f64]) -> Result<()> {
+    match levels.iter().find(|p| !(0.0..=1.0).contains(*p)) {
+        Some(bad) => Err(Error::InvalidSetting {
+            name: "levels",
+            value: *bad,
+            expected: "each percentile level in [0, 1]",
+        }),
+        None => Ok(()),
+    }
+}
+
+/// The completed triangle of a bootstrap from its cell summary: each
+/// projected cell the summary's mean, with its standard deviation and its
+/// percentiles at `levels`, which must be among the summary's (all of them,
+/// in its order, when `levels` is empty).
+pub(crate) fn from_summary(
     fit: &ChainLadderFit,
-    cells: &PredictiveDistribution,
+    summary: &CellSummary,
     levels: &[f64],
     triangle: &Triangle,
     column: &str,
 ) -> Result<CompletedTriangle> {
-    if let Some(bad) = levels.iter().find(|p| !(0.0..=1.0).contains(*p)) {
-        return Err(Error::InvalidSetting {
-            name: "levels",
-            value: *bad,
-            expected: "each percentile level in [0, 1]",
-        });
-    }
+    let levels = if levels.is_empty() {
+        &summary.levels[..]
+    } else {
+        levels
+    };
+    check_levels(levels)?;
+    let picks = summary.positions(levels)?;
     let segment = history(fit, triangle, column)?;
     let ages = &fit.development.development;
-    let key = |j: usize| -> Result<(usize, Lag)> {
-        // A segment's cells of a fit over segments lead with its key values.
-        match &cells.components()[j][..] {
-            [.., KeyValue::Period(origin), KeyValue::Int(age)] => fit
-                .origins
-                .iter()
-                .position(|p| p == origin)
-                .map(|o| (o, *age as Lag))
-                .ok_or_else(|| err(format!("a cell's origin {origin} is not one of the fit's"))),
-            _ => Err(err(
-                "the cells are not keyed by origin and development age: give one segment's cells"
-                    .into(),
-            )),
-        }
-    };
-    let keys = (0..cells.n_components())
-        .map(key)
-        .collect::<Result<Vec<_>>>()?;
     let oldest = ages.last().copied().unwrap_or(0);
-    let has_tail_age = keys.iter().any(|&(_, age)| age > oldest);
+    let has_tail_age = summary.cells.iter().any(|&(_, age)| age > oldest);
     let development = pattern_ages(ages, has_tail_age);
     let nd = development.len();
     let (mut values, mut status) = observed(&segment, &fit.latest_position, nd);
-    let n_sims = cells.n_sims();
-    let n = cells.n_components();
-    let rows = cells.draw_matrix();
+    let nl = summary.levels.len();
     let mut std_dev = vec![None; values.len()];
     let mut percentiles = vec![None; values.len() * levels.len()];
     let mut ultimate = fit.latest.clone();
+    let mut next_cell = 0;
     for (o, &l) in fit.latest_position.iter().enumerate() {
-        // The origin's cells, in age order as the bootstraps write them.
-        let mut running = vec![fit.latest[o]; n_sims];
         let mut next = l + 1;
-        for (j, _) in keys.iter().enumerate().filter(|(_, k)| k.0 == o) {
-            let age = keys[j].1;
+        while let Some(&(origin, age)) = summary.cells.get(next_cell) {
+            if origin != fit.origins[o] {
+                break;
+            }
             if development.get(next) != Some(&age) {
                 return Err(err(format!(
                     "origin {}'s cells are not its ages after the latest in order (age {age} \
@@ -470,23 +604,15 @@ pub(crate) fn from_cell_draws(
                     development.get(next)
                 )));
             }
-            for (i, total) in running.iter_mut().enumerate() {
-                *total += rows[i * n + j];
-            }
-            let draws = Sampled::new(running.clone()).map_err(|_| {
-                err(format!(
-                    "origin {}'s simulated cells are not finite",
-                    fit.origins[o]
-                ))
-            })?;
             let at = o * nd + next;
-            values[at] = Some(draws.mean());
+            values[at] = Some(summary.mean[next_cell]);
             status[at] = CellStatus::Projected;
-            std_dev[at] = Some(draws.std_dev());
-            for (q, &level) in levels.iter().enumerate() {
-                percentiles[at * levels.len() + q] = Some(draws.quantile(level)?);
+            std_dev[at] = Some(summary.std_dev[next_cell]);
+            for (q, &p) in picks.iter().enumerate() {
+                percentiles[at * levels.len() + q] = Some(summary.percentiles[next_cell * nl + p]);
             }
-            ultimate[o] = draws.mean();
+            ultimate[o] = summary.mean[next_cell];
+            next_cell += 1;
             next += 1;
         }
         if next != nd {
@@ -499,6 +625,13 @@ pub(crate) fn from_cell_draws(
             )));
         }
     }
+    if next_cell != summary.cells.len() {
+        return Err(err(
+            "the cells' origins are not the fit's, in order: give the cells of the fit the \
+             triangle was fitted with"
+                .into(),
+        ));
+    }
     Ok(CompletedTriangle {
         column: column.to_string(),
         origins: fit.origins.clone(),
@@ -510,20 +643,61 @@ pub(crate) fn from_cell_draws(
         ultimate,
         spread: Some(CellSpread {
             levels: levels.to_vec(),
-            n_sims,
+            n_sims: summary.n_sims,
             std_dev,
             percentiles,
         }),
     })
 }
 
-/// The error of a bootstrap fit that kept no cells.
+/// The completed triangle of a bootstrap from its kept cells, at any
+/// `levels` ([`DEFAULT_LEVELS`] when empty).
+pub(crate) fn from_cell_draws(
+    fit: &ChainLadderFit,
+    cells: &PredictiveDistribution,
+    levels: &[f64],
+    triangle: &Triangle,
+    column: &str,
+) -> Result<CompletedTriangle> {
+    let levels = if levels.is_empty() {
+        &DEFAULT_LEVELS[..]
+    } else {
+        levels
+    };
+    let summary = CellSummary::of_cells(fit, cells, levels)?;
+    from_summary(fit, &summary, levels, triangle, column)
+}
+
+/// The error of a bootstrap fit that kept neither its cells nor their
+/// summary.
 pub(crate) fn no_cells(method: &'static str) -> Error {
     Error::NotSupported {
-        setting: "fit",
+        setting: "cell_levels",
         method,
-        reason: "the fit kept no cells, which the cells' percentiles are read from: fit with \
-                 fit_with_cells",
+        reason: "the fit kept neither the cells' summary (its cell_levels were empty) nor the \
+                 cells, which the cells' percentiles are read from: fit with cell_levels, or \
+                 with fit_with_cells",
+    }
+}
+
+/// A bootstrap's completed triangle from its `summary` when it has every
+/// level asked for (all of its own when `levels` is empty), otherwise from
+/// its kept `cells`; [`no_cells`] when it has neither.
+fn from_bootstrap(
+    fit: &ChainLadderFit,
+    cells: Option<&PredictiveDistribution>,
+    summary: Option<&CellSummary>,
+    levels: &[f64],
+    triangle: &Triangle,
+    column: &str,
+    method: &'static str,
+) -> Result<CompletedTriangle> {
+    let covers = |s: &CellSummary| levels.iter().all(|l| s.levels.contains(l));
+    match (summary, cells) {
+        (Some(s), _) if covers(s) => from_summary(fit, s, levels, triangle, column),
+        (_, Some(c)) => from_cell_draws(fit, c, levels, triangle, column),
+        (Some(s), None) => from_summary(fit, s, levels, triangle, column),
+        (None, None) => Err(no_cells(method)),
     }
 }
 
@@ -582,34 +756,45 @@ impl CapeCodFit {
 
 impl OdpBootstrapFit {
     /// The completed triangle with each projected cell's spread: the mean,
-    /// standard deviation and percentiles at `levels` (each in `[0, 1]`;
-    /// [`DEFAULT_LEVELS`] are 5%, 50% and 95%) of the cell's simulated
-    /// cumulative value, the latest value plus the simulation's increments
-    /// up to the cell. Each row's last mean is the latest value plus the
-    /// mean simulated reserve. With a tail the grid has one more age.
+    /// standard deviation and percentiles at `levels` (each in `[0, 1]`) of
+    /// the cell's simulated cumulative value, the latest value plus the
+    /// simulation's increments up to the cell. Each row's last mean is the
+    /// latest value plus the mean simulated reserve. With a tail the grid
+    /// has one more age.
     ///
-    /// It reads the cells the fit kept, so the fit must come from
-    /// [`OdpBootstrap::fit_with_cells`](crate::OdpBootstrap::fit_with_cells);
-    /// a fit without them fails with [`Error::NotSupported`]. Other errors
-    /// as [`ChainLadderFit::completed`], and [`Error::InvalidSetting`] for
-    /// a level outside `[0, 1]`.
+    /// It reads the fit's [`cell_summary`](Self::cell_summary), kept at
+    /// [`OdpBootstrap::cell_levels`](crate::OdpBootstrap::cell_levels)
+    /// (5%, 50% and 95% by default), when that has every level asked for;
+    /// an empty `levels` asks for all of them. Other levels are read from
+    /// the cells of
+    /// [`OdpBootstrap::fit_with_cells`](crate::OdpBootstrap::fit_with_cells)
+    /// ([`DEFAULT_LEVELS`] when `levels` is empty and there is no summary),
+    /// and without the cells are [`Error::Completed`]. A fit that kept
+    /// neither fails with [`Error::NotSupported`]. Other errors as
+    /// [`ChainLadderFit::completed`], and [`Error::InvalidSetting`] for a
+    /// level outside `[0, 1]`.
     pub fn completed(
         &self,
         triangle: &Triangle,
         column: &str,
         levels: &[f64],
     ) -> Result<CompletedTriangle> {
-        let cells = self
-            .cells
-            .as_ref()
-            .ok_or_else(|| no_cells("OdpBootstrapFit::completed"))?;
-        from_cell_draws(&self.chain_ladder, cells, levels, triangle, column)
+        from_bootstrap(
+            &self.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summary.as_ref(),
+            levels,
+            triangle,
+            column,
+            "OdpBootstrapFit::completed",
+        )
     }
 }
 
 impl MackBootstrapFit {
     /// The completed triangle with each projected cell's spread, as
-    /// [`OdpBootstrapFit::completed`], from the cells of
+    /// [`OdpBootstrapFit::completed`], from the fit's
+    /// [`cell_summary`](Self::cell_summary) or the cells of
     /// [`MackBootstrap::fit_with_cells`](crate::MackBootstrap::fit_with_cells).
     pub fn completed(
         &self,
@@ -617,11 +802,15 @@ impl MackBootstrapFit {
         column: &str,
         levels: &[f64],
     ) -> Result<CompletedTriangle> {
-        let cells = self
-            .cells
-            .as_ref()
-            .ok_or_else(|| no_cells("MackBootstrapFit::completed"))?;
-        from_cell_draws(&self.mack.chain_ladder, cells, levels, triangle, column)
+        from_bootstrap(
+            &self.mack.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summary.as_ref(),
+            levels,
+            triangle,
+            column,
+            "MackBootstrapFit::completed",
+        )
     }
 }
 
@@ -640,7 +829,8 @@ fn one_segment<'a, T>(fits: &'a SegmentFits<T>, method: &str) -> Result<&'a T> {
 
 impl OdpBootstrapFits {
     /// The completed triangle of a fit of one segment, as
-    /// [`OdpBootstrapFit::completed`], from the cells of
+    /// [`OdpBootstrapFit::completed`], from the segment's
+    /// [`cell_summaries`](Self::cell_summaries) or the cells of
     /// [`OdpBootstrap::fit_segments_with_cells`](crate::OdpBootstrap::fit_segments_with_cells).
     ///
     /// Fails with [`Error::Completed`] on a fit of several segments (choose
@@ -653,17 +843,22 @@ impl OdpBootstrapFits {
         levels: &[f64],
     ) -> Result<CompletedTriangle> {
         let one = one_segment(&self.segments, "OdpBootstrapFits::completed")?;
-        let cells = self
-            .cells
-            .as_ref()
-            .ok_or_else(|| no_cells("OdpBootstrapFits::completed"))?;
-        from_cell_draws(&one.chain_ladder, cells, levels, triangle, column)
+        from_bootstrap(
+            &one.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summaries.as_ref().and_then(|s| s.first()),
+            levels,
+            triangle,
+            column,
+            "OdpBootstrapFits::completed",
+        )
     }
 }
 
 impl MackBootstrapFits {
     /// The completed triangle of a fit of one segment, as
-    /// [`OdpBootstrapFits::completed`], from the cells of
+    /// [`OdpBootstrapFits::completed`], from the segment's
+    /// [`cell_summaries`](Self::cell_summaries) or the cells of
     /// [`MackBootstrap::fit_segments_with_cells`](crate::MackBootstrap::fit_segments_with_cells).
     pub fn completed(
         &self,
@@ -672,11 +867,15 @@ impl MackBootstrapFits {
         levels: &[f64],
     ) -> Result<CompletedTriangle> {
         let one = one_segment(&self.segments, "MackBootstrapFits::completed")?;
-        let cells = self
-            .cells
-            .as_ref()
-            .ok_or_else(|| no_cells("MackBootstrapFits::completed"))?;
-        from_cell_draws(&one.mack.chain_ladder, cells, levels, triangle, column)
+        from_bootstrap(
+            &one.mack.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summaries.as_ref().and_then(|s| s.first()),
+            levels,
+            triangle,
+            column,
+            "MackBootstrapFits::completed",
+        )
     }
 }
 

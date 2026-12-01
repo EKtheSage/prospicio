@@ -19,12 +19,13 @@ NULL
 #' row is at its ultimate. A cell the triangle does not observe at or
 #' before an origin's latest age stays missing.
 #'
-#' From [odp_bootstrap()] or [mack_bootstrap()] fitted with `cells = TRUE`,
-#' a projected cell is the mean of its simulated cumulative value, with its
-#' standard deviation (`std_dev`) and its percentiles at `levels`
-#' (`percentiles`), a percentile being the smallest simulated value with at
-#' least that share of the simulations at or below it. A bootstrap fitted
-#' without the cells has nothing to read them from.
+#' From [odp_bootstrap()] or [mack_bootstrap()], a projected cell is the
+#' mean of its simulated cumulative value, with its standard deviation
+#' (`std_dev`) and its percentiles at `levels` (`percentiles`), a percentile
+#' being the smallest simulated value with at least that share of the
+#' simulations at or below it. The fit keeps them at its `cell_levels` (5%,
+#' 50% and 95% by default) without the draws; other levels need the cells
+#' (`cells = TRUE`), and a fit with neither has nothing to read them from.
 #'
 #' The fit must have one segment: choose one with `segment()` and give that
 #' segment's triangle ([subset()][subset.triangle]). Fits over segments,
@@ -36,8 +37,9 @@ NULL
 #' @param triangle The [triangle] the fit was made on.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
-#' @param levels For a bootstrap: percentile levels, each in `[0, 1]`;
-#'   `c(0.05, 0.5, 0.95)` by default.
+#' @param levels For a bootstrap: percentile levels, each in `[0, 1]`; by
+#'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
+#'   without them).
 #' @param ... Unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
 #'   `development` (months), `has_tail_age`, `latest_position` (from 1),

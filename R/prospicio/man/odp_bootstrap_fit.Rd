@@ -25,7 +25,8 @@ odp_bootstrap(
   n_periods = NULL,
   drop_high = 0,
   drop_low = 0,
-  cells = FALSE
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -123,6 +124,13 @@ the number of future cells in memory (about 4 MB on RAA at 10,000
 simulations, 66 MB on a 40 by 40 quarterly triangle), so they are kept
 only when asked for. An error when no segment has a future cell (a
 fully developed triangle with no \code{tail}).}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each projected cell's simulated cumulative value summarised
+(with its mean and standard deviation) for \code{\link[=completed]{completed()}}, dropping the
+draws unless \code{cells = TRUE}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}. The reserves are the same at any levels. While the fit
+runs it holds the cells' draws to read exact percentiles.}
 }
 \value{
 An \code{odp_bootstrap_fit} object.

@@ -18,8 +18,9 @@ completed_triangle(ptr)
 \item{column}{The column the fit was made on; by default the triangle's
 only column.}
 
-\item{levels}{For a bootstrap: percentile levels, each in \verb{[0, 1]};
-\code{c(0.05, 0.5, 0.95)} by default.}
+\item{levels}{For a bootstrap: percentile levels, each in \verb{[0, 1]}; by
+default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
+without them).}
 
 \item{...}{Unused.}
 }
@@ -54,12 +55,13 @@ has one more age, one development period past the oldest, where every
 row is at its ultimate. A cell the triangle does not observe at or
 before an origin's latest age stays missing.
 
-From \code{\link[=odp_bootstrap]{odp_bootstrap()}} or \code{\link[=mack_bootstrap]{mack_bootstrap()}} fitted with \code{cells = TRUE},
-a projected cell is the mean of its simulated cumulative value, with its
-standard deviation (\code{std_dev}) and its percentiles at \code{levels}
-(\code{percentiles}), a percentile being the smallest simulated value with at
-least that share of the simulations at or below it. A bootstrap fitted
-without the cells has nothing to read them from.
+From \code{\link[=odp_bootstrap]{odp_bootstrap()}} or \code{\link[=mack_bootstrap]{mack_bootstrap()}}, a projected cell is the
+mean of its simulated cumulative value, with its standard deviation
+(\code{std_dev}) and its percentiles at \code{levels} (\code{percentiles}), a percentile
+being the smallest simulated value with at least that share of the
+simulations at or below it. The fit keeps them at its \code{cell_levels} (5\%,
+50\% and 95\% by default) without the draws; other levels need the cells
+(\code{cells = TRUE}), and a fit with neither has nothing to read them from.
 
 The fit must have one segment: choose one with \code{segment()} and give that
 segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments,

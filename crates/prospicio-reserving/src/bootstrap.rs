@@ -49,6 +49,7 @@ use prospicio_prob::{
 
 use crate::bootstrap_cells::{CellLayout, cells_provenance, segment_cells, segment_part};
 use crate::chain_ladder::{ChainLadder, ChainLadderFit};
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::dependence::{Resample, SegmentDependence, synchronize};
 use crate::development::Development;
 use crate::error::{Error, Result};
@@ -232,6 +233,19 @@ pub struct OdpBootstrap {
     /// Leave out the `drop_low` lowest link ratios; see
     /// [`drop_high`](Self::drop_high).
     pub drop_low: usize,
+    /// The percentile levels, each in `[0, 1]`, at which the lifetime fits
+    /// summarise each projected cell's simulated cumulative value into the
+    /// fit's `cell_summary` (or `cell_summaries` over segments), with its
+    /// mean and standard deviation, for
+    /// [`OdpBootstrapFit::completed`](crate::OdpBootstrapFit::completed);
+    /// the draws themselves are dropped unless the fit keeps its cells
+    /// (`reserving-v02.md` decision 38 item 12, #1246). The default is
+    /// [`DEFAULT_LEVELS`](crate::completed::DEFAULT_LEVELS), 5%, 50% and
+    /// 95%; an empty list keeps no summary. The reserves and patterns are
+    /// the same, bit for bit, at any levels. While the fit runs it holds
+    /// the cells' draws, as [`fit_with_cells`](Self::fit_with_cells) does,
+    /// to read the exact percentiles. The one-year view ignores it.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for OdpBootstrap {
@@ -248,6 +262,7 @@ impl Default for OdpBootstrap {
             n_periods: None,
             drop_high: 0,
             drop_low: 0,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -283,6 +298,10 @@ pub struct OdpBootstrapFit {
     /// it is 0. Each origin's cells sum to its reserve in every simulation
     /// (`reserving-inflation.md`, decisions A to I).
     pub cells: Option<PredictiveDistribution>,
+    /// Each projected cell's simulated cumulative value summarised at
+    /// [`OdpBootstrap::cell_levels`], which
+    /// [`completed`](Self::completed) reads; `None` when those were empty.
+    pub cell_summary: Option<CellSummary>,
 }
 
 /// What the bootstrap estimates in one segment before simulating: the
@@ -387,6 +406,12 @@ pub struct OdpBootstrapFits {
     /// components running over each segment's cells in turn, as
     /// [`OdpBootstrapFit::cells`].
     pub cells: Option<PredictiveDistribution>,
+    /// Each segment's projected cells summarised at
+    /// [`OdpBootstrap::cell_levels`], in the order of
+    /// [`segments`](Self::segments) (empty for a segment with no future
+    /// cell), which [`completed`](Self::completed) reads; `None` when those
+    /// were empty.
+    pub cell_summaries: Option<Vec<CellSummary>>,
 }
 
 impl OdpBootstrapFits {
@@ -420,17 +445,23 @@ impl OdpBootstrapFits {
     /// segment has none (fully developed, with no tail); tell the two apart
     /// by `self.cells`.
     pub fn segment(&self, keys: &[(&str, &str)]) -> Result<Self> {
+        let at = self.segments.position(keys)?;
         let (segments, reserves) = pick_segment(&self.segments, &self.reserves, keys)?;
         let patterns = self.patterns.only(&segments.labels[0]);
         let cells = match &self.cells {
             Some(cells) => segment_part(cells, &segments.labels[0])?,
             None => None,
         };
+        let cell_summaries = self
+            .cell_summaries
+            .as_ref()
+            .map(|all| vec![all[at].clone()]);
         Ok(Self {
             segments,
             reserves,
             patterns,
             cells,
+            cell_summaries,
         })
     }
 }
@@ -626,6 +657,8 @@ impl OdpBootstrap {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
         }
+        check_levels(&self.cell_levels)?;
+        let summarise = !self.cell_levels.is_empty();
         let segment = triangle.segment(column)?;
         let ages = &segment.ages;
         let exclusions = self.exclusions();
@@ -660,14 +693,16 @@ impl OdpBootstrap {
         let mut components: Vec<ComponentKey> =
             segment.origins.iter().map(|&p| vec![p.into()]).collect();
         components.extend(layout.keys(1));
-        let cells = if with_cells {
-            let cells = segment_cells(
-                &segment.origins,
-                &fit.chain_ladder.latest_position,
-                ages,
-                tail.is_some(),
-            );
-            let cells = CellLayout::new(components.len(), vec![(Label::default(), cells)])?;
+        let future = segment_cells(
+            &segment.origins,
+            &fit.chain_ladder.latest_position,
+            ages,
+            tail.is_some(),
+        );
+        // A summary needs the draws while the fit runs; a fully developed
+        // triangle with no tail has none to summarise.
+        let cells = if with_cells || (summarise && !future.is_empty()) {
+            let cells = CellLayout::new(components.len(), vec![(Label::default(), future)])?;
             components.extend(cells.keys(1));
             Some(cells)
         } else {
@@ -683,10 +718,27 @@ impl OdpBootstrap {
             |rng, row| {
                 let (reserves, rest) = row.split_at_mut(offset);
                 let (shares, values) = rest.split_at_mut(width);
-                sim.run(rng, reserves, shares, with_cells.then_some(values), None)
+                sim.run(
+                    rng,
+                    reserves,
+                    shares,
+                    cells.is_some().then_some(values),
+                    None,
+                )
             },
         )?;
-        let cells = cells.map(|c| c.take(&wide));
+        // Summarised in place, the cells copied out only when kept.
+        let cell_summary = summarise
+            .then(|| -> Result<CellSummary> {
+                Ok(match &cells {
+                    Some(layout) => layout
+                        .summaries(&wide, |_| &fit.chain_ladder, &self.cell_levels)?
+                        .swap_remove(0),
+                    None => CellSummary::empty(&self.cell_levels, self.n_sims),
+                })
+            })
+            .transpose()?;
+        let cells = cells.filter(|_| with_cells).map(|c| c.take(&wide));
         let (reserves, patterns) = layout.split(wide)?;
         let cells = cells
             .map(|c| c.into_distribution(&[], cells_provenance(&reserves)))
@@ -705,6 +757,7 @@ impl OdpBootstrap {
             reserves,
             patterns,
             cells,
+            cell_summary,
         })
     }
 
@@ -744,6 +797,8 @@ impl OdpBootstrap {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
         }
+        check_levels(&self.cell_levels)?;
+        let summarise = !self.cell_levels.is_empty();
         let mut prepared = fit_each(triangle, column, |s| {
             let exclusions = self.exclusions();
             let (fit, pool) =
@@ -809,7 +864,10 @@ impl OdpBootstrap {
         let n_reserves = components.len();
         components.extend(layout.keys(dims.len()));
         let n_before_cells = components.len();
-        let cells = if with_cells {
+        // A summary needs the draws while the fit runs; segments with no
+        // future cell have none to summarise.
+        let any_future = cell_segments.iter().any(|(_, c)| !c.is_empty());
+        let cells = if with_cells || (summarise && any_future) {
             let cells = CellLayout::new(n_before_cells, cell_segments)?;
             components.extend(cells.keys(dims.len()));
             Some(cells)
@@ -849,7 +907,22 @@ impl OdpBootstrap {
                 Ok(())
             },
         )?;
-        let mut cells = cells.map(|c| c.take(&wide));
+        // Summarised in place, the cells copied out only when kept; a
+        // summary is of each cell alone, so the reordering below leaves it.
+        let cell_summaries = summarise
+            .then(|| match &cells {
+                Some(layout) => layout.summaries(
+                    &wide,
+                    |s| &prepared.fits[s].0.chain_ladder,
+                    &self.cell_levels,
+                ),
+                None => Ok(vec![
+                    CellSummary::empty(&self.cell_levels, self.n_sims);
+                    prepared.len()
+                ]),
+            })
+            .transpose()?;
+        let mut cells = cells.filter(|_| with_cells).map(|c| c.take(&wide));
         let (reserves, mut patterns) = layout.split(wide)?;
         let segments = prepared.map(|(fit, _, _, _)| fit.clone());
         let reserves =
@@ -868,6 +941,7 @@ impl OdpBootstrap {
             reserves,
             patterns,
             cells,
+            cell_summaries,
         })
     }
 

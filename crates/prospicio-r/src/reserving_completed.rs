@@ -4,7 +4,6 @@
 
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
-use prospicio_reserving::completed::DEFAULT_LEVELS;
 use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, SegmentFits};
 
 use crate::reserving::{
@@ -162,15 +161,6 @@ fn one<T>(fits: &SegmentFits<T>) -> Result<&T> {
     }
 }
 
-/// The levels asked for, the default ones when empty.
-fn levels_or_default(levels: Vec<f64>) -> Vec<f64> {
-    if levels.is_empty() {
-        DEFAULT_LEVELS.to_vec()
-    } else {
-        levels
-    }
-}
-
 #[extendr]
 fn completed_chain_ladder_rust(
     fit: &ChainLadderFit,
@@ -214,7 +204,6 @@ fn completed_odp_bootstrap_rust(
     column: &str,
     levels: Vec<f64>,
 ) -> Result<CompletedTriangle> {
-    let levels = levels_or_default(levels);
     wrap(fit.inner.completed(&triangle.inner, column, &levels))
 }
 
@@ -225,7 +214,6 @@ fn completed_mack_bootstrap_rust(
     column: &str,
     levels: Vec<f64>,
 ) -> Result<CompletedTriangle> {
-    let levels = levels_or_default(levels);
     wrap(fit.inner.completed(&triangle.inner, column, &levels))
 }
 

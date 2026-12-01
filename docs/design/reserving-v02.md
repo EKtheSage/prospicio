@@ -5863,7 +5863,8 @@ Using Basic Techniques* gives three simple ratio methods for the rest.
 
 Status: **Accepted** (items 1 to 9, the user's decision of 2026-12-01) and
 built in Rust, issue #1245, PR #1254. The Python and R bindings are #1253,
-in the same PR (item 11). The user's decision of
+in the same PR (item 11). The bootstraps' summaries kept by default without
+the draws are #1246 (item 12). The user's decision of
 2026-12-01: every reserving model gives its completed triangle, a model with
 a distribution gives each projected cell percentiles at default levels the
 user can change, and the draws of every cell only when the user asks. This
@@ -5925,11 +5926,10 @@ fit's own ultimate.
    table names a level `q05`, `q50`, `q95`, `q99.5`. The ODP and Mack
    bootstraps read the cells of `fit_with_cells`
    (`fit.completed(&triangle, column, &levels)`), so any levels can be read
-   after the fit while the draws are kept, and a fit without cells is
-   `Error::NotSupported`. The draws stay where they are, in the fit's
-   `cells`: the completed triangle holds only the summaries. Summaries kept
-   by default without the draws are #1246; the Bayesian models are #1247 and
-   the GLMs #1248.
+   after the fit while the draws are kept. The draws stay where they are,
+   in the fit's `cells`: the completed triangle holds only the summaries.
+   A plain `fit` keeps the summaries without the draws (item 12); the
+   Bayesian models are #1247 and the GLMs #1248.
 
 8. **Parity** (`validation/tests/reserving_completed.rs`, 275 rows of
    `reference/reserving_completed_python.csv`). Every projected cell of
@@ -5964,3 +5964,32 @@ fit's own ultimate.
     `segment()` and give that segment's triangle, `Triangle.select` or
     `subset()`), as Rust's `OdpBootstrapFits::completed` and
     `MackBootstrapFits::completed` do; over segments is #1250.
+
+12. **Summaries by default** (#1246, item 7). `OdpBootstrap` and
+    `MackBootstrap` have `cell_levels`, `DEFAULT_LEVELS` unless set, each in
+    `[0, 1]` (`Error::InvalidSetting` otherwise), and an empty list turns
+    the summaries off. A lifetime fit (`fit`, `fit_segments` and their
+    `_with_cells` forms) keeps `CellSummary` per segment (`cell_summary`,
+    `cell_summaries`): each projected cell's mean, standard deviation and
+    percentiles at `cell_levels`, read as item 7 reads them. Exact
+    percentiles need every draw, so the fit still simulates the cells; it
+    reads the summaries in place from the simulation's rows and copies the
+    cells out only for `fit_with_cells`. Under a rank correlation the rows
+    are reordered after that, which a summary of each cell alone does not
+    see. The reserves, patterns and seeds are the same, bit for bit, at any
+    `cell_levels`. `completed` reads the summary when it holds the levels
+    asked for (none means the fit's own, in its order or any subset of
+    them), the cells otherwise, and fails with `Error::Completed` naming
+    `cell_levels` when neither does; a fit with neither is
+    `Error::NotSupported`. The summaries are in the fit's JSON
+    (`cell_summary`, `cell_summaries`), and a document without them reads.
+    A fully developed triangle with no tail has an empty summary.
+
+    The cost, on a 40 x 40 quarterly triangle (780 projected cells) at
+    10,000 simulations, release build on four cores: `fit` took 0.37 s
+    (ODP) and 0.41 s (Mack) without summaries and 0.61 to 0.65 s and 0.65
+    to 0.66 s with the default levels; peak memory went from 26 MB to 86
+    MB, the cells' 62 MB in the simulation's rows while it runs. The fit
+    keeps 780 x 5 numbers. Python and R take `cell_levels` on the
+    constructors and `odp_bootstrap()` and `mack_bootstrap()`
+    (`numeric(0)` for none).

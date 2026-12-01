@@ -15,3 +15,14 @@
   R's `completed(fit, triangle)` returning a `completed_triangle`; each
   needs a fit of one segment. In Rust, `OdpBootstrapFits::completed` and
   `MackBootstrapFits::completed` (#1253, #1254).
+- The ODP and Mack bootstraps keep each projected cell's mean, standard
+  deviation and percentiles by default, without the draws, so
+  `completed(triangle, column)` works on a plain `fit`: `cell_levels` on
+  `OdpBootstrap` and `MackBootstrap` (Rust, Python and R's
+  `odp_bootstrap()` and `mack_bootstrap()`) sets the levels, 5%, 50% and
+  95% by default, and an empty list turns the summaries off. The reserves
+  are the same, bit for bit; a fit takes longer and holds the cells while
+  it runs (on a 40 x 40 quarterly triangle at 10,000 simulations, about
+  0.25 s and 60 MB more). The summaries are saved in the fit's JSON. The
+  new public fields `cell_levels`, `cell_summary` and `cell_summaries` break
+  a struct literal without `..Default::default()` (#1246).

@@ -29,7 +29,8 @@ mack_bootstrap(
   n_periods = NULL,
   drop_high = 0,
   drop_low = 0,
-  cells = FALSE
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -100,6 +101,10 @@ under the same settings is the reference for the standard deviation.
 in the fit's \code{cells}, for \code{\link[=reinflate_draws]{reinflate_draws()}}, as in
 \code{\link[=odp_bootstrap]{odp_bootstrap()}}: the reserves are the same, bit for bit, with and
 without them, and it is an error when no segment has a future cell.}
+
+\item{cell_levels}{The percentile levels at which the fit keeps each
+projected cell summarised for \code{\link[=completed]{completed()}}, as in \code{\link[=odp_bootstrap]{odp_bootstrap()}};
+\code{c(0.05, 0.5, 0.95)} by default, none with \code{numeric(0)}.}
 }
 \value{
 A \code{mack_bootstrap_fit} object.

@@ -2832,6 +2832,12 @@ S7::method(summary, development_correlation_test) <- function(object, ...) {
 #'   simulations, 66 MB on a 40 by 40 quarterly triangle), so they are kept
 #'   only when asked for. An error when no segment has a future cell (a
 #'   fully developed triangle with no `tail`).
+#' @param cell_levels The percentile levels, each in `[0, 1]`, at which the
+#'   fit keeps each projected cell's simulated cumulative value summarised
+#'   (with its mean and standard deviation) for [completed()], dropping the
+#'   draws unless `cells = TRUE`; `c(0.05, 0.5, 0.95)` by default, none with
+#'   `numeric(0)`. The reserves are the same at any levels. While the fit
+#'   runs it holds the cells' draws to read exact percentiles.
 #' @param ptr An `OdpBootstrapFit` pointer; used internally.
 #' @returns An `odp_bootstrap_fit` object.
 #' @seealso [chain_ladder()], [mack()]; [odp_one_year()] for the one-year
@@ -2878,6 +2884,16 @@ odp_bootstrap_fit <- S7::new_class(
   }
 )
 
+# A bootstrap's cell_levels as the binding takes them: a numeric vector,
+# possibly empty, each level in [0, 1].
+cell_levels_arg <- function(levels) {
+  levels <- as.double(levels)
+  if (anyNA(levels) || any(levels < 0 | levels > 1)) {
+    stop("`cell_levels` must each be in [0, 1]", call. = FALSE)
+  }
+  levels
+}
+
 # A bootstrap fit's cells: a predictive_distribution, or NULL when the fit
 # kept none.
 bootstrap_cells <- function(ptr) {
@@ -2900,7 +2916,8 @@ odp_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                           process = c("gamma", "none"), tail = 1, tail_std_err = NULL,
                           dependence = c("independent", "synchronized", "rank_correlation"),
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
-                          n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE) {
+                          n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE,
+                          cell_levels = c(0.05, 0.5, 0.95)) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
@@ -2911,7 +2928,8 @@ odp_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                                                 optional_number(tail_std_err, "tail_std_err"),
                                                 dependence, spearman_arg(spearman),
                                                 ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), excl,
-                                                single_flag(cells, "cells")))
+                                                single_flag(cells, "cells"),
+                                                cell_levels_arg(cell_levels)))
   odp_bootstrap_fit(ptr = ptr)
 }
 
@@ -5176,6 +5194,9 @@ bayes_bf_normalised_one_year <- function(triangle, column, exposure, apriori = 1
 #'   in the fit's `cells`, for [reinflate_draws()], as in
 #'   [odp_bootstrap()]: the reserves are the same, bit for bit, with and
 #'   without them, and it is an error when no segment has a future cell.
+#' @param cell_levels The percentile levels at which the fit keeps each
+#'   projected cell summarised for [completed()], as in [odp_bootstrap()];
+#'   `c(0.05, 0.5, 0.95)` by default, none with `numeric(0)`.
 #' @param ptr A `MackBootstrapFit` pointer; used internally.
 #' @returns A `mack_bootstrap_fit` object.
 #' @seealso [mack()] for the analytic standard errors, [mack_one_year()]
@@ -5228,7 +5249,8 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                            tail_std_err = NULL,
                            dependence = c("independent", "synchronized", "rank_correlation"),
                            spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
-                           n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE) {
+                           n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE,
+                           cell_levels = c(0.05, 0.5, 0.95)) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
@@ -5238,7 +5260,7 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
     model$average, model$sigma, model$excl, isTRUE(centre_residuals), tail_ptr(tail),
     optional_number(tail_sigma, "tail_sigma"), optional_number(tail_std_err, "tail_std_err"),
     dependence, spearman_arg(spearman), ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting),
-    single_flag(cells, "cells")
+    single_flag(cells, "cells"), cell_levels_arg(cell_levels)
   ))
   mack_bootstrap_fit(ptr = ptr)
 }

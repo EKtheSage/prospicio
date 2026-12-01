@@ -21,7 +21,7 @@
 //!            "tail": {...}, "cdf": [...], ...}]}
 //! ```
 
-use prospicio_core::Period;
+use prospicio_core::{Lag, Period};
 use serde_json::{Value, json};
 
 use prospicio_prob::PredictiveDistribution;
@@ -29,6 +29,7 @@ use prospicio_prob::PredictiveDistribution;
 use crate::assumptions::LinkRatios;
 use crate::bootstrap::{OdpBootstrapFit, OdpBootstrapFits, OdpBootstrapSegment};
 use crate::chain_ladder::ChainLadderFit;
+use crate::completed::CellSummary;
 use crate::development::DevelopmentFit;
 use crate::error::{Error, Result};
 use crate::expected_loss::{CapeCodFit, ExpectedLossFit};
@@ -441,6 +442,7 @@ fn odp_bootstrap_value(fit: &OdpBootstrapFit) -> Value {
         "reserves": distribution_value(&fit.reserves),
         "patterns": patterns_value(&fit.patterns),
         "cells": fit.cells.as_ref().map(distribution_value),
+        "cell_summary": fit.cell_summary.as_ref().map(cell_summary_value),
     })
 }
 
@@ -454,6 +456,7 @@ fn odp_bootstrap_from_value(v: &Value) -> Read<OdpBootstrapFit> {
         reserves: distribution_from_value(field(v, "reserves")?)?,
         patterns: patterns_from_value(field(v, "patterns")?)?,
         cells: optional_distribution(v, "cells")?,
+        cell_summary: optional_cell_summary(v, "cell_summary")?,
     })
 }
 
@@ -463,6 +466,7 @@ fn odp_bootstrap_fits_value(fits: &OdpBootstrapFits) -> Value {
         "reserves": distribution_value(&fits.reserves),
         "patterns": patterns_value(&fits.patterns),
         "cells": fits.cells.as_ref().map(distribution_value),
+        "cell_summaries": fits.cell_summaries.as_ref().map(|all| all.iter().map(cell_summary_value).collect::<Vec<_>>()),
     })
 }
 
@@ -472,6 +476,7 @@ fn odp_bootstrap_fits_from_value(v: &Value) -> Read<OdpBootstrapFits> {
         reserves: distribution_from_value(field(v, "reserves")?)?,
         patterns: patterns_from_value(field(v, "patterns")?)?,
         cells: optional_distribution(v, "cells")?,
+        cell_summaries: optional_cell_summaries(v)?,
     })
 }
 
@@ -496,6 +501,7 @@ fn mack_bootstrap_value(fit: &MackBootstrapFit) -> Value {
         "reserves": distribution_value(&fit.reserves),
         "patterns": patterns_value(&fit.patterns),
         "cells": fit.cells.as_ref().map(distribution_value),
+        "cell_summary": fit.cell_summary.as_ref().map(cell_summary_value),
     })
 }
 
@@ -507,6 +513,7 @@ fn mack_bootstrap_from_value(v: &Value) -> Read<MackBootstrapFit> {
         reserves: distribution_from_value(field(v, "reserves")?)?,
         patterns: patterns_from_value(field(v, "patterns")?)?,
         cells: optional_distribution(v, "cells")?,
+        cell_summary: optional_cell_summary(v, "cell_summary")?,
     })
 }
 
@@ -516,6 +523,7 @@ fn mack_bootstrap_fits_value(fits: &MackBootstrapFits) -> Value {
         "reserves": distribution_value(&fits.reserves),
         "patterns": patterns_value(&fits.patterns),
         "cells": fits.cells.as_ref().map(distribution_value),
+        "cell_summaries": fits.cell_summaries.as_ref().map(|all| all.iter().map(cell_summary_value).collect::<Vec<_>>()),
     })
 }
 
@@ -525,7 +533,75 @@ fn mack_bootstrap_fits_from_value(v: &Value) -> Read<MackBootstrapFits> {
         reserves: distribution_from_value(field(v, "reserves")?)?,
         patterns: patterns_from_value(field(v, "patterns")?)?,
         cells: optional_distribution(v, "cells")?,
+        cell_summaries: optional_cell_summaries(v)?,
     })
+}
+
+/// A bootstrap's cell summary (`reserving-v02.md` decision 38 item 12):
+/// its levels, number of simulations, cells as `[period, age]` and the
+/// means, standard deviations and percentiles.
+fn cell_summary_value(c: &CellSummary) -> Value {
+    json!({
+        "levels": numbers(&c.levels),
+        "n_sims": c.n_sims,
+        "cells": c.cells.iter().map(|&(p, age)| json!([period_to_json(p), age])).collect::<Vec<_>>(),
+        "mean": numbers(&c.mean),
+        "std_dev": numbers(&c.std_dev),
+        "percentiles": numbers(&c.percentiles),
+    })
+}
+
+fn cell_summary_from_value(v: &Value) -> Read<CellSummary> {
+    let cells = array(v, "cells")?
+        .iter()
+        .map(|c| match c.as_array().map(Vec::as_slice) {
+            Some([p, age]) => Ok((
+                period_from_json(p)?,
+                age.as_u64()
+                    .and_then(|a| Lag::try_from(a).ok())
+                    .ok_or_else(|| format!("{age} is not an age in months"))?,
+            )),
+            _ => Err(format!("{c} is not a cell ([period, age])")),
+        })
+        .collect::<Read<Vec<_>>>()?;
+    let summary = CellSummary {
+        levels: floats(v, "levels")?,
+        n_sims: count(field(v, "n_sims")?, "n_sims")?,
+        cells,
+        mean: floats(v, "mean")?,
+        std_dev: floats(v, "std_dev")?,
+        percentiles: floats(v, "percentiles")?,
+    };
+    let n = summary.cells.len();
+    if summary.mean.len() != n
+        || summary.std_dev.len() != n
+        || summary.percentiles.len() != n * summary.levels.len()
+    {
+        return Err("a cell summary's columns differ in length from its cells".into());
+    }
+    Ok(summary)
+}
+
+/// The cell summary `name`, absent from a document written before #1246.
+fn optional_cell_summary(v: &Value, name: &str) -> Read<Option<CellSummary>> {
+    match v.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(c) => cell_summary_from_value(c).map(Some),
+    }
+}
+
+/// The segments' cell summaries, absent from a document written before
+/// #1246.
+fn optional_cell_summaries(v: &Value) -> Read<Option<Vec<CellSummary>>> {
+    match v.get("cell_summaries") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(all)) => all
+            .iter()
+            .map(cell_summary_from_value)
+            .collect::<Read<Vec<_>>>()
+            .map(Some),
+        Some(other) => Err(format!("\"cell_summaries\" is not an array: {other}")),
+    }
 }
 
 /// A distribution as the document [`PredictiveDistribution::to_json`]
@@ -990,12 +1066,17 @@ mod tests {
         assert_eq!(back.patterns, one.patterns);
         assert!(back.cells.is_some());
         let plain = odp.fit(&one_segment(), "paid").unwrap();
-        assert!(
-            OdpBootstrapFit::from_json(&plain.to_json())
-                .unwrap()
-                .cells
-                .is_none()
-        );
+        let read = OdpBootstrapFit::from_json(&plain.to_json()).unwrap();
+        assert!(read.cells.is_none());
+        // The cells' summary (#1246) round-trips, and a document written
+        // before it reads without one.
+        assert!(plain.cell_summary.is_some());
+        assert_eq!(read.cell_summary, plain.cell_summary);
+        let mut old: Value = serde_json::from_str(&plain.to_json()).unwrap();
+        old["fit"].as_object_mut().map(|o| o.remove("cell_summary"));
+        old.as_object_mut().map(|o| o.remove("cell_summary"));
+        let read = OdpBootstrapFit::from_json(&old.to_string()).unwrap();
+        assert!(read.cell_summary.is_none());
         let all = odp.fit_segments(&square(), "paid").unwrap();
         let read = OdpBootstrapFits::from_json(&all.to_json()).unwrap();
         assert_eq!(read.to_json(), all.to_json());
@@ -1013,6 +1094,8 @@ mod tests {
         let all = mack.fit_segments(&square(), "paid").unwrap();
         let read = MackBootstrapFits::from_json(&all.to_json()).unwrap();
         assert_eq!(read.to_json(), all.to_json());
+        assert_eq!(read.cell_summaries, all.cell_summaries);
+        assert_eq!(read.cell_summaries.as_ref().map(Vec::len), Some(2));
         assert!(OdpBootstrapFits::from_json(&all.to_json()).is_err());
         assert!(
             MackBootstrapFits::from_json(&all.to_json().replace("\"n_sims\":50", "\"n_sims\":49"))
