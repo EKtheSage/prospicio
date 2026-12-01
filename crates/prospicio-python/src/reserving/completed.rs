@@ -238,7 +238,20 @@ where
     Ok(PyCompletedTriangle { inner })
 }
 
-/// The levels asked for, or [`DEFAULT_LEVELS`].
+/// The levels asked for, or none for the fit's own (its bootstrap's
+/// `cell_levels`, or [`DEFAULT_LEVELS`] from its cells).
 pub(crate) fn levels_or_default(levels: Option<Vec<f64>>) -> Vec<f64> {
-    levels.unwrap_or_else(|| DEFAULT_LEVELS.to_vec())
+    levels.unwrap_or_default()
+}
+
+/// A bootstrap's `cell_levels`: the default levels when not given, each
+/// level checked to be in `[0, 1]`.
+pub(crate) fn cell_levels_arg(levels: Option<Vec<f64>>) -> PyResult<Vec<f64>> {
+    let levels = levels.unwrap_or_else(|| DEFAULT_LEVELS.to_vec());
+    if let Some(bad) = levels.iter().find(|p| !(0.0..=1.0).contains(*p)) {
+        return Err(PyValueError::new_err(format!(
+            "cell_levels must each be in [0, 1], got {bad}"
+        )));
+    }
+    Ok(levels)
 }

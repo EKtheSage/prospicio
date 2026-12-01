@@ -25122,6 +25122,14 @@ class MackBootstrap:
         ``one_year``, a bootstrap without a pattern takes ``method``'s
         (``bootstrap_ldf``); one with a pattern needs ``method`` to select
         the same factors.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+        each projected cell's simulated cumulative value summarised (with
+        its mean and standard deviation) for ``completed``, dropping the
+        draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+        with an empty list. The reserves are the same at any levels. While
+        the fit runs it holds the cells' draws to read exact percentiles
+        (``docs/design/reserving-v02.md``, decision 38 item 12).
     
     Raises
     ------
@@ -25148,12 +25156,18 @@ class MackBootstrap:
     >>> fit.cdr.variance() ** 0.5 < Mack().fit(tri, "values").total_standard_error
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", average: str = "volume", sigma_interpolation: str = "log-linear", centre_residuals: bool = True, tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None) -> MackBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", average: str = "volume", sigma_interpolation: str = "log-linear", centre_residuals: bool = True, tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None) -> MackBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
         """
         How Mack's model averages the link ratios.
+        """
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels each projected cell is summarised at; empty
+        for none.
         """
     @property
     def centre_residuals(self, /) -> bool:
@@ -25420,8 +25434,10 @@ class MackBootstrapFit:
         ``levels`` of the cell's simulated cumulative value, the latest
         value plus the simulation's increments up to the cell. Each row's
         last mean is the latest value plus the mean simulated reserve; with
-        a tail the grid has one more age. It reads the cells the fit kept,
-        so the fit must come from ``fit(..., cells=True)``. Needs a
+        a tail the grid has one more age. It reads the summary the fit kept
+        at its bootstrap's ``cell_levels`` (5%, 50% and 95% by default) when
+        that has every level asked for, otherwise the cells of
+        ``fit(..., cells=True)``, which give any level. Needs a
         single-segment fit: choose one with ``segment(...)`` and give that
         segment's triangle (``Triangle.select``).
         
@@ -25431,8 +25447,9 @@ class MackBootstrapFit:
             The triangle the fit was made on.
         column : str
         levels : list of float, optional
-            Percentile levels, each in ``[0, 1]``; 0.05, 0.5 and 0.95 by
-            default.
+            Percentile levels, each in ``[0, 1]``; by default the bootstrap's
+            ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
+            them).
         
         Returns
         -------
@@ -25441,10 +25458,12 @@ class MackBootstrapFit:
         Raises
         ------
         NotSupportedError
-            If the fit kept no cells.
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
         ValueError
-            If the fit has several segments, a level is outside ``[0, 1]``,
-            or the triangle's column is not the one the fit was made on.
+            If the fit has several segments, a level is outside ``[0, 1]``
+            or, without the cells, not one of ``cell_levels``, or the
+            triangle's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -28866,6 +28885,14 @@ class OdpBootstrap:
         ``ValueError`` names both. The mean of the claims development
         result is then not zero: the window moves and the drops are ranked
         again on the closing triangle, as the next year's reserving does.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+        each projected cell's simulated cumulative value summarised (with
+        its mean and standard deviation) for ``completed``, dropping the
+        draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+        with an empty list. The reserves are the same at any levels. While
+        the fit runs it holds the cells' draws to read exact percentiles
+        (``docs/design/reserving-v02.md``, decision 38 item 12).
     
     Raises
     ------
@@ -28892,8 +28919,14 @@ class OdpBootstrap:
     >>> fit.reserves.mean() > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", tail: Any |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None) -> OdpBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", tail: Any |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None) -> OdpBootstrap: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels each projected cell is summarised at; empty
+        for none.
+        """
     @property
     def dependence(self, /) -> str:
         """
@@ -29169,8 +29202,10 @@ class OdpBootstrapFit:
         ``levels`` of the cell's simulated cumulative value, the latest
         value plus the simulation's increments up to the cell. Each row's
         last mean is the latest value plus the mean simulated reserve; with
-        a tail the grid has one more age. It reads the cells the fit kept,
-        so the fit must come from ``fit(..., cells=True)``. Needs a
+        a tail the grid has one more age. It reads the summary the fit kept
+        at its bootstrap's ``cell_levels`` (5%, 50% and 95% by default) when
+        that has every level asked for, otherwise the cells of
+        ``fit(..., cells=True)``, which give any level. Needs a
         single-segment fit: choose one with ``segment(...)`` and give that
         segment's triangle (``Triangle.select``).
         
@@ -29180,8 +29215,9 @@ class OdpBootstrapFit:
             The triangle the fit was made on.
         column : str
         levels : list of float, optional
-            Percentile levels, each in ``[0, 1]``; 0.05, 0.5 and 0.95 by
-            default.
+            Percentile levels, each in ``[0, 1]``; by default the bootstrap's
+            ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
+            them).
         
         Returns
         -------
@@ -29190,10 +29226,12 @@ class OdpBootstrapFit:
         Raises
         ------
         NotSupportedError
-            If the fit kept no cells.
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
         ValueError
-            If the fit has several segments, a level is outside ``[0, 1]``,
-            or the triangle's column is not the one the fit was made on.
+            If the fit has several segments, a level is outside ``[0, 1]``
+            or, without the cells, not one of ``cell_levels``, or the
+            triangle's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:

@@ -278,6 +278,7 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as PairFit.log_likelihood"
 
 [python.prospicio_reserving]
+"CellSummary" = "a fit's stored state, read through completed(): the bootstraps' cell_levels and CompletedTriangle"
 "CellSpread" = "a result's fields: CompletedTriangle.std_dev, percentiles, levels and n_sims"
 "completed::level_name" = "internal: names the level columns of CompletedTriangle.to_frame()"
 "CalendarDiagonal" = "unbound on 2026-10-28 (seed); review"
@@ -601,6 +602,7 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as its log_likelihood"
 
 [r.prospicio_reserving]
+"CellSummary" = "a fit's stored state, read through completed(): cell_levels of odp_bootstrap() and mack_bootstrap() and completed_triangle"
 "CellSpread" = "a result's fields: completed_triangle's std_dev, percentiles, levels and n_sims"
 "completed::level_name" = "internal: names the level columns of as.data.frame() of a completed_triangle"
 "CalendarView" = "unbound on 2026-10-28 (seed); review"

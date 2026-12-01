@@ -853,6 +853,7 @@ impl Triangle {
         ldf: Robj,
         excl: Robj,
         cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<OdpBootstrapFit> {
         let dependence = segment_dependence(dependence, spearman)?;
         let (n_periods, drop_high, drop_low) = exclusions(&excl)?;
@@ -863,6 +864,7 @@ impl Triangle {
             n_periods,
             drop_high,
             drop_low,
+            cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };
         let inner = if cells {
@@ -1740,8 +1742,10 @@ impl Triangle {
         spearman: Nullable<Vec<f64>>,
         ldf: Robj,
         cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<MackBootstrapFit> {
         let boot = MackBootstrap {
+            cell_levels,
             tail: tail_arg(&tail)?,
             tail_sigma: optional(tail_sigma),
             tail_std_err: optional(tail_std_err),

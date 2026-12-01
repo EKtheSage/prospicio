@@ -85,8 +85,9 @@ for (boot in list(odp_bootstrap, mack_bootstrap)) {
                                       "projected", "std_dev", "q25", "q50", "q99.5")))
   stopifnot(identical(completed(fit, raa)@levels, c(0.05, 0.5, 0.95)))
   expect_error_like(completed(fit, raa, levels = 1.5), "levels")
-  # Without the cells there is nothing to read.
-  expect_error_like(completed(boot(raa, n_sims = 50, seed = 7), raa), "cells")
+  # Without the cells or their summary there is nothing to read.
+  expect_error_like(completed(boot(raa, n_sims = 50, seed = 7, cell_levels = numeric(0)), raa),
+                    "cells")
 }
 
 # One segment of several: choose it first.

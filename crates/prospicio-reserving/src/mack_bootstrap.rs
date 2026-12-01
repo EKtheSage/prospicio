@@ -109,6 +109,7 @@ use crate::bootstrap::{
 };
 use crate::bootstrap_cells::{CellLayout, cells_provenance, segment_cells, segment_part};
 use crate::chain_ladder::ChainLadderFit;
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::dependence::{Resample, SegmentDependence, SharedPool, synchronize};
 use crate::development::{Development, DevelopmentFit};
 use crate::error::{Error, Result};
@@ -370,6 +371,12 @@ pub struct MackBootstrap {
     /// (the default) or simulates from the triangle's own estimated
     /// factors.
     pub one_year_pattern: OneYearPattern,
+    /// The percentile levels at which the lifetime fits summarise each
+    /// projected cell's simulated cumulative value, dropping the draws
+    /// unless the fit keeps its cells, as
+    /// [`OdpBootstrap::cell_levels`](crate::OdpBootstrap::cell_levels);
+    /// 5%, 50% and 95% by default, none when empty.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for MackBootstrap {
@@ -385,6 +392,7 @@ impl Default for MackBootstrap {
             tail_std_err: None,
             dependence: SegmentDependence::Independent,
             one_year_pattern: OneYearPattern::Method,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -468,6 +476,10 @@ pub struct MackBootstrapFit {
     /// age after its latest. Each origin's cells sum to its reserve to
     /// round-off (`reserving-inflation.md`, decisions A to I).
     pub cells: Option<PredictiveDistribution>,
+    /// Each projected cell's simulated cumulative value summarised at
+    /// [`MackBootstrap::cell_levels`], which
+    /// [`completed`](Self::completed) reads; `None` when those were empty.
+    pub cell_summary: Option<CellSummary>,
 }
 
 /// A bootstrap of Mack's model, the lifetime view, in every segment of a
@@ -523,6 +535,11 @@ pub struct MackBootstrapFits {
     /// components running over each segment's cells in turn, as
     /// [`MackBootstrapFit::cells`].
     pub cells: Option<PredictiveDistribution>,
+    /// Each segment's projected cells summarised at
+    /// [`MackBootstrap::cell_levels`], in the order of
+    /// [`segments`](Self::segments), which [`completed`](Self::completed)
+    /// reads; `None` when those were empty.
+    pub cell_summaries: Option<Vec<CellSummary>>,
 }
 
 impl MackBootstrapFits {
@@ -556,17 +573,23 @@ impl MackBootstrapFits {
     /// none (fully developed, with no tail); tell the two apart by
     /// `self.cells`.
     pub fn segment(&self, keys: &[(&str, &str)]) -> Result<Self> {
+        let at = self.segments.position(keys)?;
         let (segments, reserves) = pick_segment(&self.segments, &self.reserves, keys)?;
         let patterns = self.patterns.only(&segments.labels[0]);
         let cells = match &self.cells {
             Some(cells) => segment_part(cells, &segments.labels[0])?,
             None => None,
         };
+        let cell_summaries = self
+            .cell_summaries
+            .as_ref()
+            .map(|all| vec![all[at].clone()]);
         Ok(Self {
             segments,
             reserves,
             patterns,
             cells,
+            cell_summaries,
         })
     }
 }
@@ -887,6 +910,8 @@ impl MackBootstrap {
         with_cells: bool,
     ) -> Result<MackBootstrapFit> {
         self.check()?;
+        check_levels(&self.cell_levels)?;
+        let summarise = !self.cell_levels.is_empty();
         let segment = triangle.segment(column)?;
         let (fit, draw) = self.model(&segment)?;
         let mut hasher = InputHasher::new();
@@ -903,14 +928,15 @@ impl MackBootstrap {
         let mut components: Vec<ComponentKey> =
             segment.origins.iter().map(|&p| vec![p.into()]).collect();
         components.extend(layout.keys(1));
-        let cells = if with_cells {
-            let cells = segment_cells(
-                &segment.origins,
-                &fit.mack.chain_ladder.latest_position,
-                &segment.ages,
-                draw.tail.is_some(),
-            );
-            let cells = CellLayout::new(components.len(), vec![(Label::default(), cells)])?;
+        let future = segment_cells(
+            &segment.origins,
+            &fit.mack.chain_ladder.latest_position,
+            &segment.ages,
+            draw.tail.is_some(),
+        );
+        // A summary needs the draws while the fit runs.
+        let cells = if with_cells || (summarise && !future.is_empty()) {
+            let cells = CellLayout::new(components.len(), vec![(Label::default(), future)])?;
             components.extend(cells.keys(1));
             Some(cells)
         } else {
@@ -931,12 +957,23 @@ impl MackBootstrap {
                     rng,
                     reserves,
                     shares,
-                    with_cells.then_some(values),
+                    cells.is_some().then_some(values),
                     None,
                 )
             },
         )?;
-        let cells = cells.map(|c| c.take(&wide));
+        // Summarised in place, the cells copied out only when kept.
+        let cell_summary = summarise
+            .then(|| -> Result<CellSummary> {
+                Ok(match &cells {
+                    Some(layout) => layout
+                        .summaries(&wide, |_| &fit.mack.chain_ladder, &self.cell_levels)?
+                        .swap_remove(0),
+                    None => CellSummary::empty(&self.cell_levels, self.n_sims),
+                })
+            })
+            .transpose()?;
+        let cells = cells.filter(|_| with_cells).map(|c| c.take(&wide));
         let (reserves, patterns) = layout.split(wide)?;
         let cells = cells
             .map(|c| c.into_distribution(&[], cells_provenance(&reserves)))
@@ -948,6 +985,7 @@ impl MackBootstrap {
             reserves,
             patterns,
             cells,
+            cell_summary,
         })
     }
 
@@ -985,6 +1023,8 @@ impl MackBootstrap {
         with_cells: bool,
     ) -> Result<MackBootstrapFits> {
         self.check()?;
+        check_levels(&self.cell_levels)?;
+        let summarise = !self.cell_levels.is_empty();
         let mut prepared = fit_each(triangle, column, |s| {
             let (fit, draw) = self.model(s)?;
             Ok((fit, draw, s.clone()))
@@ -1034,7 +1074,8 @@ impl MackBootstrap {
         let n_reserves = components.len();
         components.extend(layout.keys(dims.len()));
         let n_before_cells = components.len();
-        let cells = if with_cells {
+        let any_future = cell_segments.iter().any(|(_, c)| !c.is_empty());
+        let cells = if with_cells || (summarise && any_future) {
             let cells = CellLayout::new(n_before_cells, cell_segments)?;
             components.extend(cells.keys(dims.len()));
             Some(cells)
@@ -1075,7 +1116,22 @@ impl MackBootstrap {
                 Ok(())
             },
         )?;
-        let mut cells = cells.map(|c| c.take(&wide));
+        // Summarised in place, the cells copied out only when kept; a
+        // summary is of each cell alone, so the reordering below leaves it.
+        let cell_summaries = summarise
+            .then(|| match &cells {
+                Some(layout) => layout.summaries(
+                    &wide,
+                    |s| &prepared.fits[s].0.mack.chain_ladder,
+                    &self.cell_levels,
+                ),
+                None => Ok(vec![
+                    CellSummary::empty(&self.cell_levels, self.n_sims);
+                    prepared.len()
+                ]),
+            })
+            .transpose()?;
+        let mut cells = cells.filter(|_| with_cells).map(|c| c.take(&wide));
         let (reserves, mut patterns) = layout.split(wide)?;
         let segments = prepared.map(|(fit, _, _)| fit.clone());
         let reserves =
@@ -1094,6 +1150,7 @@ impl MackBootstrap {
             reserves,
             patterns,
             cells,
+            cell_summaries,
         })
     }
 

@@ -276,8 +276,13 @@ fn odp_bootstrap_cells_have_a_spread() {
         }
         // Observed rows carry no spread.
         assert!(long.column("q50").unwrap()[0].is_nan());
-        // Without the cells there is nothing to read.
-        let plain = boot.fit(&tri, "values").unwrap();
+        // Without the cells or their summary there is nothing to read.
+        let plain = OdpBootstrap {
+            cell_levels: Vec::new(),
+            ..boot.clone()
+        }
+        .fit(&tri, "values")
+        .unwrap();
         assert!(
             plain
                 .completed(&tri, "values", &DEFAULT_LEVELS)
@@ -427,9 +432,10 @@ fn a_bootstrap_over_segments_completes_one_segment() {
         one.cells.as_ref().unwrap(),
         &one.reserves,
     );
-    // Without the cells there is nothing to read.
+    // Without the cells or their summary there is nothing to read.
     let plain = OdpBootstrap {
         n_sims: 50,
+        cell_levels: Vec::new(),
         ..Default::default()
     }
     .fit_segments(&raa(), "values")
@@ -440,4 +446,193 @@ fn a_bootstrap_over_segments_completes_one_segment() {
             .unwrap_err()
             .is_not_supported()
     );
+}
+
+/// The summary a plain fit keeps is the one its cells give, bit for bit.
+fn same_spread(a: &CompletedTriangle, b: &CompletedTriangle) {
+    assert_eq!(a, b);
+    assert!(a.spread.is_some());
+}
+
+#[test]
+fn a_plain_bootstrap_keeps_each_cells_summary_without_the_draws() {
+    let tri = raa();
+    for tail in [1.0, 1.05] {
+        let odp = OdpBootstrap {
+            n_sims: 400,
+            seed: 11,
+            tail: tail.into(),
+            ..Default::default()
+        };
+        let plain = odp.fit(&tri, "values").unwrap();
+        let kept = odp.fit_with_cells(&tri, "values").unwrap();
+        let none = OdpBootstrap {
+            cell_levels: Vec::new(),
+            ..odp.clone()
+        }
+        .fit(&tri, "values")
+        .unwrap();
+        // The reserves and patterns do not move with the summary.
+        assert_eq!(plain.reserves.draw_matrix(), none.reserves.draw_matrix());
+        assert_eq!(plain.patterns, none.patterns);
+        assert!(plain.cells.is_none() && none.cell_summary.is_none());
+        let summary = plain.cell_summary.as_ref().unwrap();
+        assert_eq!(summary.levels, DEFAULT_LEVELS);
+        assert_eq!(summary.n_sims, 400);
+        // From the summary and from the cells, the same triangle.
+        same_spread(
+            &plain.completed(&tri, "values", &[]).unwrap(),
+            &kept.completed(&tri, "values", &DEFAULT_LEVELS).unwrap(),
+        );
+        // A subset of the kept levels, in another order.
+        let two = plain.completed(&tri, "values", &[0.95, 0.05]).unwrap();
+        assert_eq!(two.spread.as_ref().unwrap().levels, [0.95, 0.05]);
+        assert_eq!(
+            two.percentile(9, 9, 0),
+            kept.completed(&tri, "values", &[0.95])
+                .unwrap()
+                .percentile(9, 9, 0)
+        );
+        // A level the summary lacks needs the cells.
+        assert!(matches!(
+            plain.completed(&tri, "values", &[0.995]),
+            Err(Error::Completed(_))
+        ));
+        assert!(kept.completed(&tri, "values", &[0.995]).is_ok());
+
+        let mack = MackBootstrap {
+            n_sims: 400,
+            seed: 11,
+            tail: tail.into(),
+            ..Default::default()
+        };
+        let plain = mack.fit(&tri, "values").unwrap();
+        let kept = mack.fit_with_cells(&tri, "values").unwrap();
+        assert!(plain.cells.is_none());
+        same_spread(
+            &plain.completed(&tri, "values", &[]).unwrap(),
+            &kept.completed(&tri, "values", &[]).unwrap(),
+        );
+        let none = MackBootstrap {
+            cell_levels: Vec::new(),
+            ..mack.clone()
+        }
+        .fit(&tri, "values")
+        .unwrap();
+        assert_eq!(plain.reserves.draw_matrix(), none.reserves.draw_matrix());
+        assert!(
+            none.completed(&tri, "values", &[])
+                .unwrap_err()
+                .is_not_supported()
+        );
+    }
+}
+
+#[test]
+fn cell_levels_of_its_own() {
+    let tri = raa();
+    let fit = OdpBootstrap {
+        n_sims: 200,
+        cell_levels: vec![0.75, 0.25],
+        ..Default::default()
+    }
+    .fit(&tri, "values")
+    .unwrap();
+    let full = fit.completed(&tri, "values", &[]).unwrap();
+    let spread = full.spread.as_ref().unwrap();
+    assert_eq!(spread.levels, [0.75, 0.25]);
+    assert!(full.percentile(9, 5, 1) <= full.percentile(9, 5, 0));
+    assert!(matches!(
+        OdpBootstrap {
+            cell_levels: vec![1.5],
+            ..Default::default()
+        }
+        .fit(&tri, "values"),
+        Err(Error::InvalidSetting { name: "levels", .. })
+    ));
+}
+
+#[test]
+fn bootstraps_over_segments_keep_each_segments_summary() {
+    let both = raa_by_lob();
+    let odp = OdpBootstrap {
+        n_sims: 300,
+        seed: 3,
+        tail: 1.05.into(),
+        ..Default::default()
+    };
+    let plain = odp.fit_segments(&both, "values").unwrap();
+    let kept = odp.fit_segments_with_cells(&both, "values").unwrap();
+    assert_eq!(plain.cell_summaries.as_ref().unwrap().len(), 2);
+    assert!(plain.cells.is_none());
+    let b = both.select(&[("lob", &["b"])]).unwrap();
+    let from_summary = plain.segment(&[("lob", "b")]).unwrap();
+    assert_eq!(from_summary.cell_summaries.as_ref().unwrap().len(), 1);
+    same_spread(
+        &from_summary.completed(&b, "values", &[]).unwrap(),
+        &kept
+            .segment(&[("lob", "b")])
+            .unwrap()
+            .completed(&b, "values", &[])
+            .unwrap(),
+    );
+    let mack = MackBootstrap {
+        n_sims: 300,
+        seed: 3,
+        dependence: crate::SegmentDependence::Synchronized,
+        ..Default::default()
+    };
+    let plain = mack.fit_segments(&both, "values").unwrap();
+    let kept = mack.fit_segments_with_cells(&both, "values").unwrap();
+    same_spread(
+        &plain
+            .segment(&[("lob", "a")])
+            .unwrap()
+            .completed(&both.select(&[("lob", &["a"])]).unwrap(), "values", &[])
+            .unwrap(),
+        &kept
+            .segment(&[("lob", "a")])
+            .unwrap()
+            .completed(&both.select(&[("lob", &["a"])]).unwrap(), "values", &[])
+            .unwrap(),
+    );
+    // A rank correlation reorders each segment's rows after the summary is
+    // read, which a summary of each cell alone does not see.
+    let correlated = OdpBootstrap {
+        dependence: crate::SegmentDependence::RankCorrelation {
+            spearman: vec![1.0, 0.6, 0.6, 1.0],
+        },
+        ..odp
+    };
+    let plain = correlated.fit_segments(&both, "values").unwrap();
+    let kept = correlated.fit_segments_with_cells(&both, "values").unwrap();
+    assert_eq!(plain.reserves.draw_matrix(), kept.reserves.draw_matrix());
+    same_spread(
+        &plain
+            .segment(&[("lob", "b")])
+            .unwrap()
+            .completed(&b, "values", &[])
+            .unwrap(),
+        &kept
+            .segment(&[("lob", "b")])
+            .unwrap()
+            .completed(&b, "values", &[])
+            .unwrap(),
+    );
+}
+
+#[test]
+fn a_fully_developed_triangle_has_an_empty_summary() {
+    // Every origin at the oldest age, no tail: no future cell, no error.
+    let tri = annual(2020, &[&[100.0, 150.0], &[120.0, 180.0]]);
+    let fit = OdpBootstrap {
+        n_sims: 50,
+        process: crate::ProcessDistribution::None,
+        ..Default::default()
+    }
+    .fit(&tri, "values")
+    .unwrap();
+    assert!(fit.cell_summary.as_ref().unwrap().cells.is_empty());
+    let full = fit.completed(&tri, "values", &[]).unwrap();
+    assert!(full.status.iter().all(|&s| s == CellStatus::Observed));
 }

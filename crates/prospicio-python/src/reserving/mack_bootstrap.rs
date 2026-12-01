@@ -156,6 +156,14 @@ pub(crate) fn one_year_method(
 ///     ``one_year``, a bootstrap without a pattern takes ``method``'s
 ///     (``bootstrap_ldf``); one with a pattern needs ``method`` to select
 ///     the same factors.
+/// cell_levels : list of float, optional
+///     The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+///     each projected cell's simulated cumulative value summarised (with
+///     its mean and standard deviation) for ``completed``, dropping the
+///     draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+///     with an empty list. The reserves are the same at any levels. While
+///     the fit runs it holds the cells' draws to read exact percentiles
+///     (``docs/design/reserving-v02.md``, decision 38 item 12).
 ///
 /// Raises
 /// ------
@@ -219,6 +227,7 @@ impl PyMackBootstrap {
         drop_low = 0,
         ldf_origin = None,
         ldf_underwriting = None,
+        cell_levels = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -241,6 +250,7 @@ impl PyMackBootstrap {
         drop_low: usize,
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
+        cell_levels: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         if n_sims == 0 {
@@ -266,6 +276,7 @@ impl PyMackBootstrap {
                 tail_std_err,
                 dependence: segment_dependence(dependence, spearman)?,
                 one_year_pattern: OneYearPattern::Method,
+                cell_levels: cell_levels_arg(cell_levels)?,
             },
         })
     }
@@ -274,6 +285,13 @@ impl PyMackBootstrap {
     #[getter]
     fn n_sims(&self) -> usize {
         self.inner.n_sims
+    }
+
+    /// The percentile levels each projected cell is summarised at; empty
+    /// for none.
+    #[getter]
+    fn cell_levels(&self) -> Vec<f64> {
+        self.inner.cell_levels.clone()
     }
 
     /// Seed of the simulation streams.
@@ -938,8 +956,10 @@ impl PyMackBootstrapFit {
     /// ``levels`` of the cell's simulated cumulative value, the latest
     /// value plus the simulation's increments up to the cell. Each row's
     /// last mean is the latest value plus the mean simulated reserve; with
-    /// a tail the grid has one more age. It reads the cells the fit kept,
-    /// so the fit must come from ``fit(..., cells=True)``. Needs a
+    /// a tail the grid has one more age. It reads the summary the fit kept
+    /// at its bootstrap's ``cell_levels`` (5%, 50% and 95% by default) when
+    /// that has every level asked for, otherwise the cells of
+    /// ``fit(..., cells=True)``, which give any level. Needs a
     /// single-segment fit: choose one with ``segment(...)`` and give that
     /// segment's triangle (``Triangle.select``).
     ///
@@ -949,8 +969,9 @@ impl PyMackBootstrapFit {
     ///     The triangle the fit was made on.
     /// column : str
     /// levels : list of float, optional
-    ///     Percentile levels, each in ``[0, 1]``; 0.05, 0.5 and 0.95 by
-    ///     default.
+    ///     Percentile levels, each in ``[0, 1]``; by default the bootstrap's
+    ///     ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
+    ///     them).
     ///
     /// Returns
     /// -------
@@ -959,10 +980,12 @@ impl PyMackBootstrapFit {
     /// Raises
     /// ------
     /// NotSupportedError
-    ///     If the fit kept no cells.
+    ///     If the fit kept neither a summary (empty ``cell_levels``) nor
+    ///     its cells.
     /// ValueError
-    ///     If the fit has several segments, a level is outside ``[0, 1]``,
-    ///     or the triangle's column is not the one the fit was made on.
+    ///     If the fit has several segments, a level is outside ``[0, 1]``
+    ///     or, without the cells, not one of ``cell_levels``, or the
+    ///     triangle's column is not the one the fit was made on.
     #[pyo3(signature = (triangle, column, levels = None))]
     fn completed(
         &self,

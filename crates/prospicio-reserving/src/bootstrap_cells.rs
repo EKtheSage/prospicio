@@ -13,6 +13,8 @@
 use prospicio_core::{Lag, Period};
 use prospicio_prob::{ComponentKey, KeyValue, PredictiveDistribution, Provenance};
 
+use crate::chain_ladder::ChainLadderFit;
+use crate::completed::CellSummary;
 use crate::error::{Error, Result};
 use crate::pattern_draws::pattern_ages;
 use crate::triangle::Label;
@@ -96,6 +98,35 @@ impl CellLayout {
     /// The number of cells segment `s` writes.
     pub(crate) fn width(&self, s: usize) -> usize {
         self.segments[s].1.len()
+    }
+
+    /// Each segment's cells summarised at `levels` (`reserving-v02.md`
+    /// decision 38 item 12), read in place from the cell columns of `wide`,
+    /// `chain_ladder(s)` giving segment `s`'s latest values. A summary is of
+    /// each cell alone, so the rows' order, which a rank correlation over
+    /// segments moves (decision F), does not change it.
+    pub(crate) fn summaries<'a>(
+        &self,
+        wide: &PredictiveDistribution,
+        chain_ladder: impl Fn(usize) -> &'a ChainLadderFit,
+        levels: &[f64],
+    ) -> Result<Vec<CellSummary>> {
+        let n = wide.n_components();
+        let rows = wide.draw_matrix();
+        self.segments
+            .iter()
+            .enumerate()
+            .map(|(s, (_, cells))| {
+                let start = self.start + self.offset(s);
+                CellSummary::of_draws(
+                    chain_ladder(s),
+                    cells,
+                    wide.n_sims(),
+                    |i, j| rows[i * n + start + j],
+                    levels,
+                )
+            })
+            .collect()
     }
 
     /// Each segment's cells in every simulation of `wide`, copied out.

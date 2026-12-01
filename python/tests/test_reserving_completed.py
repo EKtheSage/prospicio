@@ -138,8 +138,8 @@ def test_a_bootstrap_gives_each_cell_a_spread(cls):
     ]
     # The default levels.
     assert fit.completed(tri, "values").levels == [0.05, 0.5, 0.95]
-    # Without the cells there is nothing to read.
-    plain = cls(n_sims=50, seed=7).fit(tri, "values")
+    # Without the cells or their summary there is nothing to read.
+    plain = cls(n_sims=50, seed=7, cell_levels=[]).fit(tri, "values")
     with pytest.raises(NotSupportedError):
         plain.completed(tri, "values")
     with pytest.raises(ValueError, match="levels"):
