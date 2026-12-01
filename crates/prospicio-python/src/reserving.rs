@@ -44,10 +44,11 @@ use prospicio_reserving::bayes::{
     BayesOneYear, BayesOneYearFit, BayesOneYearFits, BayesOneYearSegment,
     CUMULATIVE_SUB_ANNUAL_WARNING, Compartmental, CompartmentalCandidate, CompartmentalFit,
     CompartmentalFits, CompartmentalLikelihood, CompartmentalOneYearFits, CompartmentalPriors,
-    CompartmentalSegment, CompartmentalStart, DevelopmentLevels, Fitted, HalfPrior, HierarchicalBf,
-    HierarchicalBfFit, HierarchicalBfProgram, LayerSharePrior, LightRefit, MeyersFits,
-    MeyersSegment, NewOriginLevel, NewYear, OneYearRefit, Outstanding, PaidResponse, PositivePrior,
-    RateOrder, RealPrior, Scale as CompartmentalScale, ShareDependence,
+    CompartmentalResponse, CompartmentalSegment, CompartmentalStart, DevelopmentLevels, Fitted,
+    HalfPrior, HierarchicalBf, HierarchicalBfFit, HierarchicalBfProgram, LayerSharePrior,
+    LightRefit, MeyersFits, MeyersSegment, NewOriginLevel, NewYear, OneYearRefit, Outstanding,
+    PaidResponse, PositivePrior, RateOrder, RealPrior, Scale as CompartmentalScale,
+    ShareDependence,
 };
 use prospicio_reserving::{
     Backtest, BayesOdp, BayesOdpFit, Diagnostics, GlmCandidate, Meyers, MeyersFit, MeyersModel,

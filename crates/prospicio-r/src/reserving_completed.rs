@@ -7,10 +7,12 @@ use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, SegmentFits};
 
+use prospicio_reserving::bayes::CompartmentalResponse;
+
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
-    ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit, MackFit, MeyersFit, MeyersFits,
-    OdpBootstrapFit, Triangle, fit_table, to_r,
+    CompartmentalFit, CompartmentalFits, ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit,
+    MackFit, MeyersFit, MeyersFits, OdpBootstrapFit, Triangle, choice, fit_table, to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -312,6 +314,57 @@ fn completed_hierarchical_bf_rust(
     wrap(fit.inner.completed(&tri, column, &levels))
 }
 
+/// The response a compartmental completed triangle is asked for by name,
+/// and a check that a second response named `outstanding` or `incurred`
+/// is the fit's.
+fn compartmental(
+    response: &str,
+    completed: impl FnOnce(CompartmentalResponse) -> prospicio_reserving::Result<CompletedInner>,
+) -> Result<CompletedTriangle> {
+    let which = match response {
+        "paid" => CompartmentalResponse::Paid,
+        "outstanding" | "incurred" | "second" => CompartmentalResponse::Second,
+        _ => {
+            return Err(Error::Other(format!(
+                "response {response:?} is none of \"paid\", \"outstanding\", \"incurred\" and \
+                 \"second\""
+            )));
+        }
+    };
+    let triangle = wrap(completed(which))?;
+    let column = &triangle.inner.column;
+    if matches!(response, "outstanding" | "incurred") && response != column {
+        return Err(Error::Other(format!(
+            "this fit's second response is {column}, not {response}"
+        )));
+    }
+    Ok(triangle)
+}
+
+/// The completed triangle of one response of a compartmental fit, from the
+/// observed cells and the posterior predictive cells it keeps.
+#[extendr]
+fn completed_compartmental_rust(
+    fit: &CompartmentalFit,
+    response: &str,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangle> {
+    compartmental(response, |r| fit.inner.completed(r, &levels))
+}
+
+/// The same for one segment of a compartmental fit over segments.
+#[extendr]
+fn completed_compartmental_segments_rust(
+    fit: &CompartmentalFits,
+    keys: Vec<String>,
+    values: Vec<String>,
+    response: &str,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangle> {
+    let keys = choice(&keys, &values)?;
+    compartmental(response, |r| fit.inner.completed(&keys, r, &levels))
+}
+
 extendr_module! {
     mod reserving_completed;
     impl CompletedTriangle;
@@ -328,4 +381,6 @@ extendr_module! {
     fn completed_hierarchical_bf_rust;
     fn completed_meyers_rust;
     fn completed_meyers_segments_rust;
+    fn completed_compartmental_rust;
+    fn completed_compartmental_segments_rust;
 }

@@ -7,6 +7,7 @@
 //! effects on each cell (model 2).
 
 mod backtest;
+mod completed;
 mod data;
 mod fit;
 mod model;
@@ -29,8 +30,8 @@ pub use results::{
     CompartmentalPaths, CompartmentalSegment,
 };
 pub use settings::{
-    CompartmentalLikelihood, CompartmentalStart, DevelopmentLevels, Fitted, Outstanding,
-    PaidResponse, RateOrder, Scale,
+    CompartmentalLikelihood, CompartmentalResponse, CompartmentalStart, DevelopmentLevels, Fitted,
+    Outstanding, PaidResponse, RateOrder, Scale,
 };
 
 use super::scalar::{Scalar, exprel_neg};

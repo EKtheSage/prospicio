@@ -6031,4 +6031,14 @@ fit's own ultimate.
     of 2026-12-01 over drawing each cell from the model's lognormal,
     whose cells can fall between ages), one fit and over segments, the cells
     moving with the reserves under a rank correlation
-    (`reorder_ranges_moving`). Next, in its own PR: `Compartmental`.
+    (`reorder_ranges_moving`); and `Compartmental`, which always keeps
+    the posterior predictive cumulative `paid` and `outstanding` (or
+    incurred) cells of the square (#679), so it needs no `cell_levels` and
+    reads any level: `completed(response, levels)`, `response` paid or the
+    second response as fitted (`CompartmentalResponse`), takes the
+    observed cells from the fit itself (amounts, as fitted, so no
+    triangle), runs each row to the square's last age, and projects an
+    origin with no observed cell (one drawn from the population) from its
+    first age, with `latest_position` 0 and its reserve its last value
+    (`CompletedTriangle::reserves`); over segments, one segment by its keys.
+    Every Bayesian model now gives a completed triangle.

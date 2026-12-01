@@ -189,3 +189,15 @@ pub enum CompartmentalStart {
     /// its type's residual sd about the prior-median curve.
     PriorCentre,
 }
+
+/// Which response's completed triangle
+/// ([`CompartmentalFit::completed`](super::CompartmentalFit::completed)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompartmentalResponse {
+    /// The cumulative paid.
+    #[default]
+    Paid,
+    /// The second response as fitted: the outstanding, or the incurred
+    /// under [`Fitted::PaidAndIncurred`] and [`Fitted::IncurredOnly`].
+    Second,
+}
