@@ -38,16 +38,17 @@ pub fn labels(o: &JsValue, key: &str) -> Vec<String> {
 }
 
 /// The result of a binding, or a panic with the JavaScript error's message.
-pub fn ok<T>(result: Result<T, JsError>) -> T {
+pub fn ok<T, E: Into<JsValue>>(result: Result<T, E>) -> T {
     match result {
         Ok(value) => value,
         Err(e) => panic!("{}", message(e)),
     }
 }
 
-/// The `message` of the JavaScript `Error` a binding threw.
-pub fn message(e: JsError) -> String {
-    let value = JsValue::from(e);
+/// The `message` of the JavaScript `Error` a binding threw (a `JsError`, or
+/// a `JsValue` holding an `Error` such as a `TypeError`).
+pub fn message(e: impl Into<JsValue>) -> String {
+    let value: JsValue = e.into();
     assert!(
         value.is_instance_of::<js_sys::Error>(),
         "not a JavaScript Error"

@@ -1,6 +1,6 @@
 # Design note: the P&L ledger
 
-Status: **Done** (PRs 1 to 6b, follow-ups 7a to 7c, the reinsurance bad debt row 8) · Depends on: `Grid`, `Tower::on_annual_grid` and
+Status: **Done** (PRs 1 to 6b, follow-ups 7a to 7c, the reinsurance bad debt row 8, its split by cover and the occurrence ledgers 9) · Depends on: `Grid`, `Tower::on_annual_grid` and
 `Tower::on_grid`, `bivariate::{JointGrid, fft_bivariate}` · Lane: Aggregate
 
 ## Goal
@@ -165,25 +165,116 @@ on a step (PR 3).
    (`reinsurer-default.md` decision (h)). The row is an expectation, not a
    draw: the ledger stays deterministic, and its mean is what
    `Panel::apply` simulates.
-   - **Where it books.** On a walk or a peel, a buy group of its own,
-     `reinsurance bad debt`, after the covers and outside the `All
-     aggregate` span, whose one leg is a negative obligation (a
-     contra-recovery, booked negative). On the consolidated face, an
-     obligation of the net position. Its kind is `LegKind::Loss`, so the
-     ratios count it in `L`; no new kind (a new variant of the public,
-     exhaustive `LegKind` would break downstream matches). Every face
-     gives the same margin at every atom.
-   - **One row for the panel, not one per layer.** Decision (f) of
-     `reinsurer-default.md` splits a reinsurer's credit loss over its
-     layers; the split needs the panel's lines, which `Panel` keeps
-     private, so the row is the panel's total. A split by cover, a leg in
-     each cover's group, waits for an accessor on `Panel`.
+   - **Where it books.** On the consolidated face, one obligation of
+     the net position, `reinsurance bad debt`. On a walk or a peel, split
+     by cover (#1221): each cover the panel places gets a `<cover> bad
+     debt` leg in its own buy group, a negative obligation (a
+     contra-recovery, booked negative) after its recovery and
+     commissions, and a cover none of whose layers carries a line gets
+     none. Its kind is `LegKind::Loss`, so the ratios count it in `L`; no
+     new kind (a new variant of the public, exhaustive `LegKind` would
+     break downstream matches). Every face gives the same margin at every
+     atom, to `1e-12` (the peel adds the same pieces in another order).
+   - **The split is decision (f) of `reinsurer-default.md`.** Reinsurer
+     `r`'s expected credit loss at atom `k`, `c_rk = (1 - R_r) (E_rk -
+     C_r)^+ pbar_rk`, goes to layer `i` in proportion to `s_ri x_ki /
+     E_rk`, so an atom's layers sum to the panel's credit loss there, and
+     a cover's leg is the sum over its layers (one stage on the walk, one
+     layer on a peel). The collateral nets across the whole tower at
+     every step, as decision (d) has it, not across the layers a walk has
+     reached: a layer's share is then the same on a top-down and a
+     bottom-up peel, and the running nets telescope to the consolidated
+     margin whatever the order. The price is that a running net part way
+     up is not the bad debt of the same panel on the partial tower (the
+     collateral would cover more of fewer layers there); a peel shows
+     each layer's share of the whole programme's credit loss, not the
+     credit loss it adds. The ledger reads the panel's lines (`Panel`'s
+     `pub(crate)` fields) and computes the exposures itself, checking the
+     lines as `Panel::apply` does (every line on a layer of the covers,
+     each named layer's lines summing to 1 within `1e-9`, same-named
+     layers taking one line); it no longer probes `Panel::by_reinsurer`
+     with synthetic results. At a certain default the legs are
+     `Panel::apply`'s `credit_loss` by layer, year by year.
+   - **The occurrence ledger** (`Book::occurrence_ledger`, #1221). The
+     joint source carries the occurrence tier's total cession `T_k`, not
+     each layer's, so a reinsurer's line must be the same on every
+     occurrence layer with a share (a zero-share layer cedes nothing and
+     is not compared); its exposure on the tier is then `s_r T_k`
+     exactly, and the tier's group (one group on the walk; one layer on
+     the per-atom peel) takes `c_rk s_r T_k / E_rk`. `T_k` is the tier's
+     recovery after any annual terms, what the reinsurers owe. The
+     aggregate layers behind it cede from `(G_k - T_k)^+` as before. A
+     line on a name both towers use is refused (it would not say which
+     layer it places). The years are ranked on the annual gross loss
+     `G_k`, the joint's first coordinate, as `Panel::apply` ranks a
+     simulated year on its `gross` component.
+   - **A coarse occurrence grid.** `occurrence_source` builds the joint
+     with `fft_bivariate`, which moves or loses mass in three distinct
+     ways. Boundary accumulation: the mass beyond the last point of
+     either axis is added to the last row or column, so the boundary
+     atom stands for the whole tail beyond it, at the boundary's value
+     (`Binomial(2, 0.5)` claims of 1, fully ceded, on a `2 × 2` grid give
+     masses `[0.25, 0.75]` at 0 and 1, not the `[1/3, 2/3]` of
+     conditioning on a loss of at most 1). Periodic aliasing: the FFT's
+     buffer is circular, so mass beyond the buffer (at least twice the
+     grid) wraps onto low cells; `BivariateReport::aliasing_mass`
+     measures it. The tiny-cell filter: `occurrence_source` drops cells
+     below `1e-15` of the total, and `Source::joint` rescales the masses
+     it keeps when they do not sum to 1 within `1e-12`. The ledger ranks
+     the atoms it receives in order of the gross loss and normalizes the
+     rank intervals over the total mass of those atoms (`rank_bounds`
+     divides by the total), so the probabilities of default average to
+     `p` exactly over the source as given, and the row's mean is the
+     expected credit loss of that source, the boundary atom's tail
+     included at the boundary's value, not of the true distribution.
+     Nothing is refused for it; a finer grid shrinks all three.
+   - **The stitched peel** (`Book::occurrence_peel`, #1221, #1226).
+     Each row is its own marginal, and decision (f)'s bad debt is a
+     nonlinear function of several rows at once (the collateral through
+     `(E - C)^+`, the correlation through the gross rank), so neither its
+     marginal nor its mean is available in general. It is booked where
+     every row stays exact. First, every reinsurer whose credit loss can
+     be above 0 (a line, a probability of default above 0 and a recovery
+     below 1) has no collateral and a probability of default that does
+     not move with the gross loss (no correlation, or a certain default).
+     Then `c_r = (1 - R_r) p_r E_r` and layer `l`'s leg is `beta_l X_l`,
+     `beta_l = sum over r of (1 - R_r) p_r s_rl`, its recovery row's atoms
+     scaled. Second, the rows of a recovery less its bad debt (group
+     results, span totals, running nets) must not be moved onto the grid:
+     a per-claim net of `x - sum of (1 - beta_l) c_l(x)` falls between
+     grid points, and the linear split onto the two around it adds a
+     spread that is not there (one claim of 1 fully ceded at `beta = 0.5`
+     nets to 0.5 every year, but split onto 0 and 1 gave an sd of 0.5),
+     while compounding each row's per-claim map separately loses a
+     different tail mass on a short grid, so the running nets did not
+     foot against the group results (#1226). So with bad debt on an
+     occurrence layer, every occurrence layer with a share must cede a
+     fixed share `kappa_l` of each claim (to `1e-12` at every point of
+     the severity's support): its recovery is then `kappa_l` times the
+     gross aggregate, and each running net through the tier `1 - sum of
+     (1 - beta_l) kappa_l` times it, each the gross aggregate's own atoms
+     and masses scaled, exact and losing the same tail. An excess layer
+     beside the bad debt would make a running net the plain net plus the
+     bad debt, two marginals whose joint no row carries, and is refused.
+     With bad debt on an aggregate layer, its rows are a function of the
+     occurrence net alone, so each is its values at the occurrence net's
+     atoms with their masses, not moved onto the grid. Behind an
+     aggregate tower the occurrence layers may carry no bad debt, since
+     the aggregate running nets would then depend on the occurrence net
+     and its bad debt together. Without bad debt (no panel, or every
+     `beta` 0) the stitched peel is the one before, bit for bit. The rest
+     is refused, with a pointer to `occurrence_ledger` over the joint
+     source.
+   - **Labels.** The bad debt rows' labels are the panel's: with a panel,
+     a book whose premium, loss or expense is labelled `reinsurance bad
+     debt` or `<layer> bad debt` for a layer of its towers is refused on
+     every face alike (#1226), the consolidated face included, though it
+     books only the first.
    - **Refused:** a book with a panel and no tower, a panel with a
      `Panel::driver` (a driver ranks simulated years, not a source's
-     atoms; the ledger ranks on the gross loss), and the occurrence
-     ledgers (`occurrence_ledger`, `occurrence_peel`), whose occurrence
-     tier carries no cession by layer. A panel's own errors (a line on a
-     layer the tower lacks, lines that do not sum to 1) pass through.
+     atoms; the ledger ranks on the gross loss), a line on a layer no
+     cover has, a named layer whose lines do not sum to 1, and the cases
+     above on the occurrence ledgers.
    - Without a panel every ledger is the one before, bit for bit.
 
 ## PR plan
@@ -456,6 +547,30 @@ Each PR is one type or method, with its parity tests, bindings and docs.
    1 books `(1 - R)(E - C)^+` exactly, and one collateral nets a
    reinsurer's exposure across both layers. Python and R bindings of
    `Book.panel` follow in a bindings PR.
+
+9. (Done.) **Bad debt by cover and on the occurrence ledgers** (#1221,
+   decision 9): the walk and the peels split the row over the covers by
+   decision (f), each cover's `<cover> bad debt` leg in its own group;
+   `occurrence_ledger` takes a panel whose lines agree exactly across
+   the occurrence tier, and refuses a negative or non-finite cession;
+   the stitched `occurrence_peel` takes one whose bad debt is a fixed
+   multiple of each layer's recovery where every row stays exact (the
+   review of #1226). Validation in
+   `validation/tests/aggregate_reinsurer_default_pnl_layers.rs`: each layer's
+   leg against decision (f) by hand and, at a certain default,
+   `Panel::apply`'s credit loss by layer year by year to `1e-12`, the
+   same on both peels; the occurrence ledger by hand on a joint source,
+   and against an event set simulated through the occurrence tier, the
+   aggregate cover and `Panel::apply` (exact at a certain default,
+   within four standard errors of 20,000 years with the factor); the
+   stitched peel's legs as `beta` times their recovery rows, its mean
+   against the occurrence ledger over `occurrence_source` to `1e-6`, its
+   means footing to `1e-12`, one claim of 1 fully ceded at `beta = 0.5`
+   as a margin of 9.5 with no spread, Poisson(2) claims on a grid of 4
+   points footing against the plain margin, and its refusals; the
+   review's counterexamples (lines of 0 and `1e-10` on a cession of
+   `1e12`, a negative cession, a premium labelled as a bad debt leg) as
+   refusals.
 
 ## Validation
 

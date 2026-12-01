@@ -11,6 +11,10 @@
 //! ledger's identities (legs to group results, group results to the running
 //! nets, the grand result and the total impact) hold at every atom and in
 //! every scenario column to `1e-12`.
+//!
+//! On a walk or a peel the row is split into each cover's `<cover> bad
+//! debt` leg (#1221), whose own checks are in
+//! `aggregate_reinsurer_default_pnl_layers.rs`; here the legs are summed.
 
 use prospicio_aggregate::pnl::{Group, Layout, Leg, Book, Expense, Face, LADDER, Ledger, LegKind, RowKind, Side, Source};
 use prospicio_aggregate::{Layer, Panel, Reinsurer, Tower};
@@ -98,12 +102,31 @@ fn book() -> Book {
         .expense(Expense::loss(0.05))
 }
 
-/// The bad debt row's values (positive, the expected credit loss), from
-/// its signed row (negative on every face).
+/// The bad debt legs, label and signed values (negative): the
+/// consolidated face's one row, or each cover's `<cover> bad debt` leg on a
+/// walk or a peel.
+fn debt_legs(l: &Ledger) -> Vec<(String, Vec<f64>)> {
+    l.rows()
+        .iter()
+        .filter(|r| {
+            matches!(r.kind, RowKind::Leg { .. })
+                && (r.label == BAD_DEBT || r.label.ends_with(" bad debt"))
+        })
+        .map(|r| {
+            assert_eq!(r.leg_kind, Some(LegKind::Loss), "{}", r.label);
+            (r.label.clone(), r.values().to_vec())
+        })
+        .collect()
+}
+
+/// The panel's bad debt at each atom (positive, the expected credit loss):
+/// the sum of its legs.
 fn bad_debt(l: &Ledger) -> Vec<f64> {
-    let row = l.row(BAD_DEBT).expect("a bad debt row");
-    assert_eq!(row.leg_kind, Some(LegKind::Loss));
-    row.values().iter().map(|v| -v).collect()
+    let legs = debt_legs(l);
+    assert!(!legs.is_empty(), "no bad debt leg");
+    (0..l.probs().len())
+        .map(|k| -legs.iter().map(|(_, v)| v[k]).sum::<f64>())
+        .collect()
 }
 
 fn mean(values: &[f64], probs: &[f64]) -> f64 {
@@ -419,16 +442,17 @@ fn a_panel_is_refused_where_it_cannot_apply() {
             .ledger(&source, Some(&tower), Face::Walk)
             .is_err()
     );
-    // The occurrence ledger has no per-layer cession.
+    // A name both towers use is ambiguous for a line on the occurrence
+    // ledger.
     let joint = Source::joint(vec![10.0, 40.0], vec![0.0, 20.0], vec![0.5, 0.5]).unwrap();
     assert!(
-        with.occurrence_ledger(&joint, &tower, None, Face::Walk)
+        with.occurrence_ledger(&joint, &tower, Some(&tower), Face::Walk)
             .is_err()
     );
 }
 
 /// The row counts in the ratios' `L` and leaves the card whole, and the
-/// `All aggregate` span of a peel is the covers' alone.
+/// `All aggregate` span of a peel holds the covers' bad debt legs.
 #[test]
 fn the_bad_debt_in_the_views() {
     let cases = reference("reinsurer_default.csv");
@@ -462,8 +486,14 @@ fn the_bad_debt_in_the_views() {
                     .map(|r| r.values().to_vec())
                     .collect()
             };
-            assert!(!span(&l).is_empty());
-            assert_eq!(span(&l), span(&without));
+            // The span holds every cover, and with them their bad debt.
+            let (with_span, without_span) = (span(&l), span(&without));
+            assert_eq!(with_span.len(), 1);
+            let debt = bad_debt(&l);
+            for k in 0..debt.len() {
+                let want = without_span[0][k] - debt[k];
+                close(with_span[0][k], want, want.abs(), &format!("span at {k}"));
+            }
         }
     }
 }

@@ -98,7 +98,7 @@ fn a_panel_applied_in_javascript_draws_what_the_core_draws() {
     let tower = ok(Tower::from_json(JsValue::from_str(&text)));
     let ceded = ok(tower.apply(&events));
     let panel = tower.panel().unwrap();
-    let after = ok(panel.apply(&ceded, Some(9.0)));
+    let after = ok(panel.apply(&ceded, JsValue::from(9.0)));
 
     let count = prospicio_prob::Poisson::new(3.0).unwrap();
     let want_events = core::simulate_events(&count, &native_sev, 1000, 5).unwrap();
@@ -108,22 +108,22 @@ fn a_panel_applied_in_javascript_draws_what_the_core_draws() {
     assert_eq!(after.n_components(), want.n_components());
     // Some year defaults, so the check is not of zeros.
     assert!(want.draw_matrix().iter().any(|&x| x > 0.0));
-    let by = ok(panel.by_reinsurer(&ceded, Some(9.0)));
+    let by = ok(panel.by_reinsurer(&ceded, JsValue::from(9.0)));
     let want_by = native_panel().by_reinsurer(&want_ceded, 9).unwrap();
     assert_eq!(by.draws().to_vec(), want_by.draw_matrix());
     // The seed defaults to 0, and must be a whole number.
     let zero = native_panel().apply(&want_ceded, 0).unwrap();
     assert_eq!(
-        ok(panel.apply(&ceded, None)).draws().to_vec(),
+        ok(panel.apply(&ceded, JsValue::UNDEFINED)).draws().to_vec(),
         zero.draw_matrix()
     );
-    assert!(panel.apply(&ceded, Some(1.5)).is_err());
-    assert!(panel.apply(&ceded, Some(-1.0)).is_err());
+    assert!(panel.apply(&ceded, JsValue::from(1.5)).is_err());
+    assert!(panel.apply(&ceded, JsValue::from(-1.0)).is_err());
     // A panel whose lines name no layer of the tower is refused on apply.
     let stray = core::Panel::new(vec![core::Reinsurer::new("Re C", 0.1, 0.4).unwrap()])
         .unwrap()
         .line("Re C", "third", 1.0)
         .unwrap();
     let stray = ok(Panel::from_json(JsValue::from_str(&stray.to_json())));
-    assert!(stray.apply(&ceded, None).is_err());
+    assert!(stray.apply(&ceded, JsValue::UNDEFINED).is_err());
 }
