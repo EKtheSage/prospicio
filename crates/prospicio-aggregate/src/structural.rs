@@ -592,9 +592,9 @@ impl<'a> Overlay<'a> {
         let reinsurers = &self.panel.reinsurers;
         let row = self.tower.row(j).expect("a row of the input");
         w.x.clear();
-        for t in 0..n_years {
+        for ceded in &self.ceded[..n_years] {
             w.x.extend(
-                self.ceded[t]
+                ceded
                     .iter()
                     .map(|cols| cols.iter().map(|&c| row[c]).sum::<f64>()),
             );
