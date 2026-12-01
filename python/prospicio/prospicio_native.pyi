@@ -6078,6 +6078,34 @@ class CapeCodFit:
         The underlying chain-ladder projection, with the chain ladder's
         ultimate.
         """
+    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``): the observed
+        cumulative cells of ``column`` of ``triangle``, which the fit was
+        made on, and after each origin's latest age the cells the fit
+        projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
+        more age). Needs a single-segment fit: choose one with
+        ``segment(...)`` and give that segment's triangle
+        (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments, or the triangle's column is not
+            the one the fit was made on (other origins, ages or latest
+            values; a fit of a latest diagonal has no completed triangle
+            yet).
+        """
     @property
     def development(self, /) -> list[int]:
         """
@@ -7394,6 +7422,41 @@ class ChainLadderFit:
     def cdf(self, /) -> list[float]:
         """
         Age-to-ultimate factors, one per age, including the tail.
+        """
+    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``): the observed
+        cumulative cells of ``column`` of ``triangle``, which the fit was
+        made on, and after each origin's latest age the cells the fit
+        projects, ``latest * cdf(latest age) / cdf(age)``, ending at the fit's ultimate (with a tail at one
+        more age). Needs a single-segment fit: choose one with
+        ``segment(...)`` and give that segment's triangle
+        (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments, or the triangle's column is not
+            the one the fit was made on (other origins, ages or latest
+            values; a fit of a latest diagonal has no completed triangle
+            yet).
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import ChainLadder, Triangle
+        >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+        >>> ChainLadder().fit(tri, "paid").completed(tri, "paid").values
+        [[100.0, 150.0], [200.0, 300.0]]
         """
     @property
     def development(self, /) -> list[int]:
@@ -10540,6 +10603,157 @@ class CompartmentalPriors:
     def rrf_effect_sd(self, /) -> tuple:
         """
         Prior on the sd of the origin effects on ``RRF``.
+        """
+
+@final
+class CompletedTriangle:
+    """
+    A fit's completed triangle of one segment and measure: the observed
+    cumulative cells up to each origin's latest age and, after it, the
+    cells the fit projects, each row ending at the fit's ultimate
+    (``docs/design/reserving-v02.md``, decision 38).
+    
+    The chain ladder and Mack fill a projected cell with
+    ``latest * cdf(latest age) / cdf(age)``; the expected-loss methods
+    (expected loss, Bornhuetter-Ferguson, Benktander, Cape Cod) let their
+    reserve emerge by the same pattern, so a Bornhuetter-Ferguson cell is
+    ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``. With a
+    tail the grid has one more age, one development period past the
+    oldest, where every row is at its ultimate. A cell the triangle does
+    not observe at or before an origin's latest age stays missing.
+    
+    From the ODP or Mack bootstrap, a projected cell is the mean of its
+    simulated cumulative value, with its standard deviation (``std_dev``)
+    and percentiles at ``levels`` (``percentiles``).
+    
+    Grids (``values``, ``status``, ``incremental``, ``std_dev``) are
+    nested lists indexed ``[origin][development]``; ``numpy.asarray``
+    gives the 2-D array. A fit's ``completed(triangle, column)`` makes one.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import ChainLadder, Triangle
+    >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+    >>> full = ChainLadder().fit(tri, "paid").completed(tri, "paid")
+    >>> full.values
+    [[100.0, 150.0], [200.0, 300.0]]
+    >>> full.status
+    [['observed', 'observed'], ['observed', 'projected']]
+    """
+    def __repr__(self, /) -> str: ...
+    def _repr_html_(self, /) -> str: ...
+    @property
+    def column(self, /) -> str:
+        """
+        The measure column.
+        """
+    @property
+    def development(self, /) -> list[int]:
+        """
+        Development ages in months, youngest first: the fit's ages and,
+        with ``has_tail_age``, one more for the tail.
+        """
+    @property
+    def has_tail_age(self, /) -> bool:
+        """
+        Whether the last age is the tail's, one development period past the
+        triangle's oldest age, where every projected row is at its ultimate.
+        """
+    @property
+    def incremental(self, /) -> list[list[float]]:
+        """
+        Incremental values ``[origin][development]``: each cumulative value
+        less the one at the age before; ``nan`` where either is missing.
+        """
+    @property
+    def latest_position(self, /) -> list[int]:
+        """
+        Development position (from 0) of each origin's latest observed value.
+        """
+    @property
+    def levels(self, /) -> list[float] |None:
+        """
+        The percentile levels of the projected cells, each in ``[0, 1]``;
+        ``None`` from a point estimate.
+        """
+    @property
+    def n_sims(self, /) -> int |None:
+        """
+        The number of simulations behind each projected cell; ``None`` from
+        a point estimate.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin periods, oldest first.
+        """
+    @property
+    def percentiles(self, /) -> list[list[list[float]]] |None:
+        """
+        Percentiles of each projected cell ``[origin][development][level]``,
+        in the order of ``levels``, ``nan`` for any other cell; ``None``
+        from a point estimate. A percentile is the smallest simulated value
+        with at least that share of the simulations at or below it.
+        """
+    @property
+    def reserves(self, /) -> list[float]:
+        """
+        Each origin's reserve as the completed triangle has it: its last
+        value less its latest observed one.
+        """
+    @property
+    def status(self, /) -> list[list[str]]:
+        """
+        What each cell holds, ``[origin][development]``: ``"observed"``,
+        ``"projected"`` or ``"missing"``.
+        """
+    @property
+    def std_dev(self, /) -> list[list[float]] |None:
+        """
+        Standard deviation of each projected cell ``[origin][development]``,
+        ``nan`` for any other cell; ``None`` from a point estimate.
+        """
+    def to_frame(self, /) -> Any:
+        """
+        One row per cell with a value: ``origin``, ``development``,
+        ``value`` (cumulative), ``incremental``, ``projected`` (1.0 for a
+        projected cell, 0.0 for an observed one) and, from a bootstrap,
+        ``std_dev`` and one column per level (``q05``, ``q50``, ``q95``,
+        ``q99.5``), ``nan`` on observed rows. Needs pandas.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    def to_string(self, /, max_rows: int = ..., max_cols: int = ...) -> str:
+        """
+        The grid as text: the origins down and the ages across, blank where
+        a cell is missing, the values right of each origin's latest age the
+        projected ones.
+        
+        Parameters
+        ----------
+        max_rows : int, default 20
+            Origins shown before the middle ones are left out; 0 for no
+            limit.
+        max_cols : int, default 12
+            Development ages shown before the middle ones are left out; 0
+            for no limit.
+        
+        Returns
+        -------
+        str
+        """
+    @property
+    def ultimate(self, /) -> list[float]:
+        """
+        The ultimate each row ends at: the fit's, or from a bootstrap the
+        mean of the simulated ultimates.
+        """
+    @property
+    def values(self, /) -> list[list[float]]:
+        """
+        Cumulative values ``[origin][development]``, ``nan`` where missing.
         """
 
 @final
@@ -15782,6 +15996,34 @@ class ExpectedLossFit:
         """
         The underlying chain-ladder projection, with the chain ladder's
         ultimate.
+        """
+    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``): the observed
+        cumulative cells of ``column`` of ``triangle``, which the fit was
+        made on, and after each origin's latest age the cells the fit
+        projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
+        more age). Needs a single-segment fit: choose one with
+        ``segment(...)`` and give that segment's triangle
+        (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments, or the triangle's column is not
+            the one the fit was made on (other origins, ages or latest
+            values; a fit of a latest diagonal has no completed triangle
+            yet).
         """
     @property
     def development(self, /) -> list[int]:
@@ -25171,6 +25413,39 @@ class MackBootstrapFit:
         ``centre_residuals=True``, the default, without a tail or with a
         constant one (an estimated tail's refit has its own mean).
         """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread: the mean, standard deviation and percentiles at
+        ``levels`` of the cell's simulated cumulative value, the latest
+        value plus the simulation's increments up to the cell. Each row's
+        last mean is the latest value plus the mean simulated reserve; with
+        a tail the grid has one more age. It reads the cells the fit kept,
+        so the fit must come from ``fit(..., cells=True)``. Needs a
+        single-segment fit: choose one with ``segment(...)`` and give that
+        segment's triangle (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; 0.05, 0.5 and 0.95 by
+            default.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept no cells.
+        ValueError
+            If the fit has several segments, a level is outside ``[0, 1]``,
+            or the triangle's column is not the one the fit was made on.
+        """
     @property
     def development(self, /) -> list[int]:
         """
@@ -25503,6 +25778,34 @@ class MackFit:
             ``drop_low``; use ``MackBootstrap.one_year``, which follows
             them), or the latest values do not lie on one calendar diagonal
             with one new origin per period.
+        """
+    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``): the observed
+        cumulative cells of ``column`` of ``triangle``, which the fit was
+        made on, and after each origin's latest age the cells the fit
+        projects, ``latest * cdf(latest age) / cdf(age)`` (the chain ladder's; a standard error per cell is #1249), ending at the fit's ultimate (with a tail at one
+        more age). Needs a single-segment fit: choose one with
+        ``segment(...)`` and give that segment's triangle
+        (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments, or the triangle's column is not
+            the one the fit was made on (other origins, ages or latest
+            values; a fit of a latest diagonal has no completed triangle
+            yet).
         """
     @property
     def development(self, /) -> list[int]:
@@ -28858,6 +29161,39 @@ class OdpBootstrapFit:
         """
         The deterministic volume-weighted chain ladder the bootstrap is
         centred on, with the bootstrap's tail.
+        """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread: the mean, standard deviation and percentiles at
+        ``levels`` of the cell's simulated cumulative value, the latest
+        value plus the simulation's increments up to the cell. Each row's
+        last mean is the latest value plus the mean simulated reserve; with
+        a tail the grid has one more age. It reads the cells the fit kept,
+        so the fit must come from ``fit(..., cells=True)``. Needs a
+        single-segment fit: choose one with ``segment(...)`` and give that
+        segment's triangle (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; 0.05, 0.5 and 0.95 by
+            default.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept no cells.
+        ValueError
+            If the fit has several segments, a level is outside ``[0, 1]``,
+            or the triangle's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
