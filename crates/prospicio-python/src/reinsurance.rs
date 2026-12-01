@@ -1,14 +1,16 @@
 //! `prospicio.reinsurance`: wrappers over `prospicio_aggregate::reinsurance`
 //! (layers and towers, applied to simulated losses or on the grid).
 
+use numpy::{PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray, PyUntypedArrayMethods};
 use prospicio_aggregate::{
     AnnualGrids, Commission, DealScale, Deduction, EventSet, Layer, LayerStatistics,
     LimitAllocation, LossSensitivePremium, Panel, Payout, Reinsurer, StructuralPanel,
     StructuralReinsurer, Tower, TowerGrids, TowerPrice, ViewPrice,
 };
 use prospicio_prob::PredictiveDistribution;
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyMemoryView, PyString};
 use std::collections::HashMap;
 
 use crate::aggregate::{
@@ -4178,6 +4180,117 @@ impl PyPanel {
     }
 }
 
+/// What a structural panel's number must not be: a `bool` or NumPy
+/// `bool_`, text, or a byte buffer (`bytes`, `bytearray`, `memoryview`),
+/// each of which `float()` or a sequence of floats would otherwise read
+/// as numbers. Gives the refused type's name.
+fn refused_as_number(obj: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let refused = obj.is_instance_of::<PyBool>()
+        || obj.is_instance_of::<PyString>()
+        || obj.is_instance_of::<PyBytes>()
+        || obj.is_instance_of::<PyByteArray>()
+        || obj.is_instance_of::<PyMemoryView>();
+    let ty = obj.get_type();
+    let numpy_bool =
+        ty.module()?.to_cow()? == "numpy" && matches!(&*ty.name()?.to_cow()?, "bool" | "bool_");
+    Ok((refused || numpy_bool).then(|| ty.name().map(|n| n.to_string()).unwrap_or_default()))
+}
+
+/// A real number: an `int`, a `float` or a NumPy integer or float scalar.
+/// A `bool`, text and bytes are refused with a `TypeError` rather than
+/// read as numbers.
+pub(crate) struct Real(pub(crate) f64);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for Real {
+    type Error = PyErr;
+
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <f64 as FromPyObject<'a, 'py>>::INPUT_TYPE;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Some(name) = refused_as_number(&obj)? {
+            return Err(PyTypeError::new_err(format!(
+                "expected an int or a float, not {name}"
+            )));
+        }
+        obj.extract::<f64>().map(Real).map_err(|_| {
+            PyTypeError::new_err(format!(
+                "expected an int or a float, not {}",
+                obj.get_type()
+                    .name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default()
+            ))
+        })
+    }
+}
+
+/// Real numbers in order: a 1-D NumPy array of integers or floats, or a
+/// sequence (a list, a tuple, a `range`) of [`Real`]s. Text and byte
+/// buffers, which would read as sequences of numbers, a boolean array and
+/// a `bool` element are refused with a `TypeError`.
+pub(crate) struct Reals(pub(crate) Vec<f64>);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for Reals {
+    type Error = PyErr;
+
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <Vec<f64> as FromPyObject<'a, 'py>>::INPUT_TYPE;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Some(name) = refused_as_number(&obj)? {
+            return Err(PyTypeError::new_err(format!(
+                "expected a sequence of numbers, not {name}"
+            )));
+        }
+        if let Ok(array) = obj.cast::<PyUntypedArray>() {
+            let dtype = array.dtype();
+            if !matches!(dtype.kind(), b'i' | b'u' | b'f') || array.ndim() != 1 {
+                return Err(PyTypeError::new_err(format!(
+                    "expected a 1-D array of integers or floats, not a {}-D array of {}",
+                    array.ndim(),
+                    dtype.str()?
+                )));
+            }
+            let floats = obj.call_method1("astype", ("float64",))?;
+            let floats: PyReadonlyArray1<'_, f64> = floats.extract()?;
+            return Ok(Reals(floats.as_array().iter().copied().collect()));
+        }
+        let items = obj.try_iter().map_err(|_| {
+            PyTypeError::new_err(format!(
+                "expected a sequence of numbers, not {}",
+                obj.get_type()
+                    .name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default()
+            ))
+        })?;
+        let mut values = Vec::new();
+        for (i, item) in items.enumerate() {
+            let item = item?;
+            let Real(x) = item.extract().map_err(|e: PyErr| {
+                PyTypeError::new_err(format!("element {i}: {}", e.value(obj.py())))
+            })?;
+            values.push(x);
+        }
+        Ok(Reals(values))
+    }
+}
+
+/// A count of years: an `int` (not a `bool`) from 0.
+pub(crate) struct Count(pub(crate) usize);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for Count {
+    type Error = PyErr;
+
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <usize as FromPyObject<'a, 'py>>::INPUT_TYPE;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if obj.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err("expected an int, not bool"));
+        }
+        obj.extract::<usize>().map(Count)
+    }
+}
+
 /// A reinsurer that fails when its share of the industry's loss exceeds
 /// its capital, for a :class:`StructuralPanel`
 /// (``docs/design/reinsurer-default-structural.md``).
@@ -4205,6 +4318,10 @@ impl PyPanel {
 ///     Collateral held against this reinsurer, netted once across all its
 ///     layers (and over a term used up across its years in default):
 ///     finite and non-negative.
+///
+/// Each number is an ``int``, a ``float`` or a NumPy integer or float
+/// scalar; a ``bool`` (or NumPy ``bool_``), text and bytes raise
+/// ``TypeError`` rather than being read as numbers.
 /// pro_rata_estate : bool, default False
 ///     Whether the recovery is the estate's pro-rata share.
 ///
@@ -4228,15 +4345,17 @@ pub(crate) struct PyStructuralReinsurer {
 #[pymethods]
 impl PyStructuralReinsurer {
     #[new]
-    #[pyo3(signature = (name, market_share, capital, recovery, collateral = 0.0, pro_rata_estate = false))]
+    #[pyo3(signature = (name, market_share, capital, recovery, collateral = Real(0.0), pro_rata_estate = false))]
     fn new(
         name: &str,
-        market_share: f64,
-        capital: f64,
-        recovery: f64,
-        collateral: f64,
+        market_share: Real,
+        capital: Real,
+        recovery: Real,
+        collateral: Real,
         pro_rata_estate: bool,
     ) -> PyResult<Self> {
+        let (Real(market_share), Real(capital), Real(recovery), Real(collateral)) =
+            (market_share, capital, recovery, collateral);
         let inner = StructuralReinsurer::new(name, market_share, capital, recovery)
             .and_then(|r| r.collateral(collateral))
             .map(|r| r.pro_rata_estate(pro_rata_estate))
@@ -4355,7 +4474,8 @@ impl PyStructuralPanel {
     /// layer : str
     ///     A layer's name.
     /// line : float
-    ///     In ``(0, 1]``.
+    ///     In ``(0, 1]``: an ``int``, a ``float`` or a NumPy integer or
+    ///     float scalar (a ``bool`` and text raise ``TypeError``).
     ///
     /// Returns
     /// -------
@@ -4366,11 +4486,11 @@ impl PyStructuralPanel {
     /// ValueError
     ///     For a reinsurer not on the panel, an empty layer name, a line out
     ///     of range or a line given twice.
-    fn with_line(&self, reinsurer: &str, layer: &str, line: f64) -> PyResult<Self> {
+    fn with_line(&self, reinsurer: &str, layer: &str, line: Real) -> PyResult<Self> {
         let inner = self
             .inner
             .clone()
-            .line(reinsurer, layer, line)
+            .line(reinsurer, layer, line.0)
             .map_err(to_py)?;
         Ok(Self { inner })
     }
@@ -4402,7 +4522,12 @@ impl PyStructuralPanel {
     ///     or ``apply_annual``, labelled or not).
     /// industry_loss : sequence of float
     ///     The industry's loss in each simulated year, finite and
-    ///     non-negative, one per year in the result's order.
+    ///     non-negative, one per year in the result's order: a list, a
+    ///     tuple or a ``range`` of ``int`` and ``float`` values (NumPy
+    ///     scalars too), or a 1-D NumPy array of integers or floats. Text,
+    ///     ``bytes``, ``bytearray``, a ``memoryview``, a ``bool`` element
+    ///     and a boolean array raise ``TypeError`` rather than being read
+    ///     as numbers.
     ///
     /// Returns
     /// -------
@@ -4420,11 +4545,11 @@ impl PyStructuralPanel {
         &self,
         py: Python<'_>,
         result: PyRef<'_, PyPredictiveDistribution>,
-        industry_loss: Vec<f64>,
+        industry_loss: Reals,
     ) -> PyResult<PyPredictiveDistribution> {
         let (panel, pd) = (&self.inner, &result.inner);
         let inner = py
-            .detach(|| panel.apply(pd, &industry_loss))
+            .detach(|| panel.apply(pd, &industry_loss.0))
             .map_err(to_py)?;
         Ok(PyPredictiveDistribution { inner })
     }
@@ -4464,11 +4589,11 @@ impl PyStructuralPanel {
         &self,
         py: Python<'_>,
         result: PyRef<'_, PyPredictiveDistribution>,
-        industry_loss: Vec<f64>,
+        industry_loss: Reals,
     ) -> PyResult<PyPredictiveDistribution> {
         let (panel, pd) = (&self.inner, &result.inner);
         let inner = py
-            .detach(|| panel.by_reinsurer(pd, &industry_loss))
+            .detach(|| panel.by_reinsurer(pd, &industry_loss.0))
             .map_err(to_py)?;
         Ok(PyPredictiveDistribution { inner })
     }
@@ -4491,7 +4616,7 @@ impl PyStructuralPanel {
     ///     The term's years, at least 1.
     /// industry_loss : sequence of float
     ///     One value per path-year, path-major: year ``t`` (from 0) of path
-    ///     ``j`` at ``j * n_years + t``.
+    ///     ``j`` at ``j * n_years + t``, of the types :meth:`apply` takes.
     ///
     /// Returns
     /// -------
@@ -4522,12 +4647,12 @@ impl PyStructuralPanel {
         &self,
         py: Python<'_>,
         result: PyRef<'_, PyPredictiveDistribution>,
-        n_years: usize,
-        industry_loss: Vec<f64>,
+        n_years: Count,
+        industry_loss: Reals,
     ) -> PyResult<PyPredictiveDistribution> {
         let (panel, pd) = (&self.inner, &result.inner);
         let inner = py
-            .detach(|| panel.apply_term(pd, n_years, &industry_loss))
+            .detach(|| panel.apply_term(pd, n_years.0, &industry_loss.0))
             .map_err(to_py)?;
         Ok(PyPredictiveDistribution { inner })
     }
@@ -4561,12 +4686,12 @@ impl PyStructuralPanel {
         &self,
         py: Python<'_>,
         result: PyRef<'_, PyPredictiveDistribution>,
-        n_years: usize,
-        industry_loss: Vec<f64>,
+        n_years: Count,
+        industry_loss: Reals,
     ) -> PyResult<PyPredictiveDistribution> {
         let (panel, pd) = (&self.inner, &result.inner);
         let inner = py
-            .detach(|| panel.by_reinsurer_term(pd, n_years, &industry_loss))
+            .detach(|| panel.by_reinsurer_term(pd, n_years.0, &industry_loss.0))
             .map_err(to_py)?;
         Ok(PyPredictiveDistribution { inner })
     }

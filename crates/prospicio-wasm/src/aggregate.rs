@@ -191,6 +191,53 @@ impl EventSet {
         Ok(Self { inner })
     }
 
+    /// The event set with each loss labelled (`EventSet::with_labels`), so
+    /// that applying a tower keeps one component per label combination:
+    /// `labels` is an object from each label dimension's name to one string
+    /// per loss, in the order of `losses` (year by year, each year's losses
+    /// in order), the dimensions in the object's key order, as
+    /// `{ peril: ["wind", "flood", "wind"] }`. A label that is not a string
+    /// throws a `TypeError` rather than being converted.
+    #[wasm_bindgen(js_name = withLabels)]
+    pub fn with_labels(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Record<string, string[]>")] labels: JsValue,
+    ) -> Result<EventSet, JsValue> {
+        if !labels.is_object() || Array::is_array(&labels) || labels.is_function() {
+            return Err(js_sys::TypeError::new(
+                "labels must be an object from each label dimension to an array of strings",
+            )
+            .into());
+        }
+        let mut dims = Vec::new();
+        for entry in js_sys::Object::entries(labels.unchecked_ref()).iter() {
+            let entry = Array::from(&entry);
+            let dim = entry.get(0).as_string().unwrap_or_default();
+            let values = entry.get(1);
+            if !Array::is_array(&values) {
+                return Err(js_sys::TypeError::new(&format!(
+                    "labels.{dim} must be an array of strings"
+                ))
+                .into());
+            }
+            let values = Array::from(&values)
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    v.as_string().ok_or_else(|| {
+                        JsValue::from(js_sys::TypeError::new(&format!(
+                            "labels.{dim}[{i}] must be a string, got {}",
+                            kind_of(&v)
+                        )))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            dims.push((dim, values));
+        }
+        let inner = self.inner.clone().with_labels(dims).map_err(err)?;
+        Ok(Self { inner })
+    }
+
     /// The number of simulated years.
     #[wasm_bindgen(getter, js_name = nSims)]
     pub fn n_sims(&self) -> usize {
@@ -254,18 +301,53 @@ fn count(x: f64, name: &str) -> Result<usize, JsError> {
 /// argument does for a `BigInt`.
 fn number_of(value: &JsValue, name: &str) -> Result<f64, JsValue> {
     value.as_f64().ok_or_else(|| {
-        let kind = if value.is_null() {
-            "null".to_string()
-        } else if Array::is_array(value) {
-            "an array".to_string()
-        } else {
-            value.js_typeof().as_string().unwrap_or_default()
-        };
         js_sys::TypeError::new(&format!(
-            "{name} must be a number, a whole number from 0 to Number.MAX_SAFE_INTEGER (2^53 - 1), got {kind}"
+            "{name} must be a number, a whole number from 0 to Number.MAX_SAFE_INTEGER (2^53 - 1), got {}",
+            kind_of(value)
         ))
         .into()
     })
+}
+
+/// What a value is, for an argument's `TypeError`: `null`, `an array`, or
+/// its `typeof`.
+fn kind_of(value: &JsValue) -> String {
+    if value.is_null() {
+        "null".to_string()
+    } else if Array::is_array(value) {
+        "an array".to_string()
+    } else {
+        value.js_typeof().as_string().unwrap_or_default()
+    }
+}
+
+/// A name argument: a string primitive. The glue of a `&str` argument
+/// encodes what it is given as `String(x)` does, so that `1` and `null`
+/// would arrive as `"1"` and `"null"`; anything that is not a string
+/// throws a `TypeError` instead.
+fn string_of(value: &JsValue, name: &str) -> Result<String, JsValue> {
+    value.as_string().ok_or_else(|| {
+        js_sys::TypeError::new(&format!("{name} must be a string, got {}", kind_of(value))).into()
+    })
+}
+
+/// A share of a layer (`line`): a number primitive from above 0 to 1.
+/// Anything that is not a number throws a `TypeError`, a number outside
+/// the range (or NaN) a `RangeError`.
+fn fraction_of(value: &JsValue, name: &str) -> Result<f64, JsValue> {
+    let x = value.as_f64().ok_or_else(|| {
+        JsValue::from(js_sys::TypeError::new(&format!(
+            "{name} must be a number above 0 and at most 1, got {}",
+            kind_of(value)
+        )))
+    })?;
+    if !(x > 0.0 && x <= 1.0) {
+        return Err(js_sys::RangeError::new(&format!(
+            "{name} must be above 0 and at most 1, got {x}"
+        ))
+        .into());
+    }
+    Ok(x)
 }
 
 /// A seed argument: 0 when omitted (`undefined`), otherwise a number
@@ -672,22 +754,25 @@ impl StructuralPanel {
 
     /// The same panel with reinsurer `reinsurer` writing `line` (in
     /// `(0, 1]`, a number) of layer `layer`'s ceded loss. Throws on an
-    /// unknown reinsurer, an empty layer name, a line out of range or a
-    /// second line of the same reinsurer on the layer, and a `TypeError` on
-    /// a line that is not a number. Whether the layer is in the tower, and
+    /// unknown reinsurer, an empty layer name or a second line of the same
+    /// reinsurer on the layer; a `TypeError` on a name that is not a string
+    /// or a line that is not a number, and a `RangeError` on a line that is
+    /// not above 0 and at most 1. Whether the layer is in the tower, and
     /// whether its lines sum to 1, is checked when the panel is applied.
     #[wasm_bindgen(js_name = withLine)]
     pub fn with_line(
         &self,
-        reinsurer: &str,
-        layer: &str,
+        #[wasm_bindgen(unchecked_param_type = "string")] reinsurer: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] layer: JsValue,
         #[wasm_bindgen(unchecked_param_type = "number")] line: JsValue,
     ) -> Result<StructuralPanel, JsValue> {
-        let line = number_of(&line, "line")?;
+        let reinsurer = string_of(&reinsurer, "reinsurer")?;
+        let layer = string_of(&layer, "layer")?;
+        let line = fraction_of(&line, "line")?;
         Ok(self
             .inner
             .clone()
-            .line(reinsurer, layer, line)
+            .line(&reinsurer, &layer, line)
             .map(|inner| StructuralPanel { inner })
             .map_err(err)?)
     }

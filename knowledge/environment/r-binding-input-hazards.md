@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: Input hazards when R and Python values cross into Rust
-description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart.
+description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart; pyo3 reads True as 1.0 and bytes as a sequence of numbers (PR #1258).
 tags: [environment, bindings, r, python, extendr, floating-point]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-30T00:00:00Z }
@@ -13,6 +13,9 @@ sources:
   - id: payout-review
     resource: process:local-session, PR #1239 (branch claude/v050-payout-bindings-1231)
     title: Fixing the review of the payout bindings, 2026-11-30
+  - id: structural-review
+    resource: process:local-session, PR #1258 (branch t3/1242-structural-bindings)
+    title: Fixing the review of the structural panel bindings, 2026-12-01
 ---
 
 # Input hazards when R and Python values cross into Rust
@@ -46,3 +49,15 @@ sources:
   written the first way sat an ulp above the plan's attainable maximum and
   `DividendPlan::balance` refused it. Bounds compared against a caller's
   target take a slack of a few ulps of the premium.
+- **PyO3 reads booleans and bytes as numbers.** pyo3 0.29's `f64`
+  extraction takes `True` as 1.0 (a `bool` is an `int`), and `Vec<f64>`
+  refuses a `str` but takes `bytes`, `bytearray` and a `memoryview` as
+  sequences of byte values, so `StructuralPanel.apply(result, b"01")`
+  read an industry loss of `[48, 49]` (PR #1258's review). The structural
+  panel's arguments now go through `Real`, `Reals` and `Count`
+  (`crates/prospicio-python/src/reinsurance.rs`), `FromPyObject` types
+  that refuse a `bool` or NumPy `bool_`, text and byte buffers, take a 1-D
+  NumPy array of integers or floats, and keep the stub's `float` and
+  `Sequence[float]` through `INPUT_TYPE`. pyo3 0.29 names the argument of
+  a failed extraction in a note (`while processing 'capital'`, in
+  `__notes__`), not in the message.

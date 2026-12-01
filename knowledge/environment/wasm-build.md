@@ -99,6 +99,15 @@ it.
   elements must be numbers is taken as a `JsValue` and read element by
   element with `JsValue::as_f64`; `StructuralPanel`'s `industryLoss`
   does so and throws a `TypeError` naming the index (#1242).
+- **A `&str` argument stringifies.** The glue of a `&str` argument
+  encodes what it is given with `TextEncoder.encode`, which converts
+  with `String(x)`, so `withLine(1, ...)` and `withLine(null, ...)` would
+  name a reinsurer `"1"` or `"null"` and `undefined` an empty name
+  (PR #1258's review). A name that must be a string is taken as a
+  `JsValue` and read with `JsValue::as_string`, which is `None` for
+  anything but a string primitive; `StructuralPanel.withLine` does so for
+  both names and throws a `TypeError`, and reads its line as a number
+  above 0 and at most 1 with a `RangeError` outside it.
 - **Rayon without threads.** `wasm32-unknown-unknown` has no threads;
   Rayon's global pool then runs on the calling thread. The ODP bootstrap's
   draws and a tower's cessions equal the native ones bit for bit, since

@@ -37252,7 +37252,12 @@ class StructuralPanel:
             or ``apply_annual``, labelled or not).
         industry_loss : sequence of float
             The industry's loss in each simulated year, finite and
-            non-negative, one per year in the result's order.
+            non-negative, one per year in the result's order: a list, a
+            tuple or a ``range`` of ``int`` and ``float`` values (NumPy
+            scalars too), or a 1-D NumPy array of integers or floats. Text,
+            ``bytes``, ``bytearray``, a ``memoryview``, a ``bool`` element
+            and a boolean array raise ``TypeError`` rather than being read
+            as numbers.
         
         Returns
         -------
@@ -37287,7 +37292,7 @@ class StructuralPanel:
             The term's years, at least 1.
         industry_loss : sequence of float
             One value per path-year, path-major: year ``t`` (from 0) of path
-            ``j`` at ``j * n_years + t``.
+            ``j`` at ``j * n_years + t``, of the types :meth:`apply` takes.
         
         Returns
         -------
@@ -37397,7 +37402,8 @@ class StructuralPanel:
         layer : str
             A layer's name.
         line : float
-            In ``(0, 1]``.
+            In ``(0, 1]``: an ``int``, a ``float`` or a NumPy integer or
+            float scalar (a ``bool`` and text raise ``TypeError``).
         
         Returns
         -------
@@ -37440,6 +37446,10 @@ class StructuralReinsurer:
         Collateral held against this reinsurer, netted once across all its
         layers (and over a term used up across its years in default):
         finite and non-negative.
+    
+    Each number is an ``int``, a ``float`` or a NumPy integer or float
+    scalar; a ``bool`` (or NumPy ``bool_``), text and bytes raise
+    ``TypeError`` rather than being read as numbers.
     pro_rata_estate : bool, default False
         Whether the recovery is the estate's pro-rata share.
     
@@ -37456,7 +37466,7 @@ class StructuralReinsurer:
     >>> r.market_share, r.capital, r.pro_rata_estate
     (0.1, 50.0, True)
     """
-    def __new__(cls, /, name: str, market_share: float, capital: float, recovery: float, collateral: float = 0.0, pro_rata_estate: bool = False) -> StructuralReinsurer: ...
+    def __new__(cls, /, name: str, market_share: float, capital: float, recovery: float, collateral: float = ..., pro_rata_estate: bool = False) -> StructuralReinsurer: ...
     def __repr__(self, /) -> str: ...
     @property
     def capital(self, /) -> float:

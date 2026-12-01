@@ -216,3 +216,57 @@ test("a structural panel: built from objects, applied with an industry loss, ove
   assert.throws(() => sole.apply(ceded, [100, 800]), /3 simulated years/);
   assert.throws(() => sole.applyTerm(term, "2", [0, 0, 0, 0]), TypeError);
 });
+
+test("a labelled structural example, from the events to the panel's results", () => {
+  // Year 1: a wind loss of 15 and a flood loss of 12; year 2: wind 25.
+  const events = p.EventSet.fromYears([[15, 12], [25]]).withLabels({ peril: ["wind", "flood", "wind"] });
+  const layer = {
+    aggregate_deductible: 0, aggregate_limit: "inf", attachment: 10, basis: "loss", limit: 10,
+    name: "10x10", premium: 0, pro_rata_time: false, reinstatement_rates: [], share: 1,
+  };
+  const tower = p.Tower.fromJson({ format: "risk_rs.tower", format_version: 1, stages: [[layer]] });
+  const ceded = tower.apply(events);
+  assert.deepEqual(ceded.dims, ["kind", "layer", "peril"]);
+  assert.deepEqual(column(ceded, "ceded", "10x10", "flood"), [2, 0]);
+  assert.deepEqual(column(ceded, "ceded", "10x10", "wind"), [5, 10]);
+  const panel = new p.StructuralPanel([
+    { name: "Re A", marketShare: 0.1, capital: 50, recovery: 0 },
+    { name: "Re B", marketShare: 0.2, capital: 1000, recovery: 0 },
+  ])
+    .withLine("Re A", "10x10", 0.5)
+    .withLine("Re B", "10x10", 0.5);
+  // Re A owes 0.1 x 600 = 60 > 50 in year 1 and fails; Re B owes 120 < 1000.
+  // Its half of the 7 ceded is lost, summed across the perils.
+  const after = panel.apply(ceded, [600, 0]);
+  assert.deepEqual(after.dims, ["kind", "layer", "peril"]);
+  assert.deepEqual(column(after, "credit_loss", "10x10", ""), [3.5, 0]);
+  assert.deepEqual(column(after, "ceded", "10x10", "wind"), [5, 10]);
+  // The tower's labelled components keep their order; the panel's new
+  // ones follow with an empty label.
+  assert.deepEqual(after.components, [
+    ["gross", "ground_up", "flood"], ["gross", "ground_up", "wind"],
+    ["ceded", "10x10", "flood"], ["ceded", "10x10", "wind"],
+    ["net", "retained", "flood"], ["net", "retained", "wind"],
+    ["credit_loss", "10x10", ""], ["recovered", "10x10", ""], ["net_after_default", "retained", ""],
+  ]);
+  assert.deepEqual(column(after, "recovered", "10x10", ""), [3.5, 10]);
+  assert.deepEqual(column(after, "net_after_default", "retained", ""), [23.5, 15]);
+  const by = panel.byReinsurer(ceded, [600, 0]);
+  assert.deepEqual(by.dims, ["kind", "reinsurer"]);
+  assert.deepEqual(column(by, "default", "Re A"), [1, 0]);
+  assert.deepEqual(column(by, "default", "Re B"), [0, 0]);
+  assert.deepEqual(column(by, "credit_loss", "Re A"), [3.5, 0]);
+  // Names must be strings and a line a number above 0 and at most 1.
+  const bare = new p.StructuralPanel([{ name: "Re A", marketShare: 0.1, capital: 50, recovery: 0 }]);
+  for (const bad of [1, null, undefined, true, {}]) {
+    assert.throws(() => bare.withLine(bad, "10x10", 0.5), (e) => e instanceof TypeError && /reinsurer must be a string/.test(e.message));
+    assert.throws(() => bare.withLine("Re A", bad, 0.5), (e) => e instanceof TypeError && /layer must be a string/.test(e.message));
+  }
+  assert.throws(() => bare.withLine("Re A", "10x10", "0.5"), (e) => e instanceof TypeError && /line must be a number above 0 and at most 1/.test(e.message));
+  for (const bad of [0, -0.5, 1.5, NaN]) {
+    assert.throws(() => bare.withLine("Re A", "10x10", bad), (e) => e instanceof RangeError && /line must be above 0 and at most 1/.test(e.message));
+  }
+  assert.equal(bare.withLine("Re A", "10x10", 0.5).reinsurers.length, 1);
+  assert.throws(() => p.EventSet.fromYears([[15]]).withLabels({ peril: [1] }), TypeError);
+  assert.throws(() => p.EventSet.fromYears([[15]]).withLabels([["peril", ["wind"]]]), TypeError);
+});

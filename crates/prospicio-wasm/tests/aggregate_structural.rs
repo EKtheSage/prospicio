@@ -1,6 +1,6 @@
 //! The structural reinsurer panel in JavaScript (#1242): built from plain
 //! objects, applied to one-year and term results with the core's values bit
-//! for bit, a labelled result, hand-worked values from
+//! for bit, a labelled result built in JavaScript, hand-worked values from
 //! `docs/design/reinsurer-default-structural.md`, and the arguments that are
 //! refused rather than converted.
 
@@ -65,9 +65,9 @@ fn panel() -> StructuralPanel {
         ("proRataEstate", true.into()),
     ]);
     let p = ok(StructuralPanel::new(Array::of2(&a, &b).into()));
-    let p = ok(p.with_line("Re A", "first", 0.6.into()));
-    let p = ok(p.with_line("Re B", "first", 0.4.into()));
-    ok(p.with_line("Re B", "second", 1.0.into()))
+    let p = ok(p.with_line("Re A".into(), "first".into(), 0.6.into()));
+    let p = ok(p.with_line("Re B".into(), "first".into(), 0.4.into()));
+    ok(p.with_line("Re B".into(), "second".into(), 1.0.into()))
 }
 
 /// Deterministic years: losses that reach both layers, and an industry loss
@@ -141,7 +141,7 @@ fn the_rust_doc_example_and_its_getters() {
     let p = ok(StructuralPanel::new(
         Array::of1(&reinsurer("Re A", 0.1, 50.0, 0.25)).into(),
     ));
-    let p = ok(p.with_line("Re A", "10 xs 10", 1.0.into()));
+    let p = ok(p.with_line("Re A".into(), "10 xs 10".into(), 1.0.into()));
     let years = ok(tower.apply_annual(vec![5.0, 25.0, 25.0]));
     let after = ok(p.apply(
         &years,
@@ -165,21 +165,32 @@ fn the_rust_doc_example_and_its_getters() {
 
 #[wasm_bindgen_test]
 fn a_labelled_result_gets_an_empty_label() {
-    // JavaScript has no labelled event sets: the result comes from Rust,
-    // as a tower result does in a JavaScript program that receives one.
-    let events = core::EventSet::from_years(vec![vec![15.0, 12.0], vec![25.0]], 0)
+    // Built in JavaScript: the events labelled with `withLabels`, a tower
+    // read from its document, then the panel; the result equals the one
+    // built in Rust, components and draws alike.
+    let one = core::Tower::new(vec![core::Layer::xol("10x10", 10.0, 10.0).unwrap()]).unwrap();
+    let years = serde_wasm_bindgen::to_value(&[vec![15.0, 12.0], vec![25.0]]).unwrap();
+    let events = ok(EventSet::from_years(years, JsValue::UNDEFINED));
+    let labels = object(&[(
+        "peril",
+        Array::of3(&"wind".into(), &"flood".into(), &"wind".into()).into(),
+    )]);
+    let events = ok(events.with_labels(labels));
+    let tower = ok(Tower::from_json(JsValue::from_str(&one.to_json())));
+    let labelled = ok(tower.apply(&events));
+    let native_events = core::EventSet::from_years(vec![vec![15.0, 12.0], vec![25.0]], 0)
         .unwrap()
         .with_labels(vec![(
             "peril".to_string(),
             vec!["wind".into(), "flood".into(), "wind".into()],
         )])
         .unwrap();
-    let one = core::Tower::new(vec![core::Layer::xol("10x10", 10.0, 10.0).unwrap()]).unwrap();
-    let labelled = Predictive::from(one.apply(&events).unwrap());
+    let native = one.apply(&native_events).unwrap();
+    assert_eq!(labelled.draws().to_vec(), native.draw_matrix());
     let p = ok(StructuralPanel::new(
         Array::of1(&reinsurer("Re A", 0.1, 50.0, 0.0)).into(),
     ));
-    let p = ok(p.with_line("Re A", "10x10", 1.0.into()));
+    let p = ok(p.with_line("Re A".into(), "10x10".into(), 1.0.into()));
     let after = ok(p.apply(
         &labelled,
         serde_wasm_bindgen::to_value(&[600.0, 0.0]).unwrap(),
@@ -190,8 +201,80 @@ fn a_labelled_result_gets_an_empty_label() {
         .map(|v| v.as_string().unwrap())
         .collect();
     assert_eq!(dims, ["kind", "layer", "peril"]);
+    let keys: Vec<Vec<String>> = after
+        .components()
+        .iter()
+        .map(|c| {
+            Array::from(&c)
+                .iter()
+                .map(|v| v.as_string().unwrap())
+                .collect()
+        })
+        .collect();
+    let want_native = core::StructuralPanel::new(vec![
+        core::StructuralReinsurer::new("Re A", 0.1, 50.0, 0.0).unwrap(),
+    ])
+    .unwrap()
+    .line("Re A", "10x10", 1.0)
+    .unwrap()
+    .apply(&native, &[600.0, 0.0])
+    .unwrap();
+    let want = Predictive::from(want_native.clone());
+    let want_keys: Vec<Vec<String>> = want
+        .components()
+        .iter()
+        .map(|c| {
+            Array::from(&c)
+                .iter()
+                .map(|v| v.as_string().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(keys, want_keys);
+    assert_eq!(after.draws().to_vec(), want_native.draw_matrix());
     // Year 1 cedes 5 (wind) and 2 (flood), summed across the labels.
     assert_eq!(column(&after, &["credit_loss", "10x10", ""]), [7.0, 0.0]);
+    assert_eq!(column(&labelled, &["ceded", "10x10", "flood"]), [2.0, 0.0]);
+    assert_eq!(column(&labelled, &["ceded", "10x10", "wind"]), [5.0, 10.0]);
+}
+
+#[wasm_bindgen_test]
+fn labels_are_checked() {
+    let years = serde_wasm_bindgen::to_value(&[vec![15.0, 12.0], vec![25.0]]).unwrap();
+    let events = ok(EventSet::from_years(years, JsValue::UNDEFINED));
+    for bad in [
+        JsValue::NULL,
+        JsValue::from_str("peril"),
+        Array::new().into(),
+    ] {
+        let e = events.with_labels(bad).err().unwrap();
+        assert!(e.is_instance_of::<js_sys::TypeError>());
+        assert!(message(e).contains("labels must be an object"));
+    }
+    let e = events
+        .with_labels(object(&[("peril", JsValue::from_str("wind"))]))
+        .err()
+        .unwrap();
+    assert!(e.is_instance_of::<js_sys::TypeError>());
+    let e = events
+        .with_labels(object(&[(
+            "peril",
+            Array::of3(&"wind".into(), &1.0.into(), &"wind".into()).into(),
+        )]))
+        .err()
+        .unwrap();
+    assert!(e.is_instance_of::<js_sys::TypeError>());
+    assert!(message(e).contains("labels.peril[1] must be a string, got number"));
+    // The core's checks: one label per loss, a dimension named other than
+    // "kind" and "layer", at least one dimension.
+    let short = object(&[("peril", Array::of1(&"wind".into()).into())]);
+    assert!(message(events.with_labels(short).err().unwrap()).contains("for 3 losses"));
+    let kind = object(&[(
+        "kind",
+        Array::of3(&"a".into(), &"b".into(), &"c".into()).into(),
+    )]);
+    assert!(message(events.with_labels(kind).err().unwrap()).contains("\"kind\""));
+    assert!(message(events.with_labels(object(&[])).err().unwrap()).contains("at least one"));
 }
 
 #[wasm_bindgen_test]
@@ -320,17 +403,71 @@ fn lines_and_industry_losses_are_checked() {
         Array::of1(&reinsurer("Re A", 0.1, 50.0, 0.2)).into(),
     ));
     assert!(
-        message(p.with_line("Re Z", "first", 1.0.into()).err().unwrap()).contains("no reinsurer")
+        message(
+            p.with_line("Re Z".into(), "first".into(), 1.0.into())
+                .err()
+                .unwrap()
+        )
+        .contains("no reinsurer")
     );
-    assert!(message(p.with_line("Re A", "", 1.0.into()).err().unwrap()).contains("layer name"));
-    assert!(message(p.with_line("Re A", "first", 1.5.into()).err().unwrap()).contains("line"));
-    let e = p.with_line("Re A", "first", "1".into()).err().unwrap();
+    assert!(
+        message(
+            p.with_line("Re A".into(), "".into(), 1.0.into())
+                .err()
+                .unwrap()
+        )
+        .contains("layer name")
+    );
+    assert!(
+        message(
+            p.with_line("Re A".into(), "first".into(), 1.5.into())
+                .err()
+                .unwrap()
+        )
+        .contains("line")
+    );
+    let e = p
+        .with_line("Re A".into(), "first".into(), "1".into())
+        .err()
+        .unwrap();
     assert!(e.is_instance_of::<js_sys::TypeError>());
-    assert!(message(e).contains("line must be a number"));
-    let p = ok(p.with_line("Re A", "first", 1.0.into()));
-    let e = p.with_line("Re A", "first", 1.0.into()).err().unwrap();
+    assert!(message(e).contains("line must be a number above 0 and at most 1, got string"));
+    for bad in [0.0, -0.5, 1.5, f64::NAN, f64::INFINITY] {
+        let e = p
+            .with_line("Re A".into(), "first".into(), bad.into())
+            .err()
+            .unwrap();
+        assert!(e.is_instance_of::<js_sys::RangeError>(), "{bad}");
+        assert!(message(e).contains("line must be above 0 and at most 1"));
+    }
+    // Names must be strings: the glue would have encoded 1 as "1".
+    for (bad, kind) in [
+        (JsValue::from(1.0), "number"),
+        (JsValue::NULL, "null"),
+        (JsValue::UNDEFINED, "undefined"),
+        (JsValue::TRUE, "boolean"),
+    ] {
+        let e = p
+            .with_line(bad.clone(), "first".into(), 1.0.into())
+            .err()
+            .unwrap();
+        assert!(e.is_instance_of::<js_sys::TypeError>());
+        assert!(message(e).contains(&format!("reinsurer must be a string, got {kind}")));
+        let e = p.with_line("Re A".into(), bad, 1.0.into()).err().unwrap();
+        assert!(e.is_instance_of::<js_sys::TypeError>());
+        assert!(message(e).contains(&format!("layer must be a string, got {kind}")));
+    }
+    assert!(
+        p.with_line("Re A".into(), "first".into(), 0.5.into())
+            .is_ok()
+    );
+    let p = ok(p.with_line("Re A".into(), "first".into(), 1.0.into()));
+    let e = p
+        .with_line("Re A".into(), "first".into(), 1.0.into())
+        .err()
+        .unwrap();
     assert!(message(e).contains("already has a line"));
-    let p = ok(p.with_line("Re A", "second", 1.0.into()));
+    let p = ok(p.with_line("Re A".into(), "second".into(), 1.0.into()));
 
     let ceded = ok(tower().apply_annual(vec![150.0, 900.0]));
     let wrong_length = p

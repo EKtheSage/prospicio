@@ -162,6 +162,20 @@ for (bad in list(factor(c("1", "2")), c("1", "2"), c(TRUE, FALSE), c(1, NA), c(1
   expect_error_like(apply_structural_panel(p, years, bad), "industry_loss must be a numeric vector")
   expect_error_like(structural_panel_by_reinsurer(p, years, bad), "industry_loss must be a numeric vector")
 }
+# Raw bytes and text are not numbers either, on every path.
+for (bad in list(as.raw(c(0, 1)), charToRaw("01"), "01", c(TRUE, FALSE))) {
+  expect_error_like(apply_structural_panel_term(p, term, 2, c(bad, bad)),
+                    "industry_loss must be a numeric vector")
+  expect_error_like(structural_panel_by_reinsurer_term(p, term, 2, c(bad, bad)),
+                    "industry_loss must be a numeric vector")
+}
+expect_error_like(apply_structural_panel(p, years, as.raw(c(0, 1, 2))), "industry_loss must be a numeric vector")
+expect_error_like(structural_reinsurer("Re A", as.raw(1), 50, 0.2), "market_share must be a single number")
+for (bad in list("0.5", TRUE, as.raw(1), NA_real_)) {
+  expect_error_like(structural_panel_line(structural_panel(a), "Re A", "10x10", bad), "line must be")
+}
+expect_error_like(structural_panel_line(structural_panel(a), as.raw(1), "10x10", 1),
+                  "reinsurer must be a character vector")
 for (bad in list(matrix(c(1, 1), 1, 2), array(c(1, 1), c(2, 1, 1)))) {
   expect_error_like(apply_structural_panel(p, years, bad), "not a matrix or array")
   expect_error_like(structural_panel_by_reinsurer_term(p, term, 2, bad), "not a matrix or array")

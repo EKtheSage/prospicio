@@ -270,3 +270,104 @@ def test_a_panel_is_frozen_and_not_pickled_silently():
     # rather than pickled without its lines.
     with pytest.raises(TypeError):
         pickle.dumps(panel)
+
+
+def strict_panel():
+    """Re A owes 0.1 x the industry loss against a capital of 0.05: any
+    industry loss above 0.5 fails it, so reading b"01" as [48, 49] would."""
+    return panel_of(StructuralReinsurer("Re A", 0.1, 0.05, 0.0), lines=[("Re A", 1.0)])
+
+
+def test_numbers_are_ints_floats_and_numeric_arrays():
+    np = pytest.importorskip("numpy")
+    years = one_layer([25.0, 25.0])
+    panel = strict_panel()
+    assert draws(panel.apply(years, [0, 1]), "credit_loss", "10x10") == [0.0, 10.0]
+    for given in (
+        (0.0, 1.0),
+        range(2),
+        np.array([0, 1]),
+        np.array([0, 1], dtype=np.uint8),
+        np.array([0.0, 1.0], dtype=np.float32),
+        [np.int64(0), np.float64(1.0)],
+    ):
+        assert draws(panel.apply(years, given), "credit_loss", "10x10") == [0.0, 10.0]
+        assert draws(panel.by_reinsurer(years, given), "default", "Re A") == [0.0, 1.0]
+    term = two_path_term()
+    want = draws(panel.apply_term(term, 2, [0.0, 0.0, 0.0, 1.0]), "credit_loss", "10x10", 2)
+    assert want[1] > 0.0
+    assert draws(panel.apply_term(term, 2, np.array([0, 0, 0, 1])), "credit_loss", "10x10", 2) == want
+    by = panel.by_reinsurer_term(term, np.int64(2), (0, 0, 0, 1))
+    assert draws(by, "default", "Re A", 2) == [0.0, 1.0]
+    # Ints and NumPy scalars as the reinsurer's numbers and the line.
+    r = StructuralReinsurer("Re A", np.float64(0.1), 50, np.int32(0), collateral=np.float32(2.0))
+    assert (r.market_share, r.capital, r.recovery, r.collateral) == (0.1, 50.0, 0.0, 2.0)
+    assert StructuralPanel([r]).with_line("Re A", "10x10", np.float64(0.5)) is not None
+    assert StructuralPanel([r]).with_line("Re A", "10x10", 1) is not None
+
+
+BAD_LOSSES = [
+    (b"01", "not bytes"),
+    (bytearray(b"01"), "not bytearray"),
+    (memoryview(b"01"), "not memoryview"),
+    ("01", "not str"),
+    ([True, False], "element 0: expected an int or a float, not bool"),
+    ([0, "1"], "element 1: expected an int or a float, not str"),
+    ([0, b"1"], "element 1: expected an int or a float, not bytes"),
+    (5.0, "expected a sequence of numbers, not float"),
+]
+
+
+@pytest.mark.parametrize(("bad", "match"), BAD_LOSSES)
+def test_industry_losses_refuse_text_bytes_and_booleans(bad, match):
+    years = one_layer([25.0, 25.0])
+    panel = strict_panel()
+    for call in (
+        lambda: panel.apply(years, bad),
+        lambda: panel.by_reinsurer(years, bad),
+        lambda: panel.apply_term(two_path_term(), 2, bad),
+        lambda: panel.by_reinsurer_term(two_path_term(), 2, bad),
+    ):
+        with pytest.raises(TypeError, match=match) as raised:
+            call()
+        assert "while processing 'industry_loss'" in raised.value.__notes__
+
+
+def test_numpy_arrays_must_be_one_dimensional_numbers():
+    np = pytest.importorskip("numpy")
+    years = one_layer([25.0, 25.0])
+    panel = strict_panel()
+    for bad, match in (
+        (np.array([True, False]), "1-D array of bool"),
+        (np.array(["0", "1"]), "1-D array of <U1"),
+        (np.zeros((2, 1)), "2-D array of float64"),
+        ([np.True_, 0], "element 0: expected an int or a float, not bool"),
+    ):
+        with pytest.raises(TypeError, match=match):
+            panel.apply(years, bad)
+
+
+@pytest.mark.parametrize("bad", [True, False, "0.1", b"0.1", bytearray(b"1"), None])
+def test_scalars_refuse_booleans_text_and_bytes(bad):
+    for kwargs, name in (
+        (dict(market_share=bad, capital=50.0, recovery=0.0), "market_share"),
+        (dict(market_share=0.1, capital=bad, recovery=0.0), "capital"),
+        (dict(market_share=0.1, capital=50.0, recovery=bad), "recovery"),
+        (dict(market_share=0.1, capital=50.0, recovery=0.0, collateral=bad), "collateral"),
+    ):
+        with pytest.raises(TypeError, match="expected an int or a float") as raised:
+            StructuralReinsurer("Re A", **kwargs)
+        assert f"while processing '{name}'" in raised.value.__notes__
+    panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.0)])
+    with pytest.raises(TypeError, match="expected an int or a float") as raised:
+        panel.with_line("Re A", "10x10", bad)
+    assert "while processing 'line'" in raised.value.__notes__
+
+
+def test_numpy_booleans_and_bool_years_are_refused():
+    np = pytest.importorskip("numpy")
+    with pytest.raises(TypeError, match="not bool"):
+        StructuralReinsurer("Re A", 0.1, 50.0, 0.0, collateral=np.True_)
+    years = one_layer([25.0, 25.0])
+    with pytest.raises(TypeError, match="expected an int, not bool"):
+        strict_panel().apply_term(years, True, [0.0, 0.0])

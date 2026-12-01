@@ -173,7 +173,10 @@ bit for bit and no JSON document (the panel has none in Rust either):
   field) and `StructuralPanel(reinsurers)` with `with_line`,
   `reinsurers`, `apply(result, industry_loss)`, `by_reinsurer`,
   `apply_term(result, n_years, industry_loss)` and `by_reinsurer_term`.
-  A structural panel does not pickle, since it has no document.
+  A structural panel does not pickle, since it has no document. Numbers
+  are `int`, `float` or NumPy integer and float scalars, and an industry
+  loss a list, tuple, `range` or 1-D NumPy array of them; a `bool`, text
+  and bytes (which PyO3 would read as numbers) raise `TypeError`.
 - R: `structural_reinsurer()`, `structural_panel()`,
   `structural_panel_line()` (vectorised as `panel_line()`),
   `apply_structural_panel()`, `structural_panel_by_reinsurer()`,
@@ -187,7 +190,9 @@ bit for bit and no JSON document (the panel has none in Rust either):
   `{ name, marketShare, capital, recovery, collateral?, proRataEstate? }`,
   `withLine`, `reinsurers`, `apply(result, industryLoss)`,
   `byReinsurer`, `applyTerm(result, nYears, industryLoss)` and
-  `byReinsurerTerm` (`wasm.md` decision 13).
+  `byReinsurerTerm` (`wasm.md` decision 13). `EventSet.withLabels`
+  makes the labelled events whose tower result the panel extends with an
+  empty label.
 
 ## Next
 
