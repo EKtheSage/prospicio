@@ -173,10 +173,18 @@ impl Tower {
     /// Reads a document written by
     /// [`to_json_with_panel`](Self::to_json_with_panel) or
     /// [`to_json`](Self::to_json): the tower, and its panel if the document
-    /// has one (`None` without a `"panel"` key). Fails where
-    /// [`from_json`](Self::from_json) fails, on a `"panel"` that is not an
-    /// object, and on a panel that [`Panel::new`], [`Panel::line`] or
-    /// [`Panel::driver`] refuses.
+    /// has one. The panel is `None` when the `"panel"` key is missing or
+    /// `null`: [`to_json`](Self::to_json) writes no key, and a writer that
+    /// spells an absent panel as `null` (JavaScript's `JSON.stringify` of
+    /// `{panel: null}`) reads the same, as `null` reads as absent for the
+    /// panel's own optional keys. The nested panel has no `format` or
+    /// `format_version` of its own: the tower's version 11 covers it, and
+    /// such keys inside it are ignored. Fails where
+    /// [`from_json`](Self::from_json) fails (another format, a
+    /// `format_version` newer than 11), on a `"panel"` that is neither an
+    /// object nor `null` (a number, a list, text or a boolean), and on a
+    /// panel that [`Panel::new`], [`Panel::line`] or [`Panel::driver`]
+    /// refuses.
     pub fn from_json_with_panel(text: &str) -> Result<(Self, Option<Panel>)> {
         let doc = parse(text)?;
         let top = object(&doc, "document")?;
@@ -184,7 +192,11 @@ impl Tower {
         let panel = match top.get("panel") {
             None | Some(Value::Null) => None,
             Some(Value::Object(m)) => Some(panel_from(m)?),
-            Some(_) => return Err(Error::Data("the panel must be a JSON object".into())),
+            Some(_) => {
+                return Err(Error::Data(
+                    "the panel must be a JSON object, or null for none".into(),
+                ));
+            }
         };
         Ok((tower, panel))
     }

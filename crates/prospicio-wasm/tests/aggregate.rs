@@ -129,7 +129,7 @@ fn a_tower_from_json_cedes_what_the_core_cedes() {
             )
         })
         .collect();
-    let given = ok(EventSet::from_years(years.into(), None));
+    let given = ok(EventSet::from_years(years.into(), JsValue::UNDEFINED));
     assert_eq!(given.counts(), vec![2, 0, 1]);
     let small = ok(tower.apply(&given));
     assert_eq!(small.n_sims(), 3);
@@ -143,7 +143,7 @@ fn a_year_past_the_last_is_an_error_that_counts_the_years() {
         .iter()
         .map(|y| JsValue::from(js_sys::Float64Array::from(y.as_slice())))
         .collect();
-    let set = ok(EventSet::from_years(years.into(), None));
+    let set = ok(EventSet::from_years(years.into(), JsValue::UNDEFINED));
     assert_eq!(ok(set.events(2)).to_vec(), [5.0]);
     let e = match set.events(3) {
         Ok(_) => panic!("expected an error"),
@@ -151,5 +151,5 @@ fn a_year_past_the_last_is_an_error_that_counts_the_years() {
     };
     assert!(e.contains("year 3") && e.contains("3 years"), "{e}");
     // No years at all is refused when the set is built.
-    assert!(EventSet::from_years(js_sys::Array::new().into(), None).is_err());
+    assert!(EventSet::from_years(js_sys::Array::new().into(), JsValue::UNDEFINED).is_err());
 }
