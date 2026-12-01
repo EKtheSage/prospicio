@@ -96,7 +96,7 @@ stopifnot(is.null(tower_from_json_with_panel(null_panel)$panel))
 # Malformed documents are refused with the Rust errors.
 expect_error_like(panel_from_json("{not json"), "not a JSON document")
 expect_error_like(panel_from_json(plain), "not a panel document")
-expect_error_like(panel_from_json(sub('"format_version":1', '"format_version":2',
+expect_error_like(panel_from_json(sub('"format_version":1', '"format_version":3',
                                       panel_to_json(panel), fixed = TRUE)),
                   "version")
 expect_error_like(panel_from_json(gsub('"reinsurer":"Re B"', '"reinsurer":"Re Z"',

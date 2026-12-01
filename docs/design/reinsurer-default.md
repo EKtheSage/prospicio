@@ -2,7 +2,8 @@
 
 Status: **Done** (#980; decisions (a) to (l) accepted by the user on
 2026-11-24 as recommended; PRs 2 to 6 built, #980 done; default over a long
-payout added in v0.5, `[reinsurer-default-payout]`) · v0.4 ·
+payout added in v0.5, `[reinsurer-default-payout]`, and set-off,
+`[reinsurer-default-setoff]`) · v0.4 ·
 Depends on: `aggregate.md` (`Tower`, `EventSet`, the tower's simulated years
 in parallel, #970), `predictive-distribution.md`, `rng.md` · Lane: Aggregate
 
@@ -33,7 +34,8 @@ This note adds three things to `prospicio-aggregate`:
 Out of scope for #980, kept as Next items: default during a long payout
 (cumulative probabilities of default over a recovery pattern; since done,
 "Over a long payout" below and decision (e)), the set-off of premiums owed
-to a reinsurer against its recoveries, a structural model in which a
+to a reinsurer against its recoveries (since done, "Set-off" below and
+decision (c)), a structural model in which a
 reinsurer fails when its own share of an industry loss exceeds its
 capital, copulas with tail dependence for the systematic factor, a
 "reinsurance bad debt" row in the P&L ledger (`pnl.md`; since done,
@@ -156,7 +158,7 @@ from the last period back): then `1 = T_l1 >= T_l2 >= ... >= 0`, a period
 after only zero shares owes everything exactly, and a default never loses
 more than the ceded loss. `s_l X_l` is multiplied before `T_lk`, so a tiny
 line and tail on a huge loss do not underflow; and a layer's credit loss
-is capped at its ceded loss, against lines that sum to 1 only to 1e-9. The collateral, untouched
+is capped at its ceded loss against rounding (decision (b)). The collateral, untouched
 until then, covers up to `E_k`, and the credit loss is
 `(1 - R) (E_k - C)^+`, split over the layers in proportion to
 `s_l T_lk X_l` (decision (f)). A reinsurer defaults at most once.
@@ -197,6 +199,96 @@ nothing. Since period 1 draws as `by_reinsurer` does, the payout's
 `default` less `by_reinsurer`'s with the same seed is the defaults in the
 later periods. A payout over a term's paths is not offered: `apply_payout`
 refuses a term as `apply` does.
+
+### Set-off
+
+A reinsurer that defaults is still owed what the cedant has not yet paid
+it: a reinstatement premium triggered by the year's losses, an instalment
+of premium not yet due, a swing-rated premium adjusted after the year.
+Where the contract or the insolvency law allows it, the cedant sets that
+off against what the reinsurer owes, and loses only the difference.
+`Panel::setoff(Setoff)` (`[reinsurer-default-setoff]`, decision (c))
+makes every method that applies the panel do so.
+
+On layer `l` in year `i`, the cedant owes the layer's reinsurers
+
+`P_l = (U_l + RP_l + (W_l - D_l)^+ - K_l)^+`,
+
+an amount for the placed share, as the ceded loss `X_l` is, of which
+reinsurer `r` is owed `s_rl P_l`:
+
+- `U_l`, premium unpaid when the reinsurer defaults,
+  `Setoff::unpaid_premium(layer, amount)`. The fixed premium has no
+  component in the tower's result, and one paid at inception is not owed,
+  so it is the caller's to give;
+- `RP_l`, the year's `("reinstatement_premium", l)`, counted with
+  `reinstatement_premiums()`;
+- `W_l`, the year's `("swing_premium", l)`, counted with
+  `swing_premiums()`. The tower's swing premium is the whole year's
+  premium, not an adjustment, so `D_l`, the part already paid
+  (`swing_paid(layer, amount)`), comes off it; a swing premium below what
+  was paid owes nothing;
+- `K_l`, what the reinsurers give back out of premium or the broker keeps
+  of it: the year's `ceding_commission`, `brokerage`, `profit_commission`
+  and `no_claims_bonus` on the layer, each counted with its own method
+  (`ceding_commissions()` and so on). The tower computes each on the
+  year's whole premium, so a commission settled at inception with the
+  deposit is not counted.
+
+Nothing is counted unless asked for. A component the result does not
+have counts as 0; a deal's own commission or brokerage, keyed by the
+deal's name rather than a layer's, is not read. `P_l` is never negative:
+what the reinsurers owe the cedant beyond the premium (a profit commission
+above the premium still owed) is a debt of theirs the panel does not
+model, so a set-off can lower a credit loss but never raise it.
+
+The set-off then reduces the exposure before the collateral, which still
+covers what is left (decision (d)):
+
+- `Setoff::per_layer()`: each layer's debt against that layer's recovery
+  alone, the contract-by-contract right a treaty gives without a
+  cross-contract offset clause, `E_r = sum over l of s_rl (X_l - P_l)^+`,
+  and the credit loss split in proportion to `s_rl (X_l - P_l)^+`;
+- `Setoff::counterparty()`: all of a reinsurer's debts against all its
+  recoveries, as an insolvency's mutual-debts set-off nets them,
+  `E_r = (sum over l of s_rl X_l - sum over l of s_rl P_l)^+`, and the
+  credit loss split in proportion to `s_rl X_l`, since the set-off belongs
+  to no layer.
+
+Either way the credit loss is `(1 - R_r) (E_r - C_r)^+`, at most
+`s_rl X_l` on each layer, so `0 <= credit_loss_l <= X_l`, `recovered_l >=
+0` and the layers' credit losses sum to the reinsurers'. Over a term each
+year's debts are set off against that year's recoveries, and `U_l` is owed
+in every year, each year being a year of cover with its own premium; the
+collateral each year uses up is what covered the exposure after the
+set-off. Over a long payout the year's premiums are settled by the end of
+period 1, so only a default in period 1 has a set-off, and a later
+period's exposure is what it was. The set-off moves no random draw:
+`by_reinsurer`'s `default` is the same with and without it, and with
+nothing owed (no premiums in the result, nothing given) the result is the
+panel's without a set-off, bit for bit, apart from the provenance
+parameter `default_setoff`. The terms of `P_l` are summed with
+compensation (Knuth's two-sum, each addition's rounding error kept), so
+a reinstatement premium and a commission of `2^54` that cancel leave an
+unpaid premium of 1 owed, where a plain sum rounds `1 + 2^54` to `2^54`
+first.
+
+```rust
+let panel = Panel::new(reinsurers)?
+    .line("Re A", "1m xs 1m", 0.5)?
+    .line("Re B", "1m xs 1m", 0.5)?
+    .setoff(
+        Setoff::counterparty()
+            .reinstatement_premiums()
+            .ceding_commissions()
+            .unpaid_premium("1m xs 1m", 75_000.0)?,
+    );
+let after = panel.apply(&years, seed)?;
+```
+
+The P&L ledger's bad debt (`Book::panel`, `pnl.md` decision 9) reads no
+premiums from the covers, so a book refuses a panel with a set-off with
+an error rather than leave it out silently.
 
 ## API
 
@@ -423,16 +515,39 @@ default inside the year (a reinstatement not bought after a default, say).
 to 1.* "Signed line" here is the line written on the slip, not a sign.
 `Layer::share` already holds how much of the layer is placed, so the panel
 splits what is placed: lines of one layer must sum to 1 (to 1e-9), or the
-panel is rejected, which catches a slip copied wrong. A layer the panel
+panel is rejected, which catches a slip copied wrong. Lines that sum to 1
+only to 1e-9 (`0.5000000005` and `0.5`, or thirds written to ten places)
+are divided by their sum before use, so the reinsurers on a layer never
+owe more than it ceded; lines that sum to exactly 1 are used as written,
+bit for bit. Rounding can still leave a layer's share of the credit
+losses an ulp above its ceded loss: the layer is then cut to its ceded
+loss and each reinsurer's credit loss on it by the same factor, so the
+layers' credit losses, the reinsurers' (`by_reinsurer`) and the net
+after default agree to rounding in every method. A layer the panel
 does not name carries no credit risk (a captive, or a layer fully
 collateralised outside the model). Alternative: lines as shares of the
 whole layer, summing to `Layer::share`, which makes the panel depend on
 the tower's shares.
 
-(c) *Exposure is the ceded loss alone, with no set-off.* Reinstatement
-premiums and commissions owed to a defaulted reinsurer may be set off
-against its recoveries in practice, but whether they can depends on the
-contract and the jurisdiction. Next item `[reinsurer-default-setoff]`.
+(c) *Exposure is the ceded loss alone, unless the panel is given a
+set-off.* Reinstatement premiums and commissions owed to a defaulted
+reinsurer may be set off against its recoveries in practice, but whether
+they can depends on the contract and the jurisdiction, so the default is
+none, and `Panel::setoff` (`[reinsurer-default-setoff]`, "Set-off" above;
+proposed by the lane in that PR, not among the decisions the user
+accepted on 2026-11-24) asks for one. Its choices: the set-off is a field
+of the panel, not an argument, so every method that applies the panel
+sets off without a variant of each, and the JSON carries it (decision
+(m)); it is per layer or across a reinsurer's layers (counterparty), the
+caller's to choose, as the right is the contract's or the law's; each
+component of the tower's result it reads is counted only when asked, and
+the fixed premium unpaid and the swing premium already paid are given,
+since the result has neither; what is owed on a layer is summed with
+compensation, so large terms that cancel keep a small one, and clamped at 0
+before it is set off, so a set-off never raises a credit loss and no layer
+loses more than it ceded; over a term each year sets off its own debts,
+over a long payout only period 1 does; and the P&L ledger refuses a panel
+with a set-off.
 
 (d) *Collateral is per reinsurer, netted once across all its layers*
 (Article 190's single-name exposure, and how a trust or letter of credit is
@@ -454,7 +569,10 @@ of the losses.
 proportion to its exposure on each:* layer `l` gets
 `L_{r,i} s_{r,l} X_{l,i} / E_{r,i}` (0 when `E_{r,i} = 0`). Collateral
 nets across layers, so some rule is needed, and this one makes the layers'
-credit losses sum to the reinsurer's. On labelled results the new kinds go
+credit losses sum to the reinsurer's. With a set-off (decision (c)) the
+exposure on each layer is after a per-layer set-off, `s_rl (X_l -
+P_l)^+`, while a counterparty set-off, which no layer owns, leaves the
+split in proportion to `s_rl X_l`. On labelled results the new kinds go
 under the label `""`, as the annual terms do.
 
 (g) *Wrong-way risk by one Gaussian factor ranked on the gross loss* (the
@@ -537,8 +655,16 @@ also has a document of its own, `Panel::to_json` and `Panel::from_json`
 "line": share}`, since lines nested under their reinsurer would lose the
 order across reinsurers and with it equality; and `driver` only when the
 panel has one, a driver being one value per simulated year and so data
-for one run rather than a term of the slip. Loading goes through
-`Panel::new`, `line` and `driver`, so it refuses what they refuse and a
+for one run rather than a term of the slip; and `setoff` only when the
+panel has one (decision (c), `[reinsurer-default-setoff]`):
+`{"scope": "per_layer" or "counterparty", "counts": [kinds],
+"unpaid_premiums": [{"layer", "amount"}], "swing_paid": [...]}`, the kinds
+in a fixed order and the amounts in the order given. A panel with a
+set-off is stamped panel format version 2, and a tower's document carrying
+one version 12, so that a reader from before refuses it instead of dropping
+the set-off and overstating the credit loss; without one the documents
+stay at 1 and 11, byte for byte as before. Loading goes through
+`Panel::new`, `line`, `driver` and the `Setoff` builders, so it refuses what they refuse and a
 loaded panel equals the saved one bit for bit (`serde_json` with
 `float_roundtrip`). Whether the lines name the tower's layers and sum to
 1 stays an apply-time check, as for a panel built in code, so every panel
@@ -608,6 +734,28 @@ a term, the documents' shape, refusals).
   documented stream, `p = 0`, `p = 1`, `R = 1`, `C >= E`, a pattern
   `[1.0, 0.0, 0.0]` (later defaults owe nothing), a bullet payment, the
   layers' credit losses summing to the reinsurers', and the refusals.
+- **Set-off** (`validation/tests/aggregate_reinsurer_default_setoff.rs`,
+  no reference file): a tower with a reinstatement at 100% and a flat
+  ceding commission on one layer and a profit commission and unpaid
+  premium on the other, on the same fixed gross losses, so that what the
+  cedant owes is known in closed form from the ceded losses
+  (`(0.25 X_1 - 25,000)^+` and `(150,000 - 0.2 (210,000 - X_2)^+)^+`),
+  checked against the tower's own columns. Per layer and counterparty, with
+  independent default and with the factor (the probabilities of default,
+  and of two reinsurers together, averaged over each year's rank interval
+  by Gauss-Legendre quadrature), each reinsurer's mean credit loss and
+  variance, each layer's mean and the panel's mean and variance fall within
+  four standard errors of the conditional closed forms; every year's credit
+  loss is between 0 and the ceded loss and at most the one without the
+  set-off; and the bits are the same on 1, 2, 3 and 8 threads for `apply`,
+  labelled `apply`, `by_reinsurer`, the term and the payout. The unit
+  tests in `panel.rs` check the reinstatement premium set off exactly,
+  per layer against counterparty (a layer's unpaid premium with no loss
+  of its own), commissions above what is owed clamping at the whole credit
+  loss, a debt above the recovery, the swing premium less what was paid, a
+  deal's commission not read, a term using up the collateral after the
+  set-off, a payout setting off in period 1 alone, a set-off with nothing
+  owed giving the panel's result bit for bit, and the refusals.
 - **Solvency II**: `probability_by_step`, `probability_by_ratio`,
   `reinsurance_lgd` and `type1` against an independent implementation of
   Articles 192, 199, 200 and 201 in the generator, to 1e-12 relative.
@@ -650,6 +798,11 @@ in the PR, if it is still open):
    unit tests and `validation/tests/aggregate_reinsurer_default_payout.rs`;
    Python and R bindings in a separate PR (allow-list entries until
    then).
+8. `[reinsurer-default-setoff]`: `Setoff` and `Panel::setoff` in Rust,
+   with its JSON (panel version 2, tower version 12), the P&L ledger's
+   refusal, the unit tests and
+   `validation/tests/aggregate_reinsurer_default_setoff.rs`; Python and R
+   bindings in a separate PR (allow-list entries until then).
 
 Every PR appends a Done bullet repeating its own Next id
 (`[reinsurer-default-core]` and so on) to `docs/lanes/done/aggregate.md`,
@@ -663,10 +816,11 @@ The Next items with ids in `docs/lanes/aggregate.md`:
 `[reinsurer-default-core]`, `[reinsurer-default-validation]`,
 `[reinsurer-default-solvency2]`, `[reinsurer-default-bindings]`,
 `[reinsurer-default-term]` (all done with #980), and after #980:
-`[reinsurer-default-setoff]`, `[reinsurer-default-structural]` and
-`[reinsurer-default-tail]`, still open; `[reinsurer-default-pnl]`
-(`pnl.md` decision 9), `[reinsurer-default-json]` (decision (m)) and
-`[reinsurer-default-payout]` ("Over a long payout"), done.
+`[reinsurer-default-structural]` and `[reinsurer-default-tail]`, still
+open; `[reinsurer-default-pnl]` (`pnl.md` decision 9),
+`[reinsurer-default-json]` (decision (m)), `[reinsurer-default-payout]`
+("Over a long payout") and `[reinsurer-default-setoff]` ("Set-off"),
+done.
 
 ## Sources
 
