@@ -207,6 +207,8 @@ reference:
       - apply_panel
       - apply_panel_payout
       - apply_panel_term
+      - apply_structural_panel
+      - apply_structural_panel_term
       - panel_by_reinsurer
       - panel_by_reinsurer_payout
       - panel_by_reinsurer_term
@@ -217,6 +219,11 @@ reference:
       - reinsurer
       - reinsurer_panel
       - reinsurer_payout
+      - structural_panel
+      - structural_panel_by_reinsurer
+      - structural_panel_by_reinsurer_term
+      - structural_panel_line
+      - structural_reinsurer
   - title: Solvency II counterparty default
     contents:
       - solvency2_probability_by_ratio

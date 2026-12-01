@@ -2090,3 +2090,322 @@ panel_by_reinsurer_payout <- function(panel, result, payout, seed = 0) {
     panel@ptr$by_reinsurer_payout(result@ptr, payout@ptr, as.double(seed))
   ))
 }
+
+# Checked arguments of the structural panel and the set-off: each refuses
+# a value R would otherwise coerce into something else, rather than read it
+# (knowledge/environment/r-binding-input-hazards.md): a factor (its level
+# codes), a character or logical value where a number is due, a matrix or
+# array (flattened by as.double()), NA and NaN, and a length other than
+# one where one value is due. Integers are coerced to doubles.
+
+# One number, as a double. Inf passes, for Rust to judge.
+re_number <- function(x, arg) {
+  if (!is.numeric(x) || is.object(x) || !is.null(dim(x)) || length(x) != 1L || is.na(x)) {
+    stop(sprintf("%s must be a single number, not NA, NaN, a factor, a matrix or an array", arg),
+         call. = FALSE)
+  }
+  as.double(x)
+}
+
+# A numeric vector without NA or NaN, as a double vector.
+re_numbers <- function(x, arg) {
+  if (!is.numeric(x) || is.object(x) || anyNA(x)) {
+    stop(sprintf("%s must be a numeric vector without NA or NaN", arg), call. = FALSE)
+  }
+  if (!is.null(dim(x))) {
+    stop(sprintf("%s must be a numeric vector, not a matrix or array", arg), call. = FALSE)
+  }
+  as.double(x)
+}
+
+# A single TRUE or FALSE: 1, "TRUE", NA or a vector is an error.
+re_flag <- function(x, arg) {
+  if (!is.logical(x) || !is.null(dim(x)) || length(x) != 1L || is.na(x)) {
+    stop(sprintf("%s must be TRUE or FALSE", arg), call. = FALSE)
+  }
+  x
+}
+
+# A single name, not NA.
+re_name <- function(x, arg) {
+  if (!is.character(x) || !is.null(dim(x)) || length(x) != 1L || is.na(x)) {
+    stop(sprintf("%s must be a single string", arg), call. = FALSE)
+  }
+  x
+}
+
+#' A reinsurer that fails on an industry loss
+#'
+#' A reinsurer for a [structural_panel()]: it owes `market_share` of the
+#' industry's loss `L` in a year and defaults in that year exactly when
+#' `market_share * L > capital`, with no random number drawn
+#' (`docs/design/reinsurer-default-structural.md`). On default the cedant
+#' recovers `recovery` of its uncollateralised exposure, or with
+#' `pro_rata_estate = TRUE` the estate's pro-rata share
+#' `min(recovery * capital / (market_share * L), 1)`, where `recovery` is
+#' then one minus the bankruptcy haircut.
+#'
+#' Each argument is checked before it reaches Rust: `name` must be one
+#' string, `market_share`, `capital`, `recovery` and `collateral` single
+#' numbers (a factor, a character or logical value, a matrix, an array, NA
+#' and NaN are refused, integers accepted) and `pro_rata_estate` `TRUE` or
+#' `FALSE`.
+#'
+#' @param name Its name, unique on a panel.
+#' @param market_share Its share of the industry's loss, in `[0, 1]`.
+#' @param capital The capital that absorbs its industry loss: finite and
+#'   non-negative.
+#' @param recovery In `[0, 1]`: the share recovered on default, or with
+#'   `pro_rata_estate` one minus the bankruptcy haircut.
+#' @param collateral Collateral held against it, netted once across all its
+#'   layers (and over a term used up across its years in default): finite
+#'   and non-negative.
+#' @param pro_rata_estate `TRUE` for the estate's pro-rata recovery, `FALSE`
+#'   (the default) for the fixed `recovery`.
+#' @param ptr Internal: an existing reinsurer to wrap.
+#' @returns A `structural_reinsurer` object, with properties `name`,
+#'   `market_share`, `capital`, `recovery`, `collateral` and
+#'   `pro_rata_estate`.
+#' @seealso [structural_panel()] to put structural reinsurers on a tower's
+#'   layers; [reinsurer()] for one with a probability of default.
+#' @export
+#' @examples
+#' r <- structural_reinsurer("Re A", 0.1, 50, 0.8, pro_rata_estate = TRUE)
+#' r@market_share
+#' r@pro_rata_estate
+structural_reinsurer <- S7::new_class(
+  "structural_reinsurer",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("StructuralPanelReinsurer"),
+    name = S7::new_property(S7::class_character, getter = function(self) self@ptr$name()),
+    market_share = S7::new_property(S7::class_double, getter = function(self) self@ptr$market_share()),
+    capital = S7::new_property(S7::class_double, getter = function(self) self@ptr$capital()),
+    recovery = S7::new_property(S7::class_double, getter = function(self) self@ptr$recovery()),
+    collateral = S7::new_property(S7::class_double, getter = function(self) self@ptr$collateral()),
+    pro_rata_estate = S7::new_property(
+      S7::class_logical, getter = function(self) self@ptr$pro_rata_estate()
+    )
+  ),
+  constructor = function(name, market_share, capital, recovery, collateral = 0,
+                         pro_rata_estate = FALSE, ptr = NULL) {
+    if (is.null(ptr)) {
+      ptr <- rust_result(StructuralPanelReinsurer$new(
+        re_name(name, "name"), re_number(market_share, "market_share"),
+        re_number(capital, "capital"), re_number(recovery, "recovery"),
+        re_number(collateral, "collateral"), re_flag(pro_rata_estate, "pro_rata_estate")
+      ))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
+S7::method(print, structural_reinsurer) <- function(x, ...) {
+  cat(sprintf("<structural_reinsurer> %s: market share %s, capital %s, recovery %s, collateral %s, %s\n",
+              x@name, format(x@market_share), format(x@capital), format(x@recovery),
+              format(x@collateral),
+              if (x@pro_rata_estate) "pro-rata estate" else "fixed recovery"))
+  invisible(x)
+}
+
+#' Structural reinsurer default on a tower
+#'
+#' A structural panel holds reinsurers that fail when their share of an
+#' industry loss exceeds their capital, and their signed lines on a tower
+#' (`docs/design/reinsurer-default-structural.md`). `structural_panel()`
+#' builds a panel with no lines; `structural_panel_line()` adds lines, each
+#' a share of a layer's ceded loss; `apply_structural_panel()` gives a
+#' tower's one-year result after default and
+#' `structural_panel_by_reinsurer()` each reinsurer's credit loss, exposure
+#' and default; `apply_structural_panel_term()` and
+#' `structural_panel_by_reinsurer_term()` do the same over a term's paths
+#' ([apply_tower_term()]).
+#'
+#' The lines, collateral, exposure and credit loss by layer are those of a
+#' [reinsurer_panel()]: the lines of a layer the panel names must sum to 1
+#' (to 1e-9), checked when the panel is applied, the exposure is
+#' `E = sum over l of s_rl X_l`, and on default the cedant loses
+#' `(1 - R) (E - C)^+`, split over the layers in proportion to the exposure
+#' on each. Only who defaults, and with what recovery, differs: reinsurer
+#' `r` defaults in a year exactly when `market_share * L > capital`, with
+#' `L` the year's industry loss. Default needs no random numbers, so there
+#' is no seed.
+#'
+#' Over a term a reinsurer that fails in a year stays in default for the
+#' rest of the path, with the recovery of the year it failed in, and its
+#' collateral is used up across its years in default, as over
+#' [apply_panel_term()]. A term of one year gives `apply_structural_panel()`'s
+#' values.
+#'
+#' `industry_loss` must be a numeric vector without NA, NaN or a `dim`
+#' attribute, and `n_years` a single number; a factor, a character or
+#' logical value, a matrix or an array is refused rather than coerced.
+#'
+#' @param reinsurers A list of [structural_reinsurer] objects with unique
+#'   names.
+#' @param panel A `structural_panel`.
+#' @param reinsurer,layer,line The reinsurer's name, the layer's name and
+#'   the line, in `(0, 1]`; equal lengths (or length 1, at least one), one
+#'   line each.
+#' @param result A tower's one-year result from [apply_tower()] (labelled
+#'   or not), or for the term functions a term's paths from
+#'   [apply_tower_term()].
+#' @param industry_loss The industry's loss in each simulated year, finite
+#'   and non-negative: one per year in the result's order, or over a term
+#'   one per path-year, path-major (year `t` of path `j` at
+#'   `(j - 1) * n_years + t`).
+#' @param n_years The term's years; the result's years must be exactly 1 to
+#'   `n_years`.
+#' @param ptr Internal: an existing panel to wrap.
+#' @returns `structural_panel()` and `structural_panel_line()`: a
+#'   `structural_panel`, whose `reinsurers` property lists its
+#'   [structural_reinsurer] objects and `reinsurer_names` property their
+#'   names, in the order given. `apply_structural_panel()`: a
+#'   [predictive_distribution] with the result's components, copied bit for
+#'   bit, then `("credit_loss", <layer>)` and `("recovered", <layer>)` for
+#'   every layer of the result and `("net_after_default", "retained")`, as
+#'   [apply_panel()] gives, with `""` labels on a labelled result.
+#'   `structural_panel_by_reinsurer()`: a [predictive_distribution] with
+#'   dimensions `kind` and `reinsurer`: `("credit_loss", r)`,
+#'   `("exposure", r)` (after collateral) and `("default", r)` (1 or 0) for
+#'   every reinsurer. `apply_structural_panel_term()`: the term's components,
+#'   then for each year in turn the components `apply_structural_panel()`
+#'   adds, with the year as the last key.
+#'   `structural_panel_by_reinsurer_term()`: dimensions `kind`, `reinsurer`
+#'   and `year`, with `default` 1 in every year from the one the reinsurer
+#'   defaults in.
+#' @seealso [structural_reinsurer()], [reinsurer_panel()] for default drawn
+#'   from probabilities.
+#' @export
+#' @examples
+#' years <- apply_tower(reinsurance_tower(list(xol_layer("10 xs 10", 10, 10))), c(5, 25, 25))
+#' panel <- structural_panel(list(structural_reinsurer("Re A", 0.1, 50, 0.25)))
+#' panel <- structural_panel_line(panel, "Re A", "10 xs 10", 1)
+#' # Re A fails in the third year only, where it owes 0.1 * 800 > 50.
+#' after <- apply_structural_panel(panel, years, c(100, 100, 800))
+#' marginal(after, list("credit_loss", "10 xs 10"))@draws
+#' draw_matrix(structural_panel_by_reinsurer(panel, years, c(100, 100, 800)))
+#' # Over a term: one path of two years, ceding 5 and then 10. Re B fails in
+#' # year 1 and stays in default, recovering nothing.
+#' term <- apply_tower_term(
+#'   reinsurance_tower(list(xol_layer("10x10", 10, 10))),
+#'   list(events_from_years(list(15)), events_from_years(list(25)))
+#' )
+#' panel_b <- structural_panel_line(
+#'   structural_panel(list(structural_reinsurer("Re B", 0.1, 50, 0))), "Re B", "10x10", 1
+#' )
+#' after <- apply_structural_panel_term(panel_b, term, n_years = 2, industry_loss = c(600, 0))
+#' marginal(after, list("credit_loss", "10x10", 2L))@draws
+#' draw_matrix(structural_panel_by_reinsurer_term(panel_b, term, 2, c(600, 0)))
+structural_panel <- S7::new_class(
+  "structural_panel",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("ReinsurerStructuralPanel"),
+    reinsurer_names = S7::new_property(
+      S7::class_character, getter = function(self) self@ptr$reinsurer_names()
+    ),
+    reinsurers = S7::new_property(
+      S7::class_list,
+      getter = function(self) {
+        lapply(self@ptr$reinsurers(), function(p) structural_reinsurer(ptr = p))
+      }
+    )
+  ),
+  constructor = function(reinsurers, ptr = NULL) {
+    if (is.null(ptr)) {
+      if (S7::S7_inherits(reinsurers, structural_reinsurer)) reinsurers <- list(reinsurers)
+      if (!is.list(reinsurers)) {
+        stop("reinsurers must be a list of structural_reinsurer objects", call. = FALSE)
+      }
+      ptrs <- lapply(reinsurers, function(r) {
+        if (!S7::S7_inherits(r, structural_reinsurer)) {
+          stop("reinsurers must all be structural_reinsurer objects", call. = FALSE)
+        }
+        r@ptr
+      })
+      ptr <- rust_result(ReinsurerStructuralPanel$new(ptrs))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
+S7::method(print, structural_panel) <- function(x, ...) {
+  cat(sprintf("<structural_panel> %s\n", paste(x@reinsurer_names, collapse = ", ")))
+  invisible(x)
+}
+
+check_structural_panel <- function(panel) {
+  if (!S7::S7_inherits(panel, structural_panel)) {
+    stop("panel must be a structural_panel", call. = FALSE)
+  }
+}
+
+check_structural_args <- function(panel, result) {
+  check_structural_panel(panel)
+  if (!S7::S7_inherits(result, predictive_distribution)) {
+    stop("result must be a predictive_distribution", call. = FALSE)
+  }
+}
+
+#' @rdname structural_panel
+#' @export
+structural_panel_line <- function(panel, reinsurer, layer, line) {
+  check_structural_panel(panel)
+  if (!is.character(reinsurer) || anyNA(reinsurer) || !is.null(dim(reinsurer))) {
+    stop("reinsurer must be a character vector without NA", call. = FALSE)
+  }
+  if (!is.character(layer) || anyNA(layer) || !is.null(dim(layer))) {
+    stop("layer must be a character vector without NA", call. = FALSE)
+  }
+  args <- list(reinsurer, layer, re_numbers(line, "line"))
+  if (any(lengths(args) == 0L)) {
+    stop("reinsurer, layer and line must each have at least one value", call. = FALSE)
+  }
+  n <- max(lengths(args))
+  if (any(!lengths(args) %in% c(1L, n))) {
+    stop("reinsurer, layer and line must have equal lengths or length 1", call. = FALSE)
+  }
+  args <- lapply(args, rep_len, n)
+  ptr <- panel@ptr
+  for (k in seq_len(n)) {
+    ptr <- rust_result(ptr$line(args[[1]][k], args[[2]][k], args[[3]][k]))
+  }
+  structural_panel(ptr = ptr)
+}
+
+#' @rdname structural_panel
+#' @export
+apply_structural_panel <- function(panel, result, industry_loss) {
+  check_structural_args(panel, result)
+  predictive_distribution(ptr = rust_result(
+    panel@ptr$apply(result@ptr, re_numbers(industry_loss, "industry_loss"))
+  ))
+}
+
+#' @rdname structural_panel
+#' @export
+structural_panel_by_reinsurer <- function(panel, result, industry_loss) {
+  check_structural_args(panel, result)
+  predictive_distribution(ptr = rust_result(
+    panel@ptr$by_reinsurer(result@ptr, re_numbers(industry_loss, "industry_loss"))
+  ))
+}
+
+#' @rdname structural_panel
+#' @export
+apply_structural_panel_term <- function(panel, result, n_years, industry_loss) {
+  check_structural_args(panel, result)
+  predictive_distribution(ptr = rust_result(panel@ptr$apply_term(
+    result@ptr, re_number(n_years, "n_years"), re_numbers(industry_loss, "industry_loss")
+  )))
+}
+
+#' @rdname structural_panel
+#' @export
+structural_panel_by_reinsurer_term <- function(panel, result, n_years, industry_loss) {
+  check_structural_args(panel, result)
+  predictive_distribution(ptr = rust_result(panel@ptr$by_reinsurer_term(
+    result@ptr, re_number(n_years, "n_years"), re_numbers(industry_loss, "industry_loss")
+  )))
+}

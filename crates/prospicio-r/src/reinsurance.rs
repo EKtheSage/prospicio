@@ -6,7 +6,7 @@ use extendr_api::{Error, Result};
 use prospicio_aggregate::pnl::ExpenseBasis;
 use prospicio_aggregate::{
     Commission, DealScale, Deduction, Layer, LimitAllocation, LossSensitivePremium, Panel, Payout,
-    Reinsurer, Tower,
+    Reinsurer, StructuralPanel, StructuralReinsurer, Tower,
 };
 
 use crate::aggregate::{AnyCount, EventSet, compound_list};
@@ -1450,6 +1450,158 @@ impl ReinsurerPayout {
     }
 }
 
+/// A reinsurer that fails when its share of an industry loss exceeds its
+/// capital: market share, capital, recovery, collateral and whether the
+/// recovery is the estate's pro-rata share.
+#[extendr]
+pub(crate) struct StructuralPanelReinsurer {
+    pub(crate) inner: StructuralReinsurer,
+}
+
+#[extendr]
+impl StructuralPanelReinsurer {
+    fn new(
+        name: &str,
+        market_share: f64,
+        capital: f64,
+        recovery: f64,
+        collateral: f64,
+        pro_rata_estate: bool,
+    ) -> Result<Self> {
+        let inner = StructuralReinsurer::new(name, market_share, capital, recovery)
+            .and_then(|r| r.collateral(collateral))
+            .map(|r| r.pro_rata_estate(pro_rata_estate))
+            .map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn name(&self) -> String {
+        self.inner.name.clone()
+    }
+
+    fn market_share(&self) -> f64 {
+        self.inner.market_share
+    }
+
+    fn capital(&self) -> f64 {
+        self.inner.capital
+    }
+
+    fn recovery(&self) -> f64 {
+        self.inner.recovery
+    }
+
+    fn collateral(&self) -> f64 {
+        self.inner.collateral
+    }
+
+    fn pro_rata_estate(&self) -> bool {
+        self.inner.pro_rata_estate
+    }
+}
+
+/// Structural reinsurers on a tower and their signed lines.
+#[extendr]
+pub(crate) struct ReinsurerStructuralPanel {
+    pub(crate) inner: StructuralPanel,
+}
+
+#[extendr]
+impl ReinsurerStructuralPanel {
+    /// `reinsurers` is a list of structural reinsurers.
+    fn new(reinsurers: List) -> Result<Self> {
+        let rs = reinsurers
+            .values()
+            .map(|r| {
+                <&StructuralPanelReinsurer>::try_from(&r)
+                    .map(|r| r.inner.clone())
+                    .map_err(|_| {
+                        Error::Other("reinsurers must all be structural_reinsurer objects".into())
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let inner = StructuralPanel::new(rs).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn line(&self, reinsurer: &str, layer: &str, line: f64) -> Result<Self> {
+        let inner = self
+            .inner
+            .clone()
+            .line(reinsurer, layer, line)
+            .map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    /// The panel's reinsurers, in the order given, as a list.
+    fn reinsurers(&self) -> List {
+        List::from_values(
+            self.inner
+                .reinsurers()
+                .iter()
+                .map(|r| Robj::from(StructuralPanelReinsurer { inner: r.clone() })),
+        )
+    }
+
+    fn reinsurer_names(&self) -> Vec<String> {
+        self.inner
+            .reinsurers()
+            .iter()
+            .map(|r| r.name.clone())
+            .collect()
+    }
+
+    fn apply(&self, result: Robj, industry_loss: &[f64]) -> Result<PredictiveDistribution> {
+        let inner = self
+            .inner
+            .apply(&tower_result(&result)?.inner, industry_loss)
+            .map_err(to_r)?;
+        Ok(PredictiveDistribution { inner })
+    }
+
+    fn by_reinsurer(&self, result: Robj, industry_loss: &[f64]) -> Result<PredictiveDistribution> {
+        let inner = self
+            .inner
+            .by_reinsurer(&tower_result(&result)?.inner, industry_loss)
+            .map_err(to_r)?;
+        Ok(PredictiveDistribution { inner })
+    }
+
+    fn apply_term(
+        &self,
+        result: Robj,
+        n_years: f64,
+        industry_loss: &[f64],
+    ) -> Result<PredictiveDistribution> {
+        let inner = self
+            .inner
+            .apply_term(
+                &tower_result(&result)?.inner,
+                n_years_arg(n_years)?,
+                industry_loss,
+            )
+            .map_err(to_r)?;
+        Ok(PredictiveDistribution { inner })
+    }
+
+    fn by_reinsurer_term(
+        &self,
+        result: Robj,
+        n_years: f64,
+        industry_loss: &[f64],
+    ) -> Result<PredictiveDistribution> {
+        let inner = self
+            .inner
+            .by_reinsurer_term(
+                &tower_result(&result)?.inner,
+                n_years_arg(n_years)?,
+                industry_loss,
+            )
+            .map_err(to_r)?;
+        Ok(PredictiveDistribution { inner })
+    }
+}
+
 extendr_module! {
     mod reinsurance;
     fn per_risk_inuring_rust;
@@ -1466,4 +1618,6 @@ extendr_module! {
     impl PanelReinsurer;
     impl ReinsurerPanel;
     impl ReinsurerPayout;
+    impl StructuralPanelReinsurer;
+    impl ReinsurerStructuralPanel;
 }

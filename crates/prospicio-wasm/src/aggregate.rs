@@ -2,7 +2,7 @@
 //! distribution by FFT, simulated events, towers and the occurrence
 //! exceedance curve.
 
-use crate::convert::{Fields, err, options as read_options, strings, value_of};
+use crate::convert::{Fields, Obj, err, options as read_options, strings, value_of};
 use crate::predictive::Predictive;
 use crate::prob::Dist;
 use js_sys::{Array, Float64Array};
@@ -191,6 +191,53 @@ impl EventSet {
         Ok(Self { inner })
     }
 
+    /// The event set with each loss labelled (`EventSet::with_labels`), so
+    /// that applying a tower keeps one component per label combination:
+    /// `labels` is an object from each label dimension's name to one string
+    /// per loss, in the order of `losses` (year by year, each year's losses
+    /// in order), the dimensions in the object's key order, as
+    /// `{ peril: ["wind", "flood", "wind"] }`. A label that is not a string
+    /// throws a `TypeError` rather than being converted.
+    #[wasm_bindgen(js_name = withLabels)]
+    pub fn with_labels(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "Record<string, string[]>")] labels: JsValue,
+    ) -> Result<EventSet, JsValue> {
+        if !labels.is_object() || Array::is_array(&labels) || labels.is_function() {
+            return Err(js_sys::TypeError::new(
+                "labels must be an object from each label dimension to an array of strings",
+            )
+            .into());
+        }
+        let mut dims = Vec::new();
+        for entry in js_sys::Object::entries(labels.unchecked_ref()).iter() {
+            let entry = Array::from(&entry);
+            let dim = entry.get(0).as_string().unwrap_or_default();
+            let values = entry.get(1);
+            if !Array::is_array(&values) {
+                return Err(js_sys::TypeError::new(&format!(
+                    "labels.{dim} must be an array of strings"
+                ))
+                .into());
+            }
+            let values = Array::from(&values)
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    v.as_string().ok_or_else(|| {
+                        JsValue::from(js_sys::TypeError::new(&format!(
+                            "labels.{dim}[{i}] must be a string, got {}",
+                            kind_of(&v)
+                        )))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            dims.push((dim, values));
+        }
+        let inner = self.inner.clone().with_labels(dims).map_err(err)?;
+        Ok(Self { inner })
+    }
+
     /// The number of simulated years.
     #[wasm_bindgen(getter, js_name = nSims)]
     pub fn n_sims(&self) -> usize {
@@ -254,18 +301,53 @@ fn count(x: f64, name: &str) -> Result<usize, JsError> {
 /// argument does for a `BigInt`.
 fn number_of(value: &JsValue, name: &str) -> Result<f64, JsValue> {
     value.as_f64().ok_or_else(|| {
-        let kind = if value.is_null() {
-            "null".to_string()
-        } else if Array::is_array(value) {
-            "an array".to_string()
-        } else {
-            value.js_typeof().as_string().unwrap_or_default()
-        };
         js_sys::TypeError::new(&format!(
-            "{name} must be a number, a whole number from 0 to Number.MAX_SAFE_INTEGER (2^53 - 1), got {kind}"
+            "{name} must be a number, a whole number from 0 to Number.MAX_SAFE_INTEGER (2^53 - 1), got {}",
+            kind_of(value)
         ))
         .into()
     })
+}
+
+/// What a value is, for an argument's `TypeError`: `null`, `an array`, or
+/// its `typeof`.
+fn kind_of(value: &JsValue) -> String {
+    if value.is_null() {
+        "null".to_string()
+    } else if Array::is_array(value) {
+        "an array".to_string()
+    } else {
+        value.js_typeof().as_string().unwrap_or_default()
+    }
+}
+
+/// A name argument: a string primitive. The glue of a `&str` argument
+/// encodes what it is given as `String(x)` does, so that `1` and `null`
+/// would arrive as `"1"` and `"null"`; anything that is not a string
+/// throws a `TypeError` instead.
+fn string_of(value: &JsValue, name: &str) -> Result<String, JsValue> {
+    value.as_string().ok_or_else(|| {
+        js_sys::TypeError::new(&format!("{name} must be a string, got {}", kind_of(value))).into()
+    })
+}
+
+/// A share of a layer (`line`): a number primitive from above 0 to 1.
+/// Anything that is not a number throws a `TypeError`, a number outside
+/// the range (or NaN) a `RangeError`.
+fn fraction_of(value: &JsValue, name: &str) -> Result<f64, JsValue> {
+    let x = value.as_f64().ok_or_else(|| {
+        JsValue::from(js_sys::TypeError::new(&format!(
+            "{name} must be a number above 0 and at most 1, got {}",
+            kind_of(value)
+        )))
+    })?;
+    if !(x > 0.0 && x <= 1.0) {
+        return Err(js_sys::RangeError::new(&format!(
+            "{name} must be above 0 and at most 1, got {x}"
+        ))
+        .into());
+    }
+    Ok(x)
 }
 
 /// A seed argument: 0 when omitted (`undefined`), otherwise a number
@@ -543,6 +625,278 @@ impl Panel {
         Ok(self
             .inner
             .by_reinsurer_term(&tower.inner, n_years, seed)
+            .map_err(err)?
+            .into())
+    }
+}
+
+/// A list of numbers given as a `Float64Array` or a plain array of number
+/// primitives, read before any conversion: an array holding text, a
+/// boolean, `null` or anything else that is not a number, and a value that
+/// is neither kind of array, throw a `TypeError` rather than being
+/// converted as `Number(x)` would (`"1"` to 1, `null` to 0).
+fn numbers_of(value: &JsValue, name: &str) -> Result<Vec<f64>, JsValue> {
+    if let Some(typed) = value.dyn_ref::<Float64Array>() {
+        return Ok(typed.to_vec());
+    }
+    let type_error = |what: String| -> JsValue {
+        js_sys::TypeError::new(&format!(
+            "{name} must be a Float64Array or an array of numbers, {what}"
+        ))
+        .into()
+    };
+    let Some(array) = value.dyn_ref::<Array>() else {
+        let kind = if value.is_null() {
+            "null".to_string()
+        } else {
+            value.js_typeof().as_string().unwrap_or_default()
+        };
+        return Err(type_error(format!("got {kind}")));
+    };
+    array
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            v.as_f64().ok_or_else(|| {
+                let kind = if v.is_null() {
+                    "null".to_string()
+                } else {
+                    v.js_typeof().as_string().unwrap_or_default()
+                };
+                type_error(format!("got {kind} at index {i}"))
+            })
+        })
+        .collect()
+}
+
+/// One reinsurer of a `StructuralPanel`, as JavaScript gives it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StructuralReinsurerSpec {
+    name: String,
+    market_share: f64,
+    capital: f64,
+    recovery: f64,
+    #[serde(default)]
+    collateral: f64,
+    #[serde(default)]
+    pro_rata_estate: bool,
+}
+
+impl Fields for StructuralReinsurerSpec {
+    const FIELDS: &'static [&'static str] = &[
+        "name",
+        "marketShare",
+        "capital",
+        "recovery",
+        "collateral",
+        "proRataEstate",
+    ];
+}
+
+/// Reinsurers that fail when their share of an industry loss exceeds their
+/// capital, with their signed lines on a tower, applied to the tower's
+/// simulated years with the industry's loss in each
+/// (`docs/design/reinsurer-default-structural.md`). Reinsurer `r` defaults
+/// in a year exactly when `marketShare * L > capital`, so no seed is drawn;
+/// the lines, collateral and credit loss are a `Panel`'s.
+///
+/// ```js
+/// const tower = Tower.fromJson(towerDocument); // one layer, "10 xs 10"
+/// const panel = new StructuralPanel([
+///   { name: "Re A", marketShare: 0.1, capital: 50, recovery: 0.25 },
+/// ]).withLine("Re A", "10 xs 10", 1);
+/// const years = tower.applyAnnual([5, 25, 25]);
+/// // Re A fails in the third year only, where it owes 0.1 * 800 > 50.
+/// panel.apply(years, [100, 100, 800]); // credit_loss 0, 0, 7.5
+/// ```
+#[wasm_bindgen]
+pub struct StructuralPanel {
+    inner: core::StructuralPanel,
+}
+
+#[wasm_bindgen]
+impl StructuralPanel {
+    /// A panel of `reinsurers`, with no lines yet: an array of objects
+    /// `{ name, marketShare, capital, recovery, collateral, proRataEstate }`,
+    /// `collateral` 0 and `proRataEstate` false when omitted. Throws on an
+    /// unknown or mistyped field (a number given as text, say), an empty
+    /// array, two reinsurers with one name, a market share or recovery
+    /// outside `[0, 1]`, or capital or collateral that is negative or not
+    /// finite. The same as Rust's `StructuralPanel::new`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        #[wasm_bindgen(
+            unchecked_param_type = "Array<{ name: string, marketShare: number, capital: number, recovery: number, collateral?: number, proRataEstate?: boolean }>"
+        )]
+        reinsurers: JsValue,
+    ) -> Result<StructuralPanel, JsError> {
+        let Some(array) = reinsurers.dyn_ref::<Array>() else {
+            return Err(JsError::new(
+                "StructuralPanel: reinsurers must be an array of objects",
+            ));
+        };
+        let rs = array
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let s: StructuralReinsurerSpec =
+                    crate::convert::read(r, &format!("StructuralPanel reinsurer {i}"))?;
+                core::StructuralReinsurer::new(&s.name, s.market_share, s.capital, s.recovery)
+                    .and_then(|r| r.collateral(s.collateral))
+                    .map(|r| r.pro_rata_estate(s.pro_rata_estate))
+                    .map_err(err)
+            })
+            .collect::<Result<Vec<_>, JsError>>()?;
+        let inner = core::StructuralPanel::new(rs).map_err(err)?;
+        Ok(Self { inner })
+    }
+
+    /// The same panel with reinsurer `reinsurer` writing `line` (in
+    /// `(0, 1]`, a number) of layer `layer`'s ceded loss. Throws on an
+    /// unknown reinsurer, an empty layer name or a second line of the same
+    /// reinsurer on the layer; a `TypeError` on a name that is not a string
+    /// or a line that is not a number, and a `RangeError` on a line that is
+    /// not above 0 and at most 1. Whether the layer is in the tower, and
+    /// whether its lines sum to 1, is checked when the panel is applied.
+    #[wasm_bindgen(js_name = withLine)]
+    pub fn with_line(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "string")] reinsurer: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] layer: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number")] line: JsValue,
+    ) -> Result<StructuralPanel, JsValue> {
+        let reinsurer = string_of(&reinsurer, "reinsurer")?;
+        let layer = string_of(&layer, "layer")?;
+        let line = fraction_of(&line, "line")?;
+        Ok(self
+            .inner
+            .clone()
+            .line(&reinsurer, &layer, line)
+            .map(|inner| StructuralPanel { inner })
+            .map_err(err)?)
+    }
+
+    /// The reinsurers, in the order given, as objects `{ name, marketShare,
+    /// capital, recovery, collateral, proRataEstate }`.
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "Array<{ name: string, marketShare: number, capital: number, recovery: number, collateral: number, proRataEstate: boolean }>"
+    )]
+    pub fn reinsurers(&self) -> Array {
+        self.inner
+            .reinsurers()
+            .iter()
+            .map(|r| {
+                Obj::new()
+                    .set("name", r.name.as_str())
+                    .set("marketShare", r.market_share)
+                    .set("capital", r.capital)
+                    .set("recovery", r.recovery)
+                    .set("collateral", r.collateral)
+                    .set("proRataEstate", r.pro_rata_estate)
+                    .done()
+            })
+            .collect()
+    }
+
+    /// A tower's one-year result (`Tower.apply`, `Tower.applyAnnual`)
+    /// after its reinsurers' defaults, given the industry's loss in each
+    /// simulated year (`industryLoss`, finite and non-negative, one per
+    /// year in the result's order): the input's components, then each
+    /// layer's `credit_loss` and `recovered`, and `net_after_default`, as
+    /// `Panel.apply` gives, with `""` in any label dimension. Throws on a
+    /// term's paths (use `applyTerm`), an industry loss of the wrong
+    /// length or with a negative or non-finite value, and lines that do
+    /// not match the result; a `TypeError` on an `industryLoss` that is
+    /// not a `Float64Array` or an array of numbers. Rust's
+    /// `StructuralPanel::apply`.
+    pub fn apply(
+        &self,
+        tower: &Predictive,
+        #[wasm_bindgen(
+            js_name = "industryLoss",
+            unchecked_param_type = "Float64Array | number[]"
+        )]
+        industry_loss: JsValue,
+    ) -> Result<Predictive, JsValue> {
+        let industry = numbers_of(&industry_loss, "industryLoss")?;
+        Ok(self
+            .inner
+            .apply(&tower.inner, &industry)
+            .map_err(err)?
+            .into())
+    }
+
+    /// Each reinsurer's credit loss, exposure after collateral and default
+    /// (1 or 0) in each simulated year, with dims `["kind",
+    /// "reinsurer"]`; checked as `apply`. Rust's
+    /// `StructuralPanel::by_reinsurer`.
+    #[wasm_bindgen(js_name = byReinsurer)]
+    pub fn by_reinsurer(
+        &self,
+        tower: &Predictive,
+        #[wasm_bindgen(
+            js_name = "industryLoss",
+            unchecked_param_type = "Float64Array | number[]"
+        )]
+        industry_loss: JsValue,
+    ) -> Result<Predictive, JsValue> {
+        let industry = numbers_of(&industry_loss, "industryLoss")?;
+        Ok(self
+            .inner
+            .by_reinsurer(&tower.inner, &industry)
+            .map_err(err)?
+            .into())
+    }
+
+    /// A term's paths (`Tower.applyTerm`) of `nYears` years after the
+    /// reinsurers' defaults, given the industry's loss in each path-year,
+    /// path-major: year `t` (from 0) of path `j` at `j * nYears + t`. A
+    /// reinsurer that fails stays in default for the rest of the path,
+    /// with the recovery of the year it failed in, and its collateral is
+    /// used up across its years in default. The result has dims `["kind",
+    /// "layer", "year"]`. `nYears` is checked as for `Panel.applyTerm`.
+    /// Rust's `StructuralPanel::apply_term`.
+    #[wasm_bindgen(js_name = applyTerm)]
+    pub fn apply_term(
+        &self,
+        tower: &Predictive,
+        #[wasm_bindgen(js_name = "nYears", unchecked_param_type = "number")] n_years: JsValue,
+        #[wasm_bindgen(
+            js_name = "industryLoss",
+            unchecked_param_type = "Float64Array | number[]"
+        )]
+        industry_loss: JsValue,
+    ) -> Result<Predictive, JsValue> {
+        let n_years = years_of(&n_years)?;
+        let industry = numbers_of(&industry_loss, "industryLoss")?;
+        Ok(self
+            .inner
+            .apply_term(&tower.inner, n_years, &industry)
+            .map_err(err)?
+            .into())
+    }
+
+    /// `byReinsurer` over a term's paths, with dims `["kind",
+    /// "reinsurer", "year"]`; checked as `applyTerm`. Rust's
+    /// `StructuralPanel::by_reinsurer_term`.
+    #[wasm_bindgen(js_name = byReinsurerTerm)]
+    pub fn by_reinsurer_term(
+        &self,
+        tower: &Predictive,
+        #[wasm_bindgen(js_name = "nYears", unchecked_param_type = "number")] n_years: JsValue,
+        #[wasm_bindgen(
+            js_name = "industryLoss",
+            unchecked_param_type = "Float64Array | number[]"
+        )]
+        industry_loss: JsValue,
+    ) -> Result<Predictive, JsValue> {
+        let n_years = years_of(&n_years)?;
+        let industry = numbers_of(&industry_loss, "industryLoss")?;
+        Ok(self
+            .inner
+            .by_reinsurer_term(&tower.inner, n_years, &industry)
             .map_err(err)?
             .into())
     }

@@ -1,14 +1,16 @@
 //! `prospicio.reinsurance`: wrappers over `prospicio_aggregate::reinsurance`
 //! (layers and towers, applied to simulated losses or on the grid).
 
+use numpy::{PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray, PyUntypedArrayMethods};
 use prospicio_aggregate::{
     AnnualGrids, Commission, DealScale, Deduction, EventSet, Layer, LayerStatistics,
-    LimitAllocation, LossSensitivePremium, Panel, Payout, Reinsurer, Tower, TowerGrids, TowerPrice,
-    ViewPrice,
+    LimitAllocation, LossSensitivePremium, Panel, Payout, Reinsurer, StructuralPanel,
+    StructuralReinsurer, Tower, TowerGrids, TowerPrice, ViewPrice,
 };
 use prospicio_prob::PredictiveDistribution;
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyString};
 use std::collections::HashMap;
 
 use crate::aggregate::{
@@ -4175,5 +4177,596 @@ impl PyPanel {
             .map(|r| r.name.as_str())
             .collect();
         format!("Panel({names:?})")
+    }
+}
+
+/// The Python and NumPy types that the structural panel's conversions
+/// check against, looked up once per argument.
+struct NumberTypes<'py> {
+    generic: Bound<'py, PyAny>,
+    masked: Bound<'py, PyAny>,
+    sequence: Bound<'py, PyAny>,
+    array: Bound<'py, PyAny>,
+}
+
+impl<'py> NumberTypes<'py> {
+    fn get(py: Python<'py>) -> PyResult<Self> {
+        let np = py.import("numpy")?;
+        Ok(Self {
+            generic: np.getattr("generic")?,
+            masked: np.getattr("ma")?.getattr("MaskedArray")?,
+            sequence: py.import("collections.abc")?.getattr("Sequence")?,
+            array: py.import("array")?.getattr("array")?,
+        })
+    }
+
+    /// Whether `obj` is a NumPy scalar whose dtype kind is one of `kinds`.
+    fn numpy_kind(&self, obj: &Bound<'py, PyAny>, kinds: &str) -> PyResult<bool> {
+        if !obj.is_instance(&self.generic)? {
+            return Ok(false);
+        }
+        let kind: String = obj.getattr("dtype")?.getattr("kind")?.extract()?;
+        Ok(kinds.contains(kind.as_str()))
+    }
+
+    /// Whether `obj` is a real number as the structural panel takes one: an
+    /// `int` that is not a `bool`, a `float`, or a NumPy scalar of integer
+    /// or floating dtype (kind `i`, `u` or `f`). A NumPy `bool_`, a
+    /// `timedelta64` (which NumPy counts as an integer), a complex number,
+    /// a 0-d or masked array (`np.ma.masked` included), text and bytes are
+    /// not, though `float()` would read most of them.
+    fn is_real(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+        if obj.is_instance_of::<PyBool>() {
+            return Ok(false);
+        }
+        if obj.is_instance_of::<PyInt>() || obj.is_instance_of::<PyFloat>() {
+            return Ok(true);
+        }
+        self.numpy_kind(obj, "iuf")
+    }
+
+    /// Whether `obj` is a whole number: an `int` that is not a `bool`, or a
+    /// NumPy scalar of integer dtype (kind `i` or `u`).
+    fn is_whole(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+        if obj.is_instance_of::<PyBool>() {
+            return Ok(false);
+        }
+        if obj.is_instance_of::<PyInt>() {
+            return Ok(true);
+        }
+        self.numpy_kind(obj, "iu")
+    }
+
+    /// Whether `obj` is an ordered sequence that can be read more than
+    /// once: a `collections.abc.Sequence` (a list, a tuple, a `range`, a
+    /// `collections.deque`, a `collections.UserList`) or an `array.array`,
+    /// which Python 3.9 does not register as a `Sequence`; but not text or
+    /// a byte buffer, which are sequences of characters or bytes.
+    fn is_sequence(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+        if obj.is_instance_of::<PyString>()
+            || obj.is_instance_of::<PyBytes>()
+            || obj.is_instance_of::<PyByteArray>()
+            || obj.is_instance_of::<PyMemoryView>()
+        {
+            return Ok(false);
+        }
+        Ok(obj.is_instance(&self.sequence)? || obj.is_instance(&self.array)?)
+    }
+}
+
+fn type_name(obj: &Bound<'_, PyAny>) -> String {
+    obj.get_type()
+        .name()
+        .map(|n| n.to_string())
+        .unwrap_or_default()
+}
+
+/// A real number ([`NumberTypes::is_real`]), checked before it is
+/// converted, so that an `int` too large for a float still raises
+/// `OverflowError`.
+fn real(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
+    if !NumberTypes::get(obj.py())?.is_real(obj)? {
+        return Err(PyTypeError::new_err(format!(
+            "expected an int or a float, not {}",
+            type_name(obj)
+        )));
+    }
+    obj.extract::<f64>()
+}
+
+/// Real numbers in order: an ordered sequence ([`NumberTypes::is_sequence`])
+/// of real numbers ([`NumberTypes::is_real`]), or a 1-D NumPy array of
+/// integer or floating dtype that is not a masked array. Anything else (a
+/// mapping, a set, an iterator or generator, text, bytes, a masked array,
+/// a boolean, complex or `timedelta64` array, a 2-D array) raises
+/// `TypeError` before any element is read, so a one-shot iterator is not
+/// used up and a masked array's hidden values are never read. A masked
+/// array is refused even with no value masked: `np.asarray(x)` or
+/// `x.filled(v)` says what to do with the mask.
+fn reals(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    let types = NumberTypes::get(obj.py())?;
+    if obj.is_instance(&types.masked)? {
+        return Err(PyTypeError::new_err(
+            "expected numbers, not a masked array: pass np.asarray(x) or x.filled(value)",
+        ));
+    }
+    if let Ok(array) = obj.cast::<PyUntypedArray>() {
+        let dtype = array.dtype();
+        if !matches!(dtype.kind(), b'i' | b'u' | b'f') || array.ndim() != 1 {
+            return Err(PyTypeError::new_err(format!(
+                "expected a 1-D array of integers or floats, not a {}-D array of {}",
+                array.ndim(),
+                dtype.str()?
+            )));
+        }
+        let floats = obj.call_method1("astype", ("float64",))?;
+        let floats: PyReadonlyArray1<'_, f64> = floats.extract()?;
+        return Ok(floats.as_array().iter().copied().collect());
+    }
+    if !types.is_sequence(obj)? {
+        return Err(PyTypeError::new_err(format!(
+            "expected an ordered sequence (a list, a tuple, a range) or a 1-D NumPy array of numbers, not {}",
+            type_name(obj)
+        )));
+    }
+    let mut values = Vec::with_capacity(obj.len()?);
+    for (i, item) in obj.try_iter()?.enumerate() {
+        let item = item?;
+        if !types.is_real(&item)? {
+            return Err(PyTypeError::new_err(format!(
+                "element {i}: expected an int or a float, not {}",
+                type_name(&item)
+            )));
+        }
+        values.push(item.extract::<f64>()?);
+    }
+    Ok(values)
+}
+
+/// A count of years ([`NumberTypes::is_whole`]): an `int` or a NumPy
+/// integer, not a `bool`, a NumPy `bool_` or a `timedelta64`, checked
+/// before it is converted, so that a negative count or one too large still
+/// raises `OverflowError`.
+fn count(obj: &Bound<'_, PyAny>) -> PyResult<usize> {
+    if !NumberTypes::get(obj.py())?.is_whole(obj)? {
+        return Err(PyTypeError::new_err(format!(
+            "expected an int, not {}",
+            type_name(obj)
+        )));
+    }
+    obj.extract::<usize>()
+}
+
+/// A reinsurer that fails when its share of the industry's loss exceeds
+/// its capital, for a :class:`StructuralPanel`
+/// (``docs/design/reinsurer-default-structural.md``).
+///
+/// Reinsurer ``r`` owes ``I = market_share * L`` on the year's industry
+/// loss ``L`` and defaults in that year exactly when ``I > capital``: no
+/// random number is drawn. On default the cedant recovers ``recovery`` of
+/// its uncollateralised exposure, or with ``pro_rata_estate=True`` the
+/// estate's pro-rata share ``min(recovery * capital / I, 1)``, where
+/// ``recovery`` is then one minus the bankruptcy haircut.
+///
+/// Parameters
+/// ----------
+/// name : str
+///     Unique on a panel.
+/// market_share : float
+///     Its share of the industry's loss, in ``[0, 1]``.
+/// capital : float
+///     The capital that absorbs its industry loss: finite and
+///     non-negative.
+/// recovery : float
+///     In ``[0, 1]``: the share recovered on default, or with
+///     ``pro_rata_estate`` one minus the bankruptcy haircut.
+/// collateral : float, default 0.0
+///     Collateral held against this reinsurer, netted once across all its
+///     layers (and over a term used up across its years in default):
+///     finite and non-negative.
+///
+/// Each number is an ``int``, a ``float`` or a NumPy integer or float
+/// scalar; a ``bool`` (or NumPy ``bool_``), a complex number, a NumPy
+/// ``timedelta64``, a 0-d array, text and bytes raise ``TypeError`` rather
+/// than being read as numbers.
+/// pro_rata_estate : bool, default False
+///     Whether the recovery is the estate's pro-rata share.
+///
+/// Raises
+/// ------
+/// ValueError
+///     For an empty name, a share or recovery outside ``[0, 1]``, or
+///     capital or collateral that is negative or not finite.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.reinsurance import StructuralReinsurer
+/// >>> r = StructuralReinsurer("Re A", 0.1, 50.0, 0.8, pro_rata_estate=True)
+/// >>> r.market_share, r.capital, r.pro_rata_estate
+/// (0.1, 50.0, True)
+#[pyclass(name = "StructuralReinsurer", module = "prospicio.reinsurance", frozen)]
+pub(crate) struct PyStructuralReinsurer {
+    pub(crate) inner: StructuralReinsurer,
+}
+
+#[pymethods]
+impl PyStructuralReinsurer {
+    #[new]
+    #[pyo3(signature = (name, market_share: "float", capital: "float", recovery: "float", collateral: "float" = 0.0, pro_rata_estate = false))]
+    fn new(
+        name: &str,
+        #[pyo3(from_py_with = real)] market_share: f64,
+        #[pyo3(from_py_with = real)] capital: f64,
+        #[pyo3(from_py_with = real)] recovery: f64,
+        #[pyo3(from_py_with = real)] collateral: f64,
+        pro_rata_estate: bool,
+    ) -> PyResult<Self> {
+        let inner = StructuralReinsurer::new(name, market_share, capital, recovery)
+            .and_then(|r| r.collateral(collateral))
+            .map(|r| r.pro_rata_estate(pro_rata_estate))
+            .map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// The reinsurer's name.
+    #[getter]
+    fn name(&self) -> String {
+        self.inner.name.clone()
+    }
+
+    /// Its share of the industry's loss.
+    #[getter]
+    fn market_share(&self) -> f64 {
+        self.inner.market_share
+    }
+
+    /// The capital that absorbs its industry loss.
+    #[getter]
+    fn capital(&self) -> f64 {
+        self.inner.capital
+    }
+
+    /// The recovery on default, or one minus the haircut with a pro-rata
+    /// estate.
+    #[getter]
+    fn recovery(&self) -> f64 {
+        self.inner.recovery
+    }
+
+    /// Collateral held against this reinsurer, across all its layers.
+    #[getter]
+    fn collateral(&self) -> f64 {
+        self.inner.collateral
+    }
+
+    /// Whether the recovery is the estate's pro-rata share.
+    #[getter]
+    fn pro_rata_estate(&self) -> bool {
+        self.inner.pro_rata_estate
+    }
+
+    fn __repr__(&self) -> String {
+        let r = &self.inner;
+        format!(
+            "StructuralReinsurer({:?}, market_share={}, capital={}, recovery={}, collateral={}, pro_rata_estate={})",
+            r.name,
+            r.market_share,
+            r.capital,
+            r.recovery,
+            r.collateral,
+            if r.pro_rata_estate { "True" } else { "False" }
+        )
+    }
+}
+
+/// Reinsurers that fail when their share of an industry loss exceeds
+/// their capital, with their signed lines on a tower, applied to the
+/// tower's simulated years with the industry's loss in each
+/// (``docs/design/reinsurer-default-structural.md``).
+///
+/// The lines, collateral, exposure and credit loss by layer are those of a
+/// :class:`Panel`: the lines of a layer the panel names must sum to 1 (to
+/// 1e-9), checked when the panel is applied, the exposure is ``E = sum
+/// over l of s_rl X_l``, and on default the cedant loses ``(1 - R) (E -
+/// C)^+``. Only who defaults, and with what recovery, differs: reinsurer
+/// ``r`` defaults in a year exactly when ``market_share * L > capital``.
+/// Default needs no random numbers, so the methods take no seed.
+///
+/// Parameters
+/// ----------
+/// reinsurers : list of StructuralReinsurer
+///     At least one, with unique names.
+///
+/// Raises
+/// ------
+/// ValueError
+///     For no reinsurers or two with the same name.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.reinsurance import Layer, StructuralPanel, StructuralReinsurer, Tower
+/// >>> years = Tower([Layer("10 xs 10", 10.0, 10.0)]).apply_annual([5.0, 25.0, 25.0])
+/// >>> panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.25)]).with_line(
+/// ...     "Re A", "10 xs 10", 1.0)
+/// >>> # Re A fails in the third year only, where it owes 0.1 * 800 > 50.
+/// >>> after = panel.apply(years, [100.0, 100.0, 800.0])
+/// >>> list(after.marginal(["credit_loss", "10 xs 10"]).draws)
+/// [0.0, 0.0, 7.5]
+#[pyclass(name = "StructuralPanel", module = "prospicio.reinsurance", frozen)]
+pub(crate) struct PyStructuralPanel {
+    pub(crate) inner: StructuralPanel,
+}
+
+#[pymethods]
+impl PyStructuralPanel {
+    #[new]
+    fn new(reinsurers: Vec<PyRef<'_, PyStructuralReinsurer>>) -> PyResult<Self> {
+        let inner = StructuralPanel::new(reinsurers.iter().map(|r| r.inner.clone()).collect())
+            .map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// The panel with reinsurer ``reinsurer`` writing ``line`` of layer
+    /// ``layer``'s ceded loss.
+    ///
+    /// Whether ``layer`` is in the tower, and whether its lines sum to 1,
+    /// is checked when the panel is applied.
+    ///
+    /// Parameters
+    /// ----------
+    /// reinsurer : str
+    ///     A reinsurer on the panel.
+    /// layer : str
+    ///     A layer's name.
+    /// line : float
+    ///     In ``(0, 1]``: an ``int``, a ``float`` or a NumPy integer or
+    ///     float scalar (a ``bool``, a complex number, a ``timedelta64``, a
+    ///     0-d array and text raise ``TypeError``).
+    ///
+    /// Returns
+    /// -------
+    /// StructuralPanel
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For a reinsurer not on the panel, an empty layer name, a line out
+    ///     of range or a line given twice.
+    #[pyo3(signature = (reinsurer, layer, line: "float"))]
+    fn with_line(
+        &self,
+        reinsurer: &str,
+        layer: &str,
+        #[pyo3(from_py_with = real)] line: f64,
+    ) -> PyResult<Self> {
+        let inner = self
+            .inner
+            .clone()
+            .line(reinsurer, layer, line)
+            .map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// The panel's reinsurers, in the order given.
+    #[getter]
+    fn reinsurers(&self) -> Vec<PyStructuralReinsurer> {
+        self.inner
+            .reinsurers()
+            .iter()
+            .map(|r| PyStructuralReinsurer { inner: r.clone() })
+            .collect()
+    }
+
+    /// A tower's one-year result after its reinsurers' defaults, given the
+    /// industry's loss in each simulated year.
+    ///
+    /// The result has the input's components, copied bit for bit, then
+    /// ``("credit_loss", l)`` and ``("recovered", l)`` for every layer
+    /// ``l`` of the input and ``("net_after_default", "retained")``, as
+    /// :meth:`Panel.apply` gives, with ``""`` in any label dimension. A
+    /// reinsurer's credit loss is split over its layers in proportion to
+    /// its exposure on each.
+    ///
+    /// Parameters
+    /// ----------
+    /// result : PredictiveDistribution
+    ///     A tower's one-year result (``Tower.apply``, ``apply_aggregate``
+    ///     or ``apply_annual``, labelled or not).
+    /// industry_loss : sequence of float
+    ///     The industry's loss in each simulated year, finite and
+    ///     non-negative, one per year in the result's order: a list, a
+    ///     tuple, a ``range``, a ``collections.deque``, a
+    ///     ``collections.UserList`` or another ordered sequence, or an
+    ///     ``array.array``, of ``int`` and ``float`` values (NumPy integer
+    ///     and float scalars too), or a 1-D NumPy array of integers or
+    ///     floats. Anything else (a dict, a set, an iterator or generator,
+    ///     text, ``bytes``, a masked array even with nothing masked, a
+    ///     boolean, complex or ``timedelta64`` array) and an element that is
+    ///     not such a number (a ``bool``, a complex number, a
+    ///     ``timedelta64``, a 0-d array, ``np.ma.masked``) raise
+    ///     ``TypeError`` before anything is read, rather than being read as
+    ///     numbers; pass a masked array as ``np.asarray(x)`` or
+    ///     ``x.filled(value)``.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For a result that is no tower's one-year result (a term's paths
+    ///     go to :meth:`apply_term`), an industry loss of the wrong length
+    ///     or with a negative or non-finite value, a line on a layer the
+    ///     result does not have, or a named layer whose lines do not sum
+    ///     to 1.
+    #[pyo3(signature = (result, industry_loss: "Sequence[float]"))]
+    fn apply(
+        &self,
+        py: Python<'_>,
+        result: PyRef<'_, PyPredictiveDistribution>,
+        #[pyo3(from_py_with = reals)] industry_loss: Vec<f64>,
+    ) -> PyResult<PyPredictiveDistribution> {
+        let (panel, pd) = (&self.inner, &result.inner);
+        let inner = py
+            .detach(|| panel.apply(pd, &industry_loss))
+            .map_err(to_py)?;
+        Ok(PyPredictiveDistribution { inner })
+    }
+
+    /// Each reinsurer's credit loss, exposure and default in each year.
+    ///
+    /// Parameters
+    /// ----------
+    /// result : PredictiveDistribution
+    ///     A tower's one-year result.
+    /// industry_loss : sequence of float
+    ///     As for :meth:`apply`.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    ///     Dimensions ``["kind", "reinsurer"]``: ``("credit_loss", r)`` for
+    ///     every reinsurer ``r`` in panel order, then ``("exposure", r)``,
+    ///     its exposure after collateral ``(E - C)^+``, then ``("default",
+    ///     r)``, 1 in a year it defaults and 0 otherwise.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As :meth:`apply` does.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Layer, StructuralPanel, StructuralReinsurer, Tower
+    /// >>> years = Tower([Layer("10x10", 10.0, 10.0)]).apply_annual([15.0, 30.0])
+    /// >>> panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.4)]).with_line(
+    /// ...     "Re A", "10x10", 1.0)
+    /// >>> by = panel.by_reinsurer(years, [400.0, 600.0])
+    /// >>> list(by.marginal(["default", "Re A"]).draws)
+    /// [0.0, 1.0]
+    #[pyo3(signature = (result, industry_loss: "Sequence[float]"))]
+    fn by_reinsurer(
+        &self,
+        py: Python<'_>,
+        result: PyRef<'_, PyPredictiveDistribution>,
+        #[pyo3(from_py_with = reals)] industry_loss: Vec<f64>,
+    ) -> PyResult<PyPredictiveDistribution> {
+        let (panel, pd) = (&self.inner, &result.inner);
+        let inner = py
+            .detach(|| panel.by_reinsurer(pd, &industry_loss))
+            .map_err(to_py)?;
+        Ok(PyPredictiveDistribution { inner })
+    }
+
+    /// A term's paths (``Tower.apply_term``) after the reinsurers'
+    /// defaults, given the industry's loss in each path-year.
+    ///
+    /// A reinsurer that fails in a year stays in default for the rest of
+    /// the path, with the recovery of the year it failed in, and its
+    /// collateral is used up across its years in default, as over
+    /// :meth:`Panel.apply_term`. Each year's new components carry the
+    /// year. A term of one year gives :meth:`apply`'s values.
+    ///
+    /// Parameters
+    /// ----------
+    /// result : PredictiveDistribution
+    ///     A term's paths, with dims ``["kind", "layer", "year"]`` and
+    ///     years 1 to ``n_years``.
+    /// n_years : int
+    ///     The term's years, at least 1: an ``int`` or a NumPy integer (a
+    ///     ``bool`` and a ``timedelta64`` raise ``TypeError``).
+    /// industry_loss : sequence of float
+    ///     One value per path-year, path-major: year ``t`` (from 0) of path
+    ///     ``j`` at ``j * n_years + t``, of the types :meth:`apply` takes.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For a one-year result, ``n_years`` of 0, years outside 1 to
+    ///     ``n_years``, or an industry loss or lines :meth:`apply` refuses.
+    /// OverflowError
+    ///     For a negative ``n_years``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import EventSet
+    /// >>> from prospicio.reinsurance import Layer, StructuralPanel, StructuralReinsurer, Tower
+    /// >>> # One path of two years, ceding 5 and then 10.
+    /// >>> years = [EventSet.from_years([[15.0]]), EventSet.from_years([[25.0]])]
+    /// >>> term = Tower([Layer("10x10", 10.0, 10.0)]).apply_term(years)
+    /// >>> # Re A fails in year 1 and stays in default, recovering nothing.
+    /// >>> panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.0)]).with_line(
+    /// ...     "Re A", "10x10", 1.0)
+    /// >>> after = panel.apply_term(term, 2, [600.0, 0.0])
+    /// >>> [list(after.marginal(["credit_loss", "10x10", t]).draws) for t in (1, 2)]
+    /// [[5.0], [10.0]]
+    #[pyo3(signature = (result, n_years: "int", industry_loss: "Sequence[float]"))]
+    fn apply_term(
+        &self,
+        py: Python<'_>,
+        result: PyRef<'_, PyPredictiveDistribution>,
+        #[pyo3(from_py_with = count)] n_years: usize,
+        #[pyo3(from_py_with = reals)] industry_loss: Vec<f64>,
+    ) -> PyResult<PyPredictiveDistribution> {
+        let (panel, pd) = (&self.inner, &result.inner);
+        let inner = py
+            .detach(|| panel.apply_term(pd, n_years, &industry_loss))
+            .map_err(to_py)?;
+        Ok(PyPredictiveDistribution { inner })
+    }
+
+    /// Each reinsurer's credit loss, exposure and default in each year of
+    /// a term's paths.
+    ///
+    /// Parameters
+    /// ----------
+    /// result : PredictiveDistribution
+    ///     A term's paths.
+    /// n_years : int
+    /// industry_loss : sequence of float
+    ///     As for :meth:`apply_term`.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    ///     Dimensions ``["kind", "reinsurer", "year"]``: the components of
+    ///     :meth:`by_reinsurer` for each year in turn, with the year (from
+    ///     1) as the last key; ``("default", r, t)`` is 1 in every year from
+    ///     the one the reinsurer defaults in.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As :meth:`apply_term` does.
+    /// OverflowError
+    ///     For a negative ``n_years``.
+    #[pyo3(signature = (result, n_years: "int", industry_loss: "Sequence[float]"))]
+    fn by_reinsurer_term(
+        &self,
+        py: Python<'_>,
+        result: PyRef<'_, PyPredictiveDistribution>,
+        #[pyo3(from_py_with = count)] n_years: usize,
+        #[pyo3(from_py_with = reals)] industry_loss: Vec<f64>,
+    ) -> PyResult<PyPredictiveDistribution> {
+        let (panel, pd) = (&self.inner, &result.inner);
+        let inner = py
+            .detach(|| panel.by_reinsurer_term(pd, n_years, &industry_loss))
+            .map_err(to_py)?;
+        Ok(PyPredictiveDistribution { inner })
+    }
+
+    fn __repr__(&self) -> String {
+        let names: Vec<&str> = self
+            .inner
+            .reinsurers()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        format!("StructuralPanel({names:?})")
     }
 }
