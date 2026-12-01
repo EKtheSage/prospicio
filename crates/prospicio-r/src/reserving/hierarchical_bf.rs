@@ -70,6 +70,17 @@ impl HierarchicalBfFit {
     }
 
     /// The joint reserves by program and origin.
+    /// Every program's future incremental values in each simulation, or
+    /// `NULL` when the fit did not keep them (`cells = FALSE`).
+    fn cells(&self) -> Nullable<PredictiveDistribution> {
+        match &self.inner.cells {
+            Some(inner) => Nullable::NotNull(PredictiveDistribution {
+                inner: inner.clone(),
+            }),
+            None => Nullable::Null,
+        }
+    }
+
     fn reserves(&self) -> PredictiveDistribution {
         PredictiveDistribution {
             inner: self.inner.reserves.clone(),

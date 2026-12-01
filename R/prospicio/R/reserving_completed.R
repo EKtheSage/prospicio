@@ -20,8 +20,8 @@ NULL
 #' before an origin's latest age stays missing.
 #'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
-#' [bayes_odp_segments()]), [bayes_bf()] or [bayes_bf_normalised()], a
-#' projected cell is the
+#' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()] or
+#' [bayes_hierarchical_bf()], a projected cell is the
 #' mean of its simulated cumulative value, with its standard deviation
 #' (`std_dev`) and its percentiles at `levels` (`percentiles`), a percentile
 #' being the smallest simulated value with at least that share of the
@@ -32,19 +32,23 @@ NULL
 #' The fit must have one segment: choose one with `segment()` and give that
 #' segment's triangle ([subset()][subset.triangle]). Fits over segments,
 #' the other methods and the other Bayesian models come later (issues
-#' #1247 to #1250).
+#' #1247 to #1250). A [hierarchical_bf_fit] gives one program's triangle:
+#' give that program's triangle, or the fit's own (a triangle or a named
+#' list, as [bayes_hierarchical_bf()] takes) with `program` its label. Its
+#' rows run to the fit's last age, past a thin program's own ages.
 #'
 #' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
-#'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit] or
-#'   [bayes_bf_normalised_fit].
+#'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
+#'   [bayes_bf_normalised_fit] or [hierarchical_bf_fit].
 #' @param triangle The [triangle] the fit was made on.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
 #' @param levels For a bootstrap or a Bayesian model: percentile levels, each in `[0, 1]`; by
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
-#' @param ... Unused.
+#' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
+#'   Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
 #'   `development` (months), `has_tail_age`, `latest_position` (from 1),
 #'   `values` and `incremental` (origin x development matrices, `NA` where
@@ -165,6 +169,18 @@ S7::method(completed, bayes_odp_fits) <- completed_bootstrap(completed_bayes_odp
 S7::method(completed, bayes_bf_fit) <- completed_bootstrap(completed_bayes_bf_rust)
 S7::method(completed, bayes_bf_normalised_fit) <-
   completed_bootstrap(completed_bayes_bf_normalised_rust)
+
+S7::method(completed, hierarchical_bf_fit) <- function(fit, triangle, column = NULL,
+                                                       levels = NULL, program = NULL, ...) {
+  if (is.list(triangle) && !S7::S7_inherits(triangle)) {
+    triangle <- stack_programs(triangle, column)
+  }
+  column <- fit_column(triangle, column)
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  program <- if (is.null(program)) NULL else as.character(program)
+  completed_triangle(ptr = reserving_result(
+    completed_hierarchical_bf_rust(fit@ptr, triangle@ptr, column, program, levels)))
+}
 
 S7::method(as.data.frame, completed_triangle) <- function(x, ...) {
   fit_table_frame(x@ptr$long_table())

@@ -25,7 +25,9 @@ bayes_hierarchical_bf(
   seed = 0,
   target_accept = 0.99,
   max_depth = 10,
-  pattern_prior = NULL
+  pattern_prior = NULL,
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -82,6 +84,17 @@ adaptation (default 0.99).}
 
 \item{pattern_prior}{A \code{\link[=pattern_prior]{pattern_prior()}} on the triangle's ages for the
 shared pattern, or \code{NULL}.}
+
+\item{cells}{Whether to keep every program's future cells' simulated
+incremental values in the fit's \code{cells} (dimensions the triangle's
+keys, \code{origin} and \code{development}), as \code{\link[=bayes_odp]{bayes_odp()}}'s; the reserves are
+the same, bit for bit, with and without them, and it is an error when
+no program has a future cell.}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each program's projected cells summarised for \code{\link[=completed]{completed()}},
+as in \code{\link[=bayes_odp]{bayes_odp()}}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}.}
 }
 \value{
 A \code{hierarchical_bf_fit} object.

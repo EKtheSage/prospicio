@@ -9,7 +9,8 @@ use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, Segme
 
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
-    ExpectedLossFit, MackBootstrapFit, MackFit, OdpBootstrapFit, Triangle, fit_table, to_r,
+    ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit, MackFit, OdpBootstrapFit, Triangle,
+    fit_table, to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -258,6 +259,39 @@ fn completed_bayes_bf_normalised_rust(
     wrap(fit.inner.completed(&triangle.inner, column, &levels))
 }
 
+/// The completed triangle of one program of a hierarchical BF: `triangle`
+/// is that program's, or with `program` (its label) the fit's whole one.
+#[extendr]
+fn completed_hierarchical_bf_rust(
+    fit: &HierarchicalBfFit,
+    triangle: &Triangle,
+    column: &str,
+    program: Nullable<String>,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangle> {
+    let tri = match program {
+        Nullable::NotNull(name) => {
+            let found = fit
+                .inner
+                .programs
+                .iter()
+                .find(|p| p.label.to_string() == name)
+                .ok_or_else(|| Error::Other(format!("{name:?} is none of the fit's programs")))?;
+            let parts: Vec<[&str; 1]> = found.label.parts().iter().map(|p| [p.as_str()]).collect();
+            let conditions: Vec<(&str, &[&str])> = triangle
+                .inner
+                .key_names()
+                .iter()
+                .zip(&parts)
+                .map(|(k, v)| (k.as_str(), &v[..]))
+                .collect();
+            triangle.inner.select(&conditions).map_err(to_r)?
+        }
+        Nullable::Null => triangle.inner.clone(),
+    };
+    wrap(fit.inner.completed(&tri, column, &levels))
+}
+
 extendr_module! {
     mod reserving_completed;
     impl CompletedTriangle;
@@ -271,4 +305,5 @@ extendr_module! {
     fn completed_bayes_odp_segments_rust;
     fn completed_bayes_bf_rust;
     fn completed_bayes_bf_normalised_rust;
+    fn completed_hierarchical_bf_rust;
 }

@@ -12,8 +12,8 @@ completed_triangle(ptr)
 \arguments{
 \item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
-\link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit} or
-\link{bayes_bf_normalised_fit}.}
+\link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
+\link{bayes_bf_normalised_fit} or \link{hierarchical_bf_fit}.}
 
 \item{triangle}{The \link{triangle} the fit was made on.}
 
@@ -24,7 +24,8 @@ only column.}
 default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
 without them).}
 
-\item{...}{Unused.}
+\item{...}{For a \link{hierarchical_bf_fit}, \code{program}: the program's label.
+Otherwise unused.}
 }
 \value{
 A \code{completed_triangle} with the properties \code{column}, \code{origins},
@@ -58,8 +59,8 @@ row is at its ultimate. A cell the triangle does not observe at or
 before an origin's latest age stays missing.
 
 From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
-\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}} or \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}}, a
-projected cell is the
+\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}} or
+\code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}}, a projected cell is the
 mean of its simulated cumulative value, with its standard deviation
 (\code{std_dev}) and its percentiles at \code{levels} (\code{percentiles}), a percentile
 being the smallest simulated value with at least that share of the
@@ -70,7 +71,10 @@ simulations at or below it. The fit keeps them at its \code{cell_levels} (5\%,
 The fit must have one segment: choose one with \code{segment()} and give that
 segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments,
 the other methods and the other Bayesian models come later (issues
-#1247 to #1250).
+#1247 to #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
+give that program's triangle, or the fit's own (a triangle or a named
+list, as \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} takes) with \code{program} its label. Its
+rows run to the fit's last age, past a thin program's own ages.
 }
 \examples{
 tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),

@@ -16,6 +16,8 @@ use super::one_year::{self, BayesOneYear, BayesOneYearFit, LightRefit, OneYearRe
 use super::scalar::Scalar;
 use super::{Diagnostics, Stream, derive_seed, one_year_seed, pilot_seed};
 use crate::bootstrap::{ProcessDistribution, prepare, process_draw};
+use crate::bootstrap_cells::{CellLayout, cells_provenance, no_future_cells};
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::error::{Error, Result};
 use crate::expected_loss::origin_exposure;
 use crate::industry_prior::PatternPrior;
@@ -145,6 +147,11 @@ pub struct HierarchicalBf {
     /// Seed of the chains and of the simulations, each through its own
     /// derived seed.
     pub seed: u64,
+    /// The percentile levels at which each program's future cells are
+    /// summarised ([`HierarchicalBfProgram::cell_summary`],
+    /// `reserving-v02.md` decision 38 item 13), each in `[0, 1]`; empty
+    /// keeps no summary.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for HierarchicalBf {
@@ -152,7 +159,7 @@ impl Default for HierarchicalBf {
     /// `tau_scale` 0.3 (a median spread of about 20% between programs'
     /// loss ratios), `omega_scale` 0.5, Gamma process error, four chains
     /// of 1,000 warm-up and 1,000 kept draws with target acceptance 0.99,
-    /// 10,000 simulations, seed 0.
+    /// 10,000 simulations, seed 0, the cells summarised at 5%, 50% and 95%.
     fn default() -> Self {
         Self {
             apriori: 1.0,
@@ -168,6 +175,7 @@ impl Default for HierarchicalBf {
             },
             n_sims: 10_000,
             seed: 0,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -211,6 +219,13 @@ pub struct HierarchicalBfProgram {
     /// The program's part of [`HierarchicalBfFit::reserves`], by origin,
     /// paired with it simulation by simulation.
     pub reserves: PredictiveDistribution,
+    /// Each of the program's future cells on the fit's
+    /// [`ages`](HierarchicalBfFit::ages), cumulative from its latest
+    /// value: its mean, standard deviation and percentiles at the model's
+    /// [`cell_levels`](HierarchicalBf::cell_levels), which
+    /// [`HierarchicalBfFit::completed`] reads; `None` when the levels are
+    /// empty or from a one-year view.
+    pub cell_summary: Option<CellSummary>,
 }
 
 /// A fitted [`HierarchicalBf`].
@@ -234,6 +249,12 @@ pub struct HierarchicalBfFit {
     /// The draws are paired by posterior draw, since the programs share
     /// parameters.
     pub reserves: PredictiveDistribution,
+    /// Each program's simulated future increments from
+    /// [`HierarchicalBf::fit_with_cells`], the draws of
+    /// [`reserves`](Self::reserves) cell by cell: dimensions the segment's
+    /// keys, `origin` and `development`; `None` from
+    /// [`fit`](HierarchicalBf::fit).
+    pub cells: Option<PredictiveDistribution>,
 }
 
 impl HierarchicalBf {
@@ -268,6 +289,24 @@ impl HierarchicalBf {
         self.fit_with(triangle, column, exposure, Some(prior))
     }
 
+    /// [`fit`](Self::fit), or with a `prior` on the pattern
+    /// [`fit_with_pattern_prior`](Self::fit_with_pattern_prior), keeping
+    /// each program's simulated future increments in
+    /// [`HierarchicalBfFit::cells`] (`reserving-v02.md` decision 38 item
+    /// 13). The reserves are the same, bit for bit. Fails with
+    /// [`Error::Bootstrap`] when no program has a future cell.
+    pub fn fit_with_cells(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        exposure: &str,
+        prior: Option<&PatternPrior>,
+    ) -> Result<HierarchicalBfFit> {
+        self.validate()?;
+        let panel = self.prepare(triangle, column, exposure, prior)?;
+        self.fit_panel(triangle, column, exposure, &panel, Some(true))
+    }
+
     fn fit_with(
         &self,
         triangle: &Triangle,
@@ -277,16 +316,19 @@ impl HierarchicalBf {
     ) -> Result<HierarchicalBfFit> {
         self.validate()?;
         let panel = self.prepare(triangle, column, exposure, pattern)?;
-        self.fit_panel(triangle, column, exposure, &panel)
+        self.fit_panel(triangle, column, exposure, &panel, Some(false))
     }
 
-    /// The fit of a prepared `panel`.
+    /// The fit of a prepared `panel`: with `cells` `Some(keep)` each
+    /// program's future cells summarised at the `cell_levels` and with
+    /// `keep` kept, with `None` (a one-year view) neither.
     fn fit_panel(
         &self,
         triangle: &Triangle,
         column: &str,
         exposure: &str,
         panel: &Panel,
+        cells: Option<bool>,
     ) -> Result<HierarchicalBfFit> {
         let model = &panel.model;
         let (posterior, diagnostics) = self.sample(
@@ -296,19 +338,98 @@ impl HierarchicalBf {
         )?;
 
         let dims = Self::dims(triangle);
-        let components = panel.components();
+        let mut components = panel.components();
+        let n_reserves = components.len();
         let provenance = self.provenance(column, exposure, panel);
         let process = self.process;
-        let reserves = posterior.predictive(
-            dims,
+        let keep = cells == Some(true);
+        let summarise = cells.is_some() && !self.cell_levels.is_empty();
+        let program_cells = panel.future_cells();
+        let layout = if keep || (summarise && program_cells.iter().any(|c| !c.is_empty())) {
+            let layout = CellLayout::new(
+                n_reserves,
+                panel.labels.iter().cloned().zip(program_cells).collect(),
+            )?;
+            components.extend(layout.keys(dims.len()));
+            Some(layout)
+        } else {
+            None
+        };
+        let wide = posterior.predictive(
+            dims.clone(),
             components,
             self.n_sims,
             derive_seed(self.seed, Stream::Predictive),
             provenance.clone(),
-            |theta, rng: &mut StreamRng, row| model.simulate(theta, process, rng, row),
+            |theta, rng: &mut StreamRng, row| {
+                let (values, cells) = row.split_at_mut(n_reserves);
+                model.simulate(
+                    theta,
+                    process,
+                    rng,
+                    values,
+                    layout.is_some().then_some(cells),
+                );
+            },
         )?;
+        let summaries = match &layout {
+            Some(layout) if summarise => Some(
+                (0..panel.labels.len())
+                    .map(|c| {
+                        let width = wide.n_components();
+                        let rows = wide.draw_matrix();
+                        let start = n_reserves + layout.offset(c);
+                        CellSummary::of_draws(
+                            &panel.origins[c],
+                            &panel.latest[c],
+                            &panel.future_cells_of(c),
+                            self.n_sims,
+                            |i, j| rows[i * width + start + j],
+                            &self.cell_levels,
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            None if summarise => Some(
+                (0..panel.labels.len())
+                    .map(|_| CellSummary::empty(&self.cell_levels, self.n_sims))
+                    .collect(),
+            ),
+            _ => None,
+        };
+        let (reserves, cells) = match layout {
+            Some(layout) => {
+                let kept = keep.then(|| layout.take(&wide));
+                let width = wide.n_components();
+                let draws: Vec<f64> = wide
+                    .draw_matrix()
+                    .chunks_exact(width)
+                    .flat_map(|row| row[..n_reserves].iter().copied())
+                    .collect();
+                let reserves = PredictiveDistribution::from_draws(
+                    wide.dims().to_vec(),
+                    wide.components()[..n_reserves].to_vec(),
+                    draws,
+                    wide.provenance().clone(),
+                )?;
+                let cells = match kept {
+                    Some(k) => Some(
+                        k.into_distribution(triangle.key_names(), cells_provenance(&reserves))?,
+                    ),
+                    None => None,
+                };
+                (reserves, cells)
+            }
+            None if keep => return Err(no_future_cells()),
+            None => (wide, None),
+        };
 
-        let programs = self.programs(panel, &posterior, &reserves, &provenance)?;
+        let mut programs = self.programs(panel, &posterior, &reserves, &provenance)?;
+        if let Some(summaries) = summaries {
+            for (program, summary) in programs.iter_mut().zip(summaries) {
+                program.cell_summary = Some(summary);
+            }
+        }
         Ok(HierarchicalBfFit {
             programs,
             ages: panel.ages.clone(),
@@ -316,6 +437,7 @@ impl HierarchicalBf {
             posterior,
             diagnostics,
             reserves,
+            cells,
         })
     }
 
@@ -397,6 +519,7 @@ impl HierarchicalBf {
                     draws,
                     provenance.clone(),
                 )?,
+                cell_summary: None,
             });
         }
         Ok(programs)
@@ -488,7 +611,7 @@ impl HierarchicalBf {
                 expected: "a positive number of simulations",
             });
         }
-        Ok(())
+        check_levels(&self.cell_levels)
     }
 
     /// The panel's cells, scales, model and start.
@@ -1120,6 +1243,26 @@ struct Panel {
 }
 
 impl Panel {
+    /// Program `c`'s future cells: each origin's ages of the grid after its
+    /// latest one, in the order [`Model::simulate`] draws them.
+    fn future_cells_of(&self, c: usize) -> Vec<(Period, Lag)> {
+        let program = &self.model.programs[c];
+        self.origins[c]
+            .iter()
+            .zip(&program.latest)
+            .flat_map(|(&origin, &last)| {
+                self.ages[last + 1..].iter().map(move |&age| (origin, age))
+            })
+            .collect()
+    }
+
+    /// Every program's future cells, as [`future_cells_of`](Self::future_cells_of).
+    fn future_cells(&self) -> Vec<Vec<(Period, Lag)>> {
+        (0..self.labels.len())
+            .map(|c| self.future_cells_of(c))
+            .collect()
+    }
+
     /// The key of each program's origins, program by program: the label's
     /// parts and the origin.
     fn components(&self) -> Vec<ComponentKey> {
@@ -1279,13 +1422,23 @@ impl Model {
         process: ProcessDistribution,
         rng: &mut StreamRng,
         row: &mut [f64],
+        mut cells: Option<&mut [f64]>,
     ) {
+        // Each future cell's increment, program by program, origin by
+        // origin, in the order the reserve sums them (decision 38 item 13).
+        let mut next = 0;
         for (c, program) in self.programs.iter().enumerate() {
             let log_share = self.log_shares(theta, c);
             for (w, &last) in program.latest.iter().enumerate() {
                 let alpha = theta[self.u(program, w)];
                 row[program.first + w] = (last + 1..self.n_dev)
                     .map(|d| process_draw(process, program.phi, (alpha + log_share[d]).exp(), rng))
+                    .inspect(|&x| {
+                        if let Some(cells) = cells.as_deref_mut() {
+                            cells[next] = x;
+                            next += 1;
+                        }
+                    })
                     .sum();
             }
         }
@@ -1624,7 +1777,7 @@ impl HierarchicalBf {
         self.validate()?;
         settings.validate()?;
         let panel = self.prepare(triangle, column, exposure, pattern)?;
-        let fit = self.fit_panel(triangle, column, exposure, &panel)?;
+        let fit = self.fit_panel(triangle, column, exposure, &panel, None)?;
         let segments = triangle.segments(column)?;
         let start = panel.model.sampling(&fit.posterior.mean());
         let mut year = HierarchicalYear::new(self, &panel.model, triangle, &segments, start);
@@ -2016,6 +2169,7 @@ mod tests {
     use crate::bayes::dual::{CHUNK, gradient};
     use crate::bayes::laplace::tests::assert_gradient;
     use crate::bootstrap::component_sums;
+    use crate::completed::DEFAULT_LEVELS;
     use crate::triangle::tests::GENINS;
     use crate::{DevelopmentColumn, Grain, Long};
     use prospicio_bayes::nuts::LogDensity;
@@ -2711,6 +2865,97 @@ mod tests {
         let summary = fit.summary().unwrap();
         let late = summary.iter().find(|s| s.name == "delta[3,4]").unwrap();
         assert!((late.sd - 1.0).abs() < 0.15, "{}", late.sd);
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(feature = "slow-tests"),
+        ignore = "samples with NUTS; needs --features slow-tests"
+    )]
+    fn each_program_completes_to_the_last_age_of_the_panel() {
+        // reserving-v02.md decision 38 item 13.
+        let tri = three_programs();
+        let model = quick(2);
+        let plain = model.fit(&tri, "values", "premium").unwrap();
+        let kept = model
+            .fit_with_cells(&tri, "values", "premium", None)
+            .unwrap();
+        let none = HierarchicalBf {
+            cell_levels: Vec::new(),
+            ..model.clone()
+        }
+        .fit(&tri, "values", "premium")
+        .unwrap();
+        // The cells leave the reserves as they were.
+        for other in [&kept, &none] {
+            assert_eq!(plain.reserves.draw_matrix(), other.reserves.draw_matrix());
+            assert_eq!(plain.reserves.components(), other.reserves.components());
+        }
+        assert!(plain.cells.is_none() && none.programs[0].cell_summary.is_none());
+        let cells = kept.cells.as_ref().unwrap();
+        assert_eq!(cells.dims(), ["program", "origin", "development"]);
+        // a: 0 + 1 + 2 + 3, b: 1 + 2 + 3, c: 2 + 3 future cells on 4 ages.
+        assert_eq!(cells.n_components(), 17);
+        // Each simulation's reserve is the sum of its cells, bit for bit.
+        let (n, m) = (kept.reserves.n_components(), cells.n_components());
+        for (i, row) in kept.reserves.draw_matrix().chunks_exact(n).enumerate() {
+            let cell_row = &cells.draw_matrix()[i * m..(i + 1) * m];
+            for (r, key) in kept.reserves.components().iter().enumerate() {
+                let sum: f64 = cells
+                    .components()
+                    .iter()
+                    .zip(cell_row)
+                    .filter(|(k, _)| k[..2] == key[..])
+                    .map(|(_, x)| x)
+                    .sum();
+                assert_eq!(row[r].to_bits(), sum.to_bits(), "sim {i}, {key:?}");
+            }
+        }
+        // The thin program runs to 48 months, past its own 24.
+        let c = tri.select(&[("program", &["c"])]).unwrap();
+        let full = plain.completed(&c, "values", &[]).unwrap();
+        assert_eq!(full.development, [12, 24, 36, 48]);
+        assert!(!full.has_tail_age);
+        let program = &plain.programs[2];
+        let k = program.reserves.n_components();
+        let mut means = vec![0.0; k];
+        for row in program.reserves.draw_matrix().chunks_exact(k) {
+            for (m, x) in means.iter_mut().zip(row) {
+                *m += x / program.reserves.n_sims() as f64;
+            }
+        }
+        for (o, row_end) in full.ultimate.iter().enumerate() {
+            let want = program.latest[o] + means[o];
+            assert!((row_end - want).abs() <= 1e-9 * want, "origin {o}");
+        }
+        // From the summary and from the cells, the same triangle.
+        assert_eq!(full, kept.completed(&c, "values", &DEFAULT_LEVELS).unwrap());
+        assert!(kept.completed(&c, "values", &[0.995]).is_ok());
+        assert!(matches!(
+            plain.completed(&c, "values", &[0.995]),
+            Err(Error::Completed(_))
+        ));
+        assert!(matches!(
+            none.completed(&c, "values", &[]),
+            Err(Error::NotSupported { .. })
+        ));
+        // A triangle of several programs is refused.
+        assert!(matches!(
+            plain.completed(&tri, "values", &[]),
+            Err(Error::Completed(_))
+        ));
+    }
+
+    #[test]
+    fn a_level_outside_the_unit_interval_is_refused() {
+        let model = HierarchicalBf {
+            cell_levels: vec![-0.1],
+            ..quick(2)
+        };
+        assert!(matches!(
+            model.fit(&three_programs(), "values", "premium"),
+            Err(Error::InvalidSetting { .. })
+        ));
     }
 
     #[test]

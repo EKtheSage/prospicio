@@ -46,3 +46,11 @@
   `completed` on `BayesBfNormalisedFit`; Python's `fit(..., cells=True)`
   and R's `bayes_bf_normalised(cells = TRUE)`. New public fields
   `cell_levels`, `cells` and `cell_summary` (#1247).
+- `HierarchicalBf` gives a completed triangle per program:
+  `cell_levels`, `fit_with_cells`, `cell_summary` on each program, `cells`
+  and `completed` on `HierarchicalBfFit`, a thin program's rows running to
+  the panel's last age. Python's `HierarchicalBf(cell_levels=...)`,
+  `fit(..., cells=True)` and `completed(triangle, column, program=...)`;
+  R's `bayes_hierarchical_bf(cells = TRUE, cell_levels = ...)` and
+  `completed(fit, triangle, column, program = ...)`. New public fields
+  `cell_levels`, `cells` and `cell_summary` (#1247).

@@ -149,6 +149,7 @@ pub(crate) fn hierarchical_bf_model(
         },
         n_sims: boot.n_sims,
         seed: boot.seed,
+        cell_levels: prospicio_reserving::completed::DEFAULT_LEVELS.to_vec(),
     })
 }
 

@@ -4691,6 +4691,15 @@ stack_programs <- function(programs, columns) {
 #' @param target_accept Target mean acceptance rate of the step-size
 #'   adaptation (default 0.99).
 #' @param max_depth Largest NUTS tree depth.
+#' @param cells Whether to keep every program's future cells' simulated
+#'   incremental values in the fit's `cells` (dimensions the triangle's
+#'   keys, `origin` and `development`), as [bayes_odp()]'s; the reserves are
+#'   the same, bit for bit, with and without them, and it is an error when
+#'   no program has a future cell.
+#' @param cell_levels The percentile levels, each in `[0, 1]`, at which the
+#'   fit keeps each program's projected cells summarised for [completed()],
+#'   as in [bayes_odp()]; `c(0.05, 0.5, 0.95)` by default, none with
+#'   `numeric(0)`.
 #' @param ptr A `HierarchicalBfFit` pointer; used internally.
 #' @returns A `hierarchical_bf_fit` object.
 #' @seealso [bayes_bf_normalised()], [industry_prior()].
@@ -4721,6 +4730,7 @@ hierarchical_bf_fit <- S7::new_class(
       self@ptr$scale_per_premium()
     }),
     reserves = predictive_distribution,
+    cells = NULL | predictive_distribution,
     diagnostics = S7::new_property(S7::class_list, getter = function(self) {
       self@ptr$diagnostics()
     }),
@@ -4740,7 +4750,8 @@ hierarchical_bf_fit <- S7::new_class(
     programs <- lapply(seq_along(labels), function(i) hierarchical_bf_program(ptr, i))
     names(programs) <- labels
     S7::new_object(S7::S7_object(), ptr = ptr, programs = programs,
-                   reserves = predictive_distribution(ptr = ptr$reserves()))
+                   reserves = predictive_distribution(ptr = ptr$reserves()),
+                   cells = bootstrap_cells(ptr))
   }
 )
 
@@ -4804,7 +4815,8 @@ bayes_hierarchical_bf <- function(triangle, column, exposure, apriori = 1, level
                                   cv = 0.1, development_sd = 10, tau_scale = 0.3,
                                   omega_scale = 0.5, process = c("gamma", "none"), chains = 4,
                                   tune = 1000, draws = 1000, n_sims = 10000, seed = 0,
-                                  target_accept = 0.99, max_depth = 10, pattern_prior = NULL) {
+                                  target_accept = 0.99, max_depth = 10, pattern_prior = NULL,
+                                  cells = FALSE, cell_levels = c(0.05, 0.5, 0.95)) {
   if (is.list(triangle) && !S7::S7_inherits(triangle)) {
     triangle <- stack_programs(triangle, c(column, exposure))
   }
@@ -4820,7 +4832,8 @@ bayes_hierarchical_bf <- function(triangle, column, exposure, apriori = 1, level
            single_number(max_depth, "max_depth"))
   ptr <- reserving_result(triangle@ptr$hierarchical_bf(
     cols[1], cols[2], priors, optional_number(level_cv, "level_cv"), process, run,
-    pattern[[1]], pattern[[2]], pattern[[3]]))
+    pattern[[1]], pattern[[2]], pattern[[3]], single_flag(cells, "cells"),
+    cell_levels_arg(cell_levels)))
   fit <- hierarchical_bf_fit(ptr = ptr)
   failed <- fit@diagnostics$warnings
   if (length(failed)) {
