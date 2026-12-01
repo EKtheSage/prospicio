@@ -293,11 +293,22 @@ an error rather than leave it out silently.
 
 ### Tail dependence
 
-The Gaussian factor has no tail dependence: given that the year is among
-the worst `1 - u`, a reinsurer's probability of default tends to its
-average again as `u -> 1` (slowly, but it does), while the history of
-reinsurer failures after catastrophes is of defaults clustering in the
-very worst years. `Panel::factor` takes a `DefaultFactor` with upper tail
+The Gaussian factor has no tail dependence. That does not mean a
+reinsurer's probability of default given a bad year falls back to its
+average: for `0 < p < 1` and `rho > 0`, `Phi((Phi^{-1}(p) - sqrt(rho) Z) /
+sqrt(1 - rho))` tends to 1 as `Z -> -inf` (`U -> 1`). It is the joint
+extreme-quantile limit, `P(Y_r < Phi^{-1}(q) | Y_0 < Phi^{-1}(q)) -> 0` as
+`q -> 0`, a reinsurer's own worst `q` and the year's worst `q` becoming
+independent. In practice, at realistic probabilities of default (0.05% to
+1%) and `rho < 1`, the Gaussian factor's probabilities of default in the
+1-in-100 or 1-in-200 catastrophe years are much lower, and joint defaults
+of several reinsurers far rarer, than under a Student t or Clayton copula
+with positive tail dependence, while the history of reinsurer failures
+after catastrophes is of defaults clustering in the very worst years. In
+the validation's panel, Re A (`p = 0.05`, `rho = 0.3`) defaults in the
+worst 1% of years with probability 0.413 under the Gaussian, 0.635 under
+a t with 3 degrees of freedom and 0.981 under a Clayton with `theta = 2`.
+`Panel::factor` takes a `DefaultFactor` with upper tail
 dependence instead (decision (n)), each keeping every reinsurer's one-year
 probability of default and the year's rank `U_i` as the link to the
 losses. With `s_i = 1 - U_i`:
@@ -375,16 +386,30 @@ Numerics, each case tested so that no finite positive parameter gives NaN:
   the panel bisects on the lower tail of `student_t_cdf`, which keeps
   it; and above `1e10` degrees of freedom, where `student_t_cdf` drifts
   (about `1e-3` relative at `1e12`), it takes the normal's quantile.
-- `df` and `theta` must be finite and at least `f64::MIN_POSITIVE`, so `1
-  / theta` and the gamma shapes stay finite.
+- `df` must be finite and at least 0.25, already four times heavier in
+  the tails than the Cauchy (1 degree of freedom, no mean). There every
+  quantile the panel takes, down to `2^-53` from either end of (0, 1), is
+  below about `1e65` in size, so its square stays within `f64` with its
+  relative accuracy, and the mixing variable's Gamma shapes stay at least
+  1/8. Far below it the quantiles leave `f64`'s range and the later
+  periods' mixing variable underflows: at `df = 1e-12`, `p = 0.01` and
+  `rho = 0.3`, a reinsurer defaulted in 25% of the years in period 1 and
+  84% by period 3, against 1% and 2.97%. `theta` must be finite and at
+  least `f64::MIN_POSITIVE`, so `1 / theta` and the gamma shapes stay
+  finite.
+- At a huge `theta` the Clayton probability of default is 1 when `s` is
+  below `p` and 0 when above, however close; `ln(s / p)` is taken as
+  `ln_1p((s - p) / p)` when `s` is within a factor 2 of `p` (where `s - p`
+  is exact, by Sterbenz's lemma), since `ln s - ln p` can round both logs
+  to the same number one ulp apart and give 0.
 
 The P&L ledger (`Book::panel`) averages the Gaussian factor over each
 atom's ranks in closed form; with no bivariate t distribution function in
 `prospicio-math` it refuses a panel with a t or Clayton factor, as it
 refuses a set-off, rather than apply the Gaussian average to it. The
 panel's JSON writes `"factor": {"kind": "student_t", "df": ...}` or
-`{"kind": "clayton", "theta": ...}` for a tail factor, at panel version 2
-and tower version 12 (decision (m)).
+`{"kind": "clayton", "theta": ...}` for a tail factor, at panel version 3
+and tower version 13 (decision (m)).
 
 ```rust
 let panel = Panel::new(reinsurers)?
@@ -774,9 +799,12 @@ the set-off and overstating the credit loss; without one the documents
 stay at 1 and 11, byte for byte as before. A factor other than the
 Gaussian (decision (n), `[reinsurer-default-tail]`) is the key `factor`,
 `{"kind": "student_t", "df": nu}` or `{"kind": "clayton", "theta":
-theta}`, at the same versions 2 and 12 for the same reason; the Gaussian
-writes nothing, and a missing or `null` factor or `{"kind": "gaussian"}`
-reads as the Gaussian. Loading goes through
+theta}`, stamped panel version 3 and tower version 13, with or without a
+set-off: a version 2 reader refuses any `"factor"`, but stamping the
+factor at its own version makes every older reader refuse it by its
+version alone. The Gaussian writes nothing, and a missing or `null`
+factor or `{"kind": "gaussian"}` reads as the Gaussian; this build reads
+a `"factor"` at any version it reads. Loading goes through
 `Panel::new`, `line`, `driver` and the `Setoff` builders, so it refuses what they refuse and a
 loaded panel equals the saved one bit for bit (`serde_json` with
 `float_roundtrip`). Whether the lines name the tower's layers and sum to
@@ -918,9 +946,13 @@ factor supported and the other refused would be harder to explain).
   errors, a long payout keeping `1 - (1 - p)^K` at `nu = 0.5` and `theta =
   200`, and the bits on 1, 2, 3 and 8 threads; unit tests in
   `reinsurance/factor.rs` for the Gaussian bit for bit, the documented
-  stream, extreme parameters (`nu` and `theta` from `f64::MIN_POSITIVE` to
-  `f64::MAX`, `p` from 0 to 1, ranks at both ends) never giving NaN, and
-  the refusals.
+  stream, extreme parameters (`nu` from 0.25 and `theta` from
+  `f64::MIN_POSITIVE` to `f64::MAX`, `p` from 0 to 1, ranks at both ends)
+  never giving NaN, a `theta` of `f64::MAX` keeping which side of `p` the
+  rank is a rounding apart, t quantiles at 0.25 degrees of freedom finite
+  down to `2^-53`, and the refusals; a payout of 1, 2 and 3 periods on
+  20,000 tied years keeping `1 - (1 - p)^k` at 0.25, 0.5 and 3 degrees of
+  freedom, and the format versions 1 and 11, 2 and 12, 3 and 13.
 
 ## PR plan
 
@@ -955,7 +987,7 @@ in the PR, if it is still open):
    `validation/tests/aggregate_reinsurer_default_setoff.rs`; Python and R
    bindings in a separate PR (allow-list entries until then).
 9. `[reinsurer-default-tail]`: `DefaultFactor` and `Panel::factor` in Rust,
-   with its JSON (the same versions 2 and 12), the P&L ledger's refusal, the
+   with its JSON (panel version 3, tower version 13), the P&L ledger's refusal, the
    unit tests and `validation/tests/aggregate_reinsurer_default_tail.rs`;
    Python and R bindings in a separate PR (allow-list entries until then).
 

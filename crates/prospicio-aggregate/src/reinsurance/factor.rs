@@ -28,6 +28,16 @@ const T_TAIL: f64 = 1e-6;
 /// `student_t_cdf`: about 1.3e154.
 const LN_T_MAX: f64 = 354.0;
 
+/// The fewest degrees of freedom a t factor takes. At 0.25 the tails are
+/// already four times heavier than the Cauchy's (1 degree of freedom, no
+/// mean), and every quantile the panel takes, down to `2^-53` from either
+/// end of (0, 1), is below about 1e65 in size, so its square stays well
+/// within `f64` and keeps its relative accuracy; the mixing variable's
+/// Gamma shapes stay at least 1/8. Far below it (1e-12) the quantiles
+/// leave `f64`'s range and the later periods' mixing variable underflows,
+/// and a reinsurer with `p = 0.01` defaulted in a quarter of the years.
+const MIN_STUDENT_T_DF: f64 = 0.25;
+
 /// The systematic factor that makes a [`Panel`]'s reinsurers default
 /// together, and together with the worst years (`reinsurer-default.md`,
 /// decision (g)).
@@ -36,10 +46,14 @@ const LN_T_MAX: f64 = 354.0;
 /// and ranks the years by their driver (the gross loss, or
 /// [`Panel::driver`]), so that a year's rank `U` (near 1 in the worst
 /// years) sets how likely the reinsurers are to default in it. They differ
-/// in the tail: given that the year is among the worst, the Gaussian
-/// factor's probability of default falls back towards the average as the
-/// years get rarer (no tail dependence), while the t and Clayton factors'
-/// does not (upper tail dependence).
+/// in the tail. Under every factor a reinsurer with `rho > 0` is more
+/// likely to default the worse the year, and certain to in the limit; but
+/// the Gaussian factor has no tail dependence (the chance that a reinsurer
+/// is among its own worst `q` given that the year is among the worst `q`
+/// tends to 0 with `q`), so at realistic probabilities of default (0.05%
+/// to 1%) and `rho < 1` its defaults in the 1-in-100 or 1-in-200 years,
+/// and its joint defaults of several reinsurers, are far rarer than under
+/// the t and Clayton factors, which have upper tail dependence.
 ///
 /// - [`Gaussian`](Self::Gaussian), the default: Vasicek's one-factor model,
 ///   with each reinsurer's [`correlation`](Reinsurer::correlation) its
@@ -69,6 +83,7 @@ const LN_T_MAX: f64 = 354.0;
 /// let t = DefaultFactor::student_t(4.0).unwrap();
 /// assert!(matches!(t, DefaultFactor::StudentT { df, .. } if df == 4.0));
 /// assert!(DefaultFactor::student_t(0.0).is_err());
+/// assert!(DefaultFactor::student_t(0.24).is_err());
 /// assert!(DefaultFactor::clayton(f64::INFINITY).is_err());
 /// assert_eq!(DefaultFactor::default(), DefaultFactor::Gaussian);
 /// ```
@@ -82,8 +97,8 @@ pub enum DefaultFactor {
     /// [`DefaultFactor::student_t`].
     #[non_exhaustive]
     StudentT {
-        /// Degrees of freedom, finite and at least `f64::MIN_POSITIVE`;
-        /// the smaller, the stronger the tail dependence.
+        /// Degrees of freedom, finite and at least 0.25; the smaller, the
+        /// stronger the tail dependence.
         df: f64,
     },
     /// A Clayton copula with parameter `theta` across the whole panel:
@@ -98,7 +113,10 @@ pub enum DefaultFactor {
 
 impl DefaultFactor {
     /// A Student t factor with `df` degrees of freedom: fails unless `df`
-    /// is finite and at least `f64::MIN_POSITIVE` (about 2.2e-308).
+    /// is finite and at least 0.25 (tails four times heavier than the
+    /// Cauchy's; below it the t quantiles and the mixing variable leave
+    /// `f64`'s range and the reinsurers stop keeping their probabilities
+    /// of default).
     ///
     /// Under it each reinsurer's [`correlation`](Reinsurer::correlation)
     /// `rho` is its loading on the factor, as under the Gaussian factor;
@@ -131,19 +149,18 @@ impl DefaultFactor {
 
     /// Checks the factor's parameter.
     pub(crate) fn check(&self) -> Result<()> {
-        let ok = |x: f64| x.is_finite() && x >= f64::MIN_POSITIVE;
         match *self {
             Self::Gaussian => Ok(()),
-            Self::StudentT { df } if !ok(df) => Err(invalid(
-                "df",
-                df,
-                "must be finite and at least f64::MIN_POSITIVE",
-            )),
-            Self::Clayton { theta } if !ok(theta) => Err(invalid(
-                "theta",
-                theta,
-                "must be finite and at least f64::MIN_POSITIVE",
-            )),
+            Self::StudentT { df } if !(df.is_finite() && df >= MIN_STUDENT_T_DF) => {
+                Err(invalid("df", df, "must be finite and at least 0.25"))
+            }
+            Self::Clayton { theta } if !(theta.is_finite() && theta >= f64::MIN_POSITIVE) => {
+                Err(invalid(
+                    "theta",
+                    theta,
+                    "must be finite and at least f64::MIN_POSITIVE",
+                ))
+            }
             _ => Ok(()),
         }
     }
@@ -161,7 +178,8 @@ impl DefaultFactor {
 /// A Gamma(`shape`, 1) draw in logs, kept finite where the draw itself
 /// would underflow to 0: below shape 1, Marsaglia and Tsang's boost, a draw
 /// `G` at `shape + 1` times `V^(1/shape)` with `V` uniform, comes back as
-/// `(ln G, ln V)`, so that the caller scales `ln V` itself.
+/// `(ln G, V)`, so that the caller scales `ln V` itself (and a Clayton
+/// factor can compare `V` with a probability exactly).
 #[derive(Debug)]
 pub(super) struct LnGamma {
     boost: bool,
@@ -178,16 +196,12 @@ impl LnGamma {
         })
     }
 
-    /// `(ln G, ln V)`, `ln V` 0 at shape 1 and above: the gamma variate's
+    /// `(ln G, V)`, `V` 1 at shape 1 and above: the gamma variate's
     /// uniforms, then below shape 1 one more uniform. `ln G` is kept
     /// finite, so a sum with an infinite term is never NaN.
     fn draw(&self, rng: &mut StreamRng) -> (f64, f64) {
         let g = self.gamma.sample_one(rng).ln().max(-f64::MAX);
-        let v = if self.boost {
-            rng.next_open01().ln()
-        } else {
-            0.0
-        };
+        let v = if self.boost { rng.next_open01() } else { 1.0 };
         (g, v)
     }
 }
@@ -222,8 +236,6 @@ pub(super) enum Tail {
         free: LnGamma,
         /// Each reinsurer's probability of default.
         p: Vec<f64>,
-        /// `ln p` by reinsurer.
-        ln_p: Vec<f64>,
         /// `ln(1 - p^theta)` by reinsurer.
         ln_rest: Vec<f64>,
     },
@@ -238,10 +250,12 @@ pub(super) enum TailDraw {
     TRanked { scale: f64, inv_h: f64, y_h: f64 },
     /// A payout's later period: `sqrt(W)` and the Gaussian factor `z`.
     TFree { sqrt_w: f64, z: f64 },
-    /// The frailty `exp(ln_g + theta ln_v)`: given the year's rank `ln G`
-    /// and `ln s`; in a payout's later periods `ln Lambda` and 0, or below
-    /// shape 1 the boost's `ln G` and `ln V`.
-    Clayton { ln_g: f64, ln_v: f64 },
+    /// The frailty `exp(ln_g) v^theta`: given the year's rank `ln G` and
+    /// `s`; in a payout's later periods `ln Lambda` and 1, or below shape 1
+    /// the boost's `ln G` and `V`. `v` is kept as it is, not in logs, so
+    /// that its ratio to a probability of default near it keeps its sign
+    /// ([`ln_ratio`]).
+    Clayton { ln_g: f64, v: f64 },
 }
 
 impl Tail {
@@ -272,7 +286,6 @@ impl Tail {
                 theta,
                 ranked: LnGamma::new(1.0 / theta + 1.0)?,
                 free: LnGamma::new(1.0 / theta)?,
-                ln_p: p.iter().map(|&p| p.ln()).collect(),
                 ln_rest: p.iter().map(|&p| ln_one_less_power(p, theta)).collect(),
                 p,
             }),
@@ -299,7 +312,7 @@ impl Tail {
                 let h = sqrt_nu.hypot(y0);
                 // `G` Gamma((nu + 1) / 2, 1), its shape at least 1/2.
                 let (g, v) = ranked.draw(rng);
-                let ln_g = g + v / (0.5 * (nu + 1.0));
+                let ln_g = g + v.ln() / (0.5 * (nu + 1.0));
                 TailDraw::TRanked {
                     scale: (0.5 * (std::f64::consts::LN_2 + ln_g)).exp(),
                     inv_h: 1.0 / h,
@@ -309,7 +322,7 @@ impl Tail {
             Self::Clayton { ranked, .. } => {
                 // Shape `1 / theta + 1` is at least 1: no boost.
                 let (ln_g, _) = ranked.draw(rng);
-                TailDraw::Clayton { ln_g, ln_v: s.ln() }
+                TailDraw::Clayton { ln_g, v: s }
             }
         }
     }
@@ -326,7 +339,7 @@ impl Tail {
                 // `W = 2 Lambda / nu`, `Lambda` Gamma(nu / 2, 1); a `ln V /
                 // (nu / 2)` of `-inf` gives `sqrt(W) = 0`, not NaN.
                 let (g, v) = free.draw(rng);
-                let ln_w = std::f64::consts::LN_2 + g + v / (0.5 * nu) - ln_nu;
+                let ln_w = std::f64::consts::LN_2 + g + v.ln() / (0.5 * nu) - ln_nu;
                 TailDraw::TFree {
                     sqrt_w: (0.5 * ln_w).exp(),
                     z,
@@ -335,8 +348,8 @@ impl Tail {
             Self::Clayton { free, .. } => {
                 // Below shape 1 (`theta > 1`) `Lambda = G V^theta`, the
                 // same form as given the rank with `V` for `s`.
-                let (ln_g, ln_v) = free.draw(rng);
-                TailDraw::Clayton { ln_g, ln_v }
+                let (ln_g, v) = free.draw(rng);
+                TailDraw::Clayton { ln_g, v }
             }
         }
     }
@@ -374,27 +387,40 @@ impl Tail {
             }
             (
                 Self::Clayton {
-                    theta,
-                    p,
-                    ln_p,
-                    ln_rest,
-                    ..
+                    theta, p, ln_rest, ..
                 },
-                TailDraw::Clayton { ln_g, ln_v },
+                TailDraw::Clayton { ln_g, v },
             ) => {
                 let p = p[r];
                 if p == 0.0 || p == 1.0 {
                     return p;
                 }
                 // `exp(-Lambda (p^{-theta} - 1))` with `Lambda = e^{ln_g}
-                // v^theta`, the exponent in logs: `ln_g + theta (ln v - ln
-                // p) + ln(1 - p^theta)`, whose only term that can be
-                // infinite is the middle one, so it is never NaN; an
-                // infinite exponent gives 0 and a vanishing one 1.
-                (-(ln_g + theta * (ln_v - ln_p[r]) + ln_rest[r]).exp()).exp()
+                // v^theta`, the exponent in logs: `ln_g + theta ln(v / p) +
+                // ln(1 - p^theta)`, whose only term that can be infinite is
+                // the middle one, so it is never NaN; an infinite exponent
+                // gives 0 and a vanishing one 1. `ln(v / p)` keeps the sign
+                // of `v - p` however close they are, so that at a huge
+                // `theta` a `v` just below `p` defaults surely and one just
+                // above never does.
+                (-(ln_g + theta * ln_ratio(v, p) + ln_rest[r]).exp()).exp()
             }
             (Self::Clayton { .. }, _) => unreachable!("a Clayton factor draws frailties"),
         }
+    }
+}
+
+/// `ln(v / p)` for positive `v` and `p`, with the sign of `v - p` even
+/// when they are a rounding apart: within a factor 2 of each other `v - p`
+/// is exact (Sterbenz's lemma) and the log comes from `ln_1p`, where the
+/// difference `ln v - ln p` could round both logs to the same number and
+/// give 0; beyond a factor 2 the logs differ by at least `ln 2` and their
+/// difference keeps its sign.
+fn ln_ratio(v: f64, p: f64) -> f64 {
+    if 0.5 * p <= v && v <= 2.0 * p {
+        ((v - p) / p).ln_1p()
+    } else {
+        v.ln() - p.ln()
     }
 }
 
@@ -613,17 +639,28 @@ mod tests {
                 assert!(Tail::new(f, &[]).is_err());
             }
         }
+        // Below 0.25 degrees of freedom the t quantiles leave f64's range.
+        for bad in [0.24, 0.25_f64.next_down(), 1e-3, 1e-12, f64::MIN_POSITIVE] {
+            assert!(DefaultFactor::student_t(bad).is_err(), "{bad}");
+            assert!(
+                panel(0.1, 0.2)
+                    .factor(DefaultFactor::StudentT { df: bad })
+                    .is_err()
+            );
+            assert!(Tail::new(DefaultFactor::StudentT { df: bad }, &[]).is_err());
+        }
+        for good in [0.25, 0.5, 3.0, 1e8, f64::MAX] {
+            assert!(DefaultFactor::student_t(good).is_ok(), "{good}");
+        }
         for good in [f64::MIN_POSITIVE, 1e-8, 0.5, 3.0, 1e8, f64::MAX] {
-            assert!(DefaultFactor::student_t(good).is_ok());
-            assert!(DefaultFactor::clayton(good).is_ok());
+            assert!(DefaultFactor::clayton(good).is_ok(), "{good}");
         }
     }
 
     #[test]
     fn extreme_factors_never_give_nan() {
         let factors = [
-            t(f64::MIN_POSITIVE),
-            t(1e-3),
+            t(0.25),
             t(0.5),
             t(3.0),
             t(1e6),
@@ -707,7 +744,12 @@ mod tests {
         // `P(Y_r < q | Y_0 = y_0)` is a t with `nu + 1` degrees of freedom,
         // location `sqrt(rho) y_0` and scale `sqrt((1 - rho)(nu + y_0^2) /
         // (nu + 1))`.
-        for (nu, p, rho) in [(3.0, 0.02, 0.4), (0.5, 0.01, 0.2), (40.0, 0.1, 0.7)] {
+        for (nu, p, rho) in [
+            (3.0, 0.02, 0.4),
+            (0.5, 0.01, 0.2),
+            (0.25, 0.01, 0.3),
+            (40.0, 0.1, 0.7),
+        ] {
             let re = [Reinsurer::new("R", p, 0.5)
                 .unwrap()
                 .correlation(rho)
@@ -721,6 +763,14 @@ mod tests {
                     nu + 1.0,
                 );
                 let (got, se) = mean_given(&tail, 0, 40_000, |rng| tail.ranked(rng, u));
+                if want * 40_000.0 < 1.0 {
+                    // Too rare for 40,000 draws to see (at 0.25 degrees of
+                    // freedom in a good year, 1e-8, carried by a few
+                    // mixing draws in 1e10), so the sample's standard
+                    // error is no guide: only check it stays small.
+                    assert!(got < 1e-4, "{nu} {u}: {got} {want}");
+                    continue;
+                }
                 assert!(
                     (got - want).abs() < 4.0 * se + 1e-12,
                     "{nu} {u}: {got} {want} {se}"
@@ -815,6 +865,62 @@ mod tests {
                 bits(&plain.by_reinsurer(&years, 6).unwrap()),
                 bits(&netted.by_reinsurer(&years, 6).unwrap())
             );
+        }
+    }
+
+    #[test]
+    fn a_huge_theta_keeps_which_side_of_p_the_rank_is() {
+        // At `theta = f64::MAX` the conditional probability of default is
+        // 1 when `s = 1 - U` is below `p` and 0 when above, however close:
+        // `ln s - ln p` rounded both logs to the same number one ulp apart
+        // and gave 0.546 for both. With `s = 0.125` (`U = 0.875`) and with
+        // the smallest `s` the panel draws (`U = BELOW_ONE`).
+        let tail_for = |p: f64| {
+            let re = [Reinsurer::new("R", p, 0.5).unwrap()];
+            Tail::new(clayton(f64::MAX), &re).unwrap().unwrap()
+        };
+        for u in [0.875, BELOW_ONE] {
+            let s = 1.0 - u;
+            for (p, want) in [(s.next_up(), 1.0), (s.next_down(), 0.0), (s, f64::NAN)] {
+                let tail = tail_for(p);
+                let mut rng = StreamRng::new(3, 9);
+                for _ in 0..50 {
+                    let got = tail.given(0, &tail.ranked(&mut rng, u));
+                    if want.is_nan() {
+                        // At `s = p` the exponent's middle term is 0.
+                        assert!((0.0..=1.0).contains(&got), "{u} {p}: {got}");
+                    } else {
+                        assert_eq!(got, want, "{u} {p}");
+                    }
+                }
+            }
+        }
+        // The ratio keeps its sign a rounding apart, and is the plain
+        // difference of logs further away.
+        for p in [0.125, 1e-300, 0.5, 2f64.powi(-53)] {
+            assert!(ln_ratio(p.next_down(), p) < 0.0, "{p}");
+            assert!(ln_ratio(p.next_up(), p) > 0.0, "{p}");
+            assert_eq!(ln_ratio(p, p), 0.0);
+            assert_eq!(ln_ratio(4.0 * p, p), (4.0 * p).ln() - p.ln());
+        }
+    }
+
+    #[test]
+    fn t_quantiles_stay_finite_at_the_smallest_df() {
+        // Every probability the panel takes a t quantile of, `2^-53` from
+        // either end of (0, 1), gives a finite quantile at 0.25 degrees of
+        // freedom whose square is finite and which reads back.
+        let tiny = 2f64.powi(-53);
+        for p in [tiny, 1e-12, 1e-6, 0.01, 0.5, 1.0 - 1e-6, 1.0 - tiny] {
+            let x = t_quantile(p, 0.25);
+            assert!(x.is_finite() && (x * x).is_finite(), "{p}: {x}");
+            assert!(x.abs() < 1e65, "{p}: {x}");
+            let back = if p < 0.5 {
+                student_t_cdf(x, 0.25) / p
+            } else {
+                student_t_cdf(-x, 0.25) / (1.0 - p)
+            };
+            assert!((back - 1.0).abs() < 1e-9, "{p}: {x} {back}");
         }
     }
 

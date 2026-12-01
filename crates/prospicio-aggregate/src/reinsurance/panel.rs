@@ -565,8 +565,12 @@ fn check_amount(
 /// included), `U_i = (b_i + v_i t_i) / n`, so ties are broken at random
 /// and `U` is uniform over the years.
 ///
-/// The Gaussian factor has no tail dependence: in rarer and rarer years
-/// the defaults fall back towards independence. [`Panel::factor`] takes a
+/// The Gaussian factor has no tail dependence: a reinsurer with `rho > 0`
+/// is more likely to default the worse the year, but its own worst `q` and
+/// the year's worst `q` become independent as `q -> 0`, so at realistic
+/// probabilities of default its defaults in the 1-in-100 or 1-in-200
+/// years, and joint defaults, are far rarer than under a factor with tail
+/// dependence. [`Panel::factor`] takes a
 /// [`DefaultFactor`] with tail dependence instead, each reinsurer keeping
 /// its probability of default:
 ///

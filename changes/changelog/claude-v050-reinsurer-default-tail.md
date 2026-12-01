@@ -11,8 +11,13 @@
   without a `Setoff`). `DefaultFactor::Gaussian`, the default, draws as
   before, bit for bit; `Panel::factor_model` reads the factor back.
 - A panel with a t or Clayton factor is written with a `"factor"` key at
-  panel format version 2, and a tower's document carrying one at version
-  12; documents with the Gaussian factor are unchanged.
+  panel format version 3, and a tower's document carrying one at version
+  13, with or without a set-off; documents with the Gaussian factor are
+  unchanged.
+- `DefaultFactor::student_t` takes at least 0.25 degrees of freedom:
+  below that the t quantiles leave `f64`'s range and reinsurers stop
+  keeping their probabilities of default.
 - The P&L ledger (`Book::panel`) refuses a panel with a t or Clayton
   factor, since its bad debt averages the Gaussian factor.
-- Python and R bindings for `DefaultFactor` to follow.
+- Python, R and JavaScript bindings for `DefaultFactor` are tracked in
+  #1243.

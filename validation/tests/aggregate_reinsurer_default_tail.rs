@@ -32,7 +32,7 @@
 //! where the later periods' mixing variable is mostly below `f64`'s range.
 
 use prospicio_aggregate::{
-    DefaultFactor, EventSet, Layer, Panel, Payout, Reinsurer, Tower, simulate_events,
+    DefaultFactor, EventSet, Layer, Panel, Payout, Reinsurer, Setoff, Tower, simulate_events,
 };
 use prospicio_math::special::{
     bivariate_norm_cdf, ln_gamma, norm_cdf, norm_quantile, student_t_cdf, student_t_quantile,
@@ -350,6 +350,98 @@ fn a_payout_keeps_each_periods_probability_under_a_tail_factor() {
             let d = column(&by, "default", r.name);
             assert!(d1.iter().zip(&d).all(|(a, b)| a <= b), "{what}");
         }
+    }
+}
+
+#[test]
+fn a_t_factor_keeps_each_periods_probability_down_to_its_smallest_df() {
+    // 20,000 years of the same gross loss, all tied, so that each year's
+    // rank is drawn at random; one reinsurer with p = 0.01 and rho = 0.3,
+    // over payouts of 1, 2 and 3 periods. It defaults by period k with
+    // probability 1 - (1 - p)^k under any factor. At 1e-12 degrees of
+    // freedom (now refused) the t quantiles left f64's range and the later
+    // periods' mixing variable underflowed: 25.6% defaulted in period 1
+    // and 84% by period 3. At the smallest df accepted, 0.25, every
+    // quantile and the mixing variable stay finite.
+    const N: usize = 20_000;
+    let tower = Tower::new(vec![Layer::xol(LAYER, 10.0, 10.0).unwrap()]).unwrap();
+    let years = tower.apply_annual(&vec![15.0; N]).unwrap();
+    let re = [Re {
+        name: "Re A",
+        p: 0.01,
+        recovery: 0.4,
+        rho: 0.3,
+        line: 1.0,
+    }];
+    for df in [0.25, 0.5, 3.0] {
+        let p = panel(&re, DefaultFactor::student_t(df).unwrap());
+        for k in 1..=3 {
+            let payout = Payout::new(vec![1.0 / k as f64; k]).unwrap();
+            let by = p.by_reinsurer_payout(&years, &payout, 7).unwrap();
+            let got = mean(&column(&by, "default", "Re A"));
+            let want = 1.0 - (1.0 - 0.01_f64).powi(k as i32);
+            let z = (got - want) / (want * (1.0 - want) / N as f64).sqrt();
+            assert!(
+                z.abs() < 3.0,
+                "{df} degrees of freedom, by period {k}: {got} against {want}, {z:.2} standard errors"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tail_factor_is_saved_at_its_own_format_versions() {
+    // Panel and tower format versions: 1 and 11 for a Gaussian panel, 2
+    // and 12 with a set-off, and 3 and 13 with a factor other than the
+    // Gaussian, set-off or not, so that a reader of version 2 (which
+    // refuses any factor) or of version 1 (which would read the panel as
+    // Gaussian) refuses the document by its version.
+    let version = |text: &str| -> u64 {
+        let doc: serde_json::Value = serde_json::from_str(text).unwrap();
+        doc["format_version"].as_u64().unwrap()
+    };
+    let setoff = || Setoff::counterparty().reinstatement_premiums();
+    let tower = tower();
+    let plain = panel(&PANEL, DefaultFactor::Gaussian);
+    let cases = [
+        (plain.clone(), 1, 11),
+        (plain.clone().setoff(setoff()), 2, 12),
+        (
+            panel(&PANEL, DefaultFactor::student_t(0.25).unwrap()),
+            3,
+            13,
+        ),
+        (panel(&PANEL, DefaultFactor::clayton(2.0).unwrap()), 3, 13),
+        (
+            panel(&PANEL, DefaultFactor::student_t(4.0).unwrap()).setoff(setoff()),
+            3,
+            13,
+        ),
+    ];
+    for (p, own, with) in cases {
+        let text = p.to_json();
+        assert_eq!(version(&text), own, "{text}");
+        assert_eq!(Panel::from_json(&text).unwrap(), p);
+        let doc = tower.to_json_with_panel(&p);
+        assert_eq!(version(&doc), with, "{doc}");
+        let (t, back) = Tower::from_json_with_panel(&doc).unwrap();
+        assert_eq!((t, back), (tower.clone(), Some(p.clone())));
+        // One version on is refused.
+        let newer = text.replacen(
+            &format!("\"format_version\":{own}"),
+            &format!("\"format_version\":{}", own + 1),
+            1,
+        );
+        assert_ne!(newer, text);
+        assert_eq!(Panel::from_json(&newer).is_err(), own == 3);
+    }
+    // Fewer than 0.25 degrees of freedom are refused, built or read.
+    for df in [1e-12, 0.1, 0.24] {
+        assert!(DefaultFactor::student_t(df).is_err(), "{df}");
+        let text = panel(&PANEL, DefaultFactor::student_t(4.0).unwrap())
+            .to_json()
+            .replacen("\"df\":4.0", &format!("\"df\":{df}"), 1);
+        assert!(Panel::from_json(&text).is_err(), "{df}");
     }
 }
 

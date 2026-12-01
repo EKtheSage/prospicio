@@ -94,10 +94,12 @@
 //! is written only for a factor other than the Gaussian: `{"kind":
 //! "student_t", "df": ...}` or `{"kind": "clayton", "theta": ...}`; a
 //! missing or `null` factor, or `{"kind": "gaussian"}`, reads as the
-//! Gaussian. A panel with a set-off or a factor other than the Gaussian is
-//! written at panel format version 2, and a tower's document carrying one
-//! at version 12, so that an older reader refuses it rather than drop the
-//! set-off or the factor; without either they stay at 1 and 11. Loading
+//! Gaussian. A panel with a set-off is written at panel format version 2,
+//! and a tower's document carrying one at version 12; a panel with a factor
+//! other than the Gaussian, with or without a set-off, at panel version 3
+//! and tower version 13. An older reader so refuses the document rather
+//! than drop the set-off or the factor; without either they stay at 1 and
+//! 11. This build reads a `"factor"` at any version it reads. Loading
 //! rebuilds the panel through [`Panel::new`], [`Panel::line`],
 //! [`Panel::driver`], the [`Setoff`] builders and [`Panel::factor`], so a
 //! panel those refuse is refused, and a loaded panel equals the saved one
@@ -120,21 +122,22 @@ use crate::timeline::CoverBasis;
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
-/// the oldest version that reads it: 12 with a panel that has a set-off
-/// ([`Panel::setoff`]) or a factor other than the Gaussian
-/// ([`Panel::factor`]), 11 with a panel
+/// the oldest version that reads it: 13 with a panel that has a factor
+/// other than the Gaussian ([`Panel::factor`]), 12 with a panel that has a
+/// set-off ([`Panel::setoff`]), 11 with a panel
 /// ([`Tower::to_json_with_panel`]), 10 with a disappearing deductible, 9
 /// with a franchise, nth-event or
 /// top-and-drop cover, 8 with a no-claims bonus, 7 with a scoped layer, 6 with interlocking, 5 with a cover basis, 4 with a deal scale, 3 when a layer has brokerage,
 /// deductions or a scale read before annual terms, 2 when a layer carries
 /// deficits or credits over a term (which older readers would drop), else
 /// 1.
-const FORMAT_VERSION: u64 = 12;
+const FORMAT_VERSION: u64 = 13;
 /// Value of a panel document's `format` field.
 const PANEL_FORMAT: &str = "risk_rs.panel";
-/// The newest panel format version this build reads: a panel is stamped 2
-/// with a set-off or a factor other than the Gaussian, and 1 without.
-const PANEL_FORMAT_VERSION: u64 = 2;
+/// The newest panel format version this build reads: a panel is stamped 3
+/// with a factor other than the Gaussian, else 2 with a set-off, and 1
+/// with neither ([`panel_version`]).
+const PANEL_FORMAT_VERSION: u64 = 3;
 
 impl Tower {
     /// The programme as a JSON document; [`from_json`](Self::from_json)
@@ -158,8 +161,8 @@ impl Tower {
 
     /// The programme and its reinsurer panel as one JSON document: the
     /// tower's document ([`to_json`](Self::to_json)) with the panel under
-    /// `"panel"`, at format version 11 (12 when the panel has a set-off or a factor
-    /// other than the Gaussian).
+    /// `"panel"`, at format version 11 (12 when the panel has a set-off, 13
+    /// when it has a factor other than the Gaussian).
     /// [`from_json_with_panel`](Self::from_json_with_panel) reads both
     /// back; [`from_json`](Self::from_json) reads the tower alone. The
     /// panel is written as it is: whether its lines name this tower's
@@ -186,7 +189,7 @@ impl Tower {
     /// ```
     pub fn to_json_with_panel(&self, panel: &Panel) -> String {
         let mut doc = self.document();
-        doc["format_version"] = Value::from(if newer_panel(panel) { 12 } else { 11 });
+        doc["format_version"] = Value::from(10 + panel_version(panel));
         doc["panel"] = Value::Object(panel_json(panel));
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
@@ -200,10 +203,10 @@ impl Tower {
     /// `{panel: null}`) reads the same, as `null` reads as absent for the
     /// panel's own optional keys. The nested panel has no `format` or
     /// `format_version` of its own: the tower's version 11 (12 with a
-    /// set-off or a factor other than the Gaussian) covers it, and such
+    /// set-off, 13 with a factor other than the Gaussian) covers it, and such
     /// keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
-    /// `format_version` newer than 12), on a `"panel"` that is neither an
+    /// `format_version` newer than 13), on a `"panel"` that is neither an
     /// object nor `null` (a number, a list, text or a boolean), and on a
     /// panel that [`Panel::new`], [`Panel::line`], [`Panel::driver`], the
     /// [`Setoff`] builders or [`Panel::factor`] refuse.
@@ -352,8 +355,8 @@ impl Tower {
 
 impl Panel {
     /// The panel as a JSON document of its own (`"format":
-    /// "risk_rs.panel"`, version 1, or 2 with a set-off or a factor other
-    /// than the Gaussian);
+    /// "risk_rs.panel"`, version 1, 2 with a set-off, or 3 with a factor
+    /// other than the Gaussian);
     /// [`from_json`](Self::from_json) reads it
     /// back to an equal panel. The keys are those of the `"panel"` object
     /// in a tower's document ([`Tower::to_json_with_panel`]).
@@ -372,8 +375,7 @@ impl Panel {
     pub fn to_json(&self) -> String {
         let mut doc = Map::new();
         doc.insert("format".into(), Value::from(PANEL_FORMAT));
-        let version = if newer_panel(self) { 2 } else { 1 };
-        doc.insert("format_version".into(), Value::from(version));
+        doc.insert("format_version".into(), Value::from(panel_version(self)));
         doc.extend(panel_json(self));
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
@@ -398,11 +400,20 @@ impl Panel {
     }
 }
 
-/// Whether a panel needs panel format version 2 (tower version 12): a
-/// set-off or a factor other than the Gaussian, which an older reader would
-/// drop.
-fn newer_panel(p: &Panel) -> bool {
-    p.setoff.is_some() || p.factor != DefaultFactor::Gaussian
+/// The oldest panel format version that reads a panel: 3 with a factor
+/// other than the Gaussian, 2 with a set-off, else 1. A tower's document
+/// carrying the panel is at 10 more (13, 12 or 11). A reader older than the
+/// version would drop the factor or the set-off, so it refuses the
+/// document instead: version 2's reader refuses any `"factor"`, and version
+/// 1's would read the panel as Gaussian without a set-off.
+fn panel_version(p: &Panel) -> u64 {
+    if p.factor != DefaultFactor::Gaussian {
+        3
+    } else if p.setoff.is_some() {
+        2
+    } else {
+        1
+    }
 }
 
 fn parse(text: &str) -> Result<Value> {
@@ -1479,7 +1490,7 @@ mod tests {
         assert!(Tower::from_json("not json").is_err());
         assert!(Tower::from_json(&good.replace("risk_rs.tower", "risk_rs.distribution")).is_err());
         assert!(
-            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":13"))
+            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":14"))
                 .is_err()
         );
         assert!(Tower::from_json(&good.replace("\"loss\"", "\"cat\"")).is_err());
@@ -1685,9 +1696,9 @@ mod tests {
         assert!(bad(free, r#""amount":0.3,"layer":"free""#).is_ok());
         assert!(bad("\"setoff\":{", "\"setoff\":[],\"x\":{").is_err());
         // A set-off needs version 2: version 1 (an older writer) still
-        // reads it, but an older reader refuses version 2.
+        // reads it, and this build reads up to version 3.
         assert!(bad("\"format_version\":2", "\"format_version\":1").is_ok());
-        assert!(bad("\"format_version\":2", "\"format_version\":3").is_err());
+        assert!(bad("\"format_version\":2", "\"format_version\":4").is_err());
     }
 
     #[test]
@@ -1695,7 +1706,7 @@ mod tests {
         let tower = programme();
         for factor in [
             DefaultFactor::student_t(1.0 / 3.0).unwrap(),
-            DefaultFactor::student_t(1e-300).unwrap(),
+            DefaultFactor::student_t(0.25).unwrap(),
             DefaultFactor::clayton(0.1 + 0.2).unwrap(),
             DefaultFactor::clayton(1e300).unwrap(),
         ] {
@@ -1703,7 +1714,7 @@ mod tests {
             let text = tailed.to_json();
             // The keys are sorted, so "factor" comes before "format".
             assert!(text.starts_with(r#"{"factor":{"#), "{text}");
-            assert!(text.contains(r#""format":"risk_rs.panel","format_version":2,"#));
+            assert!(text.contains(r#""format":"risk_rs.panel","format_version":3,"#));
             let back = Panel::from_json(&text).unwrap();
             assert_eq!(back, tailed);
             assert_eq!(back.to_json(), text);
@@ -1714,12 +1725,17 @@ mod tests {
             };
             assert_eq!(bits(back.factor_model()), bits(factor));
             let doc = tower.to_json_with_panel(&tailed);
-            assert!(doc.contains("\"format_version\":12"));
+            assert!(doc.contains("\"format_version\":13"));
             let (t, read) = Tower::from_json_with_panel(&doc).unwrap();
             assert_eq!((t, read), (tower.clone(), Some(tailed.clone())));
             // With a set-off too, still at the same versions.
             let both = with_setoff().factor(factor).unwrap();
-            assert!(both.to_json().contains("\"format_version\":2,"));
+            assert!(both.to_json().contains("\"format_version\":3,"));
+            assert!(
+                tower
+                    .to_json_with_panel(&both)
+                    .contains("\"format_version\":13")
+            );
             assert_eq!(Panel::from_json(&both.to_json()).unwrap(), both);
         }
         let t = panel()
@@ -1764,6 +1780,10 @@ mod tests {
             Panel::from_json(&good.replacen(from, to, 1))
         };
         assert!(bad("\"df\":4.0", "\"df\":0.0").is_err());
+        assert!(bad("\"df\":4.0", "\"df\":0.1").is_err());
+        assert!(bad("\"df\":4.0", "\"df\":0.24").is_err());
+        assert!(bad("\"df\":4.0", "\"df\":1e-12").is_err());
+        assert!(bad("\"df\":4.0", "\"df\":0.25").is_ok());
         assert!(bad("\"df\":4.0", "\"df\":-4.0").is_err());
         assert!(bad("\"df\":4.0", "\"df\":\"4\"").is_err());
         assert!(bad("\"df\":4.0", "\"nu\":4.0").is_err());
@@ -1778,8 +1798,10 @@ mod tests {
             let doc = c.replacen("\"theta\":2.0", &format!("\"theta\":{theta}"), 1);
             assert!(Panel::from_json(&doc).is_err(), "{theta}");
         }
-        // An older reader refuses version 2.
-        assert!(bad("\"format_version\":2", "\"format_version\":3").is_err());
+        // A factor is written at version 3; an older reader (version 2,
+        // whose reader refuses any factor, or 1) refuses it for its
+        // version, and this build refuses version 4.
+        assert!(bad("\"format_version\":3", "\"format_version\":4").is_err());
     }
 
     #[test]
@@ -1805,7 +1827,7 @@ mod tests {
         assert!(Panel::from_json("[]").is_err());
         assert!(Panel::from_json(&programme().to_json()).is_err());
         assert!(bad("risk_rs.panel", "risk_rs.tower").is_err());
-        assert!(bad("\"format_version\":1", "\"format_version\":3").is_err());
+        assert!(bad("\"format_version\":1", "\"format_version\":4").is_err());
         assert!(bad("\"format_version\":1", "\"format_version\":0").is_err());
         assert!(bad("\"format_version\":1,", "").is_err());
         // Out of range for the builders.
