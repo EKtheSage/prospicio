@@ -76,16 +76,26 @@
 //! {"reinsurers": [{"name": "Re A", "probability": 0.02, "recovery": 0.4,
 //!                  "collateral": 0.0, "correlation": 0.2}, ...],
 //!  "lines": [{"reinsurer": "Re A", "layer": "5x5", "line": 0.5}, ...],
-//!  "driver": [...]}
+//!  "driver": [...],
+//!  "setoff": {"scope": "per_layer", "counts": ["reinstatement_premium"],
+//!             "unpaid_premiums": [{"layer": "5x5", "amount": 2.0}],
+//!             "swing_paid": []}}
 //! ```
 //!
 //! Reinsurers are listed in panel order (the order they draw in) and lines
 //! in the order they were given, each naming its reinsurer; `"driver"`
 //! ([`Panel::driver`]) is written only when the panel has one, and a
-//! missing `"collateral"` or `"correlation"` reads as 0. Loading rebuilds
-//! the panel through [`Panel::new`], [`Panel::line`] and [`Panel::driver`],
-//! so a panel those refuse is refused, and a loaded panel equals the saved
-//! one bit for bit. As with a panel built in code, whether its lines name
+//! missing `"collateral"` or `"correlation"` reads as 0. `"setoff"`
+//! ([`Panel::setoff`]) is written only when the panel has one: its scope
+//! (`"per_layer"` or `"counterparty"`), the result's kinds it counts, and
+//! its unpaid premiums and swing premiums paid by layer, in the order given;
+//! a missing or `null` list reads as empty. A panel with a set-off is
+//! written at panel format version 2, and a tower's document carrying one
+//! at version 12, so that an older reader refuses it rather than drop the
+//! set-off; without one they stay at 1 and 11. Loading rebuilds the panel
+//! through [`Panel::new`], [`Panel::line`], [`Panel::driver`] and the
+//! [`Setoff`] builders, so a panel those refuse is refused, and a loaded
+//! panel equals the saved one bit for bit. As with a panel built in code, whether its lines name
 //! the tower's layers and sum to 1 is checked when it is applied
 //! ([`Panel::apply`]), not when it is saved or loaded.
 
@@ -96,25 +106,28 @@ use serde_json::{Map, Value, json};
 use crate::deal::{DealScale, Deduction};
 use crate::pnl::ExpenseBasis;
 use crate::reinsurance::{
-    Basis, Commission, Layer, LimitAllocation, LossSensitivePremium, Panel, Reinsurer, Tower,
+    Basis, Commission, Layer, LimitAllocation, LossSensitivePremium, Panel, Reinsurer,
+    SETOFF_KINDS, Setoff, Tower,
 };
 use crate::timeline::CoverBasis;
 
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
-/// the oldest version that reads it: 11 with a panel
+/// the oldest version that reads it: 12 with a panel that has a set-off
+/// ([`Panel::setoff`]), 11 with a panel
 /// ([`Tower::to_json_with_panel`]), 10 with a disappearing deductible, 9
 /// with a franchise, nth-event or
 /// top-and-drop cover, 8 with a no-claims bonus, 7 with a scoped layer, 6 with interlocking, 5 with a cover basis, 4 with a deal scale, 3 when a layer has brokerage,
 /// deductions or a scale read before annual terms, 2 when a layer carries
 /// deficits or credits over a term (which older readers would drop), else
 /// 1.
-const FORMAT_VERSION: u64 = 11;
+const FORMAT_VERSION: u64 = 12;
 /// Value of a panel document's `format` field.
 const PANEL_FORMAT: &str = "risk_rs.panel";
-/// The newest panel format version this build reads.
-const PANEL_FORMAT_VERSION: u64 = 1;
+/// The newest panel format version this build reads: a panel is stamped 2
+/// with a set-off and 1 without.
+const PANEL_FORMAT_VERSION: u64 = 2;
 
 impl Tower {
     /// The programme as a JSON document; [`from_json`](Self::from_json)
@@ -138,7 +151,7 @@ impl Tower {
 
     /// The programme and its reinsurer panel as one JSON document: the
     /// tower's document ([`to_json`](Self::to_json)) with the panel under
-    /// `"panel"`, at format version 11.
+    /// `"panel"`, at format version 11 (12 when the panel has a set-off).
     /// [`from_json_with_panel`](Self::from_json_with_panel) reads both
     /// back; [`from_json`](Self::from_json) reads the tower alone. The
     /// panel is written as it is: whether its lines name this tower's
@@ -165,7 +178,7 @@ impl Tower {
     /// ```
     pub fn to_json_with_panel(&self, panel: &Panel) -> String {
         let mut doc = self.document();
-        doc["format_version"] = Value::from(11);
+        doc["format_version"] = Value::from(if panel.setoff.is_some() { 12 } else { 11 });
         doc["panel"] = Value::Object(panel_json(panel));
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
@@ -178,13 +191,13 @@ impl Tower {
     /// spells an absent panel as `null` (JavaScript's `JSON.stringify` of
     /// `{panel: null}`) reads the same, as `null` reads as absent for the
     /// panel's own optional keys. The nested panel has no `format` or
-    /// `format_version` of its own: the tower's version 11 covers it, and
-    /// such keys inside it are ignored. Fails where
+    /// `format_version` of its own: the tower's version 11 (12 with a
+    /// set-off) covers it, and such keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
-    /// `format_version` newer than 11), on a `"panel"` that is neither an
+    /// `format_version` newer than 12), on a `"panel"` that is neither an
     /// object nor `null` (a number, a list, text or a boolean), and on a
-    /// panel that [`Panel::new`], [`Panel::line`] or [`Panel::driver`]
-    /// refuses.
+    /// panel that [`Panel::new`], [`Panel::line`], [`Panel::driver`] or the
+    /// [`Setoff`] builders refuse.
     pub fn from_json_with_panel(text: &str) -> Result<(Self, Option<Panel>)> {
         let doc = parse(text)?;
         let top = object(&doc, "document")?;
@@ -330,7 +343,8 @@ impl Tower {
 
 impl Panel {
     /// The panel as a JSON document of its own (`"format":
-    /// "risk_rs.panel"`, version 1); [`from_json`](Self::from_json) reads it
+    /// "risk_rs.panel"`, version 1, or 2 with a set-off);
+    /// [`from_json`](Self::from_json) reads it
     /// back to an equal panel. The keys are those of the `"panel"` object
     /// in a tower's document ([`Tower::to_json_with_panel`]).
     ///
@@ -348,14 +362,16 @@ impl Panel {
     pub fn to_json(&self) -> String {
         let mut doc = Map::new();
         doc.insert("format".into(), Value::from(PANEL_FORMAT));
-        doc.insert("format_version".into(), Value::from(PANEL_FORMAT_VERSION));
+        let version = if self.setoff.is_some() { 2 } else { 1 };
+        doc.insert("format_version".into(), Value::from(version));
         doc.extend(panel_json(self));
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
 
     /// Reads a document written by [`to_json`](Self::to_json). Fails on
     /// malformed JSON, another format, a newer format version, and a panel
-    /// that [`Panel::new`], [`Panel::line`] or [`Panel::driver`] refuses.
+    /// that [`Panel::new`], [`Panel::line`], [`Panel::driver`] or the
+    /// [`Setoff`] builders refuse.
     pub fn from_json(text: &str) -> Result<Self> {
         let doc = parse(text)?;
         let top = object(&doc, "document")?;
@@ -377,7 +393,7 @@ fn parse(text: &str) -> Result<Value> {
 }
 
 /// The panel's keys: its reinsurers in panel order, its lines in the order
-/// given, and its driver when it has one.
+/// given, and its driver and set-off when it has them.
 fn panel_json(p: &Panel) -> Map<String, Value> {
     let reinsurers: Vec<Value> = p
         .reinsurers
@@ -412,7 +428,73 @@ fn panel_json(p: &Panel) -> Map<String, Value> {
             Value::Array(d.iter().map(|&x| num(x)).collect()),
         );
     }
+    if let Some(s) = &p.setoff {
+        let amounts = |given: &[(String, f64)]| -> Value {
+            given
+                .iter()
+                .map(|(layer, amount)| json!({"layer": layer, "amount": num(*amount)}))
+                .collect()
+        };
+        let counts: Vec<&str> = SETOFF_KINDS
+            .iter()
+            .zip(s.counts)
+            .filter_map(|(&k, on)| on.then_some(k))
+            .collect();
+        m.insert(
+            "setoff".into(),
+            json!({
+                "scope": if s.counterparty { "counterparty" } else { "per_layer" },
+                "counts": counts,
+                "unpaid_premiums": amounts(&s.unpaid),
+                "swing_paid": amounts(&s.swing_paid),
+            }),
+        );
+    }
     m
+}
+
+/// A set-off from its keys, through the [`Setoff`] builders.
+fn setoff_from(v: &Value) -> Result<Setoff> {
+    let m = object(v, "setoff")?;
+    let mut s = match m.get("scope").and_then(Value::as_str) {
+        Some("per_layer") => Setoff::per_layer(),
+        Some("counterparty") => Setoff::counterparty(),
+        other => {
+            return Err(Error::Data(format!(
+                "a set-off's scope is \"per_layer\" or \"counterparty\", not {other:?}"
+            )));
+        }
+    };
+    let list = |name: &str| -> Result<&[Value]> {
+        match m.get(name) {
+            None | Some(Value::Null) => Ok(&[]),
+            Some(Value::Array(a)) => Ok(a),
+            Some(_) => Err(Error::Data(format!("a set-off's {name} must be a list"))),
+        }
+    };
+    for k in list("counts")? {
+        let Some(kind) = k.as_str() else {
+            return Err(Error::Data("a set-off's counts must be text".into()));
+        };
+        s = s.count(kind)?;
+    }
+    let amount = |a: &Value| -> Result<(String, f64)> {
+        let a = object(a, "amount")?;
+        let layer = a
+            .get("layer")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Data("each set-off amount needs a layer as text".into()))?;
+        Ok((layer.to_string(), float(a, "amount")?))
+    };
+    for a in list("unpaid_premiums")? {
+        let (layer, x) = amount(a)?;
+        s = s.unpaid_premium(&layer, x)?;
+    }
+    for a in list("swing_paid")? {
+        let (layer, x) = amount(a)?;
+        s = s.swing_paid(&layer, x)?;
+    }
+    Ok(s)
 }
 
 /// A panel from its keys, through the validated builders.
@@ -459,6 +541,10 @@ fn panel_from(m: &Map<String, Value>) -> Result<Panel> {
             )?;
         }
         Some(_) => return Err(Error::Data("driver must be a list".into())),
+    }
+    match m.get("setoff") {
+        None | Some(Value::Null) => {}
+        Some(v) => panel = panel.setoff(setoff_from(v)?),
     }
     Ok(panel)
 }
@@ -1347,7 +1433,7 @@ mod tests {
         assert!(Tower::from_json("not json").is_err());
         assert!(Tower::from_json(&good.replace("risk_rs.tower", "risk_rs.distribution")).is_err());
         assert!(
-            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":12"))
+            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":13"))
                 .is_err()
         );
         assert!(Tower::from_json(&good.replace("\"loss\"", "\"cat\"")).is_err());
@@ -1468,6 +1554,96 @@ mod tests {
         }
     }
 
+    fn with_setoff() -> Panel {
+        panel().setoff(
+            Setoff::counterparty()
+                .reinstatement_premiums()
+                .no_claims_bonuses()
+                .swing_premiums()
+                .unpaid_premium("free", 0.1 + 0.2)
+                .unwrap()
+                .unpaid_premium("2x1", 1e-300)
+                .unwrap()
+                .swing_paid("2x1", 1.0 / 3.0)
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_set_off_round_trips_bit_for_bit_at_the_newer_versions() {
+        let netted = with_setoff();
+        let text = netted.to_json();
+        assert!(text.starts_with(r#"{"format":"risk_rs.panel","format_version":2,"#));
+        let back = Panel::from_json(&text).unwrap();
+        assert_eq!(back, netted);
+        assert_eq!(back.to_json(), text);
+        let s = back.setoff.as_ref().unwrap();
+        let bits: Vec<u64> = s
+            .unpaid
+            .iter()
+            .chain(&s.swing_paid)
+            .map(|(_, a)| a.to_bits())
+            .collect();
+        assert_eq!(
+            bits,
+            [0.1_f64 + 0.2, 1e-300, 1.0 / 3.0]
+                .map(f64::to_bits)
+                .to_vec()
+        );
+        // The kinds are listed in their own order, not the builders'.
+        assert!(
+            text.contains(
+                r#""counts":["reinstatement_premium","swing_premium","no_claims_bonus"]"#
+            )
+        );
+        let tower = programme();
+        let doc = tower.to_json_with_panel(&netted);
+        assert!(doc.contains("\"format_version\":12"));
+        let (t, read) = Tower::from_json_with_panel(&doc).unwrap();
+        assert_eq!((t, read), (tower.clone(), Some(netted.clone())));
+        // A per-layer set-off counting nothing, and empty lists left out.
+        let bare = panel().setoff(Setoff::per_layer());
+        assert_eq!(Panel::from_json(&bare.to_json()).unwrap(), bare);
+        let short = bare
+            .to_json()
+            .replace(r#""counts":[],"#, "")
+            .replace(r#","swing_paid":[],"unpaid_premiums":[]"#, "");
+        assert_ne!(short, bare.to_json());
+        assert_eq!(Panel::from_json(&short).unwrap(), bare);
+        // Without a set-off the versions stay 1 and 11.
+        assert!(panel().to_json().contains("\"format_version\":1,"));
+        assert!(
+            tower
+                .to_json_with_panel(&panel())
+                .contains("\"format_version\":11")
+        );
+    }
+
+    #[test]
+    fn refuses_bad_set_offs() {
+        let good = with_setoff().to_json();
+        let bad = |from: &str, to: &str| {
+            assert!(good.contains(from), "{from}");
+            Panel::from_json(&good.replacen(from, to, 1))
+        };
+        assert!(bad("\"counterparty\"", "\"everything\"").is_err());
+        assert!(bad("\"scope\":", "\"x\":").is_err());
+        assert!(bad("\"no_claims_bonus\"", "\"premium\"").is_err());
+        assert!(bad("\"no_claims_bonus\"", "1").is_err());
+        assert!(bad("\"counts\":[", "\"counts\":3,\"x\":[").is_err());
+        assert!(bad("\"amount\":0.30000000000000004", "\"amount\":-1.0").is_err());
+        let free = r#""amount":0.30000000000000004,"layer":"free""#;
+        assert!(bad(free, r#""amount":0.3,"layer":"""#).is_err());
+        assert!(bad(free, r#""amount":0.3,"layer":"2x1""#).is_err());
+        assert!(bad(free, r#""amount":0.3"#).is_err());
+        assert!(bad(free, r#""amount":0.3,"layer":"free""#).is_ok());
+        assert!(bad("\"setoff\":{", "\"setoff\":[],\"x\":{").is_err());
+        // A set-off needs version 2: version 1 (an older writer) still
+        // reads it, but an older reader refuses version 2.
+        assert!(bad("\"format_version\":2", "\"format_version\":1").is_ok());
+        assert!(bad("\"format_version\":2", "\"format_version\":3").is_err());
+    }
+
     #[test]
     fn a_panel_reads_missing_collateral_and_correlation_as_zero() {
         let text = r#"{"format":"risk_rs.panel","format_version":1,
@@ -1491,7 +1667,7 @@ mod tests {
         assert!(Panel::from_json("[]").is_err());
         assert!(Panel::from_json(&programme().to_json()).is_err());
         assert!(bad("risk_rs.panel", "risk_rs.tower").is_err());
-        assert!(bad("\"format_version\":1", "\"format_version\":2").is_err());
+        assert!(bad("\"format_version\":1", "\"format_version\":3").is_err());
         assert!(bad("\"format_version\":1", "\"format_version\":0").is_err());
         assert!(bad("\"format_version\":1,", "").is_err());
         // Out of range for the builders.

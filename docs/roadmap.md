@@ -176,9 +176,10 @@ what it is aiming for by v1.0.
     catastrophe years, simulated, fitted and as event sets (#567); an
     event loss table as the severity of a compound Poisson on a grid, for
     the FFT and towers on the grid (#781); reinsurer default on a
-    tower's result, one year or a multi-year term, with a one-factor
-    wrong-way model ranked on the gross loss and collateral per
-    reinsurer, and the Solvency II counterparty default module for type
+    tower's result, one year, a multi-year term or a long payout, with a
+    one-factor wrong-way model ranked on the gross loss, collateral per
+    reinsurer and premiums owed set off against recoveries, and the
+    Solvency II counterparty default module for type
     1 exposures (#980, `docs/design/reinsurer-default.md`).
 - **Next:** open. (Done: deficit and credit carry-forward in profit
   commissions and sliding scales over multi-year terms,

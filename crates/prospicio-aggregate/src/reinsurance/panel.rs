@@ -289,6 +289,250 @@ fn unpaid_shares(pattern: &[f64], periods: usize) -> Vec<f64> {
     tail
 }
 
+/// The kinds of a tower's result a [`Setoff`] can count, in the order its
+/// JSON lists them: the premiums the cedant owes the reinsurers, then what
+/// the reinsurers owe the cedant back out of premium.
+pub(crate) const SETOFF_KINDS: [&str; 6] = [
+    "reinstatement_premium",
+    "swing_premium",
+    "ceding_commission",
+    "brokerage",
+    "profit_commission",
+    "no_claims_bonus",
+];
+
+/// The premiums among [`SETOFF_KINDS`]: the rest reduce what is owed.
+const SETOFF_PREMIUMS: usize = 2;
+
+/// What the cedant owes a reinsurer that defaults, set off against what the
+/// reinsurer owes it (`reinsurer-default.md` decision (c)), for a
+/// [`Panel`] with [`Panel::setoff`].
+///
+/// On layer `l` in year `i`, the cedant owes the layer's reinsurers
+/// `P_l = (U_l + RP_l + (W_l - D_l)^+ - K_l)^+`, an amount for the placed
+/// share, as the ceded loss is, of which reinsurer `r` is owed `s_rl P_l`:
+///
+/// - `U_l` is the premium still unpaid when the reinsurer defaults
+///   ([`unpaid_premium`](Self::unpaid_premium), 0 unless given): the fixed
+///   premium has no component in the tower's result, and one paid at
+///   inception is no longer owed;
+/// - `RP_l` is the year's `("reinstatement_premium", l)`, counted with
+///   [`reinstatement_premiums`](Self::reinstatement_premiums);
+/// - `W_l` is the year's `("swing_premium", l)`, the whole swing-rated
+///   premium, counted with [`swing_premiums`](Self::swing_premiums), less
+///   `D_l`, the part already paid ([`swing_paid`](Self::swing_paid), 0
+///   unless given); a swing premium below what was paid owes nothing;
+/// - `K_l` sums the year's `("ceding_commission", l)`, `("brokerage", l)`,
+///   `("profit_commission", l)` and `("no_claims_bonus", l)` that are
+///   counted ([`ceding_commissions`](Self::ceding_commissions) and so
+///   on): what the reinsurers return out of premium, or what the broker
+///   keeps of it, reduces what the cedant owes them. The tower computes
+///   each on the year's whole premium, so count one only when it is still
+///   unsettled at default.
+///
+/// A component the result does not have counts as 0, and a deal's own
+/// commission or brokerage (named after the deal, not a layer) is not
+/// read. What the reinsurers owe the cedant beyond `P_l` (commissions
+/// above the premium owed) is not a recovery the panel models, so `P_l` is
+/// never negative and a set-off never raises a credit loss.
+///
+/// With [`per_layer`](Self::per_layer) each layer's debt is set off against
+/// that layer's recovery alone, the usual contract-by-contract right:
+/// reinsurer `r`'s exposure is `E_r = sum over l of s_rl (X_l - P_l)^+`,
+/// and its credit loss is split over its layers in proportion to
+/// `s_rl (X_l - P_l)^+`. With [`counterparty`](Self::counterparty) its
+/// debts on all its layers are set off against all its recoveries, as an
+/// insolvency's mutual-debts set-off does: `E_r = (sum over l of s_rl X_l -
+/// sum over l of s_rl P_l)^+`, split in proportion to `s_rl X_l`. Either
+/// way the collateral then covers `E_r`, so the credit loss is
+/// `(1 - R_r) (E_r - C_r)^+`, which is at most its share of the ceded loss
+/// on every layer.
+///
+/// Over a term ([`Panel::apply_term`]) each year's debts are set off
+/// against that year's recoveries, and the
+/// [`unpaid_premium`](Self::unpaid_premium) is owed in every year, each
+/// year being a year of cover with its own premium. With a long payout ([`Panel::apply_payout`])
+/// the year's premiums are settled by the end of period 1, so only a
+/// default in period 1 has a set-off.
+///
+/// ```
+/// use prospicio_aggregate::{Layer, Panel, Reinsurer, Setoff, Tower};
+/// use prospicio_prob::KeyValue;
+///
+/// // A reinstatement at 100% of a premium of 4: a loss of 5 owes 2.
+/// let layer = Layer::xol("10x10", 10.0, 10.0)
+///     .unwrap()
+///     .paid_reinstatements(4.0, vec![1.0])
+///     .unwrap();
+/// let years = Tower::new(vec![layer]).unwrap().apply_annual(&[15.0]).unwrap();
+/// let panel = Panel::new(vec![Reinsurer::new("Re A", 1.0, 0.0).unwrap()])
+///     .unwrap()
+///     .line("Re A", "10x10", 1.0)
+///     .unwrap()
+///     .setoff(Setoff::per_layer().reinstatement_premiums());
+/// let after = panel.apply(&years, 7).unwrap();
+/// let key = vec![KeyValue::from("credit_loss"), KeyValue::from("10x10")];
+/// let credit = prospicio_prob::Empirical::draws(&after.marginal(&key).unwrap()).to_vec();
+/// assert_eq!(credit, [3.0]); // the ceded 5 less the 2 owed
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setoff {
+    /// Whether debts on one layer set off recoveries on the others.
+    pub(crate) counterparty: bool,
+    /// Whether each of [`SETOFF_KINDS`] is counted.
+    pub(crate) counts: [bool; 6],
+    /// Each layer's unpaid premium, in the order given.
+    pub(crate) unpaid: Vec<(String, f64)>,
+    /// Each swing-rated layer's premium already paid, in the order given.
+    pub(crate) swing_paid: Vec<(String, f64)>,
+}
+
+impl Setoff {
+    /// Each layer's debts set off against that layer's recoveries alone,
+    /// counting nothing yet.
+    pub fn per_layer() -> Self {
+        Self {
+            counterparty: false,
+            counts: [false; 6],
+            unpaid: Vec::new(),
+            swing_paid: Vec::new(),
+        }
+    }
+
+    /// A reinsurer's debts on all its layers set off against all its
+    /// recoveries, counting nothing yet.
+    pub fn counterparty() -> Self {
+        Self {
+            counterparty: true,
+            ..Self::per_layer()
+        }
+    }
+
+    /// Counts each layer's `("reinstatement_premium", l)`.
+    pub fn reinstatement_premiums(self) -> Self {
+        self.with(0)
+    }
+
+    /// Counts each layer's `("swing_premium", l)`, less what
+    /// [`swing_paid`](Self::swing_paid) says is paid.
+    pub fn swing_premiums(self) -> Self {
+        self.with(1)
+    }
+
+    /// Deducts each layer's `("ceding_commission", l)`.
+    pub fn ceding_commissions(self) -> Self {
+        self.with(2)
+    }
+
+    /// Deducts each layer's `("brokerage", l)`.
+    pub fn brokerage(self) -> Self {
+        self.with(3)
+    }
+
+    /// Deducts each layer's `("profit_commission", l)`.
+    pub fn profit_commissions(self) -> Self {
+        self.with(4)
+    }
+
+    /// Deducts each layer's `("no_claims_bonus", l)`.
+    pub fn no_claims_bonuses(self) -> Self {
+        self.with(5)
+    }
+
+    /// Layer `layer`'s premium for its placed share that the cedant has not
+    /// paid when a reinsurer defaults (an instalment not yet due, or
+    /// premium withheld). Fails on an empty layer name, an amount that is
+    /// negative or not finite, or a layer given twice; whether `layer` is
+    /// in the tower is checked when the panel is applied.
+    pub fn unpaid_premium(mut self, layer: &str, amount: f64) -> Result<Self> {
+        check_amount(&self.unpaid, "unpaid_premium", layer, amount)?;
+        self.unpaid.push((layer.to_string(), amount));
+        Ok(self)
+    }
+
+    /// Swing-rated layer `layer`'s premium already paid (a deposit), set
+    /// against its `("swing_premium", l)` when
+    /// [`swing_premiums`](Self::swing_premiums) counts it. Fails as
+    /// [`unpaid_premium`](Self::unpaid_premium) does.
+    pub fn swing_paid(mut self, layer: &str, amount: f64) -> Result<Self> {
+        check_amount(&self.swing_paid, "swing_paid", layer, amount)?;
+        self.swing_paid.push((layer.to_string(), amount));
+        Ok(self)
+    }
+
+    /// Counts kind `SETOFF_KINDS[k]`.
+    fn with(mut self, k: usize) -> Self {
+        self.counts[k] = true;
+        self
+    }
+
+    /// Counts `kind`, one of [`SETOFF_KINDS`], for the JSON reader: fails
+    /// on any other.
+    pub(crate) fn count(self, kind: &str) -> Result<Self> {
+        match SETOFF_KINDS.iter().position(|&k| k == kind) {
+            Some(k) => Ok(self.with(k)),
+            None => Err(Error::Data(format!(
+                "a set-off counts one of {SETOFF_KINDS:?}, not {kind:?}"
+            ))),
+        }
+    }
+
+    /// Whether `kind` is counted, and whether it is a premium the cedant
+    /// owes (rather than one it is owed back); `None` when it is not.
+    fn counted(&self, kind: &str) -> Option<bool> {
+        let k = SETOFF_KINDS.iter().position(|&s| s == kind)?;
+        self.counts[k].then_some(k < SETOFF_PREMIUMS)
+    }
+
+    /// The provenance parameter describing the set-off.
+    fn describe(&self) -> String {
+        let mut text = String::from(if self.counterparty {
+            "counterparty"
+        } else {
+            "per layer"
+        });
+        let counted: Vec<&str> = SETOFF_KINDS
+            .iter()
+            .zip(self.counts)
+            .filter_map(|(&k, on)| on.then_some(k))
+            .collect();
+        if !counted.is_empty() {
+            text += &format!(", counting {}", counted.join(", "));
+        }
+        for (l, a) in &self.unpaid {
+            text += &format!(", unpaid premium {a} on {l}");
+        }
+        for (l, a) in &self.swing_paid {
+            text += &format!(", swing premium paid {a} on {l}");
+        }
+        text
+    }
+}
+
+/// An amount a [`Setoff`] holds for a layer: a layer name, given once, and
+/// a finite, non-negative amount.
+fn check_amount(
+    given: &[(String, f64)],
+    name: &'static str,
+    layer: &str,
+    amount: f64,
+) -> Result<()> {
+    if layer.is_empty() {
+        return Err(Error::Data(format!(
+            "a set-off's {name} needs a layer name"
+        )));
+    }
+    if given.iter().any(|(l, _)| l == layer) {
+        return Err(Error::Data(format!(
+            "the set-off already has a {name} on {layer:?}"
+        )));
+    }
+    if !(amount.is_finite() && amount >= 0.0) {
+        return Err(invalid(name, amount, "must be finite and non-negative"));
+    }
+    Ok(())
+}
+
 /// The reinsurers on a tower and their signed lines, applied to the
 /// tower's simulated years to draw which reinsurers default
 /// (`docs/design/reinsurer-default.md`).
@@ -303,7 +547,9 @@ fn unpaid_shares(pattern: &[f64], periods: usize) -> Vec<f64> {
 /// Reinsurer `r`'s exposure in year `i` is `E = sum over l of s_rl X_l`,
 /// with `X_l` layer `l`'s ceded loss and `s_rl` its line; if it defaults,
 /// the cedant loses `(1 - R_r) (E - C_r)^+`, with `R_r` its recovery rate
-/// and `C_r` its collateral. Defaults follow Vasicek's one-factor model:
+/// and `C_r` its collateral. With a [`Setoff`] ([`Panel::setoff`]), `E` is
+/// net of what the cedant owes the reinsurer. Defaults follow Vasicek's
+/// one-factor model:
 /// given the year's factor `z`, reinsurer `r` defaults with probability
 /// `p_r(z) = Phi((Phi^{-1}(p_r) - sqrt(rho_r) z) / sqrt(1 - rho_r))`, and
 /// the factor is `z = -Phi^{-1}(U_i)`, where `U_i` is year `i`'s rank by
@@ -360,6 +606,7 @@ pub struct Panel {
     pub(crate) reinsurers: Vec<Reinsurer>,
     pub(crate) lines: Vec<Line>,
     pub(crate) driver: Option<Vec<f64>>,
+    pub(crate) setoff: Option<Setoff>,
 }
 
 impl Panel {
@@ -382,6 +629,7 @@ impl Panel {
             reinsurers,
             lines: Vec::new(),
             driver: None,
+            setoff: None,
         })
     }
 
@@ -432,6 +680,18 @@ impl Panel {
         }
         self.driver = Some(by_year);
         Ok(self)
+    }
+
+    /// Sets off what the cedant owes a reinsurer that defaults against
+    /// what the reinsurer owes it (`reinsurer-default.md` decision (c)):
+    /// premiums and commissions from the tower's result and amounts given
+    /// on the [`Setoff`], each layer's alone or all of a reinsurer's
+    /// together. Every method that applies the panel sets off; without a
+    /// set-off the exposure is the ceded loss alone. Whether the set-off's
+    /// layers are in the tower is checked when the panel is applied.
+    pub fn setoff(mut self, setoff: Setoff) -> Self {
+        self.setoff = Some(setoff);
+        self
     }
 
     /// The panel's reinsurers, in panel order (the order they draw in).
@@ -689,9 +949,14 @@ struct PathDraws {
     /// Each year's ceded loss by layer, summed over the label combinations,
     /// at `t * n_layers + l`.
     x: Vec<f64>,
-    /// Each year's exposure `E` by reinsurer, before collateral, at
-    /// `t * n_reinsurers + r`.
+    /// With a set-off, each year's debt `P` by layer, at `t * n_layers + l`.
+    pay: Vec<f64>,
+    /// Each year's exposure `E` by reinsurer, before collateral and after
+    /// any set-off, at `t * n_reinsurers + r`.
     exposure: Vec<f64>,
+    /// What each year's credit loss by reinsurer is split in proportion to:
+    /// the exposure, or with a counterparty set-off the exposure before it.
+    base: Vec<f64>,
     /// Each year's exposure after the collateral still held, by reinsurer.
     uncovered: Vec<f64>,
     /// Whether each reinsurer is in default in each year: from its first
@@ -740,6 +1005,24 @@ struct Overlay<'a> {
     tails: Vec<Vec<f64>>,
     /// The payout's patterns, for the provenance, with more than one period.
     payout: Option<String>,
+    /// The panel's set-off, read from the result.
+    setoff: Option<Debts>,
+}
+
+/// What a [`Setoff`] reads from a tower's result: each year's counted
+/// components by layer, and each layer's amounts.
+struct Debts {
+    counterparty: bool,
+    /// Premiums the cedant owes, `owed[t][l]`.
+    owed: Vec<Vec<Vec<usize>>>,
+    /// Swing-rated premiums, `swing[t][l]`.
+    swing: Vec<Vec<Vec<usize>>>,
+    /// What the reinsurers owe back out of premium, `back[t][l]`.
+    back: Vec<Vec<Vec<usize>>>,
+    /// Each layer's unpaid premium.
+    unpaid: Vec<f64>,
+    /// Each layer's swing premium already paid.
+    paid: Vec<f64>,
 }
 
 impl<'a> Overlay<'a> {
@@ -835,6 +1118,8 @@ impl<'a> Overlay<'a> {
         let mut ceded_at: Vec<(usize, usize, usize)> = Vec::new();
         let mut gross = vec![Vec::new(); n_years];
         let mut net = vec![Vec::new(); n_years];
+        // A set-off's components: `(t, kind, layer key, column)`.
+        let mut debts_at: Vec<(usize, &str, &KeyValue, usize)> = Vec::new();
         for (j, key) in tower.components().iter().enumerate() {
             let t = year_of[j];
             match text(&key[0]) {
@@ -856,6 +1141,14 @@ impl<'a> Overlay<'a> {
                          to a tower's result"
                     )));
                 }
+                Some(kind)
+                    if panel
+                        .setoff
+                        .as_ref()
+                        .is_some_and(|s| s.counted(kind).is_some()) =>
+                {
+                    debts_at.push((t, kind, &key[1], j));
+                }
                 _ => {}
             }
         }
@@ -875,6 +1168,10 @@ impl<'a> Overlay<'a> {
         for (t, l, j) in ceded_at {
             ceded[t][l].push(j);
         }
+        let setoff = match &panel.setoff {
+            Some(s) => Some(debts(s, &layers, n_years, &debts_at)?),
+            None => None,
+        };
         // Each reinsurer's lines by layer index, and each named layer's
         // total.
         let mut lines = vec![Vec::new(); panel.reinsurers.len()];
@@ -939,6 +1236,7 @@ impl<'a> Overlay<'a> {
             periods: 1,
             tails: Vec::new(),
             payout: None,
+            setoff,
         })
     }
 
@@ -981,6 +1279,53 @@ impl<'a> Overlay<'a> {
         key
     }
 
+    /// Year `t`'s debts by layer, from `pay`: empty without a set-off.
+    fn debts<'w>(&self, pay: &'w [f64], t: usize) -> &'w [f64] {
+        let n = self.layers.len();
+        match self.setoff {
+            Some(_) => &pay[t * n..(t + 1) * n],
+            None => &[],
+        }
+    }
+
+    /// Reinsurer `r`'s exposure in a year whose ceded losses by layer are
+    /// `x` and debts `pay` ([`Setoff`]), and what its credit loss is split
+    /// in proportion to: the exposure, or with a counterparty set-off the
+    /// exposure before it. Without a set-off, or with nothing owed, the
+    /// exposure is `sum over l of s_rl X_l`, summed as it always was.
+    fn exposure(&self, r: usize, x: &[f64], pay: &[f64]) -> (f64, f64) {
+        let lines = &self.lines[r];
+        match &self.setoff {
+            Some(d) if !d.counterparty => {
+                let e = lines.iter().map(|&(l, s)| s * net_of(x[l], pay[l])).sum();
+                (e, e)
+            }
+            Some(_) => {
+                let gross: f64 = lines.iter().map(|&(l, s)| s * x[l]).sum();
+                let owed: f64 = lines.iter().map(|&(l, s)| s * pay[l]).sum();
+                if owed > 0.0 {
+                    ((gross - owed).max(0.0), gross)
+                } else {
+                    (gross, gross)
+                }
+            }
+            None => {
+                let e = lines.iter().map(|&(l, s)| s * x[l]).sum();
+                (e, e)
+            }
+        }
+    }
+
+    /// A reinsurer's share of its credit loss's base on layer `l`, where it
+    /// writes line `s`: its exposure on the layer, after a per-layer
+    /// set-off.
+    fn owed(&self, l: usize, s: f64, x: &[f64], pay: &[f64]) -> f64 {
+        match &self.setoff {
+            Some(d) if !d.counterparty => s * net_of(x[l], pay[l]),
+            _ => s * x[l],
+        }
+    }
+
     /// Path `j`'s ceded losses by layer, the reinsurers' exposures and
     /// whether each is in default, year by year, into `w`.
     fn path(&self, j: usize, w: &mut PathDraws) {
@@ -995,17 +1340,32 @@ impl<'a> Overlay<'a> {
                     .map(|cols| cols.iter().map(|&c| row[c]).sum::<f64>()),
             );
         }
+        w.pay.clear();
+        if let Some(d) = &self.setoff {
+            let sum = |cols: &[usize]| cols.iter().map(|&c| row[c]).sum::<f64>();
+            for t in 0..n_years {
+                for l in 0..n_layers {
+                    let mut owed = d.unpaid[l] + sum(&d.owed[t][l]);
+                    if !d.swing[t][l].is_empty() {
+                        owed += (sum(&d.swing[t][l]) - d.paid[l]).max(0.0);
+                    }
+                    w.pay.push((owed - sum(&d.back[t][l])).max(0.0));
+                }
+            }
+        }
         w.in_default.clear();
         w.in_default.resize(reinsurers.len(), false);
         w.left.clear();
         w.left.extend(reinsurers.iter().map(|r| r.collateral));
         w.exposure.clear();
+        w.base.clear();
         w.uncovered.clear();
         w.default.clear();
         w.credit.clear();
         let mut rng = StreamRng::new(self.seed, DEFAULT_STREAM + j as u64);
         for t in 0..n_years {
             let x = &w.x[t * n_layers..(t + 1) * n_layers];
+            let pay = self.debts(&w.pay, t);
             let (b, tied) = self.ranks[j * n_years + t];
             let v = rng.next_open01();
             // `next_open01` can return exactly 1.0 (`k + 0.5` rounds up for
@@ -1020,10 +1380,11 @@ impl<'a> Overlay<'a> {
                 // A probability of 1 defaults even on a draw of exactly 1.0.
                 let pz = re.given(self.quantiles[r], z);
                 let defaults = w.in_default[r] || pz >= 1.0 || draw < pz;
-                let e: f64 = self.lines[r].iter().map(|&(l, s)| s * x[l]).sum();
+                let (e, base) = self.exposure(r, x, pay);
                 let held = w.left[r];
                 let uncovered = (e - held).max(0.0);
                 w.exposure.push(e);
+                w.base.push(base);
                 w.uncovered.push(uncovered);
                 w.default.push(defaults);
                 if defaults {
@@ -1074,6 +1435,7 @@ impl<'a> Overlay<'a> {
                     w.in_default[r] = true;
                     w.period[r] = k;
                     w.exposure[r] = e;
+                    w.base[r] = e;
                     w.uncovered[r] = uncovered;
                     w.default[r] = true;
                     w.credit[r] = (1.0 - re.recovery) * uncovered;
@@ -1104,14 +1466,16 @@ impl<'a> Overlay<'a> {
                 row.extend_from_slice(input);
                 for t in 0..n_years {
                     let x = &w.x[t * n_layers..(t + 1) * n_layers];
-                    let exposure = &w.exposure[t * n_reinsurers..(t + 1) * n_reinsurers];
+                    let pay = self.debts(&w.pay, t);
+                    let base = &w.base[t * n_reinsurers..(t + 1) * n_reinsurers];
                     let credit = &w.credit[t * n_reinsurers..(t + 1) * n_reinsurers];
                     // Each reinsurer's credit loss over its layers, in
-                    // proportion to its exposure on each.
+                    // proportion to its exposure on each (before a
+                    // counterparty set-off, which no layer owns).
                     w.by_layer.clear();
                     w.by_layer.resize(n_layers, 0.0);
                     for (r, lines) in self.lines.iter().enumerate() {
-                        let (e, c) = (exposure[r], credit[r]);
+                        let (e, c) = (base[r], credit[r]);
                         if c == 0.0 || e <= 0.0 {
                             continue;
                         }
@@ -1121,7 +1485,7 @@ impl<'a> Overlay<'a> {
                         for &(l, s) in lines {
                             // Multiplied as `runoff` does.
                             let owed = if k == 0 {
-                                s * x[l]
+                                self.owed(l, s, x, pay)
                             } else {
                                 s * x[l] * self.tails[l][k]
                             };
@@ -1218,11 +1582,65 @@ impl<'a> Overlay<'a> {
         if let Some(payout) = &self.payout {
             p = p.param("default_payout", payout.clone());
         }
+        if let Some(setoff) = &self.panel.setoff {
+            p = p.param("default_setoff", setoff.describe());
+        }
         for (r, re) in self.panel.reinsurers.iter().enumerate() {
             p = p.param(format!("reinsurer:{}", re.name), self.panel.terms(r));
         }
         p
     }
+}
+
+/// A layer's ceded loss `x` less the debt `p` set off against it, never
+/// below 0; `x` itself when nothing is owed.
+fn net_of(x: f64, p: f64) -> f64 {
+    if p > 0.0 { (x - p).max(0.0) } else { x }
+}
+
+/// What `setoff` reads from a result with `layers` over `n_years` years:
+/// its counted components `at`, `(t, kind, layer, column)`, by year and
+/// layer, and its amounts by layer. A counted component under a name that
+/// is no layer (a deal's commission or brokerage) is not read. Fails on an
+/// amount for a layer the result does not have.
+fn debts(
+    setoff: &Setoff,
+    layers: &[KeyValue],
+    n_years: usize,
+    at: &[(usize, &str, &KeyValue, usize)],
+) -> Result<Debts> {
+    let empty = vec![vec![Vec::new(); layers.len()]; n_years];
+    let (mut owed, mut swing, mut back) = (empty.clone(), empty.clone(), empty);
+    for &(t, kind, layer, j) in at {
+        let Some(l) = layers.iter().position(|k| k == layer) else {
+            continue;
+        };
+        match (kind, setoff.counted(kind)) {
+            ("swing_premium", _) => swing[t][l].push(j),
+            (_, Some(true)) => owed[t][l].push(j),
+            _ => back[t][l].push(j),
+        }
+    }
+    let amounts = |given: &[(String, f64)], name: &str| -> Result<Vec<f64>> {
+        let mut out = vec![0.0; layers.len()];
+        for (layer, amount) in given {
+            let Some(l) = layers.iter().position(|k| text(k) == Some(layer.as_str())) else {
+                return Err(Error::Data(format!(
+                    "the set-off has a {name} on {layer:?}, which is not a layer of the tower's result"
+                )));
+            };
+            out[l] = *amount;
+        }
+        Ok(out)
+    };
+    Ok(Debts {
+        counterparty: setoff.counterparty,
+        owed,
+        swing,
+        back,
+        unpaid: amounts(&setoff.unpaid, "unpaid_premium")?,
+        paid: amounts(&setoff.swing_paid, "swing_paid")?,
+    })
 }
 
 /// The text of a key value, `None` for a number or a period.
@@ -2429,5 +2847,425 @@ mod tests {
             }
         }
         assert!(second > 0, "no default in period 2");
+    }
+
+    // Set-off (`reinsurer-default.md` decision (c), [`Setoff`]).
+
+    /// One reinsurer, `X`, on every named layer at 100%, defaulting with
+    /// probability `p`, recovering `recovery` and holding `collateral`.
+    fn alone(p: f64, recovery: f64, collateral: f64, layers: &[&str]) -> Panel {
+        let mut panel = Panel::new(vec![
+            Reinsurer::new("X", p, recovery)
+                .unwrap()
+                .collateral(collateral)
+                .unwrap(),
+        ])
+        .unwrap();
+        for l in layers {
+            panel = panel.line("X", l, 1.0).unwrap();
+        }
+        panel
+    }
+
+    /// The draws of every component after the input's.
+    fn added(pd: &PredictiveDistribution, input: &PredictiveDistribution) -> Vec<u64> {
+        let (n, m) = (pd.n_components(), input.n_components());
+        (0..pd.n_sims())
+            .flat_map(|j| pd.row(j).unwrap()[m..n].to_vec())
+            .map(f64::to_bits)
+            .collect()
+    }
+
+    #[test]
+    fn a_set_off_with_nothing_owed_is_no_set_off_bit_for_bit() {
+        // The tower has no premiums, so nothing is owed whatever is counted.
+        let years = tower().apply_annual(&losses(300)).unwrap();
+        let plain = panel(0.3, 0.35, 4.0, 0.2);
+        let everything = |s: Setoff| {
+            s.reinstatement_premiums()
+                .swing_premiums()
+                .ceding_commissions()
+                .brokerage()
+                .profit_commissions()
+                .no_claims_bonuses()
+        };
+        let want = added(&plain.apply(&years, 3).unwrap(), &years);
+        let by = plain.by_reinsurer(&years, 3).unwrap();
+        for setoff in [
+            Setoff::per_layer(),
+            Setoff::counterparty(),
+            everything(Setoff::per_layer()),
+            everything(Setoff::counterparty()),
+        ] {
+            let netted = plain.clone().setoff(setoff);
+            let after = netted.apply(&years, 3).unwrap();
+            assert_eq!(added(&after, &years), want);
+            assert_eq!(
+                netted.by_reinsurer(&years, 3).unwrap().draw_matrix(),
+                by.draw_matrix()
+            );
+        }
+        // With a set-off, the provenance says so.
+        let after = plain
+            .clone()
+            .setoff(Setoff::counterparty().reinstatement_premiums())
+            .apply(&years, 3)
+            .unwrap();
+        let text = format!("{:?}", after.provenance());
+        assert!(text.contains("default_setoff"), "{text}");
+        assert!(text.contains("counterparty, counting reinstatement_premium"));
+        let text = format!("{:?}", plain.apply(&years, 3).unwrap().provenance());
+        assert!(!text.contains("default_setoff"));
+    }
+
+    #[test]
+    fn a_reinstatement_premium_is_set_off_against_the_recovery() {
+        // 10 xs 10 with one reinstatement at 100% of a premium of 4: a
+        // year ceding x owes 0.4 x of reinstatement premium.
+        let layer = Layer::xol("a", 10.0, 10.0)
+            .unwrap()
+            .paid_reinstatements(4.0, vec![1.0])
+            .unwrap();
+        let years = Tower::new(vec![layer])
+            .unwrap()
+            .apply_annual(&losses(300))
+            .unwrap();
+        let (x, rp) = (
+            column(&years, &["ceded", "a"]),
+            column(&years, &["reinstatement_premium", "a"]),
+        );
+        assert!(rp.iter().any(|&p| p > 0.0));
+        for setoff in [Setoff::per_layer(), Setoff::counterparty()] {
+            let after = alone(1.0, 0.25, 0.0, &["a"])
+                .setoff(setoff.reinstatement_premiums())
+                .apply(&years, 3)
+                .unwrap();
+            let credit = column(&after, &["credit_loss", "a"]);
+            let recovered = column(&after, &["recovered", "a"]);
+            for i in 0..x.len() {
+                let want = 0.75 * net_of(x[i], rp[i]);
+                assert_eq!(credit[i], want, "year {i}");
+                assert!((want - 0.75 * 0.6 * x[i]).abs() < 1e-12);
+                assert_eq!(recovered[i], x[i] - credit[i]);
+            }
+        }
+        // Without counting it, the reinstatement premium is not set off.
+        let after = alone(1.0, 0.25, 0.0, &["a"])
+            .setoff(Setoff::per_layer().ceding_commissions())
+            .apply(&years, 3)
+            .unwrap();
+        let credit = column(&after, &["credit_loss", "a"]);
+        for i in 0..x.len() {
+            assert_eq!(credit[i], 0.75 * x[i]);
+        }
+    }
+
+    /// Layer "A" (10 xs 1000) cedes nothing from a loss of 500, and layer
+    /// "B" (1000 xs 0) cedes it all.
+    fn far_and_near() -> PredictiveDistribution {
+        Tower::new(vec![
+            Layer::xol("A", 10.0, 1000.0).unwrap(),
+            Layer::xol("B", 1000.0, 0.0).unwrap(),
+        ])
+        .unwrap()
+        .apply_annual(&[500.0])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_counterparty_set_off_nets_one_layers_premium_against_anothers_loss() {
+        let years = far_and_near();
+        let credit = |setoff: Setoff, recovery: f64, collateral: f64| {
+            let after = alone(1.0, recovery, collateral, &["A", "B"])
+                .setoff(setoff.unpaid_premium("A", 100.0).unwrap())
+                .apply(&years, 3)
+                .unwrap();
+            let by = |l: &str| column(&after, &["credit_loss", l])[0];
+            (by("A"), by("B"))
+        };
+        // Per layer, A's 100 has no recovery on A to set off against.
+        assert_eq!(credit(Setoff::per_layer(), 0.0, 0.0), (0.0, 500.0));
+        // Across the layers it comes off B's 500.
+        assert_eq!(credit(Setoff::counterparty(), 0.0, 0.0), (0.0, 400.0));
+        // The collateral then covers the rest: 0.5 (500 - 100 - 50).
+        assert_eq!(credit(Setoff::counterparty(), 0.5, 50.0), (0.0, 175.0));
+        assert_eq!(credit(Setoff::per_layer(), 0.5, 50.0), (0.0, 225.0));
+        // The exposure by reinsurer is after the set-off and collateral.
+        let by = alone(1.0, 0.5, 50.0, &["A", "B"])
+            .setoff(Setoff::counterparty().unpaid_premium("A", 100.0).unwrap())
+            .by_reinsurer(&years, 3)
+            .unwrap();
+        assert_eq!(column(&by, &["exposure", "X"]), [350.0]);
+        assert_eq!(column(&by, &["credit_loss", "X"]), [175.0]);
+        // Premium unpaid on B itself sets off either way.
+        for setoff in [Setoff::per_layer(), Setoff::counterparty()] {
+            let after = alone(1.0, 0.0, 0.0, &["A", "B"])
+                .setoff(setoff.unpaid_premium("B", 30.0).unwrap())
+                .apply(&years, 3)
+                .unwrap();
+            assert_eq!(column(&after, &["credit_loss", "B"]), [470.0]);
+        }
+    }
+
+    #[test]
+    fn a_counterparty_set_off_splits_the_credit_loss_by_the_ceded_loss() {
+        // Two layers both ceding: 0.6 of "a" and all of "b" (tower()), with
+        // 4 unpaid on "a" set off against both.
+        let years = tower().apply_annual(&[25.0, 45.0, 12.0]).unwrap();
+        let (a, b) = (
+            column(&years, &["ceded", "a"]),
+            column(&years, &["ceded", "b"]),
+        );
+        let after = panel(1.0, 0.0, 0.0, 0.0)
+            .setoff(Setoff::counterparty().unpaid_premium("a", 4.0).unwrap())
+            .apply(&years, 3)
+            .unwrap();
+        let (ca, cb) = (
+            column(&after, &["credit_loss", "a"]),
+            column(&after, &["credit_loss", "b"]),
+        );
+        for i in 0..3 {
+            let g = 0.6 * a[i] + b[i];
+            let loss = (g - 0.6 * 4.0).max(0.0);
+            assert!((ca[i] + cb[i] - loss).abs() < 1e-12, "year {i}");
+            if g > 0.0 {
+                assert!((ca[i] - loss * 0.6 * a[i] / g).abs() < 1e-12);
+                assert!((cb[i] - loss * b[i] / g).abs() < 1e-12);
+            }
+            assert!(ca[i] <= a[i] && cb[i] <= b[i]);
+        }
+        assert!(ca.iter().zip(&a).any(|(c, x)| *c > 0.0 && *c < 0.6 * x));
+    }
+
+    #[test]
+    fn commissions_reduce_what_is_owed_and_never_raise_the_credit_loss() {
+        // A premium of 100 with a 25% ceding commission: the commission
+        // column is 25 in every year.
+        let layer = Layer::xol("L", 1000.0, 0.0)
+            .unwrap()
+            .deposit_premium(100.0)
+            .unwrap()
+            .ceding_commission(0.25)
+            .unwrap();
+        let years = Tower::new(vec![layer])
+            .unwrap()
+            .apply_annual(&[200.0, 60.0, 0.0])
+            .unwrap();
+        assert_eq!(column(&years, &["ceding_commission", "L"]), [25.0; 3]);
+        let credit = |setoff: Setoff| {
+            let after = alone(1.0, 0.0, 0.0, &["L"])
+                .setoff(setoff)
+                .apply(&years, 3)
+                .unwrap();
+            column(&after, &["credit_loss", "L"])
+        };
+        for scope in [Setoff::per_layer(), Setoff::counterparty()] {
+            let unpaid = |amount: f64| scope.clone().unpaid_premium("L", amount).unwrap();
+            // 100 unpaid less 25 of commission: 75 is set off.
+            assert_eq!(credit(unpaid(100.0)), [200.0 - 100.0, 60.0 - 60.0, 0.0]);
+            assert_eq!(
+                credit(unpaid(100.0).ceding_commissions()),
+                [200.0 - 75.0, 0.0, 0.0]
+            );
+            // A commission above what is owed owes nothing back: the credit
+            // loss is the whole ceded loss, never more.
+            assert_eq!(
+                credit(unpaid(10.0).ceding_commissions()),
+                [200.0, 60.0, 0.0]
+            );
+            // A debt above the recovery leaves no exposure.
+            assert_eq!(credit(unpaid(1e9)), [0.0; 3]);
+        }
+    }
+
+    #[test]
+    fn a_swing_premium_is_set_off_less_what_was_paid() {
+        // Swing between 100 and 300 at 1.25 times the ceded loss.
+        let swing = crate::LossSensitivePremium::new(0.0, 1.25, Some(100.0), Some(300.0)).unwrap();
+        let layer = Layer::xol("L", 1000.0, 0.0)
+            .unwrap()
+            .swing_rated(swing)
+            .unwrap();
+        let years = Tower::new(vec![layer])
+            .unwrap()
+            .apply_annual(&[400.0, 200.0, 40.0])
+            .unwrap();
+        assert_eq!(
+            column(&years, &["swing_premium", "L"]),
+            [300.0, 250.0, 100.0]
+        );
+        let credit = |setoff: Setoff| {
+            let after = alone(1.0, 0.0, 0.0, &["L"])
+                .setoff(setoff)
+                .apply(&years, 3)
+                .unwrap();
+            column(&after, &["credit_loss", "L"])
+        };
+        let swing = Setoff::per_layer().swing_premiums();
+        assert_eq!(credit(swing.clone()), [100.0, 0.0, 0.0]);
+        // A deposit of 150 paid: 150 and 100 owed; 0 when the swing
+        // premium is below it, not a return premium.
+        let paid = swing.swing_paid("L", 150.0).unwrap();
+        assert_eq!(credit(paid.clone()), [250.0, 100.0, 40.0]);
+        // Paid without counting the swing premium sets off nothing.
+        let uncounted = Setoff::per_layer().swing_paid("L", 150.0).unwrap();
+        assert_eq!(credit(uncounted), [400.0, 200.0, 40.0]);
+    }
+
+    #[test]
+    fn a_deals_own_commission_is_not_read() {
+        let section = |name: &str| {
+            Layer::stop_loss(name, f64::INFINITY, 0.0)
+                .unwrap()
+                .premium_rate(1.0, 100.0)
+                .unwrap()
+        };
+        let deal = crate::DealScale::new("deal", ["A", "B"])
+            .unwrap()
+            .sliding_scale(vec![(0.2, 0.5), (0.1, 0.9)])
+            .unwrap();
+        let years = Tower::new(vec![section("A"), section("B")])
+            .unwrap()
+            .deal_scale(deal)
+            .unwrap()
+            .apply_annual(&[60.0, 300.0])
+            .unwrap();
+        assert!(column(&years, &["ceding_commission", "deal"])[0] > 0.0);
+        let (a, b) = (
+            column(&years, &["ceded", "A"]),
+            column(&years, &["ceded", "B"]),
+        );
+        // 50 unpaid on each section, set off whole: the deal's commission,
+        // under the deal's name, reduces neither.
+        let after = alone(1.0, 0.0, 0.0, &["A", "B"])
+            .setoff(
+                Setoff::counterparty()
+                    .ceding_commissions()
+                    .brokerage()
+                    .unpaid_premium("A", 50.0)
+                    .unwrap()
+                    .unpaid_premium("B", 50.0)
+                    .unwrap(),
+            )
+            .apply(&years, 3)
+            .unwrap();
+        let (ca, cb) = (
+            column(&after, &["credit_loss", "A"]),
+            column(&after, &["credit_loss", "B"]),
+        );
+        for i in 0..2 {
+            let want = (a[i] + b[i] - 100.0).max(0.0);
+            assert!((ca[i] + cb[i] - want).abs() < 1e-9, "year {i}");
+        }
+        assert!(ca[1] + cb[1] > 0.0);
+    }
+
+    #[test]
+    fn a_term_sets_off_each_years_debts_and_uses_the_collateral_after_them() {
+        let tower = Tower::new(vec![Layer::xol("10x10", 10.0, 10.0).unwrap()]).unwrap();
+        // One path ceding 5, then 10.
+        let term = tower
+            .apply_term(&[
+                EventSet::from_years(vec![vec![15.0]], 0).unwrap(),
+                EventSet::from_years(vec![vec![25.0]], 0).unwrap(),
+            ])
+            .unwrap();
+        // 2 unpaid in each year: exposures 3 and 8; collateral 4 covers 3,
+        // then 1 of the 8.
+        let after = alone(1.0, 0.0, 4.0, &["10x10"])
+            .setoff(Setoff::per_layer().unpaid_premium("10x10", 2.0).unwrap())
+            .apply_term(&term, 2, 7)
+            .unwrap();
+        assert_eq!(term_column(&after, "credit_loss", "10x10", 1), [0.0]);
+        assert_eq!(term_column(&after, "credit_loss", "10x10", 2), [7.0]);
+        assert_eq!(term_column(&after, "recovered", "10x10", 2), [3.0]);
+    }
+
+    #[test]
+    fn a_payout_sets_off_only_a_default_in_period_one() {
+        let years = tower().apply_annual(&losses(2000)).unwrap();
+        let payout = Payout::new(vec![0.5, 0.3, 0.2]).unwrap();
+        let p = |setoff: Option<Setoff>| {
+            let mut p = panel(0.3, 0.2, 1.0, 0.3);
+            if let Some(s) = setoff {
+                p = p.setoff(s);
+            }
+            p
+        };
+        let setoff = Setoff::per_layer().unpaid_premium("b", 3.0).unwrap();
+        let plain = p(None).by_reinsurer_payout(&years, &payout, 9).unwrap();
+        let netted = p(Some(setoff.clone()))
+            .by_reinsurer_payout(&years, &payout, 9)
+            .unwrap();
+        let first = p(None).by_reinsurer(&years, 9).unwrap();
+        let (d1, d) = (
+            column(&first, &["default", "X"]),
+            column(&plain, &["default", "X"]),
+        );
+        // The set-off moves no draw.
+        assert_eq!(column(&netted, &["default", "X"]), d);
+        let (e0, e1) = (
+            column(&plain, &["exposure", "X"]),
+            column(&netted, &["exposure", "X"]),
+        );
+        let (mut early, mut late) = (0, 0);
+        for i in 0..d.len() {
+            if d1[i] == 1.0 {
+                // Period 1: the exposure is after the set-off.
+                assert!(e1[i] <= e0[i]);
+                early += usize::from(e1[i] < e0[i]);
+            } else if d[i] == 1.0 {
+                // A later period: the premiums are settled, nothing is set off.
+                assert_eq!(e1[i], e0[i]);
+                late += usize::from(e0[i] > 0.0);
+            }
+        }
+        assert!(early > 0 && late > 0, "{early} {late}");
+        // With one period, the payout is apply, set-off and all.
+        let netted = p(Some(setoff));
+        let one = Payout::new(vec![1.0]).unwrap();
+        assert_eq!(
+            netted.apply_payout(&years, &one, 9).unwrap().draw_matrix(),
+            netted.apply(&years, 9).unwrap().draw_matrix()
+        );
+    }
+
+    #[test]
+    fn bad_set_offs_are_refused() {
+        let years = tower().apply_annual(&losses(30)).unwrap();
+        let s = Setoff::per_layer();
+        assert!(s.clone().unpaid_premium("", 1.0).is_err());
+        assert!(s.clone().unpaid_premium("a", -1.0).is_err());
+        assert!(s.clone().unpaid_premium("a", f64::NAN).is_err());
+        assert!(s.clone().unpaid_premium("a", f64::INFINITY).is_err());
+        assert!(
+            s.clone()
+                .unpaid_premium("a", 1.0)
+                .unwrap()
+                .unpaid_premium("a", 2.0)
+                .is_err()
+        );
+        assert!(s.clone().swing_paid("a", -1.0).is_err());
+        assert!(
+            s.clone()
+                .swing_paid("a", 1.0)
+                .unwrap()
+                .swing_paid("a", 1.0)
+                .is_err()
+        );
+        assert!(s.clone().count("premium").is_err());
+        assert_eq!(s.clone().count("brokerage").unwrap(), s.clone().brokerage());
+        // An amount on a layer the result does not have.
+        for setoff in [
+            s.clone().unpaid_premium("z", 1.0).unwrap(),
+            s.clone().swing_paid("z", 1.0).unwrap(),
+        ] {
+            let e = panel(0.1, 0.4, 0.0, 0.0)
+                .setoff(setoff)
+                .apply(&years, 3)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("\"z\""), "{e}");
+        }
     }
 }

@@ -423,6 +423,12 @@ fn panel_lines_on_the_covers() {
     assert!(panel_lines(&panel(&[("R", "A", 0.6)]), &["A"], 1).is_err());
     let driven = full.clone().driver(vec![1.0, 2.0]).unwrap();
     assert!(panel_lines(&driven, &["A"], 1).is_err());
+    // The ledger's bad debt has no set-off.
+    let netted = full
+        .clone()
+        .setoff(crate::Setoff::per_layer().reinstatement_premiums());
+    let e = panel_lines(&netted, &["A"], 1).unwrap_err().to_string();
+    assert!(e.contains("set-off"), "{e}");
     // "A" in both towers, with a line on it.
     assert!(panel_lines(&full, &["A", "A"], 1).is_err());
 

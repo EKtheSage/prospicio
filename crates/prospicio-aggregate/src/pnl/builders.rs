@@ -650,8 +650,9 @@ impl Book {
     /// behind an aggregate tower no line on the occurrence layers, and with
     /// bad debt on an occurrence layer every occurrence layer a fixed share
     /// of each claim). The ledgers rank the years by the gross loss, so a
-    /// panel with a [`Panel::driver`] is refused, and a book with a panel
-    /// needs a tower. The bad debt rows' labels, `reinsurance bad debt` and
+    /// panel with a [`Panel::driver`] is refused; a panel with a
+    /// [`Panel::setoff`] is refused too, since the ledgers' bad debt reads
+    /// no premiums; and a book with a panel needs a tower. The bad debt rows' labels, `reinsurance bad debt` and
     /// `<layer> bad debt`, are the panel's: a book that labels its premium,
     /// loss or an expense so is refused on every face.
     pub fn panel(mut self, panel: Panel) -> Self {
@@ -1582,13 +1583,21 @@ const LINES_TOLERANCE: f64 = 1e-9;
 /// # Errors
 ///
 /// A panel with a [`Panel::driver`] (the ledger ranks the atoms on the
-/// gross loss), a line on a layer no cover has, a named layer whose lines
+/// gross loss) or a [`Panel::setoff`] (the ledger's bad debt reads no
+/// premiums from the covers), a line on a layer no cover has, a named layer whose lines
 /// do not sum to 1, or a line on a name both towers use.
 fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(usize, f64)>>> {
     if panel.driver.is_some() {
         return Err(Error::Data(
             "the ledger ranks the years by the gross loss: a panel with a driver (one value per \
              simulated year) does not apply to a source's atoms"
+                .into(),
+        ));
+    }
+    if panel.setoff.is_some() {
+        return Err(Error::Data(
+            "the ledger's bad debt has no set-off: a panel with a set-off (Panel::setoff) \
+             applies to a tower's result with Panel::apply"
                 .into(),
         ));
     }
