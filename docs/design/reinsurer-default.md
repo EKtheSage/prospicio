@@ -38,7 +38,9 @@ Out of scope for #980, kept as Next items: default during a long payout
 to a reinsurer against its recoveries (since done, "Set-off" below and
 decision (c)), a structural model in which a
 reinsurer fails when its own share of an industry loss exceeds its
-capital, copulas with tail dependence for the systematic factor, a
+capital (since done, `reinsurer-default-structural.md`), copulas with
+tail dependence for the systematic factor (since done, "Tail dependence"
+below and decision (n)), a
 "reinsurance bad debt" row in the P&L ledger (`pnl.md`; since done,
 `pnl.md` decision 9), and the panel in the tower's JSON (and so in the
 JavaScript and Excel front ends; since done for JavaScript, Python and
@@ -715,7 +717,8 @@ considered: a stress multiplier (`p` times `k` above a return period) is
 simpler but changes the mean probability unless rescaled and has a jump; a
 structural model (a reinsurer fails when its share of the industry loss
 exceeds its capital) needs market shares and capital the cedant rarely has,
-and is Next item `[reinsurer-default-structural]`. The Gaussian factor has
+and is `StructuralPanel` (`reinsurer-default-structural.md`,
+`[reinsurer-default-structural]`). The Gaussian factor has
 no tail dependence; a t or Clayton factor is `Panel::factor` (decision
 (n), `[reinsurer-default-tail]`).
 
@@ -1003,11 +1006,12 @@ The Next items with ids in `docs/lanes/aggregate.md`:
 `[reinsurer-default-core]`, `[reinsurer-default-validation]`,
 `[reinsurer-default-solvency2]`, `[reinsurer-default-bindings]`,
 `[reinsurer-default-term]` (all done with #980), and after #980:
-`[reinsurer-default-structural]`, still open; `[reinsurer-default-pnl]`
-(`pnl.md` decision 9), `[reinsurer-default-json]` (decision (m)),
-`[reinsurer-default-payout]` ("Over a long payout"),
+`[reinsurer-default-structural]` (`reinsurer-default-structural.md`),
+`[reinsurer-default-pnl]` (`pnl.md` decision 9),
+`[reinsurer-default-json]` (decision (m)),
+`[reinsurer-default-payout]` ("Over a long payout", bound in #1239),
 `[reinsurer-default-setoff]` ("Set-off") and `[reinsurer-default-tail]`
-("Tail dependence", decision (n)), done.
+("Tail dependence", decision (n)), all done.
 
 ## Sources
 
