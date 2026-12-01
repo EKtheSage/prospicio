@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: Input hazards when R and Python values cross into Rust
-description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart; pyo3 reads True as 1.0 and bytes as a sequence of numbers (PR #1258).
+description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart; pyo3 reads True, 0-d arrays and bytes as numbers and a dict as its keys (PR #1258).
 tags: [environment, bindings, r, python, extendr, floating-point]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-30T00:00:00Z }
@@ -49,15 +49,28 @@ sources:
   written the first way sat an ulp above the plan's attainable maximum and
   `DividendPlan::balance` refused it. Bounds compared against a caller's
   target take a slack of a few ulps of the premium.
-- **PyO3 reads booleans and bytes as numbers.** pyo3 0.29's `f64`
-  extraction takes `True` as 1.0 (a `bool` is an `int`), and `Vec<f64>`
-  refuses a `str` but takes `bytes`, `bytearray` and a `memoryview` as
-  sequences of byte values, so `StructuralPanel.apply(result, b"01")`
-  read an industry loss of `[48, 49]` (PR #1258's review). The structural
-  panel's arguments now go through `Real`, `Reals` and `Count`
-  (`crates/prospicio-python/src/reinsurance.rs`), `FromPyObject` types
-  that refuse a `bool` or NumPy `bool_`, text and byte buffers, take a 1-D
-  NumPy array of integers or floats, and keep the stub's `float` and
-  `Sequence[float]` through `INPUT_TYPE`. pyo3 0.29 names the argument of
-  a failed extraction in a note (`while processing 'capital'`, in
-  `__notes__`), not in the message.
+- **PyO3 reads booleans, bytes and mappings as numbers.** pyo3 0.29's
+  `f64` extraction calls `float()`, so it takes `True` as 1.0, a NumPy
+  0-d array of `True`, `"1"` or `b"1"` as 1.0 and a NumPy complex as its
+  real part; `usize` takes `True` and, under NumPy 1.x, `np.bool_(True)`
+  (which has `__index__` there, not in NumPy 2) as 1; and `Vec<f64>`
+  refuses a `str` but takes `bytes`, `bytearray`, a `memoryview` and any
+  iterable, so `StructuralPanel.apply(result, b"01")` read an industry
+  loss of `[48, 49]` and `{0: 100, 1: 0}` its keys `[0, 1]`, reversing who
+  defaulted (PR #1258's reviews). The structural panel's arguments now go
+  through `from_py_with` functions (`real`, `reals` and `count` in
+  `crates/prospicio-python/src/reinsurance.rs`) that check the type
+  before converting: an `int` that is not a `bool`, a `float`, or a NumPy
+  integer or floating scalar; a `list`, `tuple` or `range` of those, or a
+  1-D NumPy array of integers or floats, and nothing else; so an `int`
+  too large still raises `OverflowError`. A `from_py_with` argument keeps
+  a literal default (`collateral = 0.0`), which a `FromPyObject` newtype
+  cannot: its default `Real(0.0)` showed as `...` in the stub and broke
+  `inspect.signature(...).bind(...).apply_defaults()`; its type comes from
+  an annotation in the signature (`capital: "float"`), which the stub
+  prints quoted. pyo3 0.29 names the argument of a failed extraction in a
+  note (`while processing 'capital'`, in `__notes__`), not in the message,
+  and only Python 3.11 and later carry notes (PEP 678); an abi3 class has
+  no text signature before Python 3.10, so `inspect.signature` fails on it
+  there (checked with one abi3 wheel on Python 3.9.25 with NumPy 1.22.4
+  and 1.26.4, and on 3.12.13 with NumPy 2.5.5).

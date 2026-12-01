@@ -7,6 +7,7 @@ recoveries, collateral, a labelled result, a term's final default, the
 strict inequality at the boundary, and the errors."""
 
 import pickle
+import sys
 
 import pytest
 
@@ -272,9 +273,18 @@ def test_a_panel_is_frozen_and_not_pickled_silently():
         pickle.dumps(panel)
 
 
+def names_argument(raised, name):
+    """pyo3 names the failed argument in a note, which exceptions carry from
+    Python 3.11 (PEP 678); before that only the type and message are
+    checked."""
+    if sys.version_info >= (3, 11):
+        assert f"while processing '{name}'" in raised.value.__notes__
+
+
 def strict_panel():
     """Re A owes 0.1 x the industry loss against a capital of 0.05: any
-    industry loss above 0.5 fails it, so reading b"01" as [48, 49] would."""
+    industry loss above 0.5 fails it, so reading b"01" as [48, 49], or
+    {0: 1, 1: 0} as its keys, would change who defaults."""
     return panel_of(StructuralReinsurer("Re A", 0.1, 0.05, 0.0), lines=[("Re A", 1.0)])
 
 
@@ -283,6 +293,7 @@ def test_numbers_are_ints_floats_and_numeric_arrays():
     years = one_layer([25.0, 25.0])
     panel = strict_panel()
     assert draws(panel.apply(years, [0, 1]), "credit_loss", "10x10") == [0.0, 10.0]
+    assert draws(panel.apply(years, [1, 0]), "credit_loss", "10x10") == [10.0, 0.0]
     for given in (
         (0.0, 1.0),
         range(2),
@@ -290,6 +301,7 @@ def test_numbers_are_ints_floats_and_numeric_arrays():
         np.array([0, 1], dtype=np.uint8),
         np.array([0.0, 1.0], dtype=np.float32),
         [np.int64(0), np.float64(1.0)],
+        [0, np.float16(1.0)],
     ):
         assert draws(panel.apply(years, given), "credit_loss", "10x10") == [0.0, 10.0]
         assert draws(panel.by_reinsurer(years, given), "default", "Re A") == [0.0, 1.0]
@@ -297,13 +309,40 @@ def test_numbers_are_ints_floats_and_numeric_arrays():
     want = draws(panel.apply_term(term, 2, [0.0, 0.0, 0.0, 1.0]), "credit_loss", "10x10", 2)
     assert want[1] > 0.0
     assert draws(panel.apply_term(term, 2, np.array([0, 0, 0, 1])), "credit_loss", "10x10", 2) == want
-    by = panel.by_reinsurer_term(term, np.int64(2), (0, 0, 0, 1))
-    assert draws(by, "default", "Re A", 2) == [0.0, 1.0]
+    for n in (2, np.int64(2), np.uint8(2)):
+        by = panel.by_reinsurer_term(term, n, (0, 0, 0, 1))
+        assert draws(by, "default", "Re A", 2) == [0.0, 1.0]
     # Ints and NumPy scalars as the reinsurer's numbers and the line.
     r = StructuralReinsurer("Re A", np.float64(0.1), 50, np.int32(0), collateral=np.float32(2.0))
     assert (r.market_share, r.capital, r.recovery, r.collateral) == (0.1, 50.0, 0.0, 2.0)
-    assert StructuralPanel([r]).with_line("Re A", "10x10", np.float64(0.5)) is not None
-    assert StructuralPanel([r]).with_line("Re A", "10x10", 1) is not None
+    assert StructuralPanel([r]).with_line("Re A", "10x10", np.float64(0.5)).reinsurers[0].name == "Re A"
+    assert StructuralPanel([r]).with_line("Re A", "10x10", 1).reinsurers[0].name == "Re A"
+
+
+def test_the_default_collateral_is_zero_in_the_stub():
+    import pathlib
+
+    import prospicio
+
+    stub = pathlib.Path(prospicio.__file__).with_name("prospicio_native.pyi").read_text(encoding="utf-8")
+    assert 'collateral: "float" = 0.0, pro_rata_estate: bool = False) -> StructuralReinsurer' in stub
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 10),
+    reason="an abi3 class has no text signature before Python 3.10",
+)
+def test_the_default_collateral_is_zero_in_the_signature():
+    import inspect
+
+    sig = inspect.signature(StructuralReinsurer)
+    assert sig.parameters["collateral"].default == 0.0
+    assert sig.parameters["pro_rata_estate"].default is False
+    bound = sig.bind("Re A", 0.1, 50.0, 0.25)
+    bound.apply_defaults()
+    r = StructuralReinsurer(*bound.args, **bound.kwargs)
+    assert repr(r) == repr(StructuralReinsurer("Re A", 0.1, 50.0, 0.25))
+    assert r.collateral == 0.0
 
 
 BAD_LOSSES = [
@@ -311,15 +350,20 @@ BAD_LOSSES = [
     (bytearray(b"01"), "not bytearray"),
     (memoryview(b"01"), "not memoryview"),
     ("01", "not str"),
+    ({0: 1, 1: 0}, "not dict"),
+    ({0.0, 1.0}, "not set"),
+    (frozenset({0.0, 1.0}), "not frozenset"),
+    ({0: 1, 1: 0}.keys(), "not dict_keys"),
+    (5.0, "not float"),
     ([True, False], "element 0: expected an int or a float, not bool"),
     ([0, "1"], "element 1: expected an int or a float, not str"),
     ([0, b"1"], "element 1: expected an int or a float, not bytes"),
-    (5.0, "expected a sequence of numbers, not float"),
+    ([0, 1 + 0j], "element 1: expected an int or a float, not complex"),
 ]
 
 
 @pytest.mark.parametrize(("bad", "match"), BAD_LOSSES)
-def test_industry_losses_refuse_text_bytes_and_booleans(bad, match):
+def test_industry_losses_must_be_ordered_sequences_of_numbers(bad, match):
     years = one_layer([25.0, 25.0])
     panel = strict_panel()
     for call in (
@@ -330,44 +374,95 @@ def test_industry_losses_refuse_text_bytes_and_booleans(bad, match):
     ):
         with pytest.raises(TypeError, match=match) as raised:
             call()
-        assert "while processing 'industry_loss'" in raised.value.__notes__
+        names_argument(raised, "industry_loss")
 
 
-def test_numpy_arrays_must_be_one_dimensional_numbers():
+def test_one_shot_iterators_are_refused_before_they_are_read():
+    years = one_layer([25.0, 25.0])
+    for make in (lambda: iter([0.0, 1.0]), lambda: (x for x in [0.0, 1.0])):
+        given = make()
+        with pytest.raises(TypeError, match="expected a list, a tuple, a range"):
+            strict_panel().apply(years, given)
+        assert list(given) == [0.0, 1.0]
+
+
+def test_numpy_losses_must_be_one_dimensional_real_numbers():
     np = pytest.importorskip("numpy")
     years = one_layer([25.0, 25.0])
     panel = strict_panel()
     for bad, match in (
         (np.array([True, False]), "1-D array of bool"),
         (np.array(["0", "1"]), "1-D array of <U1"),
+        (np.array([0, 1], dtype=np.complex64), "1-D array of complex64"),
         (np.zeros((2, 1)), "2-D array of float64"),
+        (np.float64(1.0), "not float64"),
         ([np.True_, 0], "element 0: expected an int or a float, not bool"),
+        ([np.array(True), 0], "element 0: expected an int or a float, not ndarray"),
+        ([np.array(1.0), 0], "element 0: expected an int or a float, not ndarray"),
+        ([0, np.complex64(1 + 4j)], "element 1: expected an int or a float, not complex64"),
     ):
-        with pytest.raises(TypeError, match=match):
-            panel.apply(years, bad)
+        for call in (
+            lambda: panel.apply(years, bad),
+            lambda: panel.by_reinsurer(years, bad),
+            lambda: panel.apply_term(two_path_term(), 2, bad),
+            lambda: panel.by_reinsurer_term(two_path_term(), 2, bad),
+        ):
+            with pytest.raises(TypeError, match=match):
+                call()
 
 
-@pytest.mark.parametrize("bad", [True, False, "0.1", b"0.1", bytearray(b"1"), None])
-def test_scalars_refuse_booleans_text_and_bytes(bad):
-    for kwargs, name in (
-        (dict(market_share=bad, capital=50.0, recovery=0.0), "market_share"),
-        (dict(market_share=0.1, capital=bad, recovery=0.0), "capital"),
-        (dict(market_share=0.1, capital=50.0, recovery=bad), "recovery"),
-        (dict(market_share=0.1, capital=50.0, recovery=0.0, collateral=bad), "collateral"),
-    ):
-        with pytest.raises(TypeError, match="expected an int or a float") as raised:
-            StructuralReinsurer("Re A", **kwargs)
-        assert f"while processing '{name}'" in raised.value.__notes__
+def scalar_calls(bad):
     panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.0)])
-    with pytest.raises(TypeError, match="expected an int or a float") as raised:
-        panel.with_line("Re A", "10x10", bad)
-    assert "while processing 'line'" in raised.value.__notes__
+    return [
+        (lambda: StructuralReinsurer("Re A", bad, 50.0, 0.0), "market_share"),
+        (lambda: StructuralReinsurer("Re A", 0.1, bad, 0.0), "capital"),
+        (lambda: StructuralReinsurer("Re A", 0.1, 50.0, bad), "recovery"),
+        (lambda: StructuralReinsurer("Re A", 0.1, 50.0, 0.0, collateral=bad), "collateral"),
+        (lambda: panel.with_line("Re A", "10x10", bad), "line"),
+    ]
 
 
-def test_numpy_booleans_and_bool_years_are_refused():
+@pytest.mark.parametrize("bad", [True, False, "0.1", b"0.1", bytearray(b"1"), None, 1 + 0j, [0.1]])
+def test_scalars_refuse_booleans_text_bytes_and_complex(bad):
+    for call, name in scalar_calls(bad):
+        with pytest.raises(TypeError, match="expected an int or a float") as raised:
+            call()
+        names_argument(raised, name)
+
+
+def test_scalars_refuse_numpy_booleans_complex_and_zero_dimensional_arrays():
     np = pytest.importorskip("numpy")
-    with pytest.raises(TypeError, match="not bool"):
-        StructuralReinsurer("Re A", 0.1, 50.0, 0.0, collateral=np.True_)
-    years = one_layer([25.0, 25.0])
-    with pytest.raises(TypeError, match="expected an int, not bool"):
-        strict_panel().apply_term(years, True, [0.0, 0.0])
+    for bad in (
+        np.True_,
+        np.array(True),
+        np.array("1"),
+        np.array(b"1"),
+        np.array(0.5),
+        np.complex64(1 + 4j),
+    ):
+        for call, _ in scalar_calls(bad):
+            with pytest.raises(TypeError, match="expected an int or a float"):
+                call()
+
+
+def test_a_number_too_large_is_an_overflow_not_a_type_error():
+    with pytest.raises(OverflowError):
+        StructuralReinsurer("Re A", 0.1, 10**400, 0.0)
+    with pytest.raises(OverflowError):
+        strict_panel().apply(one_layer([25.0, 25.0]), [0, 10**400])
+
+
+def test_a_count_of_years_is_an_int_not_a_bool():
+    np = pytest.importorskip("numpy")
+    term = two_path_term()
+    for bad in (True, False, np.True_, np.bool_(False), 2.0, np.float64(2.0), "2", None):
+        for call in (
+            lambda: strict_panel().apply_term(term, bad, [0.0] * 4),
+            lambda: strict_panel().by_reinsurer_term(term, bad, [0.0] * 4),
+        ):
+            with pytest.raises(TypeError, match="expected an int") as raised:
+                call()
+            names_argument(raised, "n_years")
+    for bad in (-1, np.int64(-1), 2**70):
+        with pytest.raises(OverflowError):
+            strict_panel().apply_term(term, bad, [0.0] * 4)

@@ -37233,7 +37233,7 @@ class StructuralPanel:
     """
     def __new__(cls, /, reinsurers: Sequence[StructuralReinsurer]) -> StructuralPanel: ...
     def __repr__(self, /) -> str: ...
-    def apply(self, /, result: PredictiveDistribution, industry_loss: Sequence[float]) -> PredictiveDistribution:
+    def apply(self, /, result: PredictiveDistribution, industry_loss: "Sequence[float]") -> PredictiveDistribution:
         """
         A tower's one-year result after its reinsurers' defaults, given the
         industry's loss in each simulated year.
@@ -37254,10 +37254,11 @@ class StructuralPanel:
             The industry's loss in each simulated year, finite and
             non-negative, one per year in the result's order: a list, a
             tuple or a ``range`` of ``int`` and ``float`` values (NumPy
-            scalars too), or a 1-D NumPy array of integers or floats. Text,
-            ``bytes``, ``bytearray``, a ``memoryview``, a ``bool`` element
-            and a boolean array raise ``TypeError`` rather than being read
-            as numbers.
+            scalars too), or a 1-D NumPy array of integers or floats. Any
+            other container (a dict, a set, an iterator, text, ``bytes``), an
+            element that is not such a number (a ``bool``, a complex number,
+            a 0-d array) and a boolean array raise ``TypeError`` rather than
+            being read as numbers.
         
         Returns
         -------
@@ -37272,7 +37273,7 @@ class StructuralPanel:
             result does not have, or a named layer whose lines do not sum
             to 1.
         """
-    def apply_term(self, /, result: PredictiveDistribution, n_years: int, industry_loss: Sequence[float]) -> PredictiveDistribution:
+    def apply_term(self, /, result: PredictiveDistribution, n_years: "int", industry_loss: "Sequence[float]") -> PredictiveDistribution:
         """
         A term's paths (``Tower.apply_term``) after the reinsurers'
         defaults, given the industry's loss in each path-year.
@@ -37320,7 +37321,7 @@ class StructuralPanel:
         >>> [list(after.marginal(["credit_loss", "10x10", t]).draws) for t in (1, 2)]
         [[5.0], [10.0]]
         """
-    def by_reinsurer(self, /, result: PredictiveDistribution, industry_loss: Sequence[float]) -> PredictiveDistribution:
+    def by_reinsurer(self, /, result: PredictiveDistribution, industry_loss: "Sequence[float]") -> PredictiveDistribution:
         """
         Each reinsurer's credit loss, exposure and default in each year.
         
@@ -37354,7 +37355,7 @@ class StructuralPanel:
         >>> list(by.marginal(["default", "Re A"]).draws)
         [0.0, 1.0]
         """
-    def by_reinsurer_term(self, /, result: PredictiveDistribution, n_years: int, industry_loss: Sequence[float]) -> PredictiveDistribution:
+    def by_reinsurer_term(self, /, result: PredictiveDistribution, n_years: "int", industry_loss: "Sequence[float]") -> PredictiveDistribution:
         """
         Each reinsurer's credit loss, exposure and default in each year of
         a term's paths.
@@ -37387,7 +37388,7 @@ class StructuralPanel:
         """
         The panel's reinsurers, in the order given.
         """
-    def with_line(self, /, reinsurer: str, layer: str, line: float) -> StructuralPanel:
+    def with_line(self, /, reinsurer: str, layer: str, line: "float") -> StructuralPanel:
         """
         The panel with reinsurer ``reinsurer`` writing ``line`` of layer
         ``layer``'s ceded loss.
@@ -37403,7 +37404,8 @@ class StructuralPanel:
             A layer's name.
         line : float
             In ``(0, 1]``: an ``int``, a ``float`` or a NumPy integer or
-            float scalar (a ``bool`` and text raise ``TypeError``).
+            float scalar (a ``bool``, a complex number, a 0-d array and text
+            raise ``TypeError``).
         
         Returns
         -------
@@ -37448,8 +37450,9 @@ class StructuralReinsurer:
         finite and non-negative.
     
     Each number is an ``int``, a ``float`` or a NumPy integer or float
-    scalar; a ``bool`` (or NumPy ``bool_``), text and bytes raise
-    ``TypeError`` rather than being read as numbers.
+    scalar; a ``bool`` (or NumPy ``bool_``), a complex number, a 0-d
+    array, text and bytes raise ``TypeError`` rather than being read as
+    numbers.
     pro_rata_estate : bool, default False
         Whether the recovery is the estate's pro-rata share.
     
@@ -37466,7 +37469,7 @@ class StructuralReinsurer:
     >>> r.market_share, r.capital, r.pro_rata_estate
     (0.1, 50.0, True)
     """
-    def __new__(cls, /, name: str, market_share: float, capital: float, recovery: float, collateral: float = ..., pro_rata_estate: bool = False) -> StructuralReinsurer: ...
+    def __new__(cls, /, name: str, market_share: "float", capital: "float", recovery: "float", collateral: "float" = 0.0, pro_rata_estate: bool = False) -> StructuralReinsurer: ...
     def __repr__(self, /) -> str: ...
     @property
     def capital(self, /) -> float:
