@@ -968,7 +968,8 @@ struct PathDraws {
     in_default: Vec<bool>,
     /// The collateral each reinsurer still has on the path.
     left: Vec<f64>,
-    /// One year's credit loss by layer.
+    /// Each year's credit loss by layer, at `t * n_layers + l`
+    /// ([`Overlay::split`]).
     by_layer: Vec<f64>,
     /// With a long payout, the settlement period (from 0) in which each
     /// reinsurer defaults; 0 when it does not.
@@ -1194,6 +1195,16 @@ impl<'a> Overlay<'a> {
                 )));
             }
         }
+        // Lines that sum to 1 only to 1e-9 are divided by their sum, so the
+        // reinsurers on a layer never owe more than it ceded; lines that
+        // sum to exactly 1 are used as written.
+        for lines in &mut lines {
+            for (l, s) in lines.iter_mut() {
+                if totals[*l] != 1.0 {
+                    *s /= totals[*l];
+                }
+            }
+        }
         let n = tower.n_sims() * n_years;
         let ranks = match &panel.driver {
             Some(d) if d.len() != n => {
@@ -1342,14 +1353,22 @@ impl<'a> Overlay<'a> {
         }
         w.pay.clear();
         if let Some(d) = &self.setoff {
-            let sum = |cols: &[usize]| cols.iter().map(|&c| row[c]).sum::<f64>();
+            // The debt's terms are summed with compensation, so a premium
+            // and a commission that cancel do not round a small unpaid
+            // premium away, whatever order they come in.
             for t in 0..n_years {
                 for l in 0..n_layers {
-                    let mut owed = d.unpaid[l] + sum(&d.owed[t][l]);
+                    let mut owed = Compensated::default();
+                    owed.add(d.unpaid[l]);
+                    d.owed[t][l].iter().for_each(|&c| owed.add(row[c]));
                     if !d.swing[t][l].is_empty() {
-                        owed += (sum(&d.swing[t][l]) - d.paid[l]).max(0.0);
+                        let mut swing = Compensated::default();
+                        d.swing[t][l].iter().for_each(|&c| swing.add(row[c]));
+                        swing.add(-d.paid[l]);
+                        owed.add(swing.value().max(0.0));
                     }
-                    w.pay.push((owed - sum(&d.back[t][l])).max(0.0));
+                    d.back[t][l].iter().for_each(|&c| owed.add(-row[c]));
+                    w.pay.push(owed.value().max(0.0));
                 }
             }
         }
@@ -1400,6 +1419,75 @@ impl<'a> Overlay<'a> {
         }
         if self.periods > 1 {
             self.runoff(&mut rng, w);
+        }
+        self.split(w);
+    }
+
+    /// Reinsurer `r`'s credit loss `c` on layer `l`, where it writes line
+    /// `s`, in proportion to its exposure on the layer against `e`, what its
+    /// whole credit loss is split by: before a counterparty set-off, which
+    /// no layer owns, and after a per-layer one. `k` is the settlement
+    /// period it defaulted in, 0 without a long payout.
+    #[allow(clippy::too_many_arguments)]
+    fn part(&self, l: usize, s: f64, k: usize, x: &[f64], pay: &[f64], c: f64, e: f64) -> f64 {
+        // Multiplied as `runoff` does.
+        let owed = if k == 0 {
+            self.owed(l, s, x, pay)
+        } else {
+            s * x[l] * self.tails[l][k]
+        };
+        c * (owed / e)
+    }
+
+    /// Each year's credit loss by layer into `w.by_layer`, at
+    /// `t * n_layers + l`, after [`path`](Self::path) has drawn the
+    /// reinsurers' credit losses. Rounding must not make a layer lose more
+    /// than it ceded, so nothing recovered is negative: a layer whose share
+    /// of the credit losses comes to more than its ceded loss is cut to it,
+    /// and each reinsurer's credit loss on it by the same factor, so the
+    /// layers' credit losses and the reinsurers' add to the same total.
+    fn split(&self, w: &mut PathDraws) {
+        let (n_years, n_layers) = (self.n_years(), self.layers.len());
+        let n_reinsurers = self.panel.reinsurers.len();
+        w.by_layer.clear();
+        w.by_layer.resize(n_years * n_layers, 0.0);
+        for t in 0..n_years {
+            let x = &w.x[t * n_layers..(t + 1) * n_layers];
+            let pay = self.debts(&w.pay, t);
+            let by_layer = &mut w.by_layer[t * n_layers..(t + 1) * n_layers];
+            let at = t * n_reinsurers;
+            // The settlement period reinsurer `r` defaulted in.
+            let period = |r: usize| if self.periods > 1 { w.period[r] } else { 0 };
+            for (r, lines) in self.lines.iter().enumerate() {
+                let (e, c) = (w.base[at + r], w.credit[at + r]);
+                if c == 0.0 || e <= 0.0 {
+                    continue;
+                }
+                for &(l, s) in lines {
+                    by_layer[l] += self.part(l, s, period(r), x, pay, c, e);
+                }
+            }
+            let over = |l: usize| by_layer[l] > x[l] && x[l] >= 0.0;
+            if !(0..n_layers).any(over) {
+                continue;
+            }
+            for (r, lines) in self.lines.iter().enumerate() {
+                let (e, c) = (w.base[at + r], w.credit[at + r]);
+                if c == 0.0 || e <= 0.0 {
+                    continue;
+                }
+                let mut cut = 0.0;
+                for &(l, s) in lines.iter().filter(|&&(l, _)| over(l)) {
+                    let part = self.part(l, s, period(r), x, pay, c, e);
+                    cut += part - part * (x[l] / by_layer[l]);
+                }
+                w.credit[at + r] = (c - cut).max(0.0);
+            }
+            for (c, &x) in by_layer.iter_mut().zip(x) {
+                if *c > x && x >= 0.0 {
+                    *c = x;
+                }
+            }
         }
     }
 
@@ -1466,42 +1554,10 @@ impl<'a> Overlay<'a> {
                 row.extend_from_slice(input);
                 for t in 0..n_years {
                     let x = &w.x[t * n_layers..(t + 1) * n_layers];
-                    let pay = self.debts(&w.pay, t);
-                    let base = &w.base[t * n_reinsurers..(t + 1) * n_reinsurers];
+                    let by_layer = &w.by_layer[t * n_layers..(t + 1) * n_layers];
                     let credit = &w.credit[t * n_reinsurers..(t + 1) * n_reinsurers];
-                    // Each reinsurer's credit loss over its layers, in
-                    // proportion to its exposure on each (before a
-                    // counterparty set-off, which no layer owns).
-                    w.by_layer.clear();
-                    w.by_layer.resize(n_layers, 0.0);
-                    for (r, lines) in self.lines.iter().enumerate() {
-                        let (e, c) = (base[r], credit[r]);
-                        if c == 0.0 || e <= 0.0 {
-                            continue;
-                        }
-                        // The settlement period it defaulted in: 0 without
-                        // a long payout.
-                        let k = if self.periods > 1 { w.period[r] } else { 0 };
-                        for &(l, s) in lines {
-                            // Multiplied as `runoff` does.
-                            let owed = if k == 0 {
-                                self.owed(l, s, x, pay)
-                            } else {
-                                s * x[l] * self.tails[l][k]
-                            };
-                            w.by_layer[l] += c * (owed / e);
-                        }
-                    }
-                    // Lines that sum to 1 only to 1e-9, and rounding, must
-                    // not make a layer lose more than it ceded, so nothing
-                    // recovered is negative.
-                    for (c, &x) in w.by_layer.iter_mut().zip(x) {
-                        if *c > x && x >= 0.0 {
-                            *c = x;
-                        }
-                    }
-                    row.extend_from_slice(&w.by_layer);
-                    row.extend(x.iter().zip(&w.by_layer).map(|(x, c)| x - c));
+                    row.extend_from_slice(by_layer);
+                    row.extend(x.iter().zip(by_layer).map(|(x, c)| x - c));
                     let net: f64 = self.net[t].iter().map(|&c| input[c]).sum();
                     row.push(net + credit.iter().sum::<f64>());
                 }
@@ -1589,6 +1645,41 @@ impl<'a> Overlay<'a> {
             p = p.param(format!("reinsurer:{}", re.name), self.panel.terms(r));
         }
         p
+    }
+}
+
+/// `a + b` and its rounding error, so that `s + e == a + b` exactly
+/// (Knuth's two-sum).
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let b_virtual = s - a;
+    let e = (a - (s - b_virtual)) + (b - b_virtual);
+    (s, e)
+}
+
+/// A sum of signed terms that keeps each addition's rounding error
+/// ([`two_sum`]), so large terms that cancel leave a small one intact.
+#[derive(Default)]
+struct Compensated {
+    sum: f64,
+    err: f64,
+}
+
+impl Compensated {
+    fn add(&mut self, x: f64) {
+        let (s, e) = two_sum(self.sum, x);
+        self.sum = s;
+        self.err += e;
+    }
+
+    /// The sum with its errors added back; the plain sum when it is not
+    /// finite, whose error is not a number.
+    fn value(&self) -> f64 {
+        if self.sum.is_finite() {
+            self.sum + self.err
+        } else {
+            self.sum
+        }
     }
 }
 
@@ -3266,6 +3357,181 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(e.contains("\"z\""), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_premium_and_commission_that_cancel_leave_a_small_unpaid_premium() {
+        // 4 xs 0 with one reinstatement at 100% of a premium of 2^54 and a
+        // 100% ceding commission: a loss of 4 owes 2^54 of reinstatement
+        // premium and is paid 2^54 of commission back, so the net debt is
+        // the unpaid premium of 1 alone. Summed plainly, 1 + 2^54 rounds the
+        // 1 away before the commission cancels the rest.
+        let big = 2f64.powi(54);
+        let layer = Layer::xol("L", 4.0, 0.0)
+            .unwrap()
+            .deposit_premium(big)
+            .unwrap()
+            .paid_reinstatements(big, vec![1.0])
+            .unwrap()
+            .ceding_commission(1.0)
+            .unwrap();
+        let years = Tower::new(vec![layer])
+            .unwrap()
+            .apply_annual(&[4.0])
+            .unwrap();
+        assert_eq!(column(&years, &["reinstatement_premium", "L"]), [big]);
+        assert_eq!(column(&years, &["ceding_commission", "L"]), [big]);
+        assert_eq!((1.0 + big) - big, 0.0);
+        for scope in [Setoff::per_layer(), Setoff::counterparty()] {
+            let netted = alone(1.0, 0.0, 0.0, &["L"]).setoff(
+                scope
+                    .unpaid_premium("L", 1.0)
+                    .unwrap()
+                    .reinstatement_premiums()
+                    .ceding_commissions(),
+            );
+            let after = netted.apply(&years, 3).unwrap();
+            // The debt of 1 leaves 3 of the ceded 4 exposed.
+            assert_eq!(column(&after, &["credit_loss", "L"]), [3.0]);
+            assert_eq!(column(&after, &["recovered", "L"]), [1.0]);
+            let by = netted.by_reinsurer(&years, 3).unwrap();
+            assert_eq!(column(&by, &["credit_loss", "X"]), [3.0]);
+            assert_eq!(column(&by, &["exposure", "X"]), [3.0]);
+        }
+    }
+
+    /// Two reinsurers, `X` and `Y`, certain to default without recovery,
+    /// writing lines that sum to `1 + 5e-10` on layer `L`, each holding
+    /// `collateral`.
+    fn over_placed(collateral: f64) -> Panel {
+        let reinsurer = |name: &str| {
+            Reinsurer::new(name, 1.0, 0.0)
+                .unwrap()
+                .collateral(collateral)
+                .unwrap()
+        };
+        Panel::new(vec![reinsurer("X"), reinsurer("Y")])
+            .unwrap()
+            .line("X", "L", 0.500_000_000_5)
+            .unwrap()
+            .line("Y", "L", 0.5)
+            .unwrap()
+    }
+
+    /// Checks that layer `L`'s credit loss, the reinsurers' and the net
+    /// after default agree in a result `after` and its reinsurers' `by`,
+    /// with `key` making a component's key (adding the year in a term),
+    /// and returns the layer's credit losses.
+    fn reconciled(
+        after: &PredictiveDistribution,
+        by: &PredictiveDistribution,
+        key: &dyn Fn(&str, &str) -> Vec<KeyValue>,
+    ) -> Vec<f64> {
+        let draws = |pd: &PredictiveDistribution, k: Vec<KeyValue>| {
+            Empirical::draws(&pd.marginal(&k).unwrap()).to_vec()
+        };
+        let layer = draws(after, key("credit_loss", "L"));
+        let ceded = draws(after, key("ceded", "L"));
+        let net = draws(after, key("net", "retained"));
+        let net_after = draws(after, key("net_after_default", "retained"));
+        let x = draws(by, key("credit_loss", "X"));
+        let y = draws(by, key("credit_loss", "Y"));
+        let close = |a: f64, b: f64| (a - b).abs() <= 4.0 * f64::EPSILON * a.abs().max(b.abs());
+        for i in 0..layer.len() {
+            assert!(layer[i] <= ceded[i], "{} > {}", layer[i], ceded[i]);
+            assert!(
+                close(layer[i], x[i] + y[i]),
+                "{} != {}",
+                layer[i],
+                x[i] + y[i]
+            );
+            assert_eq!(net_after[i], net[i] + (x[i] + y[i]));
+            assert!(close(net_after[i], net[i] + layer[i]));
+        }
+        layer
+    }
+
+    #[test]
+    fn lines_that_sum_to_one_only_to_1e9_reconcile_the_layers_and_the_reinsurers() {
+        let years = Tower::new(vec![Layer::xol("L", 1e12, 0.0).unwrap()])
+            .unwrap()
+            .apply_annual(&[1e12])
+            .unwrap();
+        let one_year = |kind: &str, name: &str| vec![KeyValue::from(kind), KeyValue::from(name)];
+        let payout = Payout::new(vec![0.5, 0.5]).unwrap();
+        let terms = Tower::new(vec![Layer::xol("L", 1e12, 0.0).unwrap()])
+            .unwrap()
+            .apply_term(&[
+                EventSet::from_years(vec![vec![1e12]], 1).unwrap(),
+                EventSet::from_years(vec![vec![4e11]], 2).unwrap(),
+            ])
+            .unwrap();
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-3;
+        // Without a set-off, and with an unpaid premium of 1 and collateral
+        // of 1 each: the ceded 1e12, less the debt of 1 and the collateral
+        // of 2. Unscaled, the lines lost 500 and 497 more than this.
+        for (collateral, setoff, want) in [
+            (0.0, None, 1e12),
+            (1.0, Some(Setoff::per_layer()), 1e12 - 3.0),
+            (1.0, Some(Setoff::counterparty()), 1e12 - 3.0),
+        ] {
+            let mut panel = over_placed(collateral);
+            if let Some(s) = setoff {
+                panel = panel.setoff(s.unpaid_premium("L", 1.0).unwrap());
+            }
+            let layer = reconciled(
+                &panel.apply(&years, 3).unwrap(),
+                &panel.by_reinsurer(&years, 3).unwrap(),
+                &one_year,
+            );
+            assert!(close(layer[0], want), "{} != {want}", layer[0]);
+            let layer = reconciled(
+                &panel.apply_payout(&years, &payout, 3).unwrap(),
+                &panel.by_reinsurer_payout(&years, &payout, 3).unwrap(),
+                &one_year,
+            );
+            assert!(close(layer[0], want), "{} != {want}", layer[0]);
+            let after = panel.apply_term(&terms, 2, 3).unwrap();
+            let by = panel.by_reinsurer_term(&terms, 2, 3).unwrap();
+            for year in [1, 2] {
+                let key = |kind: &str, name: &str| {
+                    vec![
+                        KeyValue::from(kind),
+                        KeyValue::from(name),
+                        KeyValue::Int(year),
+                    ]
+                };
+                reconciled(&after, &by, &key);
+            }
+            let first = term_column(&after, "credit_loss", "L", 1);
+            assert!(close(first[0], want), "{} != {want}", first[0]);
+        }
+    }
+
+    #[test]
+    fn lines_that_sum_to_exactly_one_are_used_as_written() {
+        // 0.1 + 0.2 + 0.7 is 1 exactly in floating point: the lines are not
+        // divided by their sum, so each credit loss is its line times the
+        // ceded loss.
+        assert_eq!(0.1 + 0.2 + 0.7, 1.0);
+        let years = Tower::new(vec![Layer::xol("L", 1e12, 0.0).unwrap()])
+            .unwrap()
+            .apply_annual(&[3e11])
+            .unwrap();
+        let mut panel = Panel::new(
+            ["X", "Y", "Z"]
+                .iter()
+                .map(|n| Reinsurer::new(n, 1.0, 0.0).unwrap())
+                .collect(),
+        )
+        .unwrap();
+        for (name, s) in [("X", 0.1), ("Y", 0.2), ("Z", 0.7)] {
+            panel = panel.line(name, "L", s).unwrap();
+        }
+        let by = panel.by_reinsurer(&years, 3).unwrap();
+        for (name, s) in [("X", 0.1), ("Y", 0.2), ("Z", 0.7)] {
+            assert_eq!(column(&by, &["credit_loss", name]), [s * 3e11]);
         }
     }
 }

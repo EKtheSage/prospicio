@@ -158,7 +158,7 @@ from the last period back): then `1 = T_l1 >= T_l2 >= ... >= 0`, a period
 after only zero shares owes everything exactly, and a default never loses
 more than the ceded loss. `s_l X_l` is multiplied before `T_lk`, so a tiny
 line and tail on a huge loss do not underflow; and a layer's credit loss
-is capped at its ceded loss, against lines that sum to 1 only to 1e-9. The collateral, untouched
+is capped at its ceded loss against rounding (decision (b)). The collateral, untouched
 until then, covers up to `E_k`, and the credit loss is
 `(1 - R) (E_k - C)^+`, split over the layers in proportion to
 `s_l T_lk X_l` (decision (f)). A reinsurer defaults at most once.
@@ -267,7 +267,11 @@ period's exposure is what it was. The set-off moves no random draw:
 `by_reinsurer`'s `default` is the same with and without it, and with
 nothing owed (no premiums in the result, nothing given) the result is the
 panel's without a set-off, bit for bit, apart from the provenance
-parameter `default_setoff`.
+parameter `default_setoff`. The terms of `P_l` are summed with
+compensation (Knuth's two-sum, each addition's rounding error kept), so
+a reinstatement premium and a commission of `2^54` that cancel leave an
+unpaid premium of 1 owed, where a plain sum rounds `1 + 2^54` to `2^54`
+first.
 
 ```rust
 let panel = Panel::new(reinsurers)?
@@ -511,7 +515,15 @@ default inside the year (a reinstatement not bought after a default, say).
 to 1.* "Signed line" here is the line written on the slip, not a sign.
 `Layer::share` already holds how much of the layer is placed, so the panel
 splits what is placed: lines of one layer must sum to 1 (to 1e-9), or the
-panel is rejected, which catches a slip copied wrong. A layer the panel
+panel is rejected, which catches a slip copied wrong. Lines that sum to 1
+only to 1e-9 (`0.5000000005` and `0.5`, or thirds written to ten places)
+are divided by their sum before use, so the reinsurers on a layer never
+owe more than it ceded; lines that sum to exactly 1 are used as written,
+bit for bit. Rounding can still leave a layer's share of the credit
+losses an ulp above its ceded loss: the layer is then cut to its ceded
+loss and each reinsurer's credit loss on it by the same factor, so the
+layers' credit losses, the reinsurers' (`by_reinsurer`) and the net
+after default agree to rounding in every method. A layer the panel
 does not name carries no credit risk (a captive, or a layer fully
 collateralised outside the model). Alternative: lines as shares of the
 whole layer, summing to `Layer::share`, which makes the panel depend on
@@ -530,7 +542,8 @@ sets off without a variant of each, and the JSON carries it (decision
 caller's to choose, as the right is the contract's or the law's; each
 component of the tower's result it reads is counted only when asked, and
 the fixed premium unpaid and the swing premium already paid are given,
-since the result has neither; what is owed on a layer is clamped at 0
+since the result has neither; what is owed on a layer is summed with
+compensation, so large terms that cancel keep a small one, and clamped at 0
 before it is set off, so a set-off never raises a credit loss and no layer
 loses more than it ceded; over a term each year sets off its own debts,
 over a long payout only period 1 does; and the P&L ledger refuses a panel

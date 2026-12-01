@@ -195,9 +195,10 @@ impl Tower {
     /// set-off) covers it, and such keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
     /// `format_version` newer than 12), on a `"panel"` that is neither an
-    /// object nor `null` (a number, a list, text or a boolean), and on a
-    /// panel that [`Panel::new`], [`Panel::line`], [`Panel::driver`] or the
-    /// [`Setoff`] builders refuse.
+    /// object nor `null` (a number, a list, text or a boolean), on a
+    /// panel with a `"factor"` other than `null` (a systematic factor this
+    /// build does not read), and on a panel that [`Panel::new`],
+    /// [`Panel::line`], [`Panel::driver`] or the [`Setoff`] builders refuse.
     pub fn from_json_with_panel(text: &str) -> Result<(Self, Option<Panel>)> {
         let doc = parse(text)?;
         let top = object(&doc, "document")?;
@@ -369,9 +370,10 @@ impl Panel {
     }
 
     /// Reads a document written by [`to_json`](Self::to_json). Fails on
-    /// malformed JSON, another format, a newer format version, and a panel
-    /// that [`Panel::new`], [`Panel::line`], [`Panel::driver`] or the
-    /// [`Setoff`] builders refuse.
+    /// malformed JSON, another format, a newer format version, a
+    /// `"factor"` other than `null` (a systematic factor this build does
+    /// not read), and a panel that [`Panel::new`], [`Panel::line`],
+    /// [`Panel::driver`] or the [`Setoff`] builders refuse.
     pub fn from_json(text: &str) -> Result<Self> {
         let doc = parse(text)?;
         let top = object(&doc, "document")?;
@@ -499,6 +501,15 @@ fn setoff_from(v: &Value) -> Result<Setoff> {
 
 /// A panel from its keys, through the validated builders.
 fn panel_from(m: &Map<String, Value>) -> Result<Panel> {
+    // A systematic factor other than the Gaussian is not in this format:
+    // refuse it rather than read the panel as Gaussian.
+    if !matches!(m.get("factor"), None | Some(Value::Null)) {
+        return Err(Error::Data(
+            "the panel has a factor, which this build does not read: only the Gaussian factor \
+             (no factor key) is supported"
+                .into(),
+        ));
+    }
     let text = |m: &Map<String, Value>, name: &str, what: &str| -> Result<String> {
         m.get(name)
             .and_then(Value::as_str)
@@ -1697,6 +1708,22 @@ mod tests {
         assert!(driven("[]").is_err());
         assert!(driven("3").is_err());
         assert!(driven("[\"x\"]").is_err());
+        // A factor this build does not read is refused, not ignored; a null
+        // one is no factor.
+        assert!(driven("null").is_ok());
+        let factored = |f: &str| {
+            let at = good.len() - 1;
+            Panel::from_json(&format!("{},\"factor\":{f}}}", &good[..at]))
+        };
+        assert!(factored("null").is_ok());
+        for f in [
+            "{\"kind\":\"t\",\"degrees_of_freedom\":4.0}",
+            "\"gaussian\"",
+            "{}",
+        ] {
+            let err = factored(f).unwrap_err().to_string();
+            assert!(err.contains("factor"), "{err}");
+        }
         // In a tower's document, the panel must be an object.
         let tower = programme().to_json_with_panel(&panel());
         assert!(
@@ -1710,6 +1737,16 @@ mod tests {
         let at = tower.find("\"panel\":").unwrap();
         let no_object = format!("{}\"panel\":[],\"x\":{}", &tower[..at], &tower[at + 8..]);
         assert!(Tower::from_json_with_panel(&no_object).is_err());
+        // A factor inside a tower's panel is refused too.
+        let factored = format!(
+            "{}\"panel\":{{\"factor\":{{\"kind\":\"t\"}},{}",
+            &tower[..at],
+            &tower[at + 9..]
+        );
+        let err = Tower::from_json_with_panel(&factored)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("factor"), "{err}");
         // A tower's own errors come first.
         assert!(
             Tower::from_json_with_panel(&tower.replace("risk_rs.tower", "risk_rs.panel")).is_err()
