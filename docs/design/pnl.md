@@ -545,8 +545,9 @@ Each PR is one type or method, with its parity tests, bindings and docs.
    every atom, and the ledger's identities hold at every atom and in
    every `κ` column to `1e-12`; a probability of 0 books nothing, one of
    1 books `(1 - R)(E - C)^+` exactly, and one collateral nets a
-   reinsurer's exposure across both layers. Python and R bindings of
-   `Book.panel` follow in a bindings PR.
+   reinsurer's exposure across both layers. Python and R bind it as
+   `Book(..., panel=)` and `pnl_book(panel = )` (#1229), booking the
+   rows of item 9 below on every face and on both occurrence ledgers.
 
 9. (Done.) **Bad debt by cover and on the occurrence ledgers** (#1221,
    decision 9): the walk and the peels split the row over the covers by

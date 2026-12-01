@@ -210,6 +210,7 @@ reference:
       - panel_by_reinsurer_term
       - panel_driver
       - panel_line
+      - panel_to_json
       - reinsurer
       - reinsurer_panel
   - title: Solvency II counterparty default

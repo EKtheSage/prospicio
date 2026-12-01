@@ -11,7 +11,7 @@ use prospicio_aggregate::pnl::{
 };
 
 use crate::discrete::DiscreteDist;
-use crate::reinsurance::ReinsuranceTower;
+use crate::reinsurance::{ReinsuranceTower, ReinsurerPanel};
 use crate::{row_major, to_r};
 
 /// A P&L ledger.
@@ -125,7 +125,8 @@ impl PnlLedger {
     /// A book's ledger: expenses flattened to one term per entry, with
     /// `exp_index` (from 1) grouping the terms into legs and an empty
     /// `exp_label` leaving a leg unlabelled; `tower` is NULL or a
-    /// `ReinsuranceTower`; an empty label means the default.
+    /// `ReinsuranceTower`, `panel` NULL or a `ReinsurerPanel`; an empty
+    /// label means the default.
     #[allow(clippy::too_many_arguments)]
     fn book(
         values: &[f64],
@@ -143,6 +144,7 @@ impl PnlLedger {
         face: &str,
         retro: &[f64],
         expense_at_mean: bool,
+        panel: Robj,
     ) -> Result<Self> {
         let source = Source::new(values.to_vec(), probs.to_vec()).map_err(to_r)?;
         let mut book = make_book(
@@ -153,6 +155,7 @@ impl PnlLedger {
             exp_value,
             &exp_label,
             [premium_label, loss_label, step_label],
+            &panel,
         )?;
         if let [basic, lcm, minimum, maximum] = *retro {
             let given = |x: f64| (!x.is_nan()).then_some(x);
@@ -191,7 +194,9 @@ impl PnlLedger {
 
     /// A book's ledger with occurrence covers over the joint source
     /// `(gross, ceded, probs)`, the rest as `book`; `aggregate` is NULL or
-    /// a `ReinsuranceTower`.
+    /// a `ReinsuranceTower`, `panel` NULL or a `ReinsurerPanel` (each
+    /// reinsurer's line the same on every occurrence layer with a share).
+    /// The R wrapper refuses a retro book, since no retro is passed here.
     #[allow(clippy::too_many_arguments)]
     fn book_occurrence(
         gross: &[f64],
@@ -210,6 +215,7 @@ impl PnlLedger {
         aggregate: Robj,
         face: &str,
         expense_at_mean: bool,
+        panel: Robj,
     ) -> Result<Self> {
         let joint = Source::joint(gross.to_vec(), ceded.to_vec(), probs.to_vec()).map_err(to_r)?;
         let mut book = make_book(
@@ -220,6 +226,7 @@ impl PnlLedger {
             exp_value,
             &exp_label,
             [premium_label, loss_label, step_label],
+            &panel,
         )?;
         if expense_at_mean {
             book = book.expense_at_expected_loss();
@@ -266,7 +273,9 @@ impl PnlLedger {
 
     /// A book's stitched peel of several occurrence layers (and the
     /// aggregate covers behind them), on a severity grid; `aggregate` is
-    /// NULL or a `ReinsuranceTower`.
+    /// NULL or a `ReinsuranceTower`, `panel` NULL or a `ReinsurerPanel`
+    /// (refused unless its bad debt is a fixed multiple of each layer's
+    /// recovery). The R wrapper refuses a retro book.
     #[allow(clippy::too_many_arguments)]
     fn book_peel(
         frequency: Robj,
@@ -285,6 +294,7 @@ impl PnlLedger {
         aggregate: Robj,
         face: &str,
         points: f64,
+        panel: Robj,
     ) -> Result<Self> {
         let n = crate::aggregate::AnyCount::from_robj(&frequency)?;
         let severity = prospicio_prob::Grid::new(step, severity.to_vec()).map_err(to_r)?;
@@ -296,6 +306,7 @@ impl PnlLedger {
             exp_value,
             &exp_label,
             [premium_label, loss_label, step_label],
+            &panel,
         )?;
         let face = face_of(face)?;
         let occurrence = tower_of(&occurrence)?
@@ -635,7 +646,9 @@ fn face_of(face: &str) -> Result<Face> {
     Face::from_name(face).ok_or_else(|| crate::unknown_name("face", face, Face::NAMES))
 }
 
-/// A book from flattened expenses; an empty label means the default.
+/// A book from flattened expenses and a panel, NULL or a
+/// `ReinsurerPanel`; an empty label means the default.
+#[allow(clippy::too_many_arguments)]
 fn make_book(
     name: &str,
     premium: f64,
@@ -644,8 +657,14 @@ fn make_book(
     exp_value: &[f64],
     exp_label: &[String],
     labels: [&str; 3],
+    panel: &Robj,
 ) -> Result<Book> {
     let mut book = Book::new(name, premium);
+    if !panel.is_null() {
+        let panel = <&ReinsurerPanel>::try_from(panel)
+            .map_err(|_| Error::Other("panel must be a reinsurer_panel".into()))?;
+        book = book.panel(panel.inner.clone());
+    }
     for e in expenses(exp_index, exp_basis, exp_value, exp_label)? {
         book = book.expense(e);
     }
