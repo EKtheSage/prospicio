@@ -15,7 +15,7 @@ use pyo3::types::{PyDict, PyTuple};
 use crate::aggregate::{AnyCount, PyBivariateReport};
 use crate::discrete::PyDiscrete;
 use crate::distributions::PyGrid;
-use crate::reinsurance::{PyLossSensitivePremium, PyTower};
+use crate::reinsurance::{PyLossSensitivePremium, PyPanel, PyTower};
 use crate::to_py;
 
 fn kind_of(name: Option<&str>) -> PyResult<Option<LegKind>> {
@@ -859,6 +859,29 @@ pub(crate) fn derive_premium(technical: f64, expenses: Vec<PyExpense>) -> PyResu
 ///     gross loss, as ``aggregate``'s guaranteed-cost builder does, rather
 ///     than at each year's gross loss (which makes the consolidated margin
 ///     the walk's net margin year by year).
+/// panel : prospicio.reinsurance.Panel, optional
+///     Place the covers with this reinsurer panel, so the ledger books the
+///     panel's expected credit loss: at each atom, the sum over the
+///     reinsurers of one less the recovery, times the exposure after
+///     collateral, times the probability of default given the year's
+///     gross loss rank, so its mean is the panel's expected credit loss on
+///     the source. On the consolidated face it is one ``reinsurance bad
+///     debt`` obligation of the net position. On a walk or a peel each
+///     cover the panel places (a stage of the tower on a walk, named after
+///     its first layer; a layer on a peel) books a ``<cover> bad debt``
+///     leg, negative, in its own buy group after its recovery and
+///     commission; the legs sum to the consolidated row at every atom. A
+///     panel without a tower or with a driver (``Panel.with_driver``) is
+///     refused.
+///     ``occurrence_ledger`` takes a panel whose reinsurers each write the
+///     same line on every occurrence layer with a share (the joint source
+///     carries the tier's total cession). ``occurrence_peel`` takes one
+///     whose bad debt is a fixed multiple of each layer's recovery: no
+///     collateral, and no correlation unless the default is certain, for
+///     every reinsurer that can lose money, with lines on quota-share
+///     occurrence layers and no aggregate tower behind them, or on
+///     aggregate layers alone; it refers the rest to
+///     ``occurrence_ledger``.
 ///
 /// Examples
 /// --------
@@ -880,7 +903,7 @@ pub(crate) struct PyBook {
 impl PyBook {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (name, premium, expenses=None, *, premium_label=None, loss_label=None, step_label=None, retro=None, expense_at_expected_loss=false))]
+    #[pyo3(signature = (name, premium, expenses=None, *, premium_label=None, loss_label=None, step_label=None, retro=None, expense_at_expected_loss=false, panel=None))]
     fn new(
         name: String,
         premium: f64,
@@ -890,6 +913,7 @@ impl PyBook {
         step_label: Option<String>,
         retro: Option<PyRef<'_, PyLossSensitivePremium>>,
         expense_at_expected_loss: bool,
+        panel: Option<PyRef<'_, PyPanel>>,
     ) -> Self {
         let mut b = RsBook::new(name, premium);
         if expense_at_expected_loss {
@@ -897,6 +921,9 @@ impl PyBook {
         }
         if let Some(r) = retro {
             b = b.retro(r.inner);
+        }
+        if let Some(p) = panel {
+            b = b.panel(p.inner.clone());
         }
         for e in expenses.unwrap_or_default() {
             b = b.expense(e.inner);
@@ -938,7 +965,8 @@ impl PyBook {
     /// ------
     /// ValueError
     ///     A peel without a tower, a layer that needs each event, or one
-    ///     with loss-sensitive terms.
+    ///     with loss-sensitive terms; with a ``panel``, no tower, a panel
+    ///     with a driver, or a panel whose lines do not fit the tower.
     #[pyo3(signature = (source, tower=None, face="consolidated"))]
     fn ledger(
         &self,
@@ -987,7 +1015,9 @@ impl PyBook {
     /// ------
     /// ValueError
     ///     As :meth:`ledger`, annual terms on an occurrence tier of several
-    ///     layers, or a peel through several occurrence layers.
+    ///     layers, a peel through several occurrence layers, a retro book,
+    ///     or a panel whose reinsurer writes different lines on two
+    ///     occurrence layers.
     #[pyo3(signature = (joint, occurrence, aggregate=None, face="consolidated"))]
     fn occurrence_ledger(
         &self,
@@ -1044,8 +1074,11 @@ impl PyBook {
     /// ValueError
     ///     A face that is not a peel, a retro book, occurrence layers with
     ///     annual terms, reinstatements or loss-sensitive terms, aggregate
-    ///     layers with loss-sensitive terms, or a severity grid longer than
-    ///     ``points``.
+    ///     layers with loss-sensitive terms, a severity grid longer than
+    ///     ``points``, or a panel whose bad debt is not a fixed multiple of
+    ///     each layer's recovery (collateral, a correlation, a line on an
+    ///     excess occurrence layer, or occurrence lines in front of an
+    ///     aggregate tower): book those with :meth:`occurrence_ledger`.
     #[pyo3(signature = (frequency, severity, occurrence, aggregate=None, face="peel-top-down", points=1024))]
     #[allow(clippy::too_many_arguments)]
     fn occurrence_peel(

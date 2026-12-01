@@ -877,22 +877,54 @@ inuring_tower <- function(stages) {
 #' layer through the same checks as [xol_layer()], so a document with an
 #' impossible term is refused.
 #'
+#' `tower_to_json_with_panel()` writes the tower's document with a
+#' [reinsurer_panel] under `"panel"`, at format version 11, and
+#' `tower_from_json_with_panel()` reads both back; `tower_from_json()`
+#' reads such a document's tower alone. The panel is written as it is:
+#' whether its lines name the tower's layers and sum to 1 is checked when
+#' it is applied ([apply_panel()]).
+#'
 #' @param tower A [reinsurance_tower].
-#' @param text A document written by `tower_to_json()`.
-#' @returns `tower_to_json()`: a single string. `tower_from_json()`: a
-#'   [reinsurance_tower].
+#' @param panel A [reinsurer_panel].
+#' @param text A document written by `tower_to_json()` or
+#'   `tower_to_json_with_panel()`.
+#' @returns `tower_to_json()` and `tower_to_json_with_panel()`: a single
+#'   string. `tower_from_json()`: a [reinsurance_tower].
+#'   `tower_from_json_with_panel()`: `list(tower, panel)`, the panel `NULL`
+#'   when the document has no `"panel"` or its `"panel"` is `null`; a
+#'   `"panel"` that is neither a JSON object nor `null` is refused.
 #' @export
 #' @examples
 #' tw <- inuring_tower(list(list(surplus_treaty("S", 1e6, 4)),
 #'                          list(xol_layer("XL", 2e6, 1e6))))
 #' text <- tower_to_json(tw)
 #' identical(tower_to_json(tower_from_json(text)), text)
+#' panel <- panel_line(reinsurer_panel(list(reinsurer("Re A", 0.02, 0.4))), "Re A", "XL", 1)
+#' both <- tower_from_json_with_panel(tower_to_json_with_panel(tw, panel))
+#' identical(panel_to_json(both$panel), panel_to_json(panel))
 tower_to_json <- function(tower) tower@ptr$to_json()
 
 #' @rdname tower_to_json
 #' @export
 tower_from_json <- function(text) {
   reinsurance_tower(ptr = rust_result(ReinsuranceTower$from_json(as.character(text))))
+}
+
+#' @rdname tower_to_json
+#' @export
+tower_to_json_with_panel <- function(tower, panel) {
+  check_panel(panel)
+  rust_result(tower@ptr$to_json_with_panel(panel@ptr))
+}
+
+#' @rdname tower_to_json
+#' @export
+tower_from_json_with_panel <- function(text) {
+  both <- rust_result(ReinsuranceTower$from_json_with_panel(as.character(text)))
+  list(
+    tower = reinsurance_tower(ptr = both$tower),
+    panel = if (is.null(both$panel)) NULL else reinsurer_panel(ptr = both$panel)
+  )
 }
 
 #' Ceded loss of each layer in a tower for one year
@@ -1821,6 +1853,36 @@ panel_line <- function(panel, reinsurer, layer, line) {
 panel_driver <- function(panel, by_year) {
   check_panel(panel)
   reinsurer_panel(ptr = rust_result(panel@ptr$driver(as.double(by_year))))
+}
+
+#' Save and load reinsurer panels as JSON
+#'
+#' `panel_to_json()` writes a [reinsurer_panel] as a versioned JSON
+#' document: its reinsurers in panel order, its lines in the order given
+#' and its driver ([panel_driver()]) if it has one, numbers bit for bit.
+#' `panel_from_json()` reads it back to an equal panel, through the same
+#' checks as [reinsurer_panel()], [panel_line()] and [panel_driver()]. To
+#' keep a panel with its tower, use [tower_to_json_with_panel()].
+#'
+#' @param panel A [reinsurer_panel].
+#' @param text A document written by `panel_to_json()`.
+#' @returns `panel_to_json()`: a single string. `panel_from_json()`: a
+#'   [reinsurer_panel].
+#' @export
+#' @examples
+#' panel <- panel_line(reinsurer_panel(list(reinsurer("Re A", 0.02, 0.4, correlation = 0.2))),
+#'                     "Re A", "5x5", 1)
+#' text <- panel_to_json(panel)
+#' identical(panel_to_json(panel_from_json(text)), text)
+panel_to_json <- function(panel) {
+  check_panel(panel)
+  panel@ptr$to_json()
+}
+
+#' @rdname panel_to_json
+#' @export
+panel_from_json <- function(text) {
+  reinsurer_panel(ptr = rust_result(ReinsurerPanel$from_json(as.character(text))))
 }
 
 check_panel <- function(panel) {

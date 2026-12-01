@@ -15,7 +15,8 @@ pnl_book(
   loss_label = NULL,
   step_label = NULL,
   retro = NULL,
-  expense_at_expected_loss = FALSE
+  expense_at_expected_loss = FALSE,
+  panel = NULL
 )
 
 pnl_expense(basis, value = NULL, label = NULL)
@@ -45,6 +46,27 @@ consolidated face at the expected gross loss, as \code{aggregate}'s
 guaranteed-cost builder does, rather than at each year's gross loss
 (which makes the consolidated margin the walk's net margin year by
 year).}
+
+\item{panel}{\code{NULL}, or a \link{reinsurer_panel} placing the covers, so the
+ledger books the panel's expected credit loss: at each atom, the sum
+over the reinsurers of one less the recovery, times the exposure after
+collateral, times the probability of default given the year's gross
+loss rank, so its mean is the panel's expected credit loss on the
+source. On the consolidated face it is one \verb{reinsurance bad debt}
+obligation of the net position. On a walk or a peel each cover the
+panel places (a stage of the tower on a walk, named after its first
+layer; a layer on a peel) books a \verb{<cover> bad debt} leg, negative, in
+its own buy group after its recovery and commission; the legs sum to
+the consolidated row at every atom. A panel without a tower or with a
+driver (\code{\link[=panel_driver]{panel_driver()}}) is refused. \code{\link[=book_occurrence_ledger]{book_occurrence_ledger()}} takes
+a panel whose reinsurers each write the same line on every occurrence
+layer with a share (the joint source carries the tier's total
+cession). \code{\link[=book_occurrence_peel]{book_occurrence_peel()}} takes one whose bad debt is a fixed
+multiple of each layer's recovery: no collateral, and no correlation
+unless the default is certain, for every reinsurer that can lose
+money, with lines on quota-share occurrence layers and no aggregate
+tower behind them, or on aggregate layers alone; it refers the rest to
+\code{\link[=book_occurrence_ledger]{book_occurrence_ledger()}}.}
 
 \item{basis}{\code{"fixed"}, \code{"premium"} or \code{"loss"}, or a list of
 \code{list(basis, value)} terms.}

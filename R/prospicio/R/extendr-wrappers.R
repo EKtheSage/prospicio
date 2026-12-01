@@ -4095,11 +4095,11 @@ PiecewisePareto$variance <- function() .Call(wrap__PiecewisePareto__variance, se
 
 PnlLedger <- new.env(parent = emptyenv())
 
-PnlLedger$book <- function(values, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, tower, face, retro, expense_at_mean) rust_native_result(.Call(wrap__PnlLedger__book, values, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, tower, face, retro, expense_at_mean))
+PnlLedger$book <- function(values, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, tower, face, retro, expense_at_mean, panel) rust_native_result(.Call(wrap__PnlLedger__book, values, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, tower, face, retro, expense_at_mean, panel))
 
-PnlLedger$book_occurrence <- function(gross, ceded, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, expense_at_mean) rust_native_result(.Call(wrap__PnlLedger__book_occurrence, gross, ceded, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, expense_at_mean))
+PnlLedger$book_occurrence <- function(gross, ceded, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, expense_at_mean, panel) rust_native_result(.Call(wrap__PnlLedger__book_occurrence, gross, ceded, probs, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, expense_at_mean, panel))
 
-PnlLedger$book_peel <- function(frequency, step, severity, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, points) rust_native_result(.Call(wrap__PnlLedger__book_peel, frequency, step, severity, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, points))
+PnlLedger$book_peel <- function(frequency, step, severity, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, points, panel) rust_native_result(.Call(wrap__PnlLedger__book_peel, frequency, step, severity, name, premium, exp_index, exp_basis, exp_value, exp_label, premium_label, loss_label, step_label, occurrence, aggregate, face, points, panel))
 
 PnlLedger$card <- function() rust_native_result(.Call(wrap__PnlLedger__card, self))
 
@@ -4315,6 +4315,8 @@ ReinsuranceTower$deal_ratios <- function(result, layer) rust_native_result(.Call
 
 ReinsuranceTower$from_json <- function(text) rust_native_result(.Call(wrap__ReinsuranceTower__from_json, text))
 
+ReinsuranceTower$from_json_with_panel <- function(text) rust_native_result(.Call(wrap__ReinsuranceTower__from_json_with_panel, text))
+
 ReinsuranceTower$interlocking <- function() .Call(wrap__ReinsuranceTower__interlocking, self)
 
 ReinsuranceTower$inuring <- function(stages) rust_native_result(.Call(wrap__ReinsuranceTower__inuring, stages))
@@ -4330,6 +4332,8 @@ ReinsuranceTower$on_grid <- function(frequency, severity, points) rust_native_re
 ReinsuranceTower$stages <- function() .Call(wrap__ReinsuranceTower__stages, self)
 
 ReinsuranceTower$to_json <- function() .Call(wrap__ReinsuranceTower__to_json, self)
+
+ReinsuranceTower$to_json_with_panel <- function(panel) rust_native_result(.Call(wrap__ReinsuranceTower__to_json_with_panel, self, panel))
 
 ReinsuranceTower$with_cover_basis <- function(basis) rust_native_result(.Call(wrap__ReinsuranceTower__with_cover_basis, self, basis))
 
@@ -4355,6 +4359,8 @@ ReinsurerPanel$by_reinsurer_term <- function(result, n_years, seed) rust_native_
 
 ReinsurerPanel$driver <- function(by_year) rust_native_result(.Call(wrap__ReinsurerPanel__driver, self, by_year))
 
+ReinsurerPanel$from_json <- function(text) rust_native_result(.Call(wrap__ReinsurerPanel__from_json, text))
+
 ReinsurerPanel$line <- function(reinsurer, layer, line) rust_native_result(.Call(wrap__ReinsurerPanel__line, self, reinsurer, layer, line))
 
 ReinsurerPanel$new <- function(reinsurers) rust_native_result(.Call(wrap__ReinsurerPanel__new, reinsurers))
@@ -4362,6 +4368,8 @@ ReinsurerPanel$new <- function(reinsurers) rust_native_result(.Call(wrap__Reinsu
 ReinsurerPanel$reinsurer_names <- function() .Call(wrap__ReinsurerPanel__reinsurer_names, self)
 
 ReinsurerPanel$reinsurers <- function() .Call(wrap__ReinsurerPanel__reinsurers, self)
+
+ReinsurerPanel$to_json <- function() .Call(wrap__ReinsurerPanel__to_json, self)
 
 #' @export
 `$.ReinsurerPanel` <- function (self, name) { func <- ReinsurerPanel[[name]]; environment(func) <- environment(); func }

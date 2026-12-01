@@ -267,6 +267,26 @@ pnl_flat_expenses <- function(expenses) {
 #'   guaranteed-cost builder does, rather than at each year's gross loss
 #'   (which makes the consolidated margin the walk's net margin year by
 #'   year).
+#' @param panel `NULL`, or a [reinsurer_panel] placing the covers, so the
+#'   ledger books the panel's expected credit loss: at each atom, the sum
+#'   over the reinsurers of one less the recovery, times the exposure after
+#'   collateral, times the probability of default given the year's gross
+#'   loss rank, so its mean is the panel's expected credit loss on the
+#'   source. On the consolidated face it is one `reinsurance bad debt`
+#'   obligation of the net position. On a walk or a peel each cover the
+#'   panel places (a stage of the tower on a walk, named after its first
+#'   layer; a layer on a peel) books a `<cover> bad debt` leg, negative, in
+#'   its own buy group after its recovery and commission; the legs sum to
+#'   the consolidated row at every atom. A panel without a tower or with a
+#'   driver ([panel_driver()]) is refused. [book_occurrence_ledger()] takes
+#'   a panel whose reinsurers each write the same line on every occurrence
+#'   layer with a share (the joint source carries the tier's total
+#'   cession). [book_occurrence_peel()] takes one whose bad debt is a fixed
+#'   multiple of each layer's recovery: no collateral, and no correlation
+#'   unless the default is certain, for every reinsurer that can lose
+#'   money, with lines on quota-share occurrence layers and no aggregate
+#'   tower behind them, or on aggregate layers alone; it refers the rest to
+#'   [book_occurrence_ledger()].
 #' @param basis `"fixed"`, `"premium"` or `"loss"`, or a list of
 #'   `list(basis, value)` terms.
 #' @param value The amount or rate, with a single `basis`.
@@ -288,7 +308,9 @@ pnl_flat_expenses <- function(expenses) {
 #' walk <- book_ledger(book, gross, reinsurance_tower(list(cover)), "walk")
 #' mean(ledger_result(walk))
 pnl_book <- function(name, premium, expenses = list(), premium_label = NULL, loss_label = NULL,
-                     step_label = NULL, retro = NULL, expense_at_expected_loss = FALSE) {
+                     step_label = NULL, retro = NULL, expense_at_expected_loss = FALSE,
+                     panel = NULL) {
+  if (!is.null(panel)) check_panel(panel)
   if (!is.null(retro)) {
     retro <- as.double(retro)
     if (length(retro) == 2) retro <- c(retro, NA, NA)
@@ -297,9 +319,13 @@ pnl_book <- function(name, premium, expenses = list(), premium_label = NULL, los
   }
   structure(list(name = as.character(name), premium = as.double(premium), expenses = expenses,
                  premium_label = premium_label, loss_label = loss_label, step_label = step_label,
-                 retro = retro, expense_at_expected_loss = isTRUE(expense_at_expected_loss)),
+                 retro = retro, expense_at_expected_loss = isTRUE(expense_at_expected_loss),
+                 panel = panel),
             class = "pnl_book")
 }
+
+# The native panel of a book, NULL without one.
+pnl_book_panel <- function(book) if (is.null(book$panel)) NULL else book$panel@ptr
 
 #' @rdname pnl_book
 #' @export
@@ -324,7 +350,8 @@ book_ledger <- function(book, source, tower = NULL, face = "consolidated") {
     src$values, src$probs, book$name, book$premium, e$index, e$basis, e$value, e$label,
     lbl(book$premium_label), lbl(book$loss_label), lbl(book$step_label),
     if (is.null(tower)) NULL else tower@ptr, as.character(face),
-    if (is.null(book$retro)) double() else book$retro, isTRUE(book$expense_at_expected_loss)
+    if (is.null(book$retro)) double() else book$retro, isTRUE(book$expense_at_expected_loss),
+    pnl_book_panel(book)
   ))
   structure(list(ptr = ptr), class = "pnl_ledger")
 }
@@ -423,12 +450,13 @@ occurrence_source <- function(frequency, severity, occurrence, points) {
 book_occurrence_ledger <- function(book, joint, occurrence, aggregate = NULL, face = "consolidated") {
   e <- pnl_flat_expenses(book$expenses)
   lbl <- function(x) if (is.null(x)) "" else as.character(x)
+  if (!is.null(book$retro)) stop("a retrospectively rated book buys no cover here")
   ptr <- rust_result(PnlLedger$book_occurrence(
     as.double(joint[[1]]), as.double(joint[[2]]), as.double(joint[[3]]),
     book$name, book$premium, e$index, e$basis, e$value, e$label,
     lbl(book$premium_label), lbl(book$loss_label), lbl(book$step_label),
     occurrence@ptr, if (is.null(aggregate)) NULL else aggregate@ptr, as.character(face),
-    isTRUE(book$expense_at_expected_loss)
+    isTRUE(book$expense_at_expected_loss), pnl_book_panel(book)
   ))
   structure(list(ptr = ptr), class = "pnl_ledger")
 }
@@ -551,7 +579,7 @@ book_occurrence_peel <- function(book, frequency, severity, occurrence, aggregat
     book$name, book$premium, e$index, e$basis, e$value, e$label,
     lbl(book$premium_label), lbl(book$loss_label), lbl(book$step_label),
     occurrence@ptr, if (is.null(aggregate)) NULL else aggregate@ptr, as.character(face),
-    as.double(points)
+    as.double(points), pnl_book_panel(book)
   ))
   structure(list(ptr = ptr), class = "pnl_ledger")
 }
