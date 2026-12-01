@@ -1,0 +1,350 @@
+use super::*;
+use crate::triangle::tests::{annual, raa};
+use crate::triangle::{DevelopmentColumn, Long};
+use crate::{
+    BornhuetterFerguson, ChainLadder, ExpectedLoss, Grain, Mack, MackBootstrap, OdpBootstrap,
+};
+use prospicio_core::Month;
+
+fn close(got: f64, want: f64, tol: f64) {
+    assert!((got - want).abs() <= tol, "got {got}, want {want}");
+}
+
+/// Three origins of paid with a premium column, the hand example of the
+/// module: factors 1.5 and 1.2.
+fn with_premium() -> Triangle {
+    let origin = [2020, 2020, 2020, 2021, 2021, 2022].map(Month::january);
+    Triangle::from_long(&Long {
+        keys: &[],
+        origin: &origin,
+        development: DevelopmentColumn::Age(&[12, 24, 36, 12, 24, 12]),
+        values: &[
+            ("paid", &[100.0, 150.0, 180.0, 120.0, 180.0, 90.0]),
+            ("premium", &[300.0, 300.0, 300.0, 320.0, 320.0, 350.0]),
+        ],
+        origin_grain: Grain::Year,
+        development_grain: Grain::Year,
+        cumulative: true,
+    })
+    .unwrap()
+}
+
+#[test]
+fn chain_ladder_by_hand() {
+    let tri = with_premium();
+    let fit = ChainLadder::default().fit(&tri, "paid").unwrap();
+    assert_eq!(fit.ldf(), [1.5, 1.2]);
+    let full = fit.completed(&tri, "paid").unwrap();
+    assert_eq!(full.development, [12, 24, 36]);
+    assert!(!full.has_tail_age && full.spread.is_none());
+    // Observed cells are the triangle's, to the bit.
+    assert_eq!(
+        full.values[..5],
+        [100.0, 150.0, 180.0, 120.0, 180.0].map(Some)
+    );
+    // latest × cdf(latest age) / cdf(age).
+    close(full.get(1, 2).unwrap(), 216.0, 1e-12);
+    close(full.get(2, 1).unwrap(), 135.0, 1e-12);
+    close(full.get(2, 2).unwrap(), 162.0, 1e-12);
+    use CellStatus::{Observed, Projected};
+    assert_eq!(
+        full.status,
+        [
+            Observed, Observed, Observed, Observed, Observed, Projected, Observed, Projected,
+            Projected
+        ]
+    );
+    close(full.incremental(2, 2).unwrap(), 27.0, 1e-12);
+    // Each row ends at the ultimate exactly, and the reserves are the fit's.
+    for o in 0..3 {
+        assert_eq!(full.get(o, 2), Some(fit.ultimate[o]));
+    }
+    assert_eq!(full.reserves(), fit.reserves());
+    assert_eq!(full.std_dev(2, 2), None);
+    assert_eq!(full.percentile(2, 2, 0), None);
+}
+
+#[test]
+fn every_row_of_raa_ends_at_its_ultimate_with_and_without_a_tail() {
+    let tri = raa();
+    for tail in [1.0, 1.05] {
+        let fit = ChainLadder {
+            tail: tail.into(),
+            ..Default::default()
+        }
+        .fit(&tri, "values")
+        .unwrap();
+        let full = fit.completed(&tri, "values").unwrap();
+        assert_eq!(full.has_tail_age, tail != 1.0);
+        assert_eq!(full.development.len(), if tail == 1.0 { 10 } else { 11 });
+        let last = full.development.len() - 1;
+        for o in 0..10 {
+            assert_eq!(full.get(o, last), Some(fit.ultimate[o]));
+            // The cells before the tail are the factors' projection.
+            for (k, want) in fit.projection(o).iter().enumerate().skip(1) {
+                let got = full.get(o, fit.latest_position[o] + k).unwrap();
+                if fit.latest_position[o] + k < last {
+                    close(got, *want, 1e-9 * want.abs());
+                }
+            }
+        }
+        if tail != 1.0 {
+            assert_eq!(full.development[10], 132);
+            // The oldest origin is observed to 120 months, then the tail.
+            assert_eq!(full.status(0, 9), CellStatus::Observed);
+            assert_eq!(full.status(0, 10), CellStatus::Projected);
+        }
+        // Mack's completed triangle is the chain ladder's.
+        let mack = Mack {
+            tail: tail.into(),
+            ..Default::default()
+        }
+        .fit(&tri, "values")
+        .unwrap();
+        assert_eq!(mack.completed(&tri, "values").unwrap(), full);
+    }
+}
+
+#[test]
+fn bornhuetter_ferguson_by_the_formula() {
+    let tri = with_premium();
+    let fit = BornhuetterFerguson {
+        apriori: 0.7.into(),
+        ..Default::default()
+    }
+    .fit(&tri, "paid", "premium")
+    .unwrap();
+    let cl = &fit.chain_ladder;
+    let full = fit.completed(&tri, "paid").unwrap();
+    for o in 0..3 {
+        let l = cl.latest_position[o];
+        let expected = 0.7 * fit.exposure[o];
+        for k in l + 1..3 {
+            // latest + expected loss × (1/cdf(age) − 1/cdf(latest age)).
+            let want = cl.latest[o] + expected * (1.0 / cl.cdf[k] - 1.0 / cl.cdf[l]);
+            close(full.get(o, k).unwrap(), want, 1e-12 * want);
+        }
+        assert_eq!(full.get(o, 2), Some(fit.ultimate[o]));
+    }
+    // 2022: 90 + 245 × (1/1.2 − 1/1.8) at 24 months.
+    close(
+        full.get(2, 1).unwrap(),
+        90.0 + 245.0 * (1.0 / 1.2 - 1.0 / 1.8),
+        1e-12,
+    );
+    assert_eq!(full.ultimate, fit.ultimate);
+}
+
+#[test]
+fn a_fully_developed_origin_keeps_its_latest_value() {
+    // The expected loss method's ultimate of the oldest origin is not its
+    // latest value, but the pattern has nothing left to emerge there.
+    let tri = with_premium();
+    let fit = ExpectedLoss {
+        apriori: 0.7.into(),
+        ..Default::default()
+    }
+    .fit(&tri, "paid", "premium")
+    .unwrap();
+    let full = fit.completed(&tri, "paid").unwrap();
+    assert_eq!(full.get(0, 2), Some(180.0));
+    assert_ne!(fit.ultimate[0], 180.0);
+    assert_eq!(full.get(2, 2), Some(fit.ultimate[2]));
+}
+
+#[test]
+fn a_hole_stays_missing() {
+    let origin = [2019, 2019, 2019, 2020, 2020, 2021, 2021, 2022].map(Month::january);
+    let tri = Triangle::from_long(&Long {
+        keys: &[],
+        origin: &origin,
+        development: DevelopmentColumn::Age(&[12, 24, 36, 12, 36, 12, 24, 12]),
+        values: &[("paid", &[1.0, 2.0, 4.0, 1.0, 3.0, 1.0, 2.0, 1.0])],
+        origin_grain: Grain::Year,
+        development_grain: Grain::Year,
+        cumulative: true,
+    })
+    .unwrap();
+    let full = ChainLadder::default()
+        .fit(&tri, "paid")
+        .unwrap()
+        .completed(&tri, "paid")
+        .unwrap();
+    assert_eq!(full.status(1, 1), CellStatus::Missing);
+    assert_eq!(full.get(1, 1), None);
+    assert_eq!(full.incremental(1, 2), None);
+    assert_eq!(full.get(3, 2), Some(4.0));
+    // The long table leaves the hole out and marks the projected rows.
+    let long = full.to_long();
+    assert_eq!(long.n_rows(), 11);
+    assert_eq!(long.column("projected").unwrap().iter().sum::<f64>(), 3.0);
+    assert!(long.column("std_dev").is_none());
+}
+
+#[test]
+fn another_triangle_is_refused() {
+    let tri = with_premium();
+    let fit = ChainLadder::default().fit(&tri, "paid").unwrap();
+    assert!(matches!(
+        fit.completed(&tri, "premium"),
+        Err(Error::Completed(_))
+    ));
+    let other = annual(2020, &[&[100.0, 200.0], &[100.0]]);
+    assert!(matches!(
+        fit.completed(&other, "values"),
+        Err(Error::Completed(_))
+    ));
+    assert!(matches!(
+        fit.completed(&tri, "x"),
+        Err(Error::UnknownColumn(_))
+    ));
+}
+
+/// The checks every bootstrap's completed triangle passes: the cells'
+/// means, standard deviations and percentiles are those of the cumulated
+/// cell draws, and each row's last mean is the latest plus the mean
+/// reserve.
+fn check_spread(
+    full: &CompletedTriangle,
+    cl: &ChainLadderFit,
+    cells: &PredictiveDistribution,
+    reserves: &PredictiveDistribution,
+) {
+    let spread = full.spread.as_ref().unwrap();
+    assert_eq!(spread.levels, [0.25, 0.5, 0.995]);
+    assert_eq!(spread.n_sims, cells.n_sims());
+    let nd = full.development.len();
+    let n = cells.n_components();
+    let mut j = 0;
+    for o in 0..full.origins.len() {
+        let l = cl.latest_position[o];
+        assert_eq!(full.std_dev(o, l), None);
+        let mut running = vec![cl.latest[o]; cells.n_sims()];
+        for k in l + 1..nd {
+            for (i, x) in running.iter_mut().enumerate() {
+                *x += cells.draw_matrix()[i * n + j];
+            }
+            let mut sorted = running.clone();
+            sorted.sort_by(f64::total_cmp);
+            let mean = running.iter().sum::<f64>() / running.len() as f64;
+            close(full.get(o, k).unwrap(), mean, 1e-9 * mean.abs());
+            assert_eq!(full.status(o, k), CellStatus::Projected);
+            // The median is the middle draw; the percentiles rise.
+            assert_eq!(full.percentile(o, k, 1), Some(sorted[sorted.len() / 2 - 1]));
+            assert!(full.percentile(o, k, 0) <= full.percentile(o, k, 1));
+            assert!(full.percentile(o, k, 1) <= full.percentile(o, k, 2));
+            assert!(full.std_dev(o, k).unwrap() >= 0.0);
+            assert_eq!(full.percentile(o, k, 3), None);
+            j += 1;
+        }
+        let reserve: f64 = (0..reserves.n_sims())
+            .map(|i| reserves.row(i).unwrap()[o])
+            .sum::<f64>()
+            / reserves.n_sims() as f64;
+        close(
+            full.ultimate[o],
+            cl.latest[o] + reserve,
+            1e-9 * full.ultimate[o].abs(),
+        );
+        assert_eq!(full.get(o, nd - 1), Some(full.ultimate[o]));
+    }
+    assert_eq!(j, n);
+}
+
+#[test]
+fn odp_bootstrap_cells_have_a_spread() {
+    let tri = raa();
+    for tail in [1.0, 1.05] {
+        let boot = OdpBootstrap {
+            n_sims: 400,
+            seed: 7,
+            tail: tail.into(),
+            ..Default::default()
+        };
+        let fit = boot.fit_with_cells(&tri, "values").unwrap();
+        let full = fit.completed(&tri, "values", &[0.25, 0.5, 0.995]).unwrap();
+        assert_eq!(full.has_tail_age, tail != 1.0);
+        check_spread(
+            &full,
+            &fit.chain_ladder,
+            fit.cells.as_ref().unwrap(),
+            &fit.reserves,
+        );
+        let long = full.to_long();
+        for name in ["std_dev", "q25", "q50", "q99.5"] {
+            assert!(long.column(name).is_some(), "{name}");
+        }
+        // Observed rows carry no spread.
+        assert!(long.column("q50").unwrap()[0].is_nan());
+        // Without the cells there is nothing to read.
+        let plain = boot.fit(&tri, "values").unwrap();
+        assert!(
+            plain
+                .completed(&tri, "values", &DEFAULT_LEVELS)
+                .unwrap_err()
+                .is_not_supported()
+        );
+    }
+}
+
+#[test]
+fn mack_bootstrap_cells_have_a_spread() {
+    let tri = raa();
+    for tail in [1.0, 1.05] {
+        let fit = MackBootstrap {
+            n_sims: 400,
+            seed: 7,
+            tail: tail.into(),
+            ..Default::default()
+        }
+        .fit_with_cells(&tri, "values")
+        .unwrap();
+        let full = fit.completed(&tri, "values", &[0.25, 0.5, 0.995]).unwrap();
+        check_spread(
+            &full,
+            &fit.mack.chain_ladder,
+            fit.cells.as_ref().unwrap(),
+            &fit.reserves,
+        );
+    }
+}
+
+#[test]
+fn a_level_outside_the_unit_interval_is_refused() {
+    let tri = raa();
+    let fit = OdpBootstrap {
+        n_sims: 50,
+        ..Default::default()
+    }
+    .fit_with_cells(&tri, "values")
+    .unwrap();
+    assert!(matches!(
+        fit.completed(&tri, "values", &[0.5, 1.5]),
+        Err(Error::InvalidSetting { name: "levels", .. })
+    ));
+}
+
+#[test]
+fn level_names() {
+    assert_eq!(level_name(0.05), "q05");
+    assert_eq!(level_name(0.5), "q50");
+    assert_eq!(level_name(0.95), "q95");
+    assert_eq!(level_name(0.995), "q99.5");
+    assert_eq!(level_name(0.025), "q02.5");
+    assert_eq!(level_name(1.0), "q100");
+    assert_eq!(level_name(0.0), "q00");
+}
+
+#[test]
+fn the_printout_shows_the_grid() {
+    let tri = with_premium();
+    let full = ChainLadder::default()
+        .fit(&tri, "paid")
+        .unwrap()
+        .completed(&tri, "paid")
+        .unwrap();
+    let text = full.to_string();
+    assert!(text.starts_with("Completed triangle: paid (cumulative"));
+    assert!(text.contains("216") && text.contains("162"));
+    assert!(full.to_html(0, 0).contains("<table"));
+}
