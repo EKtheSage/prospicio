@@ -7,4 +7,4 @@
   pro-rata estate's `R K / (m L)`. `apply`, `by_reinsurer`, `apply_term`
   and `by_reinsurer_term` give the same components as `Panel`'s, take no
   seed, and stay in default for the rest of a term with the breach year's
-  recovery. Python and R bindings to follow (#1238).
+  recovery. Python, R and JavaScript bindings tracked in #1242.

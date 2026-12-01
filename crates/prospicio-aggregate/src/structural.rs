@@ -140,26 +140,91 @@ impl StructuralReinsurer {
         Ok(())
     }
 
-    /// Its industry loss on an industry loss `industry`, `m L`.
-    fn owes(&self, industry: f64) -> f64 {
-        self.market_share * industry
-    }
-
-    /// Whether it fails on an industry loss `industry`: `m L > K`, strictly,
-    /// so no share or no loss never fails.
-    fn fails(&self, industry: f64) -> bool {
-        self.owes(industry) > self.capital
-    }
-
     /// The share of its uncollateralised exposure the cedant recovers when it
-    /// fails on an industry loss `industry` (so `m L > K >= 0`).
-    fn recovery_on(&self, industry: f64) -> f64 {
-        if self.pro_rata_estate {
-            (self.recovery * (self.capital / self.owes(industry))).clamp(0.0, 1.0)
+    /// fails on an industry loss `industry`, or `None` when it does not fail.
+    ///
+    /// It fails when `m L > K` strictly, so no share or no loss never fails;
+    /// the test is exact, with no rounding or underflow in `m L` (see
+    /// [`solvency_ratio`]).
+    fn recovery_on(&self, industry: f64) -> Option<f64> {
+        let ratio = solvency_ratio(self.market_share, industry, self.capital)?;
+        Some(if self.pro_rata_estate {
+            (self.recovery * ratio).clamp(0.0, 1.0)
         } else {
             self.recovery
-        }
+        })
     }
+}
+
+/// `x = f 2^e` with `f` in `[0.5, 1)`, for a finite positive `x`.
+fn frexp(x: f64) -> (f64, i32) {
+    debug_assert!(x.is_finite() && x > 0.0);
+    // A subnormal is lifted into the normal range first: by a power of 2,
+    // so exactly.
+    let (x, lift) = if x < f64::MIN_POSITIVE {
+        (x * 2f64.powi(64), -64)
+    } else {
+        (x, 0)
+    };
+    const EXPONENT: u64 = 0x7ff << 52;
+    let bits = x.to_bits();
+    let e = ((bits & EXPONENT) >> 52) as i32 - 1022;
+    (f64::from_bits((bits & !EXPONENT) | (1022 << 52)), e + lift)
+}
+
+/// `x 2^n`, exactly unless the result is subnormal or out of range.
+fn ldexp(mut x: f64, mut n: i32) -> f64 {
+    while n > 1000 {
+        x *= 2f64.powi(1000);
+        n -= 1000;
+    }
+    while n < -1000 {
+        x *= 2f64.powi(-1000);
+        n += 1000;
+    }
+    x * 2f64.powi(n)
+}
+
+/// `K / (m L)` when `m L > K` exactly, `None` when `m L <= K`, for `m` in
+/// `[0, 1]` and finite non-negative `L` and `K`.
+///
+/// `m L` in floating point can round onto `K` from either side, or
+/// underflow to 0 on a subnormal loss, and reverse the decision; so the
+/// three are split into significands in `[0.5, 1)` and exponents, the
+/// significands' product is held exactly as `hi + lo` (an FMA gives `lo`),
+/// and the comparison is made on those. Since `hi` is `m L`'s significand
+/// rounded to nearest and `K`'s significand is a float, `hi > K` or
+/// `hi < K` already decides it, and on `hi == K` the sign of `lo` does.
+fn solvency_ratio(m: f64, l: f64, k: f64) -> Option<f64> {
+    if !(m > 0.0 && l > 0.0) {
+        return None;
+    }
+    if k == 0.0 {
+        return Some(0.0);
+    }
+    if l <= k {
+        // m <= 1, so m L <= L <= K.
+        return None;
+    }
+    let ((fm, em), (fl, el), (fk, ek)) = (frexp(m), frexp(l), frexp(k));
+    // m L = (hi + lo) 2^(em + el) exactly, with hi in [0.25, 1).
+    let hi = fm * fl;
+    let lo = fm.mul_add(fl, -hi);
+    // m L / K = (hi + lo) 2^d / fk, with fk in [0.5, 1).
+    let d = em + el - ek;
+    let fails = match d {
+        // (hi + lo) 2^d >= 1 > fk.
+        2.. => true,
+        // (hi + lo) 2^d < 1/4 < fk.
+        ..=-2 => false,
+        _ => {
+            // A power of 2 from 1/2 to 2: exact.
+            let s = 2f64.powi(d);
+            let (hi, lo) = (hi * s, lo * s);
+            hi > fk || (hi == fk && lo > 0.0)
+        }
+    };
+    fails.then(|| ldexp(fk / hi, -d).clamp(0.0, 1.0))
 }
 
 /// One reinsurer's line on a layer.
@@ -557,6 +622,15 @@ impl<'a> Overlay<'a> {
                 )));
             }
         }
+        // Lines summing to 1 within the tolerance are scaled to sum to 1, so
+        // the reinsurers' exposures, their credit losses, the layers' credit
+        // losses and the net after default all share out no more than each
+        // layer ceded; lines that sum to 1 exactly are kept as given.
+        for (l, s) in lines.iter_mut().flatten() {
+            if totals[*l] != 1.0 {
+                *s /= totals[*l];
+            }
+        }
         Ok(Self {
             panel,
             tower,
@@ -611,8 +685,8 @@ impl<'a> Overlay<'a> {
             let x = &w.x[t * n_layers..(t + 1) * n_layers];
             let industry = self.industry[j * n_years + t];
             for (r, re) in reinsurers.iter().enumerate() {
-                if w.rate[r].is_none() && re.fails(industry) {
-                    w.rate[r] = Some(re.recovery_on(industry));
+                if w.rate[r].is_none() {
+                    w.rate[r] = re.recovery_on(industry);
                 }
                 let e: f64 = self.lines[r].iter().map(|&(l, s)| s * x[l]).sum();
                 let held = w.left[r];
@@ -667,8 +741,8 @@ impl<'a> Overlay<'a> {
                             w.by_layer[l] += c * (s * x[l] / e);
                         }
                     }
-                    // Rounding in the split, or lines summing to 1 within
-                    // the tolerance, never lose more than the layer ceded.
+                    // Rounding in the split never loses more than the layer
+                    // ceded.
                     for (c, &x) in w.by_layer.iter_mut().zip(x) {
                         if *c > x && x >= 0.0 {
                             *c = x;
@@ -676,8 +750,10 @@ impl<'a> Overlay<'a> {
                     }
                     row.extend_from_slice(&w.by_layer);
                     row.extend(x.iter().zip(&w.by_layer).map(|(x, c)| x - c));
+                    // The net after default adds the layers' credit losses
+                    // as given, so the two reconcile.
                     let net: f64 = self.net[t].iter().map(|&c| input[c]).sum();
-                    row.push(net + credit.iter().sum::<f64>());
+                    row.push(net + w.by_layer.iter().sum::<f64>());
                 }
             },
         );
@@ -746,11 +822,25 @@ impl<'a> Overlay<'a> {
         if let Some(n) = self.term {
             p = p.param("default_term_years", n.to_string());
         }
+        p = p.param(
+            "default_industry_loss_digest",
+            format!("fnv1a64:{:016x}", fnv1a64(self.industry)),
+        );
         for (r, re) in self.panel.reinsurers.iter().enumerate() {
             p = p.param(format!("reinsurer:{}", re.name), self.panel.terms(r));
         }
         p
     }
+}
+
+/// The 64-bit FNV-1a hash of `xs`' bits, little-endian, so that results from
+/// the same tower on different industry losses have different provenances.
+fn fnv1a64(xs: &[f64]) -> u64 {
+    xs.iter()
+        .flat_map(|x| x.to_bits().to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
 }
 
 /// The text of a key value, `None` for a number or a period.
@@ -1195,5 +1285,181 @@ mod tests {
             prospicio_prob::portfolio::Pairing::SameSimulations,
         );
         assert!(joined.is_ok(), "{joined:?}");
+    }
+    /// `x = mantissa 2^exponent` exactly, for a finite non-negative `x`.
+    fn decode(x: f64) -> (u128, i32) {
+        let bits = x.to_bits();
+        let (e, f) = ((bits >> 52) as i32 & 0x7ff, bits & ((1 << 52) - 1));
+        if e == 0 {
+            (u128::from(f), -1074)
+        } else {
+            (u128::from(f | (1 << 52)), e - 1075)
+        }
+    }
+
+    /// `m L > K` in exact integer arithmetic, as a reference.
+    fn exceeds(m: f64, l: f64, k: f64) -> bool {
+        let ((a, ea), (b, eb), (c, ec)) = (decode(m), decode(l), decode(k));
+        let p = a * b;
+        if p == 0 {
+            return false;
+        }
+        if c == 0 {
+            return true;
+        }
+        let len = |x: u128| 128 - x.leading_zeros() as i32;
+        let e = ea + eb - ec;
+        if len(p) + e != len(c) {
+            return len(p) + e > len(c);
+        }
+        if e >= 0 { p << e > c } else { p > c << -e }
+    }
+
+    #[test]
+    fn the_breach_test_is_exact() {
+        let eps = f64::EPSILON;
+        let d = f64::from_bits(1);
+        // m L underflows to 0 on a subnormal loss: still above no capital.
+        assert_eq!(solvency_ratio(0.5, d, 0.0), Some(0.0));
+        // m L rounds down onto K, from 0.75 + 2.25 eps.
+        assert!(solvency_ratio(0.75, 1.0 + 3.0 * eps, 0.75 + 2.0 * eps).is_some());
+        // m L rounds up onto K, from 0.75 + 0.75 eps.
+        assert_eq!(solvency_ratio(0.75, 1.0 + eps, 0.75 + eps), None);
+        // m L == K exactly, and one ulp either side of it.
+        assert_eq!(solvency_ratio(0.5, 6.0, 3.0), None);
+        assert!(solvency_ratio(0.5, 6.0, 3f64.next_down()).is_some());
+        assert_eq!(solvency_ratio(0.5, 6.0, 3f64.next_up()), None);
+        // Extremes neither overflow nor underflow.
+        let r = solvency_ratio(0.75, f64::MAX, 1e308).unwrap();
+        assert!((r - 1e308 / (0.75 * (f64::MAX / 2.0)) / 2.0).abs() < 1e-15);
+        assert!(solvency_ratio(1.0, f64::MAX, 1.0).unwrap() > 0.0);
+        assert_eq!(solvency_ratio(d, 2.0, d), Some(0.5));
+        assert_eq!(solvency_ratio(d, 1.0, d), None);
+        // Against exact integer arithmetic, on capitals within a few ulps of
+        // the rounded m L, from subnormal to huge.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        for _ in 0..50_000 {
+            let m = (next() >> 11) as f64 * 2f64.powi(-53) + f64::EPSILON / 2.0;
+            let l = f64::from_bits(next() % 0x7fef_ffff_ffff_ffff + 1);
+            let mut k = m * l;
+            for _ in 0..next() % 4 {
+                k = if next() % 2 == 0 {
+                    k.next_up()
+                } else {
+                    k.next_down()
+                };
+            }
+            if !k.is_finite() || k < 0.0 {
+                continue;
+            }
+            assert_eq!(
+                solvency_ratio(m, l, k).is_some(),
+                exceeds(m, l, k),
+                "m {m:e}, L {l:e}, K {k:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_estate_recovers_its_ratio_on_subnormal_losses() {
+        let d = f64::from_bits(1);
+        // m L = 1.5 d against K = d: the estate pays 2/3, where 0.75 * 2 d
+        // rounds to 2 d and would pay 1/2.
+        let r = solvency_ratio(0.75, 2.0 * d, d).unwrap();
+        assert!((r - 2.0 / 3.0).abs() < 1e-15);
+        let tower = Tower::new(vec![Layer::xol("a", 12.0, 0.0).unwrap()]).unwrap();
+        let years = tower.apply_annual(&[12.0]).unwrap();
+        let p = StructuralPanel::new(vec![
+            StructuralReinsurer::new("X", 0.75, d, 1.0)
+                .unwrap()
+                .pro_rata_estate(true),
+        ])
+        .unwrap()
+        .line("X", "a", 1.0)
+        .unwrap();
+        let after = p.apply(&years, &[2.0 * d]).unwrap();
+        assert!((column(&after, &["credit_loss", "a"])[0] - 4.0).abs() < 1e-12);
+        // m L underflows to 0 here: it still fails on no capital.
+        let thin =
+            StructuralPanel::new(vec![StructuralReinsurer::new("X", 0.5, 0.0, 0.0).unwrap()])
+                .unwrap()
+                .line("X", "a", 1.0)
+                .unwrap();
+        let by = thin.by_reinsurer(&years, &[d]).unwrap();
+        assert_eq!(column(&by, &["default", "X"]), [1.0]);
+    }
+
+    #[test]
+    fn lines_within_the_tolerance_share_out_no_more_than_was_ceded() {
+        // Lines summing to 1 + 5e-10 on a loss of 1e12, all of it ceded and
+        // all of it lost: no output may lose 500 more than was ceded.
+        let x = 1e12;
+        let tower = Tower::new(vec![Layer::xol("a", x, 0.0).unwrap()]).unwrap();
+        let p = StructuralPanel::new(vec![
+            StructuralReinsurer::new("X", 1.0, 0.0, 0.0).unwrap(),
+            StructuralReinsurer::new("Y", 1.0, 0.0, 0.0).unwrap(),
+        ])
+        .unwrap()
+        .line("X", "a", 0.500_000_000_5)
+        .unwrap()
+        .line("Y", "a", 0.5)
+        .unwrap();
+        let close = |a: f64| (a - x).abs() <= x * 4.0 * f64::EPSILON;
+        let years = tower.apply_annual(&[x]).unwrap();
+        let after = p.apply(&years, &[1.0]).unwrap();
+        let lost = column(&after, &["credit_loss", "a"])[0];
+        let net = column(&years, &["net", "retained"])[0];
+        assert!(close(lost) && lost <= x, "{lost}");
+        assert_eq!(
+            column(&after, &["net_after_default", "retained"])[0],
+            net + lost
+        );
+        let by = p.by_reinsurer(&years, &[1.0]).unwrap();
+        let by_lost = column(&by, &["credit_loss", "X"])[0] + column(&by, &["credit_loss", "Y"])[0];
+        assert!(close(by_lost), "{by_lost}");
+        // The same over a term of one year.
+        let events = EventSet::from_years(vec![vec![x]], 0).unwrap();
+        let paths = tower.apply_term(std::slice::from_ref(&events)).unwrap();
+        let after = p.apply_term(&paths, 1, &[1.0]).unwrap();
+        let lost = term_column(&after, "credit_loss", "a", 1)[0];
+        let net = term_column(&paths, "net", "retained", 1)[0];
+        assert!(close(lost) && lost <= x, "{lost}");
+        assert_eq!(
+            term_column(&after, "net_after_default", "retained", 1)[0],
+            net + lost
+        );
+        let by = p.by_reinsurer_term(&paths, 1, &[1.0]).unwrap();
+        let by_lost =
+            term_column(&by, "credit_loss", "X", 1)[0] + term_column(&by, "credit_loss", "Y", 1)[0];
+        assert!(close(by_lost), "{by_lost}");
+    }
+
+    #[test]
+    fn the_provenance_tells_industry_losses_apart() {
+        let years = tower().apply_annual(&losses(20)).unwrap();
+        let p = solo(StructuralReinsurer::new("X", 0.5, 10.0, 0.3).unwrap());
+        let digest = |industry: &[f64]| {
+            let after = p.apply(&years, industry).unwrap();
+            after
+                .provenance()
+                .parameters
+                .iter()
+                .find(|(k, _)| k == "default_industry_loss_digest")
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        let a: Vec<f64> = (0..20).map(|i| i as f64).collect();
+        let mut b = a.clone();
+        b[19] = 19f64.next_up();
+        assert_eq!(digest(&a), digest(&a));
+        assert_ne!(digest(&a), digest(&b));
+        assert!(digest(&a).starts_with("fnv1a64:"));
     }
 }

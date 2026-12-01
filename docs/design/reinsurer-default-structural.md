@@ -55,7 +55,11 @@ caller.
   is `E_{r,i} = sum_l s_{r,l} X_{l,i}`, the credit loss on default is
   `(1 - R) (E_{r,i} - C_r)^+`, split over the layers by
   `s_{r,l} X_{l,i} / E_{r,i}`, each layer's share capped at its ceded loss so
-  the recovered amount is never negative.
+  the recovered amount is never negative. A layer's lines that sum to 1
+  within the tolerance (1e-9) but not exactly are scaled to sum to 1 before
+  anything is computed, so the reinsurers' credit losses, the layers' and
+  the net after default (the input's net plus the layers' credit losses)
+  never share out more than the layer ceded.
 
 ### Over a term
 
@@ -111,7 +115,12 @@ one value per simulated year (per path-year over a term, path-major, like
 values must be finite and non-negative.
 
 (c) *Strict inequality.* `m L > K`, so a reinsurer exactly at its capital
-survives, and no share or no loss never defaults.
+survives, and no share or no loss never defaults. The test is exact:
+`m L` in floating point can round onto `K` from either side, or underflow
+to 0 on a subnormal loss, so `m`, `L` and `K` are split into significands
+and exponents, the significands' product is held exactly with an FMA, and
+the comparison and the pro-rata estate's `K / (m L)` are made from those,
+with no overflow or underflow.
 
 (d) *Two recoveries.* A fixed recovery keeps `Panel`'s meaning of `R`; the
 pro-rata estate makes the recovery fall with the depth of the failure, which
@@ -121,7 +130,10 @@ the bankruptcy. Both are clamped to `[0, 1]`.
 (e) *No seed.* Default is deterministic given the industry's loss, so the
 methods take none and draw nothing; the result keeps the tower's provenance
 (its seed and streams), so it joins the tower's other results as the same
-simulations, with the panel's terms and the model's name as parameters.
+simulations, with the panel's terms and the model's name as parameters, and
+a 64-bit FNV-1a digest of the industry losses' bits
+(`default_industry_loss_digest`), so two runs of the same tower on
+different industry losses have different provenances.
 
 (f) *Capital does not deplete within a term.* A reinsurer's capital is
 tested against each year's industry loss on its own; a model that carries

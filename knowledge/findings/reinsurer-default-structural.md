@@ -50,6 +50,20 @@ sources:
   is depends on how much of the industry's variance the cedant's own loss
   carries: with `L_rest`'s sigma 0.8 the rest of the market dominates, and
   the ratio is between 2.3 and 2.8 for capitals from 150 to 300.[^test]
+* The breach test `m L > K` cannot be made on the rounded product: with
+  `m = 0.75`, `L = 1 + 3 eps` and `K = 0.75 + 2 eps`, `m L` rounds down
+  onto `K` and hides a default, with `L = 1 + eps` and `K = 0.75 + eps` it
+  rounds up onto `K`, and on a subnormal loss it underflows (0.5 times the
+  smallest subnormal is 0, so a reinsurer with no capital looked solvent,
+  and 0.75 times twice the smallest subnormal rounds to twice it, so a
+  pro-rata estate paid 1/2 instead of 2/3). Splitting the three into
+  significands and exponents and holding the significands' product exactly
+  with an FMA decides it exactly; it agrees with exact integer arithmetic
+  on 50,000 random capitals within 3 ulps of the rounded product.[^structural]
+* Lines on a layer that sum to `1 + 5e-10`, inside the 1e-9 tolerance,
+  lose 500 more than was ceded on a loss of 1e12 unless they are scaled
+  to sum to 1 first; capping only the layers' credit losses left the
+  reinsurers' credit losses and the net after default 500 above them.[^structural]
 
-[^structural]: crates/prospicio-aggregate/src/structural.rs, unit tests `default_starts_strictly_above_the_capital`, `the_estate_recovers_its_solvency_ratio` and `a_term_of_one_year_gives_applys_values`.
+[^structural]: crates/prospicio-aggregate/src/structural.rs, unit tests `default_starts_strictly_above_the_capital`, `the_estate_recovers_its_solvency_ratio`, `a_term_of_one_year_gives_applys_values`, `the_breach_test_is_exact`, `the_estate_recovers_its_ratio_on_subnormal_losses` and `lines_within_the_tolerance_share_out_no_more_than_was_ceded`.
 [^test]: validation/tests/aggregate_reinsurer_default_structural.rs, run 2026-11-30.
