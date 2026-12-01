@@ -355,6 +355,9 @@ BAD_LOSSES = [
     (frozenset({0.0, 1.0}), "not frozenset"),
     ({0: 1, 1: 0}.keys(), "not dict_keys"),
     (5.0, "not float"),
+    ({0: 1, 1: 0}.values(), "not dict_values"),
+    (iter([0.0, 1.0]), "not list_iterator"),
+    ((x for x in [0.0, 1.0]), "not generator"),
     ([True, False], "element 0: expected an int or a float, not bool"),
     ([0, "1"], "element 1: expected an int or a float, not str"),
     ([0, b"1"], "element 1: expected an int or a float, not bytes"),
@@ -381,7 +384,7 @@ def test_one_shot_iterators_are_refused_before_they_are_read():
     years = one_layer([25.0, 25.0])
     for make in (lambda: iter([0.0, 1.0]), lambda: (x for x in [0.0, 1.0])):
         given = make()
-        with pytest.raises(TypeError, match="expected a list, a tuple, a range"):
+        with pytest.raises(TypeError, match="expected an ordered sequence"):
             strict_panel().apply(years, given)
         assert list(given) == [0.0, 1.0]
 
@@ -466,3 +469,107 @@ def test_a_count_of_years_is_an_int_not_a_bool():
     for bad in (-1, np.int64(-1), 2**70):
         with pytest.raises(OverflowError):
             strict_panel().apply_term(term, bad, [0.0] * 4)
+
+
+def every_loss_method(panel, years, term, loss, term_loss):
+    """The four loss methods' draws, as lists, for one-year losses `loss`
+    and a two-path term's path-major `term_loss`."""
+    return [
+        draws(panel.apply(years, loss), "credit_loss", "10x10"),
+        draws(panel.by_reinsurer(years, loss), "default", "Re A"),
+        draws(panel.apply_term(term, 2, term_loss), "credit_loss", "10x10", 2),
+        draws(panel.by_reinsurer_term(term, 2, term_loss), "default", "Re A", 2),
+    ]
+
+
+def test_ordered_sequences_give_what_a_list_gives():
+    import array
+    import collections
+
+    years = one_layer([25.0, 25.0])
+    term = two_path_term()
+    panel = strict_panel()
+    want = every_loss_method(panel, years, term, [0.0, 1.0], [0.0, 0.0, 0.0, 1.0])
+    assert want[0] == [0.0, 10.0] and want[3] == [0.0, 1.0]
+    for make in (
+        tuple,
+        collections.deque,
+        collections.UserList,
+        lambda xs: array.array("d", xs),
+        lambda xs: array.array("i", [int(x) for x in xs]),
+    ):
+        got = every_loss_method(panel, years, term, make([0.0, 1.0]), make([0.0, 0.0, 0.0, 1.0]))
+        assert got == want, make
+    # Reversed, the defaults move: the order is read, not the keys or a set.
+    flipped = every_loss_method(panel, years, term, collections.deque([1.0, 0.0]), [0.0, 0.0, 1.0, 0.0])
+    assert flipped[0] == [10.0, 0.0]
+
+
+def test_numpy_timedelta_is_not_a_number():
+    np = pytest.importorskip("numpy")
+    duration = np.timedelta64(50, "ns")
+    for call, name in scalar_calls(duration):
+        with pytest.raises(TypeError, match="expected an int or a float, not timedelta64") as raised:
+            call()
+        names_argument(raised, name)
+    years = one_layer([25.0, 25.0])
+    term = two_path_term()
+    panel = strict_panel()
+    for bad, match in (
+        ([0.0, np.timedelta64(1, "ns")], "element 1: expected an int or a float, not timedelta64"),
+        (np.array([0, 1], dtype="timedelta64[ns]"), "1-D array of timedelta64"),
+    ):
+        for call in (
+            lambda: panel.apply(years, bad),
+            lambda: panel.by_reinsurer(years, bad),
+            lambda: panel.apply_term(term, 2, bad),
+            lambda: panel.by_reinsurer_term(term, 2, bad),
+        ):
+            with pytest.raises(TypeError, match=match):
+                call()
+    for call in (
+        lambda: panel.apply_term(term, np.timedelta64(2, "ns"), [0.0] * 4),
+        lambda: panel.by_reinsurer_term(term, np.timedelta64(2, "ns"), [0.0] * 4),
+    ):
+        with pytest.raises(TypeError, match="expected an int, not timedelta64"):
+            call()
+    # A NumPy float is not a count, nor an unsigned integer out of range.
+    with pytest.raises(TypeError, match="expected an int"):
+        panel.apply_term(term, np.float32(2.0), [0.0] * 4)
+
+
+def test_masked_losses_are_refused_before_their_values_are_read():
+    np = pytest.importorskip("numpy")
+    years = one_layer([25.0, 25.0])
+    term = two_path_term()
+    panel = strict_panel()
+    # Both display [0.0 --]; only the hidden value differs, so reading it
+    # would give credit losses [0, 0] for one and [0, 10] for the other.
+    hidden_low = np.ma.masked_array([0.0, 0.0], mask=[False, True])
+    hidden_high = np.ma.masked_array([0.0, 1.0], mask=[False, True])
+    assert str(hidden_low) == str(hidden_high)
+    nothing_masked = np.ma.masked_array([0.0, 1.0])
+    for bad in (hidden_low, hidden_high, nothing_masked):
+        for call in (
+            lambda: panel.apply(years, bad),
+            lambda: panel.by_reinsurer(years, bad),
+        ):
+            with pytest.raises(TypeError, match="not a masked array") as raised:
+                call()
+            names_argument(raised, "industry_loss")
+    term_masked = np.ma.masked_array([0.0, 0.0, 0.0, 1.0], mask=[False, False, False, True])
+    for call in (
+        lambda: panel.apply_term(term, 2, term_masked),
+        lambda: panel.by_reinsurer_term(term, 2, term_masked),
+    ):
+        with pytest.raises(TypeError, match="not a masked array"):
+            call()
+    # A masked element in a list, and the masked constant as a number.
+    with pytest.raises(TypeError, match="element 1: expected an int or a float, not MaskedConstant"):
+        panel.apply(years, [0.0, np.ma.masked])
+    for call, _ in scalar_calls(np.ma.masked):
+        with pytest.raises(TypeError, match="expected an int or a float, not MaskedConstant"):
+            call()
+    # Unmasked, the same values are read as an ordinary array.
+    assert draws(panel.apply(years, np.asarray(nothing_masked)), "credit_loss", "10x10") == [0.0, 10.0]
+    assert draws(panel.apply(years, hidden_low.filled(1.0)), "credit_loss", "10x10") == [0.0, 10.0]

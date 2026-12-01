@@ -10,7 +10,7 @@ use prospicio_aggregate::{
 use prospicio_prob::PredictiveDistribution;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyRange, PyTuple};
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyString};
 use std::collections::HashMap;
 
 use crate::aggregate::{
@@ -4180,36 +4180,77 @@ impl PyPanel {
     }
 }
 
-/// NumPy's integer and floating scalar types and its `bool_`, looked up
-/// once per argument.
-struct NumpyTypes<'py> {
-    integer: Bound<'py, PyAny>,
-    floating: Bound<'py, PyAny>,
-    boolean: Bound<'py, PyAny>,
+/// The Python and NumPy types that the structural panel's conversions
+/// check against, looked up once per argument.
+struct NumberTypes<'py> {
+    generic: Bound<'py, PyAny>,
+    masked: Bound<'py, PyAny>,
+    sequence: Bound<'py, PyAny>,
+    array: Bound<'py, PyAny>,
 }
 
-impl<'py> NumpyTypes<'py> {
+impl<'py> NumberTypes<'py> {
     fn get(py: Python<'py>) -> PyResult<Self> {
         let np = py.import("numpy")?;
         Ok(Self {
-            integer: np.getattr("integer")?,
-            floating: np.getattr("floating")?,
-            boolean: np.getattr("bool_")?,
+            generic: np.getattr("generic")?,
+            masked: np.getattr("ma")?.getattr("MaskedArray")?,
+            sequence: py.import("collections.abc")?.getattr("Sequence")?,
+            array: py.import("array")?.getattr("array")?,
         })
     }
 
+    /// Whether `obj` is a NumPy scalar whose dtype kind is one of `kinds`.
+    fn numpy_kind(&self, obj: &Bound<'py, PyAny>, kinds: &str) -> PyResult<bool> {
+        if !obj.is_instance(&self.generic)? {
+            return Ok(false);
+        }
+        let kind: String = obj.getattr("dtype")?.getattr("kind")?.extract()?;
+        Ok(kinds.contains(kind.as_str()))
+    }
+
     /// Whether `obj` is a real number as the structural panel takes one: an
-    /// `int` that is not a `bool`, a `float`, or a NumPy integer or
-    /// floating scalar. A NumPy `bool_`, a complex number, a 0-d array,
-    /// text and bytes are not, though `float()` would read most of them.
+    /// `int` that is not a `bool`, a `float`, or a NumPy scalar of integer
+    /// or floating dtype (kind `i`, `u` or `f`). A NumPy `bool_`, a
+    /// `timedelta64` (which NumPy counts as an integer), a complex number,
+    /// a 0-d or masked array (`np.ma.masked` included), text and bytes are
+    /// not, though `float()` would read most of them.
     fn is_real(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
         if obj.is_instance_of::<PyBool>() {
             return Ok(false);
         }
-        Ok(obj.is_instance_of::<PyInt>()
-            || obj.is_instance_of::<PyFloat>()
-            || obj.is_instance(&self.integer)?
-            || obj.is_instance(&self.floating)?)
+        if obj.is_instance_of::<PyInt>() || obj.is_instance_of::<PyFloat>() {
+            return Ok(true);
+        }
+        self.numpy_kind(obj, "iuf")
+    }
+
+    /// Whether `obj` is a whole number: an `int` that is not a `bool`, or a
+    /// NumPy scalar of integer dtype (kind `i` or `u`).
+    fn is_whole(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+        if obj.is_instance_of::<PyBool>() {
+            return Ok(false);
+        }
+        if obj.is_instance_of::<PyInt>() {
+            return Ok(true);
+        }
+        self.numpy_kind(obj, "iu")
+    }
+
+    /// Whether `obj` is an ordered sequence that can be read more than
+    /// once: a `collections.abc.Sequence` (a list, a tuple, a `range`, a
+    /// `collections.deque`, a `collections.UserList`) or an `array.array`,
+    /// which Python 3.9 does not register as a `Sequence`; but not text or
+    /// a byte buffer, which are sequences of characters or bytes.
+    fn is_sequence(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+        if obj.is_instance_of::<PyString>()
+            || obj.is_instance_of::<PyBytes>()
+            || obj.is_instance_of::<PyByteArray>()
+            || obj.is_instance_of::<PyMemoryView>()
+        {
+            return Ok(false);
+        }
+        Ok(obj.is_instance(&self.sequence)? || obj.is_instance(&self.array)?)
     }
 }
 
@@ -4220,10 +4261,11 @@ fn type_name(obj: &Bound<'_, PyAny>) -> String {
         .unwrap_or_default()
 }
 
-/// A real number ([`NumpyTypes::is_real`]), checked before it is converted,
-/// so that an `int` too large for a float still raises `OverflowError`.
+/// A real number ([`NumberTypes::is_real`]), checked before it is
+/// converted, so that an `int` too large for a float still raises
+/// `OverflowError`.
 fn real(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
-    if !NumpyTypes::get(obj.py())?.is_real(obj)? {
+    if !NumberTypes::get(obj.py())?.is_real(obj)? {
         return Err(PyTypeError::new_err(format!(
             "expected an int or a float, not {}",
             type_name(obj)
@@ -4232,11 +4274,22 @@ fn real(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
     obj.extract::<f64>()
 }
 
-/// Real numbers in order: a `list`, a `tuple` or a `range` of real numbers
-/// ([`NumpyTypes::is_real`]), or a 1-D NumPy array of integers or floats.
-/// Anything else (a mapping, a set, an iterator, text, bytes, a boolean or
-/// a 2-D array) raises `TypeError` before any element is read.
+/// Real numbers in order: an ordered sequence ([`NumberTypes::is_sequence`])
+/// of real numbers ([`NumberTypes::is_real`]), or a 1-D NumPy array of
+/// integer or floating dtype that is not a masked array. Anything else (a
+/// mapping, a set, an iterator or generator, text, bytes, a masked array,
+/// a boolean, complex or `timedelta64` array, a 2-D array) raises
+/// `TypeError` before any element is read, so a one-shot iterator is not
+/// used up and a masked array's hidden values are never read. A masked
+/// array is refused even with no value masked: `np.asarray(x)` or
+/// `x.filled(v)` says what to do with the mask.
 fn reals(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    let types = NumberTypes::get(obj.py())?;
+    if obj.is_instance(&types.masked)? {
+        return Err(PyTypeError::new_err(
+            "expected numbers, not a masked array: pass np.asarray(x) or x.filled(value)",
+        ));
+    }
     if let Ok(array) = obj.cast::<PyUntypedArray>() {
         let dtype = array.dtype();
         if !matches!(dtype.kind(), b'i' | b'u' | b'f') || array.ndim() != 1 {
@@ -4250,16 +4303,12 @@ fn reals(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
         let floats: PyReadonlyArray1<'_, f64> = floats.extract()?;
         return Ok(floats.as_array().iter().copied().collect());
     }
-    if !(obj.is_instance_of::<PyList>()
-        || obj.is_instance_of::<PyTuple>()
-        || obj.is_instance_of::<PyRange>())
-    {
+    if !types.is_sequence(obj)? {
         return Err(PyTypeError::new_err(format!(
-            "expected a list, a tuple, a range or a 1-D NumPy array of numbers, not {}",
+            "expected an ordered sequence (a list, a tuple, a range) or a 1-D NumPy array of numbers, not {}",
             type_name(obj)
         )));
     }
-    let types = NumpyTypes::get(obj.py())?;
     let mut values = Vec::with_capacity(obj.len()?);
     for (i, item) in obj.try_iter()?.enumerate() {
         let item = item?;
@@ -4274,13 +4323,12 @@ fn reals(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
     Ok(values)
 }
 
-/// A count of years: an `int` or a NumPy integer, not a `bool` or a NumPy
-/// `bool_`, checked before it is converted, so that a negative count or
-/// one too large still raises `OverflowError`.
+/// A count of years ([`NumberTypes::is_whole`]): an `int` or a NumPy
+/// integer, not a `bool`, a NumPy `bool_` or a `timedelta64`, checked
+/// before it is converted, so that a negative count or one too large still
+/// raises `OverflowError`.
 fn count(obj: &Bound<'_, PyAny>) -> PyResult<usize> {
-    let types = NumpyTypes::get(obj.py())?;
-    let refused = obj.is_instance_of::<PyBool>() || obj.is_instance(&types.boolean)?;
-    if refused || !(obj.is_instance_of::<PyInt>() || obj.is_instance(&types.integer)?) {
+    if !NumberTypes::get(obj.py())?.is_whole(obj)? {
         return Err(PyTypeError::new_err(format!(
             "expected an int, not {}",
             type_name(obj)
@@ -4318,9 +4366,9 @@ fn count(obj: &Bound<'_, PyAny>) -> PyResult<usize> {
 ///     finite and non-negative.
 ///
 /// Each number is an ``int``, a ``float`` or a NumPy integer or float
-/// scalar; a ``bool`` (or NumPy ``bool_``), a complex number, a 0-d
-/// array, text and bytes raise ``TypeError`` rather than being read as
-/// numbers.
+/// scalar; a ``bool`` (or NumPy ``bool_``), a complex number, a NumPy
+/// ``timedelta64``, a 0-d array, text and bytes raise ``TypeError`` rather
+/// than being read as numbers.
 /// pro_rata_estate : bool, default False
 ///     Whether the recovery is the estate's pro-rata share.
 ///
@@ -4472,8 +4520,8 @@ impl PyStructuralPanel {
     ///     A layer's name.
     /// line : float
     ///     In ``(0, 1]``: an ``int``, a ``float`` or a NumPy integer or
-    ///     float scalar (a ``bool``, a complex number, a 0-d array and text
-    ///     raise ``TypeError``).
+    ///     float scalar (a ``bool``, a complex number, a ``timedelta64``, a
+    ///     0-d array and text raise ``TypeError``).
     ///
     /// Returns
     /// -------
@@ -4527,12 +4575,18 @@ impl PyStructuralPanel {
     /// industry_loss : sequence of float
     ///     The industry's loss in each simulated year, finite and
     ///     non-negative, one per year in the result's order: a list, a
-    ///     tuple or a ``range`` of ``int`` and ``float`` values (NumPy
-    ///     scalars too), or a 1-D NumPy array of integers or floats. Any
-    ///     other container (a dict, a set, an iterator, text, ``bytes``), an
-    ///     element that is not such a number (a ``bool``, a complex number,
-    ///     a 0-d array) and a boolean array raise ``TypeError`` rather than
-    ///     being read as numbers.
+    ///     tuple, a ``range``, a ``collections.deque``, a
+    ///     ``collections.UserList`` or another ordered sequence, or an
+    ///     ``array.array``, of ``int`` and ``float`` values (NumPy integer
+    ///     and float scalars too), or a 1-D NumPy array of integers or
+    ///     floats. Anything else (a dict, a set, an iterator or generator,
+    ///     text, ``bytes``, a masked array even with nothing masked, a
+    ///     boolean, complex or ``timedelta64`` array) and an element that is
+    ///     not such a number (a ``bool``, a complex number, a
+    ///     ``timedelta64``, a 0-d array, ``np.ma.masked``) raise
+    ///     ``TypeError`` before anything is read, rather than being read as
+    ///     numbers; pass a masked array as ``np.asarray(x)`` or
+    ///     ``x.filled(value)``.
     ///
     /// Returns
     /// -------
@@ -4620,7 +4674,8 @@ impl PyStructuralPanel {
     ///     A term's paths, with dims ``["kind", "layer", "year"]`` and
     ///     years 1 to ``n_years``.
     /// n_years : int
-    ///     The term's years, at least 1.
+    ///     The term's years, at least 1: an ``int`` or a NumPy integer (a
+    ///     ``bool`` and a ``timedelta64`` raise ``TypeError``).
     /// industry_loss : sequence of float
     ///     One value per path-year, path-major: year ``t`` (from 0) of path
     ///     ``j`` at ``j * n_years + t``, of the types :meth:`apply` takes.

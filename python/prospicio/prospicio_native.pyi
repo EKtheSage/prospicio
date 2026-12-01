@@ -37253,12 +37253,18 @@ class StructuralPanel:
         industry_loss : sequence of float
             The industry's loss in each simulated year, finite and
             non-negative, one per year in the result's order: a list, a
-            tuple or a ``range`` of ``int`` and ``float`` values (NumPy
-            scalars too), or a 1-D NumPy array of integers or floats. Any
-            other container (a dict, a set, an iterator, text, ``bytes``), an
-            element that is not such a number (a ``bool``, a complex number,
-            a 0-d array) and a boolean array raise ``TypeError`` rather than
-            being read as numbers.
+            tuple, a ``range``, a ``collections.deque``, a
+            ``collections.UserList`` or another ordered sequence, or an
+            ``array.array``, of ``int`` and ``float`` values (NumPy integer
+            and float scalars too), or a 1-D NumPy array of integers or
+            floats. Anything else (a dict, a set, an iterator or generator,
+            text, ``bytes``, a masked array even with nothing masked, a
+            boolean, complex or ``timedelta64`` array) and an element that is
+            not such a number (a ``bool``, a complex number, a
+            ``timedelta64``, a 0-d array, ``np.ma.masked``) raise
+            ``TypeError`` before anything is read, rather than being read as
+            numbers; pass a masked array as ``np.asarray(x)`` or
+            ``x.filled(value)``.
         
         Returns
         -------
@@ -37290,7 +37296,8 @@ class StructuralPanel:
             A term's paths, with dims ``["kind", "layer", "year"]`` and
             years 1 to ``n_years``.
         n_years : int
-            The term's years, at least 1.
+            The term's years, at least 1: an ``int`` or a NumPy integer (a
+            ``bool`` and a ``timedelta64`` raise ``TypeError``).
         industry_loss : sequence of float
             One value per path-year, path-major: year ``t`` (from 0) of path
             ``j`` at ``j * n_years + t``, of the types :meth:`apply` takes.
@@ -37404,8 +37411,8 @@ class StructuralPanel:
             A layer's name.
         line : float
             In ``(0, 1]``: an ``int``, a ``float`` or a NumPy integer or
-            float scalar (a ``bool``, a complex number, a 0-d array and text
-            raise ``TypeError``).
+            float scalar (a ``bool``, a complex number, a ``timedelta64``, a
+            0-d array and text raise ``TypeError``).
         
         Returns
         -------
@@ -37450,9 +37457,9 @@ class StructuralReinsurer:
         finite and non-negative.
     
     Each number is an ``int``, a ``float`` or a NumPy integer or float
-    scalar; a ``bool`` (or NumPy ``bool_``), a complex number, a 0-d
-    array, text and bytes raise ``TypeError`` rather than being read as
-    numbers.
+    scalar; a ``bool`` (or NumPy ``bool_``), a complex number, a NumPy
+    ``timedelta64``, a 0-d array, text and bytes raise ``TypeError`` rather
+    than being read as numbers.
     pro_rata_estate : bool, default False
         Whether the recovery is the estate's pro-rata share.
     

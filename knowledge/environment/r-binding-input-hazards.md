@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: Input hazards when R and Python values cross into Rust
-description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart; pyo3 reads True, 0-d arrays and bytes as numbers and a dict as its keys (PR #1258).
+description: Three ways a binding silently changed a result in the pricing bindings of #1219 (PR #1230's review); as.double() on an R factor gives its level codes, extendr's as_real_vector() returns None for integer storage, and NaN compared with max(0.0) reads as zero; as.double() also flattens an R matrix (PR #1239); plus a float bound that P (1 - f) and P - f P place an ulp apart; pyo3 reads True, 0-d arrays, timedelta64 and bytes as numbers, a dict as its keys and a masked array's hidden values (PR #1258).
 tags: [environment, bindings, r, python, extendr, floating-point]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-11-30T00:00:00Z }
@@ -61,9 +61,16 @@ sources:
   through `from_py_with` functions (`real`, `reals` and `count` in
   `crates/prospicio-python/src/reinsurance.rs`) that check the type
   before converting: an `int` that is not a `bool`, a `float`, or a NumPy
-  integer or floating scalar; a `list`, `tuple` or `range` of those, or a
-  1-D NumPy array of integers or floats, and nothing else; so an `int`
-  too large still raises `OverflowError`. A `from_py_with` argument keeps
+  scalar whose `dtype.kind` is `i`, `u` or `f` (`i` or `u` for a count:
+  NumPy makes `timedelta64` a subclass of `np.integer`, so an
+  `isinstance` check read `np.timedelta64(50, "ns")` as 50); an ordered
+  sequence of those (a `collections.abc.Sequence` such as a list, tuple,
+  `range`, `deque` or `UserList`, or an `array.array`, which Python 3.9
+  does not register as a `Sequence`; not text or a byte buffer), or a
+  1-D NumPy array of those kinds that is not a masked array (a masked
+  array's `astype` and iteration read the hidden values under the mask,
+  so two arrays showing `[0.0 --]` gave different defaults), and nothing
+  else; so an `int` too large still raises `OverflowError`. A `from_py_with` argument keeps
   a literal default (`collateral = 0.0`), which a `FromPyObject` newtype
   cannot: its default `Real(0.0)` showed as `...` in the stub and broke
   `inspect.signature(...).bind(...).apply_defaults()`; its type comes from

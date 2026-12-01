@@ -174,11 +174,14 @@ bit for bit and no JSON document (the panel has none in Rust either):
   `reinsurers`, `apply(result, industry_loss)`, `by_reinsurer`,
   `apply_term(result, n_years, industry_loss)` and `by_reinsurer_term`.
   A structural panel does not pickle, since it has no document. Numbers
-  are `int`, `float` or NumPy integer and float scalars, an industry loss
-  a list, tuple, `range` or 1-D NumPy array of them (an ordered sequence:
-  a dict, a set or an iterator is refused) and a count of years an `int`
-  or NumPy integer; a `bool`, a complex number, a 0-d array, text and
-  bytes (which PyO3 would read as numbers) raise `TypeError`.
+  are `int`, `float` or NumPy scalars of integer or float dtype, an
+  industry loss an ordered sequence of them (a list, tuple, `range`,
+  `deque`, `UserList` or `array.array`) or a 1-D NumPy array of integers
+  or floats that is not masked (a dict, a set, an iterator and a masked
+  array are refused before anything is read) and a count of years an
+  `int` or NumPy integer; a `bool`, a complex number, a `timedelta64`, a
+  0-d array, text and bytes (which PyO3 would read as numbers) raise
+  `TypeError`.
 - R: `structural_reinsurer()`, `structural_panel()`,
   `structural_panel_line()` (vectorised as `panel_line()`),
   `apply_structural_panel()`, `structural_panel_by_reinsurer()`,
