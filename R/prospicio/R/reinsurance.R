@@ -1947,13 +1947,15 @@ panel_by_reinsurer_term <- function(panel, result, n_years, seed = 0) {
 #' with zeros to the longest, whose length is the number of periods.
 #'
 #' Period 1 draws exactly as [apply_panel()] does, from the year's rank.
-#' Each later period draws its own factor, standard normal and independent
-#' of the year's loss, then one uniform per reinsurer, so each reinsurer
-#' keeps its one-year probability of default in each period it survives to
-#' and defaults by period `K` with probability `1 - (1 - p)^K`; the
-#' wrong-way risk is in period 1 alone. A reinsurer pays its shares in full
-#' in each period before it defaults. Defaulting in period `k`, it owes what
-#' is unpaid on all its layers, `E_k = sum over l of s_rl X_l T_lk`, with
+#' Each later period draws its own systematic factor, an unconditional draw
+#' from the year's stream that is independent of the year's loss (standard
+#' normal under the default Gaussian factor), then one uniform per
+#' reinsurer, so each reinsurer keeps its one-year probability of default in
+#' each period it survives to and defaults by period `K` with probability
+#' `1 - (1 - p)^K`; the wrong-way risk is in period 1 alone. A reinsurer pays
+#' its shares in full in each period before it defaults. Defaulting in
+#' period `k`, it owes what is unpaid on all its layers,
+#' `E_k = sum over l of s_rl X_l T_lk`, with
 #' `T_lk` the share of layer `l`'s pattern from period `k` on (`T_l1 = 1`).
 #' Its collateral, untouched until then, covers part of it, and the credit
 #' loss is `(1 - R) (E_k - C)^+`, split over its layers in proportion to
@@ -2032,12 +2034,15 @@ S7::method(print, reinsurer_payout) <- function(x, ...) {
 }
 
 # A payout pattern an R caller passed, as a double vector: a factor, a
-# character or logical vector is refused rather than read as codes, NA and
-# NaN are refused, and integers are coerced
-# (knowledge/environment/r-binding-input-hazards.md).
+# character or logical vector is refused rather than read as codes, a matrix
+# or array is refused rather than flattened, NA and NaN are refused, and
+# integers are coerced (knowledge/environment/r-binding-input-hazards.md).
 payout_shares <- function(shares) {
   if (!is.numeric(shares) || is.object(shares) || anyNA(shares)) {
     stop("shares must be a numeric vector without NA or NaN", call. = FALSE)
+  }
+  if (!is.null(dim(shares))) {
+    stop("shares must be a numeric vector, not a matrix or array", call. = FALSE)
   }
   as.double(shares)
 }

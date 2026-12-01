@@ -64,13 +64,15 @@ sum to 1 (to 1e-9); a layer with no pattern of its own pays as
 with zeros to the longest, whose length is the number of periods.
 
 Period 1 draws exactly as \code{\link[=apply_panel]{apply_panel()}} does, from the year's rank.
-Each later period draws its own factor, standard normal and independent
-of the year's loss, then one uniform per reinsurer, so each reinsurer
-keeps its one-year probability of default in each period it survives to
-and defaults by period \code{K} with probability \code{1 - (1 - p)^K}; the
-wrong-way risk is in period 1 alone. A reinsurer pays its shares in full
-in each period before it defaults. Defaulting in period \code{k}, it owes what
-is unpaid on all its layers, \verb{E_k = sum over l of s_rl X_l T_lk}, with
+Each later period draws its own systematic factor, an unconditional draw
+from the year's stream that is independent of the year's loss (standard
+normal under the default Gaussian factor), then one uniform per
+reinsurer, so each reinsurer keeps its one-year probability of default in
+each period it survives to and defaults by period \code{K} with probability
+\code{1 - (1 - p)^K}; the wrong-way risk is in period 1 alone. A reinsurer pays
+its shares in full in each period before it defaults. Defaulting in
+period \code{k}, it owes what is unpaid on all its layers,
+\verb{E_k = sum over l of s_rl X_l T_lk}, with
 \code{T_lk} the share of layer \code{l}'s pattern from period \code{k} on (\code{T_l1 = 1}).
 Its collateral, untouched until then, covers part of it, and the credit
 loss is \verb{(1 - R) (E_k - C)^+}, split over its layers in proportion to

@@ -4043,12 +4043,13 @@ impl PyPanel {
     /// periods of ``payout``, and a reinsurer can default in any of them,
     /// failing on what it has not yet paid. Period 1 is the year of the
     /// losses and draws exactly as :meth:`apply` does, from the year's
-    /// rank. Each later period draws its own factor, standard normal and
-    /// independent of the year's loss, then one uniform per reinsurer. So
-    /// each reinsurer keeps its one-year probability of default in each
-    /// period it survives to, and defaults by period ``K`` with
-    /// probability ``1 - (1 - p)**K``; the wrong-way risk is in period 1
-    /// alone.
+    /// rank. Each later period draws its own systematic factor, an
+    /// unconditional draw from the year's stream that is independent of the
+    /// year's loss (standard normal under the default Gaussian factor), then
+    /// one uniform per reinsurer. So each reinsurer keeps its one-year
+    /// probability of default in each period it survives to, and defaults
+    /// by period ``K`` with probability ``1 - (1 - p)**K``; the wrong-way
+    /// risk is in period 1 alone.
     ///
     /// A reinsurer pays its shares in full in each period before it
     /// defaults. Defaulting in period ``k``, it owes what is unpaid on all
