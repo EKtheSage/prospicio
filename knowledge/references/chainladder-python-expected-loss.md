@@ -35,6 +35,17 @@ sources:
 * The exposure (`sample_weight`) is a separate triangle; its examples pass
   `premium.latest_diagonal`. prospicio_reserving reads the latest observed value
   of a measure column of the same triangle instead.[^reserving-v02]
+* `full_triangle_` fills a cell below the diagonal as `latest + reserve *
+  (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))` for
+  BornhuetterFerguson, Benktander and CapeCod, which for
+  BornhuetterFerguson is `latest + expectation * (1/cdf(age) - 1/cdf(latest
+  age))` and for `Chainladder` `latest * cdf(latest age) / cdf(age)`. After
+  a tail estimator it adds two columns past the oldest age (132 and 9999
+  months on a ten-year triangle) and spreads the tail over them.
+  `prospicio_reserving::CompletedTriangle` has the same cells up to the
+  oldest age (1e-9 on 275 cells of GenIns and the CAS workers' compensation
+  triangle, `validation/tests/reserving_completed.rs`) and one tail age at
+  the ultimate (`reserving-v02.md` decision 38).[^reserving-v02]
 * On an incremental triangle, `premium.latest_diagonal` is the last
   increment. prospicio_reserving cumulates the exposure column with the losses,
   so a premium repeated on each age of an incremental triangle is counted

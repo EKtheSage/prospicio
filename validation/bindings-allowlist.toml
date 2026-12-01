@@ -275,6 +275,10 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as PairFit.log_likelihood"
 
 [python.prospicio_reserving]
+"CellSpread" = "Python and R bindings tracked in #1253"
+"CellStatus" = "Python and R bindings tracked in #1253"
+"CompletedTriangle" = "Python and R bindings tracked in #1253"
+"completed::level_name" = "Python and R bindings tracked in #1253"
 "CalendarDiagonal" = "unbound on 2026-10-28 (seed); review"
 "CalendarView" = "unbound on 2026-10-28 (seed); review"
 "CellForecast" = "unbound on 2026-10-28 (seed); review"
@@ -594,6 +598,10 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as its log_likelihood"
 
 [r.prospicio_reserving]
+"CellSpread" = "Python and R bindings tracked in #1253"
+"CellStatus" = "Python and R bindings tracked in #1253"
+"CompletedTriangle" = "Python and R bindings tracked in #1253"
+"completed::level_name" = "Python and R bindings tracked in #1253"
 "CalendarView" = "unbound on 2026-10-28 (seed); review"
 "CellForecast" = "unbound on 2026-10-28 (seed); review"
 "DevelopmentPair" = "unbound on 2026-10-28 (seed); review"

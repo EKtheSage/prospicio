@@ -7,4 +7,9 @@
 Finished items are in [done/reserving.md](done/reserving.md), which agents read when they need the lane's history; it is not imported into every session (#846).
 
 ## Next
-
+- #1246 the bootstraps keep each cell's standard deviation and percentiles by default, without keeping the draws (`reserving-v02.md` decision 38 item 7; 0.5.0)
+- #1247 a completed triangle with cell percentiles from the Bayesian models, the draws only on request, one PR per model (decision 38; 0.5.0)
+- #1248 a completed triangle with cell percentiles from the ODP GLM and the APC GLM (decision 38; 0.5.0)
+- #1249 a completed triangle from Clark, Munich, the paid-incurred chain and the count methods, and Mack's standard error per cell (decision 38; 0.5.0)
+- #1250 completed triangles over segments and for latest-diagonal fits (decision 38; 0.5.0)
+- #1253 the completed triangle in Python and R (decision 38; 0.5.0)
