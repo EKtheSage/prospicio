@@ -148,10 +148,10 @@ fn matches_stan_at_the_defaults() {
 /// there is one R-hat warning for each parameter above 1.01 and none for
 /// the others. With `must_warn`, the largest R-hat is above 1.01 too.
 ///
-/// A fit is a pure function of its inputs on one platform but not across
-/// platforms: the sampler's path drifts apart where the system's `exp` or
-/// `ln` differ in the last bit (#1244). So no check leans on which side of
-/// 1.01 a statistic near it falls.
+/// A fit is a pure function of its inputs on one machine but not across
+/// machines: the same fit's draws differed between Windows (MSVC) and
+/// Linux (glibc) (#1244). So no check leans on which side of 1.01 a
+/// statistic near it falls.
 fn check_rhat_warnings(draws: f64, must_warn: bool) {
     let args = |output: &str| vec![raa(), t(output), n(draws), n(4.0), n(7.0), n(4000.0)];
     let params = call("pro_res_bayes_odp", args("params"));
