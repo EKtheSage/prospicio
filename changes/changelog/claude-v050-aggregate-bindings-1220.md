@@ -15,6 +15,11 @@
   lines are the same on every occurrence layer, and the stitched
   `occurrence_peel` (R `book_occurrence_peel()`) one whose bad debt is a
   fixed multiple of each layer's recovery; a panel with a driver or
-  without a tower is refused. R's `book_occurrence_ledger()` now refuses
-  a retrospectively rated book, as `book_occurrence_peel()` and Rust do,
-  instead of dropping its retro (#1220, #1229).
+  without a tower is refused (#1220, #1229).
+
+### Breaking changes
+
+- R: `book_occurrence_ledger()` refuses a retrospectively rated
+  `pnl_book(retro = )` with "a retrospectively rated book buys no cover
+  here", as `book_occurrence_peel()` and Rust do; it used to drop the
+  retro and book the occurrence covers on a fixed premium (#1229).
