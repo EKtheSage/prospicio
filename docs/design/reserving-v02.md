@@ -6016,5 +6016,10 @@ fit's own ultimate.
     (one segment: `fit_with_cells`, Python's `fit(..., cells=True)`, R's
     `bayes_bf(cells = TRUE)`); `BayesBfNormalised` (`fit_with_cells`
     takes the optional pattern prior; Python's `fit(..., cells=True)`,
-    R's `bayes_bf_normalised(cells = TRUE)`). Next, each in its own PR:
-    `HierarchicalBf`, Meyers' CRC, CSR and CAY, and `Compartmental`.
+    R's `bayes_bf_normalised(cells = TRUE)`); `HierarchicalBf`, one
+    completed triangle per program on the panel's ages: a program's rows
+    run to the fit's last age, so a thin program projects the ages it never
+    observed (its `cell_summary` per program, the fit's `cells` with the
+    program key; `completed` takes the program's triangle, or in Python and
+    R the fit's with `program`). Next, each in its own PR: Meyers' CRC, CSR
+    and CAY, and `Compartmental`.

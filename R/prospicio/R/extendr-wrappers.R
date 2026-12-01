@@ -123,6 +123,8 @@ completed_chain_ladder_rust <- function(fit, triangle, column) rust_native_resul
 
 completed_expected_loss_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_expected_loss_rust, fit, triangle, column))
 
+completed_hierarchical_bf_rust <- function(fit, triangle, column, program, levels) rust_native_result(.Call(wrap__completed_hierarchical_bf_rust, fit, triangle, column, program, levels))
+
 completed_mack_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_mack_bootstrap_rust, fit, triangle, column, levels))
 
 completed_mack_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_mack_rust, fit, triangle, column))
@@ -3031,6 +3033,8 @@ HierarchicalBfFit <- new.env(parent = emptyenv())
 
 HierarchicalBfFit$ages <- function() .Call(wrap__HierarchicalBfFit__ages, self)
 
+HierarchicalBfFit$cells <- function() .Call(wrap__HierarchicalBfFit__cells, self)
+
 HierarchicalBfFit$chains <- function() .Call(wrap__HierarchicalBfFit__chains, self)
 
 HierarchicalBfFit$diagnostics <- function() .Call(wrap__HierarchicalBfFit__diagnostics, self)
@@ -4949,7 +4953,7 @@ Triangle$grain <- function(origin_grain, development_grain) rust_native_result(.
 
 Triangle$group_by <- function(keys) rust_native_result(.Call(wrap__Triangle__group_by, self, keys))
 
-Triangle$hierarchical_bf <- function(column, exposure, priors, level_cv, process, run, pattern_ages, pattern_mean, pattern_sd) rust_native_result(.Call(wrap__Triangle__hierarchical_bf, self, column, exposure, priors, level_cv, process, run, pattern_ages, pattern_mean, pattern_sd))
+Triangle$hierarchical_bf <- function(column, exposure, priors, level_cv, process, run, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__hierarchical_bf, self, column, exposure, priors, level_cv, process, run, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))
 
 Triangle$hierarchical_bf_one_year <- function(column, exposure, priors, level_cv, process, run, k_threshold, refit, max_refits, one_year_sims, pattern_ages, pattern_mean, pattern_sd, light_refit) rust_native_result(.Call(wrap__Triangle__hierarchical_bf_one_year, self, column, exposure, priors, level_cv, process, run, k_threshold, refit, max_refits, one_year_sims, pattern_ages, pattern_mean, pattern_sd, light_refit))
 

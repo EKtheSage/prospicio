@@ -109,11 +109,18 @@ fn programs_triangle(
 /// pattern_prior : PatternPrior, optional
 ///     An informative prior on the shared pattern, for example
 ///     ``IndustryPrior.pattern``; its ages must be the programs' ages.
+/// cell_levels : list of float, optional
+///     The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+///     each program's projected cells summarised (with their means and
+///     standard deviations) for ``HierarchicalBfFit.completed``, dropping
+///     the draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+///     with ``[]``. The reserves are the same at any levels.
 ///
 /// Raises
 /// ------
 /// ValueError
-///     If ``n_sims`` is zero or ``process`` is unknown. ``fit`` raises it
+///     If ``n_sims`` is zero, ``process`` is unknown or a cell level is
+///     outside ``[0, 1]``. ``fit`` raises it
 ///     when falling columns reach ``1 / omega_scale`` in the programs'
 ///     scales, jointly over the programs, or when a program's falling
 ///     columns exceed its first age: such a panel has no posterior.
@@ -165,6 +172,7 @@ impl PyHierarchicalBf {
         target_accept = 0.99,
         max_depth = 10,
         pattern_prior = None,
+        cell_levels = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -183,6 +191,7 @@ impl PyHierarchicalBf {
         target_accept: f64,
         max_depth: u64,
         pattern_prior: Option<PyRef<'_, PyPatternPrior>>,
+        cell_levels: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         if n_sims == 0 {
             return Err(PyValueError::new_err("n_sims must be positive"));
@@ -206,9 +215,17 @@ impl PyHierarchicalBf {
                 },
                 n_sims,
                 seed,
+                cell_levels: cell_levels_arg(cell_levels)?,
             },
             pattern_prior: pattern_prior.map(|p| p.inner.clone()),
         })
+    }
+
+    /// The percentile levels at which ``fit`` keeps each program's
+    /// projected cells summarised.
+    #[getter]
+    fn cell_levels(&self) -> Vec<f64> {
+        self.inner.cell_levels.clone()
     }
 
     /// Prior mean of the industry loss ratio.
@@ -332,6 +349,11 @@ impl PyHierarchicalBf {
     /// exposure : str
     ///     The exposure column; each origin's latest observed cumulative
     ///     value is its exposure.
+    /// cells : bool, default False
+    ///     Keep every program's future cells' simulated increments in the
+    ///     fit's ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves
+    ///     are the same with and without them. An error when no program has
+    ///     a future cell.
     ///
     /// Returns
     /// -------
@@ -349,19 +371,22 @@ impl PyHierarchicalBf {
     ///     differ.
     /// TypeError
     ///     If a dict's key is not a string or its value not a ``Triangle``.
+    #[pyo3(signature = (triangle, column, exposure, *, cells = false))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: &Bound<'_, PyAny>,
         column: &str,
         exposure: &str,
+        cells: bool,
     ) -> PyResult<PyHierarchicalBfFit> {
         let tri = programs_triangle(triangle, column, exposure)?;
         let (model, prior) = (&self.inner, &self.pattern_prior);
         let inner = py
-            .detach(|| match prior {
-                Some(p) => model.fit_with_pattern_prior(&tri, column, exposure, p),
-                None => model.fit(&tri, column, exposure),
+            .detach(|| match (prior, cells) {
+                (prior, true) => model.fit_with_cells(&tri, column, exposure, prior.as_ref()),
+                (Some(p), false) => model.fit_with_pattern_prior(&tri, column, exposure, p),
+                (None, false) => model.fit(&tri, column, exposure),
             })
             .map_err(err)?;
         warn_diagnostics(py, "HierarchicalBf", &inner.diagnostics.warnings)?;
@@ -638,6 +663,104 @@ impl PyHierarchicalBfFit {
         PyPredictiveDistribution {
             inner: self.inner.reserves.clone(),
         }
+    }
+
+    /// Every program's future cells' simulated incremental values, kept
+    /// only by ``fit(..., cells=True)``: dimensions the triangle's keys,
+    /// ``origin`` and ``development`` (the age in months), each origin's
+    /// cells on ``ages`` after its latest age, row ``i`` simulation ``i``
+    /// of ``reserves``. Each origin's cells sum to its reserve in every
+    /// simulation.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution or None
+    #[getter]
+    fn cells(&self) -> Option<PyPredictiveDistribution> {
+        self.inner
+            .cells
+            .clone()
+            .map(|inner| PyPredictiveDistribution { inner })
+    }
+
+    /// The completed triangle (``CompletedTriangle``) of one program, with
+    /// each projected cell's spread over the posterior predictive
+    /// simulations: its rows run to the fit's last age (``ages``), past the
+    /// program's own ages for a thin program. Read from the program's
+    /// summary, kept at the model's ``cell_levels`` (5%, 50% and 95% by
+    /// default) when that has every level asked for, otherwise from the
+    /// cells of ``fit(..., cells=True)``. Each row's last mean is the
+    /// latest value plus the mean simulated reserve.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle or dict of str to Triangle
+    ///     The triangle the fit was made on, as in ``HierarchicalBf.fit``,
+    ///     or one program's part of it.
+    /// column : str
+    ///     The loss column the fit was made on.
+    /// program : str, optional
+    ///     The program's ``label``; needed unless ``triangle`` is one
+    ///     program's.
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; by default the model's
+    ///     ``cell_levels``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the fit kept neither a summary (empty ``cell_levels``) nor
+    ///     its cells.
+    /// ValueError
+    ///     If ``program`` is none of the fit's, the triangle has several
+    ///     programs and no ``program`` is given, a level is outside ``[0,
+    ///     1]`` or, without the cells, not one of ``cell_levels``, or the
+    ///     triangle's column is not the one the fit was made on.
+    #[pyo3(signature = (triangle, column, program = None, levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: &Bound<'_, PyAny>,
+        column: &str,
+        program: Option<&str>,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let mut tri = if let Ok(programs) = triangle.cast::<PyDict>() {
+            stack_programs(programs, &[column])?
+        } else if let Ok(t) = triangle.extract::<PyRef<'_, PyTriangle>>() {
+            t.inner.clone()
+        } else {
+            return Err(PyTypeError::new_err(
+                "triangle must be a Triangle or a dict of program name to Triangle",
+            ));
+        };
+        if let Some(name) = program {
+            let found = self
+                .inner
+                .programs
+                .iter()
+                .find(|p| p.label.to_string() == name)
+                .ok_or_else(|| {
+                    PyValueError::new_err(format!("{name:?} is none of the fit's programs"))
+                })?;
+            let parts: Vec<[&str; 1]> = found.label.parts().iter().map(|p| [p.as_str()]).collect();
+            let conditions: Vec<(&str, &[&str])> = tri
+                .key_names()
+                .iter()
+                .zip(&parts)
+                .map(|(k, v)| (k.as_str(), &v[..]))
+                .collect();
+            tri = tri.select(&conditions).map_err(err)?;
+        }
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(&tri, column, &levels))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
     }
 
     /// MCMC diagnostics: a dict with ``max_rhat``, ``min_ess_bulk``,

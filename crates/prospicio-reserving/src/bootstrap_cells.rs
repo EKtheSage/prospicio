@@ -124,8 +124,10 @@ impl CellLayout {
             .enumerate()
             .map(|(s, (_, cells))| {
                 let start = self.start + self.offset(s);
+                let fit = chain_ladder(s);
                 CellSummary::of_draws(
-                    chain_ladder(s),
+                    &fit.origins,
+                    &fit.latest,
                     cells,
                     wide.n_sims(),
                     |i, j| rows[i * n + start + j],

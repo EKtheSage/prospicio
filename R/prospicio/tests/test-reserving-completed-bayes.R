@@ -77,3 +77,27 @@ stopifnot(is.null(plain_bfn@cells), !is.null(kept_bfn@cells),
 x <- completed(plain_bfn, premium, "value")
 y <- completed(kept_bfn, premium, "value")
 near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
+
+# bayes_hierarchical_bf(): one program at a time, a thin one to the panel's last age.
+long <- data.frame(
+  program = c(rep("a", 6), rep("b", 3)),
+  year = c(2021, 2021, 2021, 2022, 2022, 2023, 2022, 2022, 2023),
+  age = c(12, 24, 36, 12, 24, 12, 12, 24, 12),
+  paid = c(100, 150, 170, 110, 172, 130, 55, 80, 60),
+  premium = c(250, 250, 250, 270, 270, 290, 120, 120, 130))
+panel <- triangle(long, "year", "age", c("paid", "premium"), keys = "program")
+hbf <- function(...) {
+  suppressWarnings(bayes_hierarchical_bf(panel, "paid", "premium", apriori = 0.7,
+                                         level_cv = 0.2, chains = 2, tune = 200, draws = 200,
+                                         n_sims = 400, seed = 1, ...))
+}
+plain_h <- hbf()
+kept_h <- hbf(cells = TRUE)
+stopifnot(is.null(plain_h@cells),
+          identical(kept_h@cells@dims, c("program", "origin", "development")),
+          identical(plain_h@reserves@ptr$draw_matrix(), kept_h@reserves@ptr$draw_matrix()))
+x <- completed(plain_h, panel, "paid", program = "b")
+stopifnot(identical(x@development, c(12L, 24L, 36L)), x@status[1, 3] == "projected")
+y <- completed(kept_h, subset(panel, program = "b"), "paid")
+near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
+expect_error_like(completed(plain_h, panel, "paid"), "one program")

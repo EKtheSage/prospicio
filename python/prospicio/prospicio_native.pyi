@@ -19651,11 +19651,18 @@ class HierarchicalBf:
     pattern_prior : PatternPrior, optional
         An informative prior on the shared pattern, for example
         ``IndustryPrior.pattern``; its ages must be the programs' ages.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+        each program's projected cells summarised (with their means and
+        standard deviations) for ``HierarchicalBfFit.completed``, dropping
+        the draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+        with ``[]``. The reserves are the same at any levels.
     
     Raises
     ------
     ValueError
-        If ``n_sims`` is zero or ``process`` is unknown. ``fit`` raises it
+        If ``n_sims`` is zero, ``process`` is unknown or a cell level is
+        outside ``[0, 1]``. ``fit`` raises it
         when falling columns reach ``1 / omega_scale`` in the programs'
         scales, jointly over the programs, or when a program's falling
         columns exceed its first age: such a panel has no posterior.
@@ -19683,12 +19690,18 @@ class HierarchicalBf:
     >>> fit.reserves.dims
     ['program', 'origin']
     """
-    def __new__(cls, /, apriori: float = 1.0, level_cv: float |None = None, cv: float = 0.1, development_sd: float = 10.0, tau_scale: float = 0.3, omega_scale: float = 0.5, process: str = "gamma", chains: int = 4, tune: int = 1000, draws: int = 1000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.99, max_depth: int = 10, pattern_prior: PatternPrior |None = None) -> HierarchicalBf: ...
+    def __new__(cls, /, apriori: float = 1.0, level_cv: float |None = None, cv: float = 0.1, development_sd: float = 10.0, tau_scale: float = 0.3, omega_scale: float = 0.5, process: str = "gamma", chains: int = 4, tune: int = 1000, draws: int = 1000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.99, max_depth: int = 10, pattern_prior: PatternPrior |None = None, cell_levels: Sequence[float] |None = None) -> HierarchicalBf: ...
     def __repr__(self, /) -> str: ...
     @property
     def apriori(self, /) -> float:
         """
         Prior mean of the industry loss ratio.
+        """
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels at which ``fit`` keeps each program's
+        projected cells summarised.
         """
     @property
     def chains(self, /) -> int:
@@ -19710,7 +19723,7 @@ class HierarchicalBf:
         """
         Kept draws per chain.
         """
-    def fit(self, /, triangle: Any, column: str, exposure: str) -> HierarchicalBfFit:
+    def fit(self, /, triangle: Any, column: str, exposure: str, *, cells: bool = False) -> HierarchicalBfFit:
         """
         Samples the posterior of one loss column of a cumulative triangle
         with a segment per program, with each origin's exposure from
@@ -19739,6 +19752,11 @@ class HierarchicalBf:
         exposure : str
             The exposure column; each origin's latest observed cumulative
             value is its exposure.
+        cells : bool, default False
+            Keep every program's future cells' simulated increments in the
+            fit's ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves
+            are the same with and without them. An error when no program has
+            a future cell.
         
         Returns
         -------
@@ -19914,9 +19932,63 @@ class HierarchicalBfFit:
         The development ages of every program's pattern, in months.
         """
     @property
+    def cells(self, /) -> PredictiveDistribution |None:
+        """
+        Every program's future cells' simulated incremental values, kept
+        only by ``fit(..., cells=True)``: dimensions the triangle's keys,
+        ``origin`` and ``development`` (the age in months), each origin's
+        cells on ``ages`` after its latest age, row ``i`` simulation ``i``
+        of ``reserves``. Each origin's cells sum to its reserve in every
+        simulation.
+        
+        Returns
+        -------
+        PredictiveDistribution or None
+        """
+    @property
     def chains(self, /) -> int:
         """
         Number of chains.
+        """
+    def completed(self, /, triangle: Any, column: str, program: str |None = None, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) of one program, with
+        each projected cell's spread over the posterior predictive
+        simulations: its rows run to the fit's last age (``ages``), past the
+        program's own ages for a thin program. Read from the program's
+        summary, kept at the model's ``cell_levels`` (5%, 50% and 95% by
+        default) when that has every level asked for, otherwise from the
+        cells of ``fit(..., cells=True)``. Each row's last mean is the
+        latest value plus the mean simulated reserve.
+        
+        Parameters
+        ----------
+        triangle : Triangle or dict of str to Triangle
+            The triangle the fit was made on, as in ``HierarchicalBf.fit``,
+            or one program's part of it.
+        column : str
+            The loss column the fit was made on.
+        program : str, optional
+            The program's ``label``; needed unless ``triangle`` is one
+            program's.
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the model's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
+        ValueError
+            If ``program`` is none of the fit's, the triangle has several
+            programs and no ``program`` is given, a level is outside ``[0,
+            1]`` or, without the cells, not one of ``cell_levels``, or the
+            triangle's column is not the one the fit was made on.
         """
     @property
     def diagnostics(self, /) -> dict:

@@ -1696,11 +1696,17 @@ impl Triangle {
         pattern_ages: Nullable<Vec<f64>>,
         pattern_mean: Vec<f64>,
         pattern_sd: Vec<f64>,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<HierarchicalBfFit> {
-        let model = hierarchical_bf_model(&priors, level_cv, process, &run)?;
-        let inner = match pattern_arg(pattern_ages, pattern_mean, pattern_sd)? {
-            Some(p) => model.fit_with_pattern_prior(&self.inner, column, exposure, &p),
-            None => model.fit(&self.inner, column, exposure),
+        let model = HierarchicalBf {
+            cell_levels,
+            ..hierarchical_bf_model(&priors, level_cv, process, &run)?
+        };
+        let inner = match (pattern_arg(pattern_ages, pattern_mean, pattern_sd)?, cells) {
+            (p, true) => model.fit_with_cells(&self.inner, column, exposure, p.as_ref()),
+            (Some(p), false) => model.fit_with_pattern_prior(&self.inner, column, exposure, &p),
+            (None, false) => model.fit(&self.inner, column, exposure),
         }
         .map_err(to_r)?;
         Ok(HierarchicalBfFit { inner })

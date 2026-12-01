@@ -455,7 +455,8 @@ impl CellSummary {
     /// `fit`'s latest value. Fails with [`Error::InvalidSetting`] for a
     /// level outside `[0, 1]`.
     pub(crate) fn of_cells(
-        fit: &ChainLadderFit,
+        origins: &[Period],
+        latest: &[f64],
         cells: &PredictiveDistribution,
         levels: &[f64],
     ) -> Result<Self> {
@@ -475,15 +476,23 @@ impl CellSummary {
             .collect::<Result<Vec<_>>>()?;
         let n = cells.n_components();
         let rows = cells.draw_matrix();
-        Self::of_draws(fit, &keys, cells.n_sims(), |i, j| rows[i * n + j], levels)
+        Self::of_draws(
+            origins,
+            latest,
+            &keys,
+            cells.n_sims(),
+            |i, j| rows[i * n + j],
+            levels,
+        )
     }
 
     /// The summary of one segment's incremental cells `keys` (origin and
     /// age), `value(i, j)` the draw of simulation `i` for cell `j`, each
-    /// origin's values accumulated from `fit`'s latest value in the order
+    /// origin of `origins` accumulated from its `latest` value in the order
     /// of `keys`.
     pub(crate) fn of_draws(
-        fit: &ChainLadderFit,
+        origins: &[Period],
+        latest: &[f64],
         keys: &[(Period, Lag)],
         n_sims: usize,
         value: impl Fn(usize, usize) -> f64,
@@ -493,15 +502,15 @@ impl CellSummary {
         let at =
             keys.iter()
                 .map(|(origin, _)| {
-                    fit.origins.iter().position(|p| p == origin).ok_or_else(|| {
+                    origins.iter().position(|p| p == origin).ok_or_else(|| {
                         err(format!("a cell's origin {origin} is not one of the fit's"))
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
         let mut summary = Self::empty(levels, n_sims);
         let mut sorted = vec![0.0; n_sims];
-        for (o, origin) in fit.origins.iter().enumerate() {
-            let mut running = vec![fit.latest[o]; n_sims];
+        for (o, origin) in origins.iter().enumerate() {
+            let mut running = vec![latest[o]; n_sims];
             for (j, &(_, age)) in keys.iter().enumerate().filter(|&(j, _)| at[j] == o) {
                 for (i, total) in running.iter_mut().enumerate() {
                     *total += value(i, j);
@@ -570,6 +579,40 @@ pub(crate) fn from_summary(
     triangle: &Triangle,
     column: &str,
 ) -> Result<CompletedTriangle> {
+    let segment = history(fit, triangle, column)?;
+    let ages = &fit.development.development;
+    let oldest = ages.last().copied().unwrap_or(0);
+    let has_tail_age = summary.cells.iter().any(|&(_, age)| age > oldest);
+    let rows = Rows {
+        origins: &fit.origins,
+        latest: &fit.latest,
+        latest_position: &fit.latest_position,
+        development: pattern_ages(ages, has_tail_age),
+        has_tail_age,
+    };
+    fill(&segment, rows, summary, levels, column)
+}
+
+/// The rows of a completed triangle: each origin's latest value and its
+/// position, and the ages of the grid, past the observed ones those the
+/// fit projects to.
+pub(crate) struct Rows<'a> {
+    pub(crate) origins: &'a [Period],
+    pub(crate) latest: &'a [f64],
+    pub(crate) latest_position: &'a [usize],
+    pub(crate) development: Vec<Lag>,
+    pub(crate) has_tail_age: bool,
+}
+
+/// The completed triangle of the observed `segment` on the grid of `rows`,
+/// each projected cell from `summary` at `levels` as [`from_summary`].
+pub(crate) fn fill(
+    segment: &Segment,
+    rows: Rows<'_>,
+    summary: &CellSummary,
+    levels: &[f64],
+    column: &str,
+) -> Result<CompletedTriangle> {
     let levels = if levels.is_empty() {
         &summary.levels[..]
     } else {
@@ -577,22 +620,24 @@ pub(crate) fn from_summary(
     };
     check_levels(levels)?;
     let picks = summary.positions(levels)?;
-    let segment = history(fit, triangle, column)?;
-    let ages = &fit.development.development;
-    let oldest = ages.last().copied().unwrap_or(0);
-    let has_tail_age = summary.cells.iter().any(|&(_, age)| age > oldest);
-    let development = pattern_ages(ages, has_tail_age);
+    let Rows {
+        origins,
+        latest,
+        latest_position,
+        development,
+        has_tail_age,
+    } = rows;
     let nd = development.len();
-    let (mut values, mut status) = observed(&segment, &fit.latest_position, nd);
+    let (mut values, mut status) = observed(segment, latest_position, nd);
     let nl = summary.levels.len();
     let mut std_dev = vec![None; values.len()];
     let mut percentiles = vec![None; values.len() * levels.len()];
-    let mut ultimate = fit.latest.clone();
+    let mut ultimate = latest.to_vec();
     let mut next_cell = 0;
-    for (o, &l) in fit.latest_position.iter().enumerate() {
+    for (o, &l) in latest_position.iter().enumerate() {
         let mut next = l + 1;
         while let Some(&(origin, age)) = summary.cells.get(next_cell) {
-            if origin != fit.origins[o] {
+            if origin != origins[o] {
                 break;
             }
             if development.get(next) != Some(&age) {
@@ -600,7 +645,7 @@ pub(crate) fn from_summary(
                     "origin {}'s cells are not its ages after the latest in order (age {age} \
                      where {:?} was expected): give the cells of the fit the triangle was fitted \
                      with",
-                    fit.origins[o],
+                    origins[o],
                     development.get(next)
                 )));
             }
@@ -619,7 +664,7 @@ pub(crate) fn from_summary(
             return Err(err(format!(
                 "origin {} has {} cells after its latest age, not {}: give the cells of the fit \
                  the triangle was fitted with",
-                fit.origins[o],
+                origins[o],
                 next - l - 1,
                 nd - l - 1
             )));
@@ -634,10 +679,10 @@ pub(crate) fn from_summary(
     }
     Ok(CompletedTriangle {
         column: column.to_string(),
-        origins: fit.origins.clone(),
+        origins: origins.to_vec(),
         development,
         has_tail_age,
-        latest_position: fit.latest_position.clone(),
+        latest_position: latest_position.to_vec(),
         values,
         status,
         ultimate,
@@ -664,7 +709,7 @@ pub(crate) fn from_cell_draws(
     } else {
         levels
     };
-    let summary = CellSummary::of_cells(fit, cells, levels)?;
+    let summary = CellSummary::of_cells(&fit.origins, &fit.latest, cells, levels)?;
     from_summary(fit, &summary, levels, triangle, column)
 }
 
@@ -999,5 +1044,101 @@ impl crate::bayes::BayesBfNormalisedFit {
             column,
             "BayesBfNormalisedFit::completed",
         )
+    }
+}
+
+#[cfg(feature = "bayes")]
+impl crate::bayes::HierarchicalBfFit {
+    /// The completed triangle of one program, with each projected cell's
+    /// spread over the posterior predictive simulations: `triangle` is
+    /// that program's (choose it with
+    /// [`Triangle::select`](crate::Triangle::select)), and its rows run to
+    /// the fit's last age, [`ages`](Self::ages), the ages past the
+    /// program's own projected too. The cells come from the program's
+    /// [`cell_summary`](crate::bayes::HierarchicalBfProgram::cell_summary),
+    /// kept at
+    /// [`HierarchicalBf::cell_levels`](crate::bayes::HierarchicalBf::cell_levels),
+    /// or from the cells of
+    /// [`HierarchicalBf::fit_with_cells`](crate::bayes::HierarchicalBf::fit_with_cells),
+    /// as [`OdpBootstrapFit::completed`] reads them; each row's last mean is
+    /// the latest value plus the mean simulated reserve.
+    ///
+    /// Fails with [`Error::Completed`] when `triangle` is not one of the
+    /// fit's programs as it was fitted, and as
+    /// [`OdpBootstrapFit::completed`].
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        let [label] = triangle.index() else {
+            return Err(err(format!(
+                "HierarchicalBfFit::completed needs the triangle of one program, and this one                  has {}: choose one with select()",
+                triangle.index().len()
+            )));
+        };
+        let program = self
+            .programs
+            .iter()
+            .find(|p| &p.label == label)
+            .ok_or_else(|| {
+                err(format!(
+                    "the triangle's segment {:?} is none of the fit's programs",
+                    label.parts()
+                ))
+            })?;
+        let segment = triangle.segment(column)?;
+        if segment.origins != program.origins || !self.ages.starts_with(&segment.ages) {
+            return Err(err(format!(
+                "the triangle's column {column:?} has origins {:?} and ages {:?}, the program                  origins {:?} on ages {:?}: give the triangle and column the fit was made on",
+                segment.origins, segment.ages, program.origins, self.ages
+            )));
+        }
+        let mut latest_position = Vec::with_capacity(program.origins.len());
+        for (o, origin) in program.origins.iter().enumerate() {
+            let (position, value) = segment.latest(o)?;
+            if value != program.latest[o] {
+                return Err(err(format!(
+                    "origin {origin}'s latest value in column {column:?} is not the fit's: give                      the triangle and column the fit was made on"
+                )));
+            }
+            latest_position.push(position);
+        }
+        let rows = || Rows {
+            origins: &program.origins,
+            latest: &program.latest,
+            latest_position: &latest_position,
+            development: self.ages.clone(),
+            has_tail_age: false,
+        };
+        let covers = |s: &CellSummary| levels.iter().all(|l| s.levels.contains(l));
+        let part = match &self.cells {
+            Some(cells) => crate::bootstrap_cells::segment_part(cells, label)?,
+            None => None,
+        };
+        match (&program.cell_summary, part, &self.cells) {
+            (Some(s), _, _) if covers(s) => fill(&segment, rows(), s, levels, column),
+            (_, Some(cells), _) => {
+                let levels = if levels.is_empty() {
+                    &DEFAULT_LEVELS[..]
+                } else {
+                    levels
+                };
+                let summary =
+                    CellSummary::of_cells(&program.origins, &program.latest, &cells, levels)?;
+                fill(&segment, rows(), &summary, levels, column)
+            }
+            // Kept cells with none in this program: nothing to project.
+            (_, None, Some(_)) => fill(
+                &segment,
+                rows(),
+                &CellSummary::empty(levels, self.reserves.n_sims()),
+                levels,
+                column,
+            ),
+            (Some(s), None, None) => fill(&segment, rows(), s, levels, column),
+            (None, None, None) => Err(no_cells("HierarchicalBfFit::completed")),
+        }
     }
 }

@@ -12,6 +12,7 @@ from prospicio.reserving import (
     BayesBf,
     BayesBfNormalised,
     BayesOdp,
+    HierarchicalBf,
     NotSupportedError,
     Triangle,
 )
@@ -125,3 +126,49 @@ def test_bayes_bf_normalised_keeps_each_cells_summary_without_the_draws():
     other = kept.completed(tri, "paid")
     for a, b in zip(full.std_dev, other.std_dev):
         assert a == pytest.approx(b, nan_ok=True)
+
+
+def programs():
+    """Two programs, the second thin: it observes 24 months, the panel 36."""
+    return Triangle.from_long(
+        [2021, 2021, 2021, 2022, 2022, 2023, 2022, 2022, 2023],
+        [12, 24, 36, 12, 24, 12, 12, 24, 12],
+        {
+            "paid": [100.0, 150.0, 170.0, 110.0, 172.0, 130.0, 55.0, 80.0, 60.0],
+            "premium": [250.0] * 3 + [270.0] * 2 + [290.0] + [120.0] * 2 + [130.0],
+        },
+        keys={"program": ["a"] * 6 + ["b"] * 3},
+    )
+
+
+def test_hierarchical_bf_completes_each_program_to_the_last_age():
+    tri = programs()
+    model = HierarchicalBf(
+        apriori=0.7, level_cv=0.2, chains=2, tune=200, draws=200, n_sims=400, seed=1
+    )
+    assert model.cell_levels == [0.05, 0.5, 0.95]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = model.fit(tri, "paid", "premium")
+        kept = model.fit(tri, "paid", "premium", cells=True)
+    assert plain.cells is None
+    assert kept.cells.dims == ["program", "origin", "development"]
+    assert plain.reserves.draw_matrix() == kept.reserves.draw_matrix()
+    # The thin program's rows run to 36 months.
+    b = plain.completed(tri, "paid", program="b")
+    assert b.development == [12, 24, 36]
+    assert b.status[0] == ["observed", "observed", "projected"]
+    other = kept.completed(tri.select(program="b"), "paid")
+    for x, y in zip(b.std_dev, other.std_dev):
+        assert x == pytest.approx(y, nan_ok=True)
+    # The dict form, as fit takes it.
+    a = tri.select(program="a")
+    assert plain.completed({"a": a}, "paid", program="a").values == plain.completed(
+        tri, "paid", program="a"
+    ).values
+    with pytest.raises(ValueError, match="none of the fit"):
+        plain.completed(tri, "paid", program="z")
+    with pytest.raises(ValueError, match="one program"):
+        plain.completed(tri, "paid")
+    with pytest.raises(ValueError, match="cell_levels"):
+        HierarchicalBf(cell_levels=[2.0])
