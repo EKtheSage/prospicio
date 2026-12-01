@@ -130,7 +130,9 @@ mod prospicio_native {
         PyPredictiveDistribution, PySampled, from_json, to_json,
     };
     #[pymodule_export]
-    use super::earned::{calendar_windows, earned_exposure, in_force};
+    use super::earned::{
+        PyShortRate, PyShortRateTable, calendar_windows, earned_exposure, in_force,
+    };
     #[pymodule_export]
     use super::emod::{experience_ratio_modification, split_plan_modification};
     #[pymodule_export]
@@ -277,7 +279,10 @@ mod prospicio_native {
     #[pymodule_export]
     use super::reserving_separation::{PySeparation, PySeparationFit};
     #[pymodule_export]
-    use super::retro::{PyInsuranceCharge, PyRetroPlan};
+    use super::retro::{
+        PyDeductiblePlan, PyDeductibleQuote, PyDividendPlan, PyDividendResult, PyInsuranceCharge,
+        PyRetroPlan,
+    };
     #[pymodule_export]
     use super::risk::{
         PyAllocation, PyArchimedeanCopula, PyDistortion, PyGaussianCopula, PyGpd,

@@ -946,8 +946,12 @@ impl DividendPlan {
         self.premium
     }
 
-    /// The dividend `D(L)` for the losses `L` at the threshold `L_0`.
+    /// The dividend `D(L)` for the losses `L` at the threshold `L_0`; NaN
+    /// when either is NaN.
     pub fn dividend(&self, threshold: f64, loss: f64) -> f64 {
+        if threshold.is_nan() || loss.is_nan() {
+            return f64::NAN;
+        }
         let sliding = (self.share * (threshold - loss).max(0.0)).min(self.maximum);
         self.flat * self.premium + sliding
     }
@@ -1012,7 +1016,9 @@ impl DividendPlan {
     ///
     /// Fails when the target is above the premium less the flat dividend
     /// (no threshold pays so little), or at or below it less the cap on the
-    /// sliding dividend (no threshold pays so much).
+    /// sliding dividend (no threshold pays so much). A target within four
+    /// ulps of the premium of either bound is taken as on it, since
+    /// `P (1 - f)` and `P - f P` can differ in the last place.
     pub fn balance(&self, charge: &InsuranceCharge, net_premium: f64) -> Result<DividendResult> {
         if !net_premium.is_finite() {
             return Err(Error::InvalidParameter {
@@ -1023,23 +1029,29 @@ impl DividendPlan {
         }
         let flat = self.flat * self.premium;
         let needed = self.premium - net_premium;
-        if needed < flat {
+        // The bounds are rounded sums and products, so a target written as
+        // `P (1 - f)` can fall an ulp outside them: a target within a few
+        // ulps of the premium of a bound is taken as on it.
+        let slack = 4.0 * f64::EPSILON * self.premium;
+        if needed < flat - slack {
             return Err(Error::Data(format!(
                 "the net premium {net_premium} is above the premium less the flat dividend \
                  ({}): no threshold balances the plan",
                 self.premium - flat
             )));
         }
-        if needed == flat {
+        if needed <= flat {
             return self.result(charge, 0.0);
         }
-        if needed > flat + self.maximum {
+        let most = flat + self.maximum;
+        if needed > most + slack {
             return Err(Error::Data(format!(
                 "the net premium {net_premium} is below the premium less the most \
                  dividend the plan pays ({}): no threshold balances the plan",
                 self.premium - flat - self.maximum
             )));
         }
+        let needed = needed.min(most);
         let big_e = charge.expected();
         let short = |threshold: f64| self.expected_dividend(charge, threshold) < needed;
         // E ψ(L_0 / E) ≥ L_0 − E, so the uncapped sliding dividend is at

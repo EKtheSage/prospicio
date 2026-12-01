@@ -18,8 +18,11 @@ PremiumAdjustment, Cashflows) and the deal valued after binding
 (DealRun, DealBook, BookCashflows), and bonus-malus scales as Markov
 chains (BonusMalus), and retrospective rating: the insurance charge and
 savings of an aggregate (InsuranceCharge: Table M, Table L) and the basic
-premium that balances a plan (RetroPlan), and earned exposure from policy
-dates (earned_exposure, calendar_windows, in_force), and the experience
+premium that balances a plan (RetroPlan), a large deductible plan
+(DeductiblePlan, DeductibleQuote) and a participating dividend plan
+(DividendPlan, DividendResult), and earned exposure from policy
+dates (earned_exposure, calendar_windows, in_force) with short-rate
+cancellations (ShortRate, ShortRateTable) and audit adjustments, and the experience
 modifications of the workers compensation split plan
 (split_plan_modification) and the general liability experience ratio plan
 (experience_ratio_modification)."""
@@ -37,7 +40,11 @@ from .prospicio_native import (
     CollectiveModel,
     DealBook,
     DealRun,
+    DeductiblePlan,
+    DeductibleQuote,
     DevelopmentPattern,
+    DividendPlan,
+    DividendResult,
     ElfTable,
     Forward,
     IlfTable,
@@ -67,6 +74,8 @@ from .prospicio_native import (
     RateLevel,
     RetroPlan,
     RiskProfile,
+    ShortRate,
+    ShortRateTable,
     StandAlone,
     Valuation,
     TabulatedCurve,
@@ -183,6 +192,12 @@ __all__ = [
     "split_plan_modification",
     "experience_ratio_modification",
     "RetroPlan",
+    "DeductiblePlan",
+    "DeductibleQuote",
+    "DividendPlan",
+    "DividendResult",
+    "ShortRate",
+    "ShortRateTable",
     "PaymentPattern",
     "PayoutPrice",
     "price_over_payout",

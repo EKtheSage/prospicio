@@ -31,11 +31,13 @@ every day are missing (#981):
    Table M), and the plan parameters that balance a retrospective plan to
    the guaranteed-cost premium.
 
-Out of scope for #981, kept as Next items: short-rate cancellation
-penalties and audit premium adjustments, the bureau's own tables (decision
-(b)), schedule rating, large deductible and dividend plans (which reuse the
-charge and savings), loss-sensitive plans with several adjustments over
-time, and paid-loss retros.
+Out of scope for #981: the bureau's own tables (decision (b)), schedule
+rating, loss-sensitive plans with several adjustments over time, and
+paid-loss retros. Short-rate cancellations and audit premium adjustments
+(`[earned-short-rate]`), and large deductible and dividend plans, which
+reuse the charge and savings (`[retro-deductible-dividend]`), followed as
+Next items and are built (decisions (d) and (m), items 9 and 10 below),
+with their Python and R bindings (#1219).
 
 ## What exists
 
@@ -322,7 +324,10 @@ PRs, on the allow-list until then, as the reinsurer panel was; `earned`
 is bound the same way after its two Rust PRs (`[earned-bindings]`), and
 `emod` gets its bindings in the PR that adds each type (`pricing` module
 files), with dates as ISO strings in R and Excel and as
-`datetime.date` or ISO strings in Python.
+`datetime.date` or ISO strings in Python. The later Rust PRs left
+`DeductiblePlan`, `DeductibleQuote`, `DividendPlan`, `DividendResult`,
+`ShortRate` and `ShortRateTable` on the allow-list for a bindings PR of
+its own, which is #1219 (item 11 below).
 
 ## Decisions
 
@@ -352,7 +357,7 @@ Proposed for the user's acceptance; each has a recommendation.
   earned, and unearned rolls forward as opening plus written less earned.
 - (d) **A cancellation earns pro rata to its date.** The return premium
   under a short-rate table is a premium accounting matter, not an
-  exposure one; it stays a Next item. *Recommended.* As built
+  exposure one, so `cancelled` stays pro rata and the short rate is a separate call. *Recommended.* As built
   (`[earned-short-rate]`): `cancelled` stays pro rata, for exposures and
   premiums alike, and `cancelled_short_rate(date, &ShortRate)` is the
   premium's short-rate cancellation. `ShortRate::Penalty(p)` keeps a share
@@ -375,7 +380,16 @@ Proposed for the user's acceptance; each has a recommendation.
   `unearned_at` leaves it out. Tests in
   `validation/tests/pricing_earned_short_rate.rs` check hand-computed
   cases and the roll-forward in every year, quarter and month for all
-  three methods.
+  three methods. Python and R (#1219): policies cross as columns, so a
+  short-rate cancellation is the `short_rate` argument of
+  `earned_exposure` beside `cancellation` (a number is a penalty;
+  Python's `ShortRate.penalty` and `ShortRate.table` objects, a
+  `ShortRateTable` or `None` are accepted per policy; R takes a numeric
+  vector with `NA`, or a list of penalties, `short_rate_table()`s and
+  `NULL`), and an audit is a row of `audits` beside `changes` (position
+  of the policy, date, signed amount; from 0 in Python, from 1 in R). A
+  policy with a short rate needs a cancellation date, and the table
+  checks of `ShortRateTable::new` apply unchanged.
 - (e) **Endorsements are changes in the annual amount from a date.** A
   change of exposure and a change of premium are both this. An
   endorsement that changes the expiration date is a cancellation followed
@@ -475,8 +489,22 @@ Proposed for the user's acceptance; each has a recommendation.
   from the premium less the flat dividend down to and including the premium
   less the flat dividend and the cap (a bounded loss distribution reaches
   the cap at a finite threshold; an unbounded one only approaches it, and a
-  target it never reaches in `f64` is refused); solving for the
-  share or the premium is left until a plan needs it.
+  target it never reaches in `f64` is refused; a target within four ulps of
+  the premium of either bound is taken as on it, since `P (1 - f)` and
+  `P - f P` can differ in the last place); solving for the
+  share or the premium is left until a plan needs it. Python and R
+  (#1219): `DeductiblePlan(expected_loss, aggregate_limit, expense,
+  loss_conversion, tax_multiplier, uncollectible)` with `quote(charge)`
+  giving a `DeductibleQuote`, and `DividendPlan(premium, share, flat,
+  maximum)` with `dividend`, `evaluate(charge, threshold)` and
+  `balance(charge, net_premium)` giving a `DividendResult`, all fields
+  properties; R follows `retro_balance()` in taking the aggregate and the
+  plan's parameters in one call: `deductible_quote()`, `dividend_evaluate()`,
+  `dividend_balance()`, each with the `unlimited_expected` that turns the
+  aggregate into a Table L, and `dividend_paid()`, which takes losses rather
+  than an aggregate. The realized dividend in Python and R refuses a loss or
+  a threshold that is missing or not finite (NaN would otherwise read as no
+  sliding dividend and pay the flat one); in Rust a NaN gives NaN.
 
 ## Validation
 
@@ -589,6 +617,21 @@ Stacked, each on the one before:
    `experience_ratio_modification()` (data frames in, a list out; from 1).
    No public exhibit exists, so decision (l) below records how it is
    checked (`validation/tests/pricing_emod_ratio.rs`).
+9. Short-rate cancellations and audit adjustments (`[earned-short-rate]`):
+   `Policy::cancelled_short_rate`, `Policy::audited`, `ShortRate` and
+   `ShortRateTable`, decision (d). Done.
+10. Large deductible and dividend plans (`[retro-deductible-dividend]`):
+   `DeductiblePlan`, `DeductibleQuote`, `DividendPlan` and `DividendResult`,
+   decision (m). Done.
+11. Python and R bindings for items 9 and 10 (#1219), their tests in new
+   files, the six allow-list entries removed. Done: `DeductiblePlan`,
+   `DeductibleQuote`, `DividendPlan`, `DividendResult`, `ShortRate` and
+   `ShortRateTable` in `prospicio.pricing`, the `short_rate` and `audits`
+   arguments of `earned_exposure`; `deductible_quote()`,
+   `dividend_evaluate()`, `dividend_balance()`, `dividend_paid()`,
+   `short_rate_table()`, `short_rate_earned_share()` and
+   `short_rate_retained()` in R, and the same two arguments of
+   `earned_exposure()`.
 
 Every PR appends a Done bullet repeating its own Next id to
 `docs/lanes/done/aggregate.md`, adds a knowledge fragment (or says it
@@ -599,7 +642,8 @@ taught nothing new), and a changelog fragment under "Pricing".
 The Next items with ids in `docs/lanes/aggregate.md`: `[retro-charge]`,
 `[retro-limited]`, `[retro-balance]`, `[retro-bindings]`, `[earned-daily]`,
 `[earned-endorsements]`, `[earned-bindings]`, `[emod-split]`, `[emod-ratio]`, and after #981:
-`[earned-short-rate]`, `[retro-deductible-dividend]`.
+`[earned-short-rate]`, `[retro-deductible-dividend]`, all done, with their
+bindings (#1219).
 
 ## Sources
 

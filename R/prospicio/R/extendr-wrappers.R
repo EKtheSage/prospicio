@@ -143,6 +143,8 @@ cumulative_loss_ratio_rust <- function(loss_ratios, premiums) rust_native_result
 
 day_hour_times_rust <- function(days, hours) rust_native_result(.Call(wrap__day_hour_times_rust, days, hours))
 
+deductible_quote_rust <- function(aggregate, unlimited_expected, expected_loss, aggregate_limit, expense, loss_conversion, tax_multiplier, uncollectible) rust_native_result(.Call(wrap__deductible_quote_rust, aggregate, unlimited_expected, expected_loss, aggregate_limit, expense, loss_conversion, tax_multiplier, uncollectible))
+
 dglm_fit_design <- function(x, names, y, offset, weights, z, dispersion_names, dispersion_offset, family_name, link_name, power, link_power, method) rust_native_result(.Call(wrap__dglm_fit_design, x, names, y, offset, weights, z, dispersion_names, dispersion_offset, family_name, link_name, power, link_power, method))
 
 discount_factor_rust <- function(maturities, rates, t) rust_native_result(.Call(wrap__discount_factor_rust, maturities, rates, t))
@@ -159,6 +161,12 @@ dist_to_json_rust <- function(dist) rust_native_result(.Call(wrap__dist_to_json_
 
 distortion_envelope_rust <- function(x, premium, s, assets) rust_native_result(.Call(wrap__distortion_envelope_rust, x, premium, s, assets))
 
+dividend_balance_rust <- function(aggregate, unlimited_expected, premium, share, flat, maximum, net_premium) rust_native_result(.Call(wrap__dividend_balance_rust, aggregate, unlimited_expected, premium, share, flat, maximum, net_premium))
+
+dividend_evaluate_rust <- function(aggregate, unlimited_expected, premium, share, flat, maximum, threshold) rust_native_result(.Call(wrap__dividend_evaluate_rust, aggregate, unlimited_expected, premium, share, flat, maximum, threshold))
+
+dividend_paid_rust <- function(premium, share, flat, maximum, threshold, loss) rust_native_result(.Call(wrap__dividend_paid_rust, premium, share, flat, maximum, threshold, loss))
+
 double_lift_rust <- function(y, pred_a, pred_b, exposure, bands) rust_native_result(.Call(wrap__double_lift_rust, y, pred_a, pred_b, exposure, bands))
 
 draws_loo_rust <- function(values, n_iter, n_chain, names, prefix) rust_native_result(.Call(wrap__draws_loo_rust, values, n_iter, n_chain, names, prefix))
@@ -167,7 +175,7 @@ draws_summary_rust <- function(values, n_iter, n_chain, names) rust_native_resul
 
 dyadic_lattice_step_rust <- function(atoms, depth) rust_native_result(.Call(wrap__dyadic_lattice_step_rust, atoms, depth))
 
-earned_exposure_rust <- function(effective, expiration, amount, bounds, kind, method, valuation, label, change_policy, change_date, change_amount, cancellation) rust_native_result(.Call(wrap__earned_exposure_rust, effective, expiration, amount, bounds, kind, method, valuation, label, change_policy, change_date, change_amount, cancellation))
+earned_exposure_rust <- function(effective, expiration, amount, bounds, kind, method, valuation, label, change_policy, change_date, change_amount, cancellation, short_rate_penalty, short_rate_elapsed, short_rate_earned, audit_policy, audit_date, audit_amount) rust_native_result(.Call(wrap__earned_exposure_rust, effective, expiration, amount, bounds, kind, method, valuation, label, change_policy, change_date, change_amount, cancellation, short_rate_penalty, short_rate_elapsed, short_rate_earned, audit_policy, audit_date, audit_amount))
 
 elastic_net_cv_design <- function(x, names, y, offset, weights, family_name, link_name, alpha, lambdas, nlambda, min_ratio, standardize, penalty_factor, lower_limits, upper_limits, gammas, theta, power, link_power, foldid) rust_native_result(.Call(wrap__elastic_net_cv_design, x, names, y, offset, weights, family_name, link_name, alpha, lambdas, nlambda, min_ratio, standardize, penalty_factor, lower_limits, upper_limits, gammas, theta, power, link_power, foldid))
 
@@ -554,6 +562,12 @@ severity_fit_rust <- function(family, losses, reporting, censored, weights, uppe
 shap_exact_rust <- function(values, n, m) rust_native_result(.Call(wrap__shap_exact_rust, values, n, m))
 
 shapley_rust <- function(pd, cost) rust_native_result(.Call(wrap__shapley_rust, pd, cost))
+
+short_rate_earned_share_rust <- function(elapsed, earned, at) rust_native_result(.Call(wrap__short_rate_earned_share_rust, elapsed, earned, at))
+
+short_rate_retained_rust <- function(penalty, elapsed, earned, at) rust_native_result(.Call(wrap__short_rate_retained_rust, penalty, elapsed, earned, at))
+
+short_rate_table_rust <- function(elapsed, earned) rust_native_result(.Call(wrap__short_rate_table_rust, elapsed, earned))
 
 simulate_from_means_rust <- function(family_name, theta, power, means, n_rows, dispersion, weights, n_sims, seed) rust_native_result(.Call(wrap__simulate_from_means_rust, family_name, theta, power, means, n_rows, dispersion, weights, n_sims, seed))
 

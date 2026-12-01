@@ -396,3 +396,32 @@ fn a_threshold_far_above_the_cap_pays_the_whole_cap() {
     let result = plan.evaluate(&table, big).unwrap();
     assert_eq!(result.expected_dividend, 1.0);
 }
+
+#[test]
+fn a_target_written_at_a_bound_balances() {
+    // 100 (1 - 0.07) is 93, an ulp above 100 - 0.07 * 100: the premium
+    // less the flat dividend, which the threshold 0 pays.
+    let table = InsuranceCharge::from_sample(&[1.0]).unwrap();
+    let plan = DividendPlan::new(100.0, 0.5, 0.07, f64::INFINITY).unwrap();
+    let balanced = plan.balance(&table, 93.0).unwrap();
+    assert_eq!(balanced.threshold, 0.0);
+    assert!(near(balanced.net_premium, 93.0, 1e-12));
+    assert_eq!(plan.evaluate(&table, 0.0).unwrap(), balanced);
+    assert!(plan.balance(&table, 93.000001).is_err());
+    // 100 - 98.8 is a few ulps above 0.01 * 100 + 0.2: the most the plan
+    // pays, reached at a threshold of 10.2 when every outcome is 10.
+    let table = InsuranceCharge::from_sample(&[10.0]).unwrap();
+    let plan = DividendPlan::new(100.0, 1.0, 0.01, 0.2).unwrap();
+    let balanced = plan.balance(&table, 98.8).unwrap();
+    assert!(near(balanced.threshold, 10.2, 1e-9), "{}", balanced.threshold);
+    assert!(near(balanced.net_premium, 98.8, 1e-12));
+    assert!(plan.balance(&table, 98.799999).is_err());
+}
+
+#[test]
+fn a_missing_loss_or_threshold_pays_no_dividend_but_nan() {
+    let plan = DividendPlan::new(100.0, 0.5, 0.1, f64::INFINITY).unwrap();
+    assert_eq!(plan.dividend(60.0, 40.0), 20.0);
+    assert!(plan.dividend(60.0, f64::NAN).is_nan());
+    assert!(plan.dividend(f64::NAN, 40.0).is_nan());
+}

@@ -16,7 +16,9 @@ earned_exposure(
   valuation = NULL,
   label = NULL,
   changes = NULL,
-  cancellation = NULL
+  cancellation = NULL,
+  short_rate = NULL,
+  audits = NULL
 )
 
 in_force_amount(
@@ -52,10 +54,21 @@ month" rule: every policy date at mid-month).}
 
 \item{changes}{Mid-term changes: a data frame with columns \code{policy} (the
 position of the policy, from 1), \code{date} and \code{amount} (the full-term
-amount from that date); \code{NULL} for none.}
+amount from that date); \code{NULL} for none. The policy is a number, not a
+factor or a label, and a missing or unknown column is an error.}
 
 \item{cancellation}{A cancellation date a policy, the first day not in
 force, \code{NA} for a policy not cancelled; \code{NULL} for none.}
+
+\item{short_rate}{A short-rate cancellation a policy: a numeric vector of
+penalties (\code{NA} for none), or a list with a penalty, a
+\code{\link[=short_rate_table]{short_rate_table()}} or \code{NULL} for each policy. A policy with a short
+rate needs a \code{cancellation} date; \code{NULL} for none.}
+
+\item{audits}{Audit adjustments: a data frame with columns \code{policy} (the
+position of the policy, from 1), \code{date} and \code{amount} (signed); \code{NULL}
+for none. As for \code{changes}, the policy is a number and the columns are
+exactly these.}
 
 \item{at}{Dates at which to take the in-force amount.}
 
@@ -92,6 +105,15 @@ the term still to run. A cancellation is written back on the last day in
 force. So a calendar period's written amount can be negative, while a
 policy period holds everything its policies wrote, net.
 
+A cancellation is pro rata unless the policy has a \code{short_rate}: then
+the insurer keeps a share of the pro-rata unearned premium, as a fixed
+penalty (a number in \verb{[0, 1]}: 0.1 returns 90\% of pro rata) or from a
+\code{\link[=short_rate_table]{short_rate_table()}} of the earned share by the share of the term
+elapsed. The return written on the last day in force is the pro-rata
+unearned premium less the share kept, which is earned that day. An audit
+adjusts the premium on its date by a signed amount, written and earned at
+once, so it is never unearned nor in force.
+
 \code{in_force_amount()} is the amount in force on each of some dates: the
 full-term amounts, as they stand that day, of the policies effective on
 or before it and not yet expired or cancelled.
@@ -110,6 +132,15 @@ earned_exposure(effective, expiration, rep(1, 6), years, method = "half_month")
 # The fourth policy cancelled after nine months.
 earned_exposure(effective, expiration, rep(1, 6), years, method = "half_month",
                 cancellation = c(NA, NA, NA, "2012-04-01", NA, NA))$written
+
+# The same cancellation short rate, keeping 10\% of the unearned premium.
+earned_exposure(effective, expiration, rep(1, 6), years, method = "half_month",
+                cancellation = c(NA, NA, NA, "2012-04-01", NA, NA),
+                short_rate = c(NA, NA, NA, 0.1, NA, NA))$written
+
+# A deposit premium of 1,000 for 2023, audited at 1,150 in March 2024.
+earned_exposure("2023-01-01", "2024-01-01", 1000, calendar_windows(2023, 2024),
+                audits = data.frame(policy = 1, date = "2024-03-15", amount = 150))$earned
 
 in_force_amount(effective, expiration, rep(1, 6), c("2011-01-01", "2011-06-15"))
 }

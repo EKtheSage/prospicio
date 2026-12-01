@@ -319,8 +319,15 @@ reference:
     contents:
       - calendar_windows
       - earned_exposure
+      - short_rate_earned_share
+      - short_rate_retained
+      - short_rate_table
   - title: Retrospective rating
     contents:
+      - deductible_quote
+      - dividend_balance
+      - dividend_evaluate
+      - dividend_paid
       - insurance_charge
       - retro_balance
   - title: Experience modification
