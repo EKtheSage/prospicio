@@ -897,6 +897,8 @@ impl Triangle {
         seed: f64,
         target_accept: f64,
         max_depth: f64,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<BayesOdpFit> {
         let boot = bootstrap(n_sims, seed, process, SegmentDependence::Independent)?;
         let model = BayesOdp {
@@ -914,9 +916,15 @@ impl Triangle {
             },
             n_sims: boot.n_sims,
             seed: boot.seed,
+            cell_levels,
             ..BayesOdp::default()
         };
-        let inner = model.fit(&self.inner, column).map_err(to_r)?;
+        let inner = if cells {
+            model.fit_with_cells(&self.inner, column)
+        } else {
+            model.fit(&self.inner, column)
+        }
+        .map_err(to_r)?;
         Ok(BayesOdpFit { inner })
     }
 
@@ -942,6 +950,8 @@ impl Triangle {
         max_depth: f64,
         dependence: &str,
         spearman: Nullable<Vec<f64>>,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<BayesOdpFits> {
         let dependence = segment_dependence(dependence, spearman)?;
         let boot = bootstrap(n_sims, seed, process, SegmentDependence::Independent)?;
@@ -961,8 +971,14 @@ impl Triangle {
             n_sims: boot.n_sims,
             seed: boot.seed,
             dependence,
+            cell_levels,
         };
-        let inner = model.fit_segments(&self.inner, column).map_err(to_r)?;
+        let inner = if cells {
+            model.fit_segments_with_cells(&self.inner, column)
+        } else {
+            model.fit_segments(&self.inner, column)
+        }
+        .map_err(to_r)?;
         Ok(BayesOdpFits { inner })
     }
 
@@ -993,7 +1009,7 @@ impl Triangle {
             .one_year(&self.inner, column, &settings)
             .map_err(to_r)?;
         Ok(BayesOneYearFit {
-            inner: BayesOneYearOf::Odp(inner),
+            inner: BayesOneYearOf::Odp(Box::new(inner)),
         })
     }
 
@@ -1558,7 +1574,7 @@ impl Triangle {
             .one_year(&self.inner, column, exposure, &settings)
             .map_err(to_r)?;
         Ok(BayesOneYearFit {
-            inner: BayesOneYearOf::Bf(inner),
+            inner: BayesOneYearOf::Bf(Box::new(inner)),
         })
     }
 
@@ -1639,7 +1655,7 @@ impl Triangle {
         }
         .map_err(to_r)?;
         Ok(BayesOneYearFit {
-            inner: BayesOneYearOf::BfNormalised(inner),
+            inner: BayesOneYearOf::BfNormalised(Box::new(inner)),
         })
     }
 

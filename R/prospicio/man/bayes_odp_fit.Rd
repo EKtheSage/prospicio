@@ -20,7 +20,9 @@ bayes_odp(
   n_sims = 10000,
   seed = 0,
   target_accept = 0.95,
-  max_depth = 10
+  max_depth = 10,
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -58,6 +60,20 @@ adaptation; above NUTS's usual 0.8, which on triangles such as RAA
 usually leaves a few divergent transitions.}
 
 \item{max_depth}{Largest NUTS tree depth.}
+
+\item{cells}{Whether to keep each future cell's simulated incremental
+value in the fit's \code{cells} (a \link{predictive_distribution} with
+dimensions \code{origin} and \code{development}, each origin's cells summing to
+its reserve in every simulation); the reserves are the same, bit for
+bit, with and without them. They take \code{n_sims} times the number of
+future cells in memory, and it is an error when the triangle has no
+future cell.}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each projected cell's simulated cumulative value summarised
+(with its mean and standard deviation) for \code{\link[=completed]{completed()}}, dropping the
+draws unless \code{cells = TRUE}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}. The reserves are the same at any levels.}
 }
 \value{
 A \code{bayes_odp_fit} object.
@@ -99,7 +115,10 @@ compare it only with models of the same incremental values; it is an
 error on a triangle with a negative increment. \code{as.data.frame()},
 \code{\link[=totals_frame]{totals_frame()}}, \code{\link[=development_frame]{development_frame()}} and \code{\link[=segment]{segment()}} work as for
 \code{\link[=odp_bootstrap]{odp_bootstrap()}}, with the \code{mean} and \code{std_dev} of the posterior
-predictive reserve.
+predictive reserve. \code{cells} is \code{NULL} unless the fit was made with
+\code{cells = TRUE}, and \code{\link[=completed]{completed()}} gives the completed triangle with each
+projected cell's spread over the simulations, from the summary kept at
+\code{cell_levels} or from the cells.
 
 Errors: as \code{\link[=odp_bootstrap]{odp_bootstrap()}}; if the triangle has several segments; if a
 prior standard deviation is not positive and finite or a sampler setting

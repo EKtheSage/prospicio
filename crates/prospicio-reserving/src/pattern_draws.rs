@@ -596,6 +596,46 @@ where
     )
 }
 
+/// As [`predictive_with_patterns`], with the segment's future cells:
+/// `simulate(theta, rng, reserves, increments, cells)` also writes, when
+/// `cells` is given, each future cell's simulated incremental value in the
+/// order of `request.cells` (origin by origin, ages increasing), the same
+/// numbers the reserves sum, so that the reserves are what they are
+/// without the cells, bit for bit (`reserving-v02.md` decision 38, #1247).
+#[cfg(feature = "bayes")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn predictive_with_cells<F>(
+    posterior: &prospicio_bayes::nuts::PosteriorDraws,
+    segment: &crate::triangle::Segment,
+    request: Option<CellRequest<'_>>,
+    n_sims: usize,
+    seed: u64,
+    provenance: prospicio_prob::Provenance,
+    simulate: F,
+) -> Result<(PredictiveDistribution, DevelopmentPatterns, CellOutput)>
+where
+    F: Fn(&[f64], &mut prospicio_core::StreamRng, &mut [f64], &mut [f64], Option<&mut [f64]>)
+        + Sync,
+{
+    predictive_keyed_with_cells(
+        posterior,
+        "origin",
+        segment.origins.iter().map(|&o| vec![o.into()]).collect(),
+        origin_grain(&segment.origins),
+        segment.ages.clone(),
+        request,
+        n_sims,
+        seed,
+        provenance,
+        |theta, rng, reserves, shares, cells| {
+            simulate(theta, rng, reserves, shares, cells);
+            let mut cumulative = Vec::with_capacity(shares.len());
+            push_cumulative(shares.iter().copied(), &mut cumulative);
+            shares.copy_from_slice(&cumulative);
+        },
+    )
+}
+
 /// As [`predictive_with_patterns`], with `simulate(theta, rng, values,
 /// shares)` writing the cumulative `shares` of the posterior draw `theta`
 /// at the segment's ages itself, without drawing (Meyers' models, whose
@@ -653,7 +693,7 @@ where
 pub(crate) fn predictive_keyed_with_shares<F>(
     posterior: &prospicio_bayes::nuts::PosteriorDraws,
     dim: &str,
-    mut components: Vec<ComponentKey>,
+    components: Vec<ComponentKey>,
     grain: Grain,
     ages: Vec<Lag>,
     n_sims: usize,
@@ -664,9 +704,87 @@ pub(crate) fn predictive_keyed_with_shares<F>(
 where
     F: Fn(&[f64], &mut prospicio_core::StreamRng, &mut [f64], &mut [f64]) + Sync,
 {
+    predictive_keyed_with_cells(
+        posterior,
+        dim,
+        components,
+        grain,
+        ages,
+        None,
+        n_sims,
+        seed,
+        provenance,
+        |theta, rng, values, shares, _| simulate(theta, rng, values, shares),
+    )
+    .map(|(values, patterns, _)| (values, patterns))
+}
+
+/// What a Bayesian model's predictive simulation keeps of a segment's
+/// future cells (`reserving-v02.md` decision 38, #1247): each cell's
+/// summary at `levels` (none when empty) and, with `keep`, every cell's
+/// draws. `cells` are the segment's future cells, origin by origin, ages
+/// increasing, and `chain_ladder` gives each origin's latest value, which
+/// a cell's simulated increments accumulate from.
+#[cfg(feature = "bayes")]
+pub(crate) struct CellRequest<'a> {
+    pub(crate) cells: Vec<(Period, Lag)>,
+    pub(crate) chain_ladder: &'a crate::chain_ladder::ChainLadderFit,
+    pub(crate) levels: &'a [f64],
+    pub(crate) keep: bool,
+}
+
+/// What a predictive simulation kept of a segment's future cells
+/// ([`CellRequest`]): the summary when levels were asked for and the
+/// draws when they were to be kept.
+#[cfg(feature = "bayes")]
+#[derive(Default)]
+pub(crate) struct CellOutput {
+    pub(crate) summary: Option<crate::completed::CellSummary>,
+    pub(crate) draws: Option<crate::bootstrap_cells::CellDraws>,
+}
+
+/// As [`predictive_keyed_with_shares`], with the future cells of
+/// `request`: `simulate(theta, rng, values, shares, cells)` writes each
+/// cell's simulated increment into `cells` when it is given, which it is
+/// only when the request asks for a summary or the draws and the segment
+/// has a future cell (keeping the draws of none is an error, as in the
+/// bootstraps). The summary is read in place from the simulations' rows,
+/// the draws copied out only when kept, and the values and patterns are
+/// what they are without the cells.
+#[cfg(feature = "bayes")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn predictive_keyed_with_cells<F>(
+    posterior: &prospicio_bayes::nuts::PosteriorDraws,
+    dim: &str,
+    mut components: Vec<ComponentKey>,
+    grain: Grain,
+    ages: Vec<Lag>,
+    request: Option<CellRequest<'_>>,
+    n_sims: usize,
+    seed: u64,
+    provenance: prospicio_prob::Provenance,
+    simulate: F,
+) -> Result<(PredictiveDistribution, DevelopmentPatterns, CellOutput)>
+where
+    F: Fn(&[f64], &mut prospicio_core::StreamRng, &mut [f64], &mut [f64], Option<&mut [f64]>)
+        + Sync,
+{
+    use crate::bootstrap_cells::CellLayout;
+    use crate::completed::CellSummary;
+
     let layout = PatternLayout::new(components.len(), vec![(Label::default(), grain, ages)]);
     components.extend(layout.keys(1));
     let (offset, width) = (layout.offset(0), layout.width(0));
+    let request = request.filter(|r| r.keep || !r.levels.is_empty());
+    let cells = match &request {
+        Some(r) if r.keep || !r.cells.is_empty() => {
+            let cells =
+                CellLayout::new(components.len(), vec![(Label::default(), r.cells.clone())])?;
+            components.extend(cells.keys(1));
+            Some(cells)
+        }
+        _ => None,
+    };
     let wide = posterior.predictive(
         vec![dim.into()],
         components,
@@ -674,11 +792,33 @@ where
         seed,
         provenance,
         |theta, rng, row| {
-            let (values, shares) = row.split_at_mut(offset);
-            simulate(theta, rng, values, &mut shares[..width]);
+            let (values, rest) = row.split_at_mut(offset);
+            let (shares, cell_values) = rest.split_at_mut(width);
+            simulate(
+                theta,
+                rng,
+                values,
+                shares,
+                cells.is_some().then_some(cell_values),
+            );
         },
     )?;
-    layout.split(wide)
+    let mut output = CellOutput::default();
+    if let Some(r) = &request {
+        if !r.levels.is_empty() {
+            output.summary = Some(match &cells {
+                Some(c) => c
+                    .summaries(&wide, |_| r.chain_ladder, r.levels)?
+                    .swap_remove(0),
+                None => CellSummary::empty(r.levels, n_sims),
+            });
+        }
+        if r.keep {
+            output.draws = cells.map(|c| c.take(&wide));
+        }
+    }
+    let (values, patterns) = layout.split(wide)?;
+    Ok((values, patterns, output))
 }
 
 /// The cumulative shares at the triangle's ages from one simulation's

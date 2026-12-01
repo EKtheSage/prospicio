@@ -1,0 +1,50 @@
+suppressMessages(library(prospicio))
+source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))
+
+# The completed triangle of the Bayesian models (#1247,
+# docs/design/reserving-v02.md decision 38): cell_levels and cells on
+# bayes_odp() and bayes_odp_segments(), and completed() on their fits, as
+# python/tests/test_reserving_completed_bayes.py.
+
+raw <- utils::read.csv(validation("data", "raa.csv"), comment.char = "#")
+raa <- triangle(raw, "origin", "development", "value")
+quick <- function(tri, ...) {
+  suppressWarnings(bayes_odp(tri, chains = 2, tune = 200, draws = 200, n_sims = 400,
+                             seed = 5, ...))
+}
+
+plain <- quick(raa)
+kept <- quick(raa, cells = TRUE)
+stopifnot(is.null(plain@cells), identical(kept@cells@dims, c("origin", "development")))
+stopifnot(identical(plain@reserves@ptr$draw_matrix(), kept@reserves@ptr$draw_matrix()))
+full <- completed(plain, raa)
+stopifnot(identical(full@levels, c(0.05, 0.5, 0.95)), full@n_sims == 400L)
+other <- completed(kept, raa)
+stopifnot(identical(is.na(full@std_dev), is.na(other@std_dev)))
+near(full@std_dev[!is.na(full@std_dev)], other@std_dev[!is.na(other@std_dev)], rel = 1e-12)
+expect_error_like(completed(plain, raa, levels = 0.995), "cell_levels")
+stopifnot(!is.na(completed(kept, raa, levels = 0.995)@percentiles[10, 10, 1]))
+none <- quick(raa, cell_levels = numeric(0))
+stopifnot(identical(none@reserves@ptr$draw_matrix(), plain@reserves@ptr$draw_matrix()))
+expect_error_like(completed(none, raa), "cells")
+expect_error_like(quick(raa, cell_levels = 1.5), "cell_levels")
+
+# Over segments: the cells move with each segment's reserves, and
+# completed() needs one segment.
+both <- triangle(rbind(cbind(raw, lob = "a"), transform(cbind(raw, lob = "b"), value = 2 * value)),
+                 "origin", "development", "value", keys = "lob")
+fits <- suppressWarnings(bayes_odp_segments(both, chains = 2, tune = 200, draws = 200,
+                                            n_sims = 400, seed = 5,
+                                            dependence = "rank_correlation",
+                                            spearman = matrix(c(1, 0.6, 0.6, 1), 2)))
+kept_fits <- suppressWarnings(bayes_odp_segments(both, chains = 2, tune = 200, draws = 200,
+                                                 n_sims = 400, seed = 5,
+                                                 dependence = "rank_correlation",
+                                                 spearman = matrix(c(1, 0.6, 0.6, 1), 2),
+                                                 cells = TRUE))
+stopifnot(is.null(fits@cells), identical(kept_fits@cells@dims, c("lob", "origin", "development")))
+expect_error_like(completed(fits, both), "segment")
+b <- subset(both, lob = "b")
+x <- completed(segment(fits, lob = "b"), b)
+y <- completed(segment(kept_fits, lob = "b"), b)
+near(x@percentiles[!is.na(x@percentiles)], y@percentiles[!is.na(y@percentiles)], rel = 1e-12)

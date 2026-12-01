@@ -879,5 +879,67 @@ impl MackBootstrapFits {
     }
 }
 
+#[cfg(all(test, feature = "bayes"))]
+mod bayes_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "bayes")]
+impl crate::bayes::BayesOdpFit {
+    /// The completed triangle with each projected cell's spread over the
+    /// posterior predictive simulations, as
+    /// [`OdpBootstrapFit::completed`]: each projected cell's mean,
+    /// standard deviation and percentiles at `levels` of its simulated
+    /// cumulative value, from the fit's
+    /// [`cell_summary`](Self::cell_summary), kept at
+    /// [`BayesOdp::cell_levels`](crate::bayes::BayesOdp::cell_levels), or
+    /// the cells of
+    /// [`BayesOdp::fit_with_cells`](crate::bayes::BayesOdp::fit_with_cells)
+    /// (`reserving-v02.md` decision 38, #1247). Each row's last mean is the
+    /// latest value plus the mean simulated reserve. Errors as
+    /// [`OdpBootstrapFit::completed`].
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        from_bootstrap(
+            &self.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summary.as_ref(),
+            levels,
+            triangle,
+            column,
+            "BayesOdpFit::completed",
+        )
+    }
+}
+
+#[cfg(feature = "bayes")]
+impl crate::bayes::BayesOdpFits {
+    /// The completed triangle of a fit of one segment, as
+    /// [`BayesOdpFit::completed`](crate::bayes::BayesOdpFit::completed),
+    /// from the segment's [`cell_summaries`](Self::cell_summaries) or the
+    /// cells of
+    /// [`BayesOdp::fit_segments_with_cells`](crate::bayes::BayesOdp::fit_segments_with_cells).
+    /// Fails with [`Error::Completed`] on a fit of several segments (choose
+    /// one with [`segment`](Self::segment)).
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        let one = one_segment(&self.segments, "BayesOdpFits::completed")?;
+        from_bootstrap(
+            &one.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summaries.as_ref().and_then(|s| s.first()),
+            levels,
+            triangle,
+            column,
+            "BayesOdpFits::completed",
+        )
+    }
+}

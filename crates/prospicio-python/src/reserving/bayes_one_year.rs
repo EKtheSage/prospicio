@@ -136,9 +136,9 @@ pub(crate) struct PyBayesOneYearFit {
 
 /// The one-year view of each Bayesian model with one, by its lifetime fit.
 pub(crate) enum BayesOneYearOf {
-    Odp(BayesOneYearFit<BayesOdpFit>),
-    Bf(BayesOneYearFit<BayesBfFit>),
-    BfNormalised(BayesOneYearFit<BayesBfNormalisedFit>),
+    Odp(Box<BayesOneYearFit<BayesOdpFit>>),
+    Bf(Box<BayesOneYearFit<BayesBfFit>>),
+    BfNormalised(Box<BayesOneYearFit<BayesBfNormalisedFit>>),
     Meyers(Box<BayesOneYearFit<MeyersFit>>),
 }
 

@@ -374,7 +374,7 @@ impl PyBayesBf {
             )],
         )?;
         Ok(PyBayesOneYearFit {
-            inner: BayesOneYearOf::Bf(inner),
+            inner: BayesOneYearOf::Bf(Box::new(inner)),
         })
     }
 

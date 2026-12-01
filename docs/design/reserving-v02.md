@@ -5864,7 +5864,7 @@ Using Basic Techniques* gives three simple ratio methods for the rest.
 Status: **Accepted** (items 1 to 9, the user's decision of 2026-12-01) and
 built in Rust, issue #1245, PR #1254. The Python and R bindings are #1253,
 in the same PR (item 11). The bootstraps' summaries kept by default without
-the draws are #1246 (item 12). The user's decision of
+the draws are #1246 (item 12), and the Bayesian models #1247 (item 13). The user's decision of
 2026-12-01: every reserving model gives its completed triangle, a model with
 a distribution gives each projected cell percentiles at default levels the
 user can change, and the draws of every cell only when the user asks. This
@@ -5929,7 +5929,7 @@ fit's own ultimate.
    after the fit while the draws are kept. The draws stay where they are,
    in the fit's `cells`: the completed triangle holds only the summaries.
    A plain `fit` keeps the summaries without the draws (item 12); the
-   Bayesian models are #1247 and the GLMs #1248.
+   Bayesian models are #1247 (item 13) and the GLMs #1248.
 
 8. **Parity** (`validation/tests/reserving_completed.rs`, 275 rows of
    `reference/reserving_completed_python.csv`). Every projected cell of
@@ -5993,3 +5993,25 @@ fit's own ultimate.
     keeps 780 x 5 numbers. Python and R take `cell_levels` on the
     constructors and `odp_bootstrap()` and `mack_bootstrap()`
     (`numeric(0)` for none).
+
+13. **The Bayesian models** (#1247, one PR per model). A model's
+    posterior predictive simulation writes each future cell's increment
+    beside its reserves (`pattern_draws::predictive_keyed_with_cells`),
+    the same numbers the reserve sums in the same order, so the reserves,
+    ultimates and patterns are the same, bit for bit, with or without
+    the cells (the models' pinned hashes, `bayes::pins`, do not move). As
+    item 12, the model's `cell_levels` (`DEFAULT_LEVELS` unless set) are
+    summarised in place from the simulation's rows into `cell_summary` (or
+    `cell_summaries` per segment) and `fit_with_cells` /
+    `fit_segments_with_cells` keep the draws in `cells`, with dimensions
+    the key names, `origin` and `development`; over segments each
+    segment's cells move with its reserves under a rank correlation, and
+    the summaries, of each cell alone, are read before. `completed` reads
+    them as item 12 does; each row's last mean is the latest value plus
+    the mean simulated reserve. A one-year view keeps no cells. Built:
+    `BayesOdp` (no tail, so no tail age), in Rust, Python
+    (`BayesOdp(cell_levels=...)`, `fit(..., cells=True)`,
+    `fit_segments(..., cells=True)`) and R (`bayes_odp()` and
+    `bayes_odp_segments()` with `cells` and `cell_levels`). Next, each in
+    its own PR: `BayesBf`, `BayesBfNormalised`, `HierarchicalBf`, Meyers'
+    CRC, CSR and CAY, and `Compartmental`.

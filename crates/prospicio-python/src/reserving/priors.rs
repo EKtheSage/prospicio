@@ -412,7 +412,7 @@ impl PyLayerSharePrior {
             )],
         )?;
         Ok(PyBayesOneYearFit {
-            inner: BayesOneYearOf::BfNormalised(inner),
+            inner: BayesOneYearOf::BfNormalised(Box::new(inner)),
         })
     }
 
@@ -915,7 +915,7 @@ impl PyIndustryPrior {
             )],
         )?;
         Ok(PyBayesOneYearFit {
-            inner: BayesOneYearOf::BfNormalised(inner),
+            inner: BayesOneYearOf::BfNormalised(Box::new(inner)),
         })
     }
 

@@ -355,7 +355,7 @@ fn the_printout_shows_the_grid() {
 }
 
 /// RAA as two segments of key `lob`: `a` as published, `b` doubled.
-fn raa_by_lob() -> Triangle {
+pub(super) fn raa_by_lob() -> Triangle {
     let one = raa();
     let segment = one.segment("values").unwrap();
     let mut keys = Vec::new();
@@ -449,7 +449,7 @@ fn a_bootstrap_over_segments_completes_one_segment() {
 }
 
 /// The summary a plain fit keeps is the one its cells give, bit for bit.
-fn same_spread(a: &CompletedTriangle, b: &CompletedTriangle) {
+pub(super) fn same_spread(a: &CompletedTriangle, b: &CompletedTriangle) {
     assert_eq!(a, b);
     assert!(a.spread.is_some());
 }
