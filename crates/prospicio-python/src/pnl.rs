@@ -860,17 +860,28 @@ pub(crate) fn derive_premium(technical: f64, expenses: Vec<PyExpense>) -> PyResu
 ///     than at each year's gross loss (which makes the consolidated margin
 ///     the walk's net margin year by year).
 /// panel : prospicio.reinsurance.Panel, optional
-///     Place the annual covers with this reinsurer panel, so ``ledger``
-///     books the panel's expected credit loss as a ``reinsurance bad
-///     debt`` row: at each atom, the sum over the reinsurers of one less
-///     the recovery, times the exposure after collateral, times the
-///     probability of default given the year's gross loss rank, so its
-///     mean is the panel's expected credit loss on the source. On a walk
-///     or a peel it is a buy group of its own after the covers, its one
-///     leg booked negative; on the consolidated face it is an obligation
-///     of the net position. Only ``ledger`` with a tower takes a panel: a
-///     panel with a driver (``Panel.with_driver``) is refused, and so are
-///     the occurrence ledgers.
+///     Place the covers with this reinsurer panel, so the ledger books the
+///     panel's expected credit loss: at each atom, the sum over the
+///     reinsurers of one less the recovery, times the exposure after
+///     collateral, times the probability of default given the year's
+///     gross loss rank, so its mean is the panel's expected credit loss on
+///     the source. On the consolidated face it is one ``reinsurance bad
+///     debt`` obligation of the net position. On a walk or a peel each
+///     cover the panel places (a stage of the tower on a walk, named after
+///     its first layer; a layer on a peel) books a ``<cover> bad debt``
+///     leg, negative, in its own buy group after its recovery and
+///     commission; the legs sum to the consolidated row at every atom. A
+///     panel without a tower or with a driver (``Panel.with_driver``) is
+///     refused.
+///     ``occurrence_ledger`` takes a panel whose reinsurers each write the
+///     same line on every occurrence layer with a share (the joint source
+///     carries the tier's total cession). ``occurrence_peel`` takes one
+///     whose bad debt is a fixed multiple of each layer's recovery: no
+///     collateral, and no correlation unless the default is certain, for
+///     every reinsurer that can lose money, with lines on quota-share
+///     occurrence layers and no aggregate tower behind them, or on
+///     aggregate layers alone; it refers the rest to
+///     ``occurrence_ledger``.
 ///
 /// Examples
 /// --------
@@ -1004,7 +1015,9 @@ impl PyBook {
     /// ------
     /// ValueError
     ///     As :meth:`ledger`, annual terms on an occurrence tier of several
-    ///     layers, or a peel through several occurrence layers.
+    ///     layers, a peel through several occurrence layers, a retro book,
+    ///     or a panel whose reinsurer writes different lines on two
+    ///     occurrence layers.
     #[pyo3(signature = (joint, occurrence, aggregate=None, face="consolidated"))]
     fn occurrence_ledger(
         &self,
@@ -1061,8 +1074,11 @@ impl PyBook {
     /// ValueError
     ///     A face that is not a peel, a retro book, occurrence layers with
     ///     annual terms, reinstatements or loss-sensitive terms, aggregate
-    ///     layers with loss-sensitive terms, or a severity grid longer than
-    ///     ``points``.
+    ///     layers with loss-sensitive terms, a severity grid longer than
+    ///     ``points``, or a panel whose bad debt is not a fixed multiple of
+    ///     each layer's recovery (collateral, a correlation, a line on an
+    ///     excess occurrence layer, or occurrence lines in front of an
+    ///     aggregate tower): book those with :meth:`occurrence_ledger`.
     #[pyo3(signature = (frequency, severity, occurrence, aggregate=None, face="peel-top-down", points=1024))]
     #[allow(clippy::too_many_arguments)]
     fn occurrence_peel(

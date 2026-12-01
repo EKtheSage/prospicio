@@ -27,7 +27,8 @@ tower_from_json_with_panel(text)
 \code{tower_to_json()} and \code{tower_to_json_with_panel()}: a single
 string. \code{tower_from_json()}: a \link{reinsurance_tower}.
 \code{tower_from_json_with_panel()}: \code{list(tower, panel)}, the panel \code{NULL}
-when the document has none.
+when the document has no \code{"panel"} or its \code{"panel"} is \code{null}; a
+\code{"panel"} that is neither a JSON object nor \code{null} is refused.
 }
 \description{
 \code{tower_to_json()} writes a programme as a versioned JSON document: every

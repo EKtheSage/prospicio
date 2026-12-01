@@ -4,10 +4,14 @@ source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE)
 # Reinsurer panels in JSON and on the P&L ledger (#1220): panel_to_json()
 # and panel_from_json(), tower_to_json_with_panel() and
 # tower_from_json_with_panel(), bit for bit on awkward floats and a driver,
-# with and without a panel, and the errors; and pnl_book(panel = ) booking
-# the reinsurance bad debt row on the consolidated, walk and peel faces,
-# reconciled with the panel's expected credit loss and with apply_panel()
-# on simulated years.
+# with and without a panel (a "panel": null reading as none), and the
+# errors; and pnl_book(panel = ) booking its bad debt as Rust does since
+# #1226: one reinsurance bad debt row on the consolidated face and a
+# <cover> bad debt leg per placed cover on a walk or a peel, the legs
+# summing to the row atom by atom, reconciled with the panel's expected
+# credit loss and with apply_panel() on simulated years; and
+# book_occurrence_ledger() and book_occurrence_peel() with a panel, what
+# they take and what they refuse (a retro book on both).
 bad_debt <- "reinsurance bad debt"
 faces <- c("consolidated", "walk", "peel-top-down", "peel-bottom-up")
 col <- function(pd, ...) marginal(pd, list(...))@draws
@@ -103,48 +107,117 @@ expect_error_like(tower_from_json_with_panel(sub("}$", ',"panel":3}', plain)),
 expect_error_like(tower_to_json_with_panel(tw, "a panel"), "reinsurer_panel")
 expect_error_like(panel_to_json(tw), "reinsurer_panel")
 
+
+# A null panel in a document of format version 11 reads as none; a panel
+# that is neither an object nor null is refused.
+# The document with its panel object replaced by `value`, the object found
+# by matching its braces.
+with_panel_value <- function(text, value) {
+  key <- '"panel":'
+  start <- regexpr(key, text, fixed = TRUE) + nchar(key)
+  chars <- strsplit(substring(text, start), "")[[1]]
+  depth <- cumsum((chars == "{") - (chars == "}"))
+  end <- start + which(depth == 0)[1] - 1
+  paste0(substr(text, 1, start - 1), value, substring(text, end + 1))
+}
+with_null <- with_panel_value(tower_to_json_with_panel(tw, panel), "null")
+stopifnot(grepl('"format_version":11', with_null, fixed = TRUE),
+          grepl('"panel":null', with_null, fixed = TRUE),
+          !grepl("Re A", with_null, fixed = TRUE))
+both <- tower_from_json_with_panel(with_null)
+stopifnot(is.null(both$panel), identical(tower_to_json(both$tower), plain))
+for (value in c("3", '"panel"', "[1,2]", "true")) {
+  other <- sub('"panel":null', paste0('"panel":', value), with_null, fixed = TRUE)
+  expect_error_like(tower_from_json_with_panel(other), "panel must be a JSON object, or null for none")
+}
+
 # --- The P&L ledger -------------------------------------------------------
 
 n <- 40
 gross <- list(1 + 39 * (seq_len(n) - 0.5) / n + ((seq_len(n) - 1) %% 3) * 0.25, rep(1 / n, n))
+covers <- c("5x5", "10x10")
+# The covers a face books a bad debt leg for: a walk walks the tower's one
+# stage as one cover named after its first layer, a peel peels each layer.
+face_covers <- function(face) if (face == "walk") covers[1] else covers
 placed_panel <- function(correlation = 0) {
   panel_line(reinsurer_panel(list(
     reinsurer("Re A", 0.04, 0.4, correlation = correlation),
     reinsurer("Re B", 0.1, 0.25, collateral = 1.5, correlation = correlation)
   )), c("Re A", "Re B", "Re A"), c("5x5", "5x5", "10x10"), c(0.6, 0.4, 1))
 }
-book <- function(panel = NULL) {
+book <- function(panel = NULL, retro = NULL) {
   pnl_book("Book", 40, list(pnl_expense("premium", 0.1), pnl_expense("loss", 0.05)),
-           panel = panel)
+           retro = retro, panel = panel)
 }
+# The ledger's bad debt rows, in sheet order.
+debt_rows <- function(l) grep(" bad debt$", ledger_sheet(l)$row, value = TRUE)
+# The total bad debt, positive: the sum of the rows booked negative.
 debt_mean <- function(l) {
-  row <- ledger_row(l, bad_debt)
-  stopifnot(all(row@values <= 0))
-  -mean(row)
+  -sum(vapply(debt_rows(l), function(label) {
+    row <- ledger_row(l, label)
+    stopifnot(all(row@values <= 0))
+    mean(row)
+  }, double(1)))
 }
 
-# Every face books the bad debt, the same on each; the margin is the plain
-# one less the bad debt.
+# One reinsurance bad debt row on the consolidated face; on a walk or a
+# peel a <cover> bad debt leg in each placed cover's own group (the walk's
+# one stage, each layer on a peel). The same
+# total on each, and the margin the plain one less the bad debt.
 means <- vapply(faces, function(face) {
   got <- book_ledger(book(placed_panel(0.3)), gross, tw, face)
   without <- book_ledger(book(), gross, tw, face)
-  stopifnot(bad_debt %in% ledger_sheet(got)$label,
-            !(bad_debt %in% ledger_sheet(without)$label))
+  if (face == "consolidated") {
+    stopifnot(identical(debt_rows(got), bad_debt))
+  } else {
+    fc <- face_covers(face)
+    stopifnot(setequal(debt_rows(got), paste(fc, "bad debt")),
+              length(debt_rows(got)) == length(fc))
+    l <- ledger_legs(got)
+    stopifnot(identical(l$step[match(paste(fc, "bad debt"), l$label)], fc))
+  }
+  stopifnot(length(debt_rows(without)) == 0L)
   d <- debt_mean(got)
   stopifnot(d > 0, near(mean(ledger_result(got)), mean(ledger_result(without)) - d, 1e-12, 1e-12))
   d
 }, double(1))
 stopifnot(max(means) - min(means) <= 1e-12 * max(means))
 
-# Without the factor the row's mean is sum (1 - R) p E[(E - C)^+], the
+# Atom by atom: each scenario column is the rows' values at the atoms where
+# the result sits at a quantile, and there the legs of a walk or a peel sum
+# to the consolidated row; and so on each atom alone.
+for (rho in c(0, 0.3)) {
+  b <- book(placed_panel(rho))
+  con <- ledger_sheet(book_ledger(b, gross, tw, "consolidated"))
+  ks <- grep("^k[0-9]+$", names(con), value = TRUE)
+  stopifnot(length(ks) == 9L)
+  want <- unlist(con[con$row == bad_debt, ks])
+  for (face in faces[-1]) {
+    s <- ledger_sheet(book_ledger(b, gross, tw, face))
+    at <- s$row %in% paste(face_covers(face), "bad debt")
+    stopifnot(sum(at) == length(face_covers(face)))
+    near(colSums(s[at, ks, drop = FALSE]), want, 1e-12, 1e-12)
+  }
+  for (x in gross[[1]]) {
+    one <- list(x, 1)
+    want1 <- mean(ledger_row(book_ledger(b, one, tw, "consolidated"), bad_debt))
+    for (face in faces[-1]) {
+      l <- book_ledger(b, one, tw, face)
+      near(sum(vapply(debt_rows(l), function(r) mean(ledger_row(l, r)), double(1))), want1,
+           1e-12, 1e-14)
+    }
+  }
+}
+
+# Without the factor the bad debt's mean is sum (1 - R) p E[(E - C)^+], the
 # exposure after collateral read from panel_by_reinsurer() on the atoms'
-# years.
+# years, on every face.
 p0 <- placed_panel(0)
 by <- panel_by_reinsurer(p0, apply_tower(tw, gross[[1]]), seed = 1)
 want <- sum(vapply(p0@reinsurers, function(r) {
   (1 - r@recovery) * r@probability * mean(col(by, "exposure", r@name))
 }, double(1)))
-stopifnot(near(debt_mean(book_ledger(book(p0), gross, tw, "walk")), want, 1e-12))
+for (face in faces) stopifnot(near(debt_mean(book_ledger(book(p0), gross, tw, face)), want, 1e-12))
 
 # apply_panel() on many simulated years drawn evenly from the atoms: its
 # mean credit loss is the row's mean within a few standard errors.
@@ -159,10 +232,15 @@ for (rho in c(0, 0.3)) {
 
 # A panel read back from the tower's document books the same bad debt.
 both <- tower_from_json_with_panel(tower_to_json_with_panel(tw, placed_panel(0.3)))
-want <- book_ledger(book(placed_panel(0.3)), gross, tw, "walk")
-got <- book_ledger(book(both$panel), gross, both$tower, "walk")
-stopifnot(identical(ledger_row(got, bad_debt)@values, ledger_row(want, bad_debt)@values),
-          identical(mean(ledger_result(got)), mean(ledger_result(want))))
+for (face in faces) {
+  want <- book_ledger(book(placed_panel(0.3)), gross, tw, face)
+  got <- book_ledger(book(both$panel), gross, both$tower, face)
+  stopifnot(identical(debt_rows(got), debt_rows(want)))
+  for (r in debt_rows(want)) {
+    stopifnot(identical(ledger_row(got, r)@values, ledger_row(want, r)@values))
+  }
+  stopifnot(identical(mean(ledger_result(got)), mean(ledger_result(want))))
+}
 
 # The panels the ledger refuses, with the Rust errors.
 expect_error_like(pnl_book("Book", 40, panel = "a panel"), "reinsurer_panel")
@@ -170,10 +248,104 @@ expect_error_like(book_ledger(book(placed_panel()), gross, NULL), "panel needs a
 expect_error_like(book_ledger(book(panel_driver(placed_panel(), seq_len(n))), gross, tw, "walk"),
                   "driver")
 stray <- panel_line(placed_panel(), "Re B", "20x20", 1)
-stopifnot(inherits(try(book_ledger(book(stray), gross, tw, "walk"), silent = TRUE), "try-error"))
-occ <- reinsurance_tower(list(with_deposit_premium(xol_layer("occ 2 xs 2", 2, 2), 2)))
-joint <- list(c(1, 3, 6), c(0, 1, 2), c(0.5, 0.3, 0.2))
-expect_error_like(book_occurrence_ledger(book(placed_panel()), joint, occ), "occurrence")
-sev <- grid_distribution(1, c(0, 0.4, 0.3, 0, 0.2, 0, 0.1))
-expect_error_like(book_occurrence_peel(book(placed_panel()), poisson_count(2), sev, occ, points = 64),
-                  "occurrence peel")
+expect_error_like(book_ledger(book(stray), gross, tw, "walk"), "20x20")
+
+# --- Occurrence covers ----------------------------------------------------
+
+# Two excess occurrence layers, and two quota-share ones that each cede a
+# fixed share of a claim.
+excess <- reinsurance_tower(list(with_deposit_premium(xol_layer("O1", 5, 5), 1),
+                                 with_deposit_premium(xol_layer("O2", 10, 10), 0.5)))
+shares <- reinsurance_tower(list(with_deposit_premium(quota_share("O1", 0.3), 1),
+                                 with_deposit_premium(quota_share("O2", 0.2), 0.5)))
+# R writes s1 of O1 and s2 of O2; S, which never defaults, the rest.
+tier_panel <- function(s1, s2, probability = 0.1, recovery = 0.4) {
+  panel_line(reinsurer_panel(list(reinsurer("R", probability, recovery), reinsurer("S", 0, 0))),
+             c("R", "R", "S", "S"), c("O1", "O2", "O1", "O2"), c(s1, s2, 1 - s1, 1 - s2))
+}
+probs <- c(0, 0.85^(1:30))
+sev <- grid_distribution(1, probs / sum(probs))
+freq <- poisson_count(2)
+points <- 512
+retro <- c(2, 1.1, 3, 60)
+
+# The occurrence ledger takes a panel with the same line on every layer:
+# the joint source carries the tier's total cession c, R writes half of
+# each layer, so half of c, and its bad debt is p (1 - R) c / 2 at each
+# atom.
+joint <- list(c(10, 40), c(0, 20), c(0.5, 0.5))
+even <- book(tier_panel(0.5, 0.5))
+want <- 0.1 * (1 - 0.4) * 0.5 * (0.5 * 0 + 0.5 * 20)
+con <- book_occurrence_ledger(even, joint, excess)
+stopifnot(identical(debt_rows(con), bad_debt), near(debt_mean(con), want))
+walk <- book_occurrence_ledger(even, joint, excess, face = "walk")
+# The tier is one group, named after its first layer.
+stopifnot(identical(debt_rows(walk), "O1 bad debt"), near(debt_mean(walk), want))
+plain_walk <- book_occurrence_ledger(book(), joint, excess, face = "walk")
+stopifnot(near(mean(ledger_result(walk)), mean(ledger_result(plain_walk)) - want),
+          near(mean(ledger_result(con)), mean(ledger_result(walk))))
+# Lines that differ across the tier are refused.
+for (face in c("consolidated", "walk")) {
+  expect_error_like(book_occurrence_ledger(book(tier_panel(0.5, 0.3)), joint, excess, face = face),
+                    "same on every occurrence layer")
+}
+# A retro book buys no cover: refused, not booked without its retro.
+expect_error_like(book_occurrence_ledger(book(tier_panel(0.5, 0.5), retro), joint, excess,
+                                         face = "walk"),
+                  "a retrospectively rated book buys no cover here")
+expect_error_like(book_occurrence_ledger(book(retro = retro), joint, excess),
+                  "a retrospectively rated book buys no cover here")
+
+# The stitched peel books a bad debt that is a fixed multiple of each
+# layer's recovery: beta = s p (1 - R) on quota-share occurrence layers.
+lined <- tier_panel(0.6, 0.3, probability = 0.2)
+without <- book_occurrence_peel(book(), freq, sev, shares, points = points)
+for (face in c("peel-top-down", "peel-bottom-up")) {
+  got <- book_occurrence_peel(book(lined), freq, sev, shares, face = face, points = points)
+  stopifnot(ledger_is_stitched(got), setequal(debt_rows(got), c("O1 bad debt", "O2 bad debt")))
+  debt <- 0
+  for (k in 1:2) {
+    beta <- c(0.6, 0.3)[k] * 0.2 * (1 - 0.4)
+    rec <- mean(ledger_row(got, paste(c("O1", "O2")[k], "recovery")))
+    leg <- mean(ledger_row(got, paste(c("O1", "O2")[k], "bad debt")))
+    stopifnot(rec > 0, near(leg, -beta * rec, 1e-12, 1e-12))
+    debt <- debt - leg
+  }
+  stopifnot(near(mean(ledger_result(got)), mean(ledger_result(without)) - debt, 1e-9))
+}
+# Even lines: the occurrence ledger over the joint source books the same
+# mean.
+even <- tier_panel(0.5, 0.5, probability = 0.2)
+stitched <- debt_mean(book_occurrence_peel(book(even), freq, sev, shares, points = points))
+joint <- occurrence_source(freq, sev, shares, c(points, points))
+stopifnot(near(debt_mean(book_occurrence_ledger(book(even), joint, shares, face = "walk")),
+               stitched, 1e-6))
+# A line on an aggregate layer alone, behind an excess tier.
+agg <- reinsurance_tower(list(with_deposit_premium(xol_layer("A", 15, 10), 1)))
+on_a <- panel_line(reinsurer_panel(list(reinsurer("R", 0.2, 0.4))), "R", "A", 1)
+got <- book_occurrence_peel(book(on_a), freq, sev, excess, agg, points = points)
+rec <- mean(ledger_row(got, "A recovery"))
+stopifnot(identical(debt_rows(got), "A bad debt"), rec > 0,
+          near(mean(ledger_row(got, "A bad debt")), -0.2 * 0.6 * rec, 1e-12, 1e-12))
+
+# What the stitched peel refuses, pointing to the occurrence ledger:
+# collateral or a correlation, a line on an excess occurrence layer, and
+# occurrence lines in front of an aggregate tower; and a retro book.
+on_o1 <- function(collateral = 0, correlation = 0) {
+  panel_line(reinsurer_panel(list(reinsurer("R", 0.2, 0.4, collateral = collateral,
+                                            correlation = correlation))), "R", "O1", 1)
+}
+peel <- function(panel, tier, aggregate = NULL, retro = NULL) {
+  book_occurrence_peel(book(panel, retro), freq, sev, tier, aggregate, points = points)
+}
+stopifnot(ledger_is_stitched(peel(on_o1(), shares)))
+expect_error_like(peel(on_o1(collateral = 1), shares), "collateral or a correlation")
+expect_error_like(peel(on_o1(correlation = 0.3), shares), "collateral or a correlation")
+expect_error_like(peel(on_o1(), excess), "fixed share of each claim")
+expect_error_like(peel(on_o1(), shares, agg), "running nets")
+for (refused in list(quote(peel(on_o1(collateral = 1), shares)), quote(peel(on_o1(), excess)),
+                     quote(peel(on_o1(), shares, agg)))) {
+  expect_error_like(eval(refused), "occurrence_ledger")
+}
+expect_error_like(peel(on_o1(), shares, retro = retro),
+                  "a retrospectively rated book buys no cover here")

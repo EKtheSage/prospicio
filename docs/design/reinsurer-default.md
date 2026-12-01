@@ -38,8 +38,8 @@ reinsurer fails when its own share of an industry loss exceeds its
 capital, copulas with tail dependence for the systematic factor, a
 "reinsurance bad debt" row in the P&L ledger (`pnl.md`; since done,
 `pnl.md` decision 9), and the panel in the tower's JSON (and so in the
-JavaScript and Excel front ends; since done for JavaScript, decision
-(m)).
+JavaScript and Excel front ends; since done for JavaScript, Python and
+R, decision (m)).
 
 ## What exists
 
@@ -545,13 +545,21 @@ loaded panel equals the saved one bit for bit (`serde_json` with
 that can be built can be saved and read back. JavaScript reads both:
 `Tower.fromJson` keeps the panel a document carries (`tower.panel`,
 `withPanel`, `withoutPanel`, and `toJson` writes it back), and `Panel`
-has `fromJson`, `toJson`, `reinsurers`, `apply` and `byReinsurer`, drawing
-what the core draws bit for bit (`crates/prospicio-wasm/tests/aggregate_panel.rs`).
+has `fromJson`, `toJson`, `reinsurers`, `withDriver`, `apply`,
+`byReinsurer`, `applyTerm` and `byReinsurerTerm`, with `Tower.applyTerm`
+for the term's years, drawing what the core draws bit for bit
+(`crates/prospicio-wasm/tests/aggregate_panel.rs`; #1222, #1228).
 Excel has no tower document and applies no tower to simulated years
 (`xll.md` decision 24: towers built from cells and priced on the grid), so
-the panel waits there with `Tower::apply`. Python and R keep their constructors; their
-`to_json` and `from_json` are left for a later PR so as not to touch the
-shared generated files here. Tests: the unit tests in `serial.rs` and
+the panel waits there with `Tower::apply`. Python and R read and write
+both documents (#1229): Python `Panel.to_json` and `Panel.from_json`
+(panels also pickle) and `Tower.to_json_with_panel` and
+`Tower.from_json_with_panel`, which returns a `(Tower, Panel or None)`
+pair; R `panel_to_json()`, `panel_from_json()`,
+`tower_to_json_with_panel()` and `tower_from_json_with_panel()`, which
+returns `list(tower, panel)`. In both, a document with no `"panel"` key
+or with `"panel": null` reads with no panel (`None`, `NULL`), and any
+other `"panel"` that is not a JSON object is refused. Tests: the unit tests in `serial.rs` and
 `validation/tests/aggregate_reinsurer_default_json.rs` (round trips with
 awkward numbers and a driver, the same defaults drawn on one year and over
 a term, the documents' shape, refusals).

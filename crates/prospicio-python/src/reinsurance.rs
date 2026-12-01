@@ -1646,13 +1646,15 @@ impl PyTower {
     /// Returns
     /// -------
     /// tuple of (Tower, Panel or None)
-    ///     The panel is ``None`` when the document has no ``"panel"``.
+    ///     The panel is ``None`` when the document has no ``"panel"`` or
+    ///     its ``"panel"`` is ``null``.
     ///
     /// Raises
     /// ------
     /// ValueError
-    ///     Where ``Tower.from_json`` fails, on a ``"panel"`` that is not a
-    ///     JSON object, and on a panel that ``Panel``, ``Panel.with_line``
+    ///     Where ``Tower.from_json`` fails, on a ``"panel"`` that is
+    ///     neither a JSON object nor ``null``, and on a panel that
+    ///     ``Panel``, ``Panel.with_line``
     ///     or ``Panel.with_driver`` refuses.
     #[staticmethod]
     fn from_json_with_panel(text: &str) -> PyResult<(Self, Option<PyPanel>)> {

@@ -891,7 +891,8 @@ inuring_tower <- function(stages) {
 #' @returns `tower_to_json()` and `tower_to_json_with_panel()`: a single
 #'   string. `tower_from_json()`: a [reinsurance_tower].
 #'   `tower_from_json_with_panel()`: `list(tower, panel)`, the panel `NULL`
-#'   when the document has none.
+#'   when the document has no `"panel"` or its `"panel"` is `null`; a
+#'   `"panel"` that is neither a JSON object nor `null` is refused.
 #' @export
 #' @examples
 #' tw <- inuring_tower(list(list(surplus_treaty("S", 1e6, 4)),

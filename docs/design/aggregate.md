@@ -123,8 +123,10 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   tower's one-year result (`Panel::apply`, `Panel::by_reinsurer`), one
   Gaussian factor ranked on the gross loss for wrong-way risk
   (`docs/design/reinsurer-default.md`, #980), saved to JSON alone or in
-  a tower's document, and booked as a `reinsurance bad debt` row on a
-  `pnl::Book`'s ledger (`Book::panel`, #1215). Python `Panel`,
+  a tower's document, and booked as bad debt on a `pnl::Book`'s ledger
+  (`Book::panel`, #1215: a `reinsurance bad debt` row on the
+  consolidated face, a `<cover> bad debt` leg per placed cover on a walk
+  or a peel since #1226). Python `Panel`,
   `Reinsurer`, `Panel.to_json` / `Panel.from_json` and
   `Book(..., panel=)`; R `reinsurer_panel()`, `reinsurer()`,
   `panel_to_json()` / `panel_from_json()` and `pnl_book(panel = )`

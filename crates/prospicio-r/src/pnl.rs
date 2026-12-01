@@ -194,8 +194,9 @@ impl PnlLedger {
 
     /// A book's ledger with occurrence covers over the joint source
     /// `(gross, ceded, probs)`, the rest as `book`; `aggregate` is NULL or
-    /// a `ReinsuranceTower`, `panel` NULL or a `ReinsurerPanel` (which the
-    /// occurrence ledger refuses).
+    /// a `ReinsuranceTower`, `panel` NULL or a `ReinsurerPanel` (each
+    /// reinsurer's line the same on every occurrence layer with a share).
+    /// The R wrapper refuses a retro book, since no retro is passed here.
     #[allow(clippy::too_many_arguments)]
     fn book_occurrence(
         gross: &[f64],
@@ -273,7 +274,8 @@ impl PnlLedger {
     /// A book's stitched peel of several occurrence layers (and the
     /// aggregate covers behind them), on a severity grid; `aggregate` is
     /// NULL or a `ReinsuranceTower`, `panel` NULL or a `ReinsurerPanel`
-    /// (which the peel refuses).
+    /// (refused unless its bad debt is a fixed multiple of each layer's
+    /// recovery). The R wrapper refuses a retro book.
     #[allow(clippy::too_many_arguments)]
     fn book_peel(
         frequency: Robj,
