@@ -37,7 +37,7 @@ use prospicio_core::{Error, Result};
 
 use super::{Group, Layout, Ledger, Leg, LegKind, Marginal, Role, RowKind, Side, Source};
 use crate::bivariate::{BivariateReport, JointGrid, fft_bivariate};
-use crate::reinsurance::{Commission, Layer, LossSensitivePremium, Panel, Tower};
+use crate::reinsurance::{Commission, DefaultFactor, Layer, LossSensitivePremium, Panel, Tower};
 use prospicio_math::special::{bivariate_norm_cdf, norm_cdf, norm_quantile};
 use prospicio_prob::{Counting, Grid};
 
@@ -650,8 +650,12 @@ impl Book {
     /// behind an aggregate tower no line on the occurrence layers, and with
     /// bad debt on an occurrence layer every occurrence layer a fixed share
     /// of each claim). The ledgers rank the years by the gross loss, so a
-    /// panel with a [`Panel::driver`] is refused, and a book with a panel
-    /// needs a tower. The bad debt rows' labels, `reinsurance bad debt` and
+    /// panel with a [`Panel::driver`] is refused; a panel with a
+    /// [`Panel::setoff`] is refused too, since the ledgers' bad debt reads
+    /// no premiums; a panel with a Student t or Clayton
+    /// [`Panel::factor`] is refused, since the ledgers average the Gaussian
+    /// factor over each atom's ranks; and a book with a panel needs a tower.
+    /// The bad debt rows' labels, `reinsurance bad debt` and
     /// `<layer> bad debt`, are the panel's: a book that labels its premium,
     /// loss or an expense so is refused on every face.
     pub fn panel(mut self, panel: Panel) -> Self {
@@ -1582,7 +1586,8 @@ const LINES_TOLERANCE: f64 = 1e-9;
 /// # Errors
 ///
 /// A panel with a [`Panel::driver`] (the ledger ranks the atoms on the
-/// gross loss), a line on a layer no cover has, a named layer whose lines
+/// gross loss) or a [`Panel::setoff`] (the ledger's bad debt reads no
+/// premiums from the covers), a line on a layer no cover has, a named layer whose lines
 /// do not sum to 1, or a line on a name both towers use.
 fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(usize, f64)>>> {
     if panel.driver.is_some() {
@@ -1591,6 +1596,21 @@ fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(u
              simulated year) does not apply to a source's atoms"
                 .into(),
         ));
+    }
+    if panel.setoff.is_some() {
+        return Err(Error::Data(
+            "the ledger's bad debt has no set-off: a panel with a set-off (Panel::setoff) \
+             applies to a tower's result with Panel::apply"
+                .into(),
+        ));
+    }
+    if panel.factor != DefaultFactor::Gaussian {
+        return Err(Error::Data(format!(
+            "the ledger's bad debt averages the Gaussian factor over each atom's ranks: a \
+             panel with a {} factor (Panel::factor) applies to a tower's result with \
+             Panel::apply",
+            panel.factor.describe()
+        )));
     }
     let mut distinct: Vec<&str> = Vec::new();
     for &m in names {
@@ -1626,6 +1646,19 @@ fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(u
                 "the lines on {:?} sum to {total}: a named layer's lines must sum to 1",
                 distinct[d]
             )));
+        }
+    }
+    // As `Panel::apply` does: lines that sum to 1 only to 1e-9 are divided
+    // by their sum, and lines that sum to exactly 1 are used as written.
+    for lines in &mut lines {
+        for (i, s) in lines.iter_mut() {
+            let d = distinct
+                .iter()
+                .position(|&m| m == names[*i])
+                .expect("a line's layer is a distinct name");
+            if totals[d] != 1.0 {
+                *s /= totals[d];
+            }
         }
     }
     Ok(lines)

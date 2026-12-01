@@ -174,7 +174,7 @@ def test_malformed_documents_are_refused():
     with pytest.raises(ValueError, match="not a panel document"):
         Panel.from_json(tower_text)
     newer = json.loads(panel_text)
-    newer["format_version"] = 2
+    newer["format_version"] = 4
     with pytest.raises(ValueError):
         Panel.from_json(json.dumps(newer))
     bad = json.loads(panel_text)

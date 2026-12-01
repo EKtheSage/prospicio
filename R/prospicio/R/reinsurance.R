@@ -1929,3 +1929,164 @@ panel_by_reinsurer_term <- function(panel, result, n_years, seed = 0) {
     panel@ptr$by_reinsurer_term(result@ptr, as.double(n_years), as.double(seed))
   ))
 }
+
+#' Reinsurer default over a long payout
+#'
+#' A payout says how each layer's ceded loss from a year is paid over
+#' settlement periods, so that a reinsurer can default part way through
+#' (`docs/design/reinsurer-default.md`, decision (e)). `reinsurer_payout()`
+#' gives every layer the same pattern; `payout_layer()` gives layers their
+#' own; `apply_panel_payout()` gives a tower's one-year result after default
+#' over the payout and `panel_by_reinsurer_payout()` each reinsurer's credit
+#' loss, exposure and default, from the same draws.
+#'
+#' Period 1 is the year of the losses, and a pattern's `k`-th share is paid
+#' in period `k`. A pattern is one or more finite, non-negative shares that
+#' sum to 1 (to 1e-9); a layer with no pattern of its own pays as
+#' `reinsurer_payout()`'s does, and patterns of different lengths are padded
+#' with zeros to the longest, whose length is the number of periods.
+#'
+#' Period 1 draws exactly as [apply_panel()] does, from the year's rank.
+#' Each later period draws its own systematic factor, an unconditional draw
+#' from the year's stream that is independent of the year's loss (standard
+#' normal under the default Gaussian factor), then one uniform per
+#' reinsurer, so each reinsurer keeps its one-year probability of default in
+#' each period it survives to and defaults by period `K` with probability
+#' `1 - (1 - p)^K`; the wrong-way risk is in period 1 alone. A reinsurer pays
+#' its shares in full in each period before it defaults. Defaulting in
+#' period `k`, it owes what is unpaid on all its layers,
+#' `E_k = sum over l of s_rl X_l T_lk`, with
+#' `T_lk` the share of layer `l`'s pattern from period `k` on (`T_l1 = 1`).
+#' Its collateral, untouched until then, covers part of it, and the credit
+#' loss is `(1 - R) (E_k - C)^+`, split over its layers in proportion to
+#' `s_rl X_l T_lk` and capped at each layer's ceded loss. A reinsurer
+#' defaults at most once. With one period (every pattern `1`) the results
+#' are [apply_panel()]'s and [panel_by_reinsurer()]'s with the same `seed`,
+#' bit for bit.
+#'
+#' @param shares A pattern: a numeric vector of shares, one per settlement
+#'   period, finite, non-negative and summing to 1. For `payout_layer()`
+#'   with several layers, a list of patterns, one per layer.
+#' @param payout A `reinsurer_payout`.
+#' @param layer A layer's name, or several, each given a pattern once;
+#'   whether a layer is in the tower is checked when the payout is applied.
+#' @param panel A [reinsurer_panel].
+#' @param result A tower's one-year result from [apply_tower()]; a term's
+#'   paths are refused.
+#' @param seed The default draws' seed, a non-negative whole number, as
+#'   [apply_panel()]'s.
+#' @param ptr Internal.
+#' @returns `reinsurer_payout()` and `payout_layer()` a `reinsurer_payout`,
+#'   with properties `shares`, `layers` (a named list of the layers' own
+#'   patterns) and `periods`. `apply_panel_payout()` a
+#'   [predictive_distribution] with [apply_panel()]'s components, the credit
+#'   loss over all periods. `panel_by_reinsurer_payout()` a
+#'   [predictive_distribution] with dimensions `kind` and `reinsurer`:
+#'   `credit_loss` over all periods, `exposure`, what the reinsurer owes
+#'   after collateral (`(E_k - C)^+` in the period `k` it defaults and
+#'   `(E_1 - C)^+` if it never does), and `default`, 1 when it defaults in
+#'   any period and 0 otherwise.
+#' @seealso [reinsurer_panel()], [apply_panel()].
+#' @export
+#' @examples
+#' # Property pays in the year; the casualty layer over four years.
+#' payout <- payout_layer(reinsurer_payout(1), "casualty", c(0.1, 0.3, 0.4, 0.2))
+#' payout@periods
+#' years <- apply_tower(reinsurance_tower(list(xol_layer("10x10", 10, 10))), c(15, 30))
+#' # Re A certainly defaults, in period 1, before paying anything.
+#' panel <- panel_line(reinsurer_panel(list(reinsurer("Re A", 1, 0))), "Re A", "10x10", 1)
+#' after <- apply_panel_payout(panel, years, reinsurer_payout(c(0.25, 0.75)), seed = 7)
+#' marginal(after, list("credit_loss", "10x10"))@draws
+#' draw_matrix(panel_by_reinsurer_payout(panel, years, reinsurer_payout(c(0.25, 0.75))))
+reinsurer_payout <- S7::new_class(
+  "reinsurer_payout",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("ReinsurerPayout"),
+    shares = S7::new_property(S7::class_double, getter = function(self) self@ptr$shares()),
+    layers = S7::new_property(
+      S7::class_list,
+      getter = function(self) {
+        stats::setNames(self@ptr$layer_patterns(), self@ptr$layer_names())
+      }
+    ),
+    periods = S7::new_property(
+      S7::class_integer,
+      getter = function(self) as.integer(self@ptr$periods())
+    )
+  ),
+  constructor = function(shares, ptr = NULL) {
+    if (is.null(ptr)) {
+      ptr <- rust_result(ReinsurerPayout$new(payout_shares(shares)))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
+S7::method(print, reinsurer_payout) <- function(x, ...) {
+  cat(sprintf("<reinsurer_payout> %d period%s, every layer: %s\n", x@periods,
+              if (x@periods == 1L) "" else "s", paste(format(x@shares), collapse = ", ")))
+  layers <- x@layers
+  for (l in names(layers)) {
+    cat(sprintf("  %s: %s\n", l, paste(format(layers[[l]]), collapse = ", ")))
+  }
+  invisible(x)
+}
+
+# A payout pattern an R caller passed, as a double vector: a factor, a
+# character or logical vector is refused rather than read as codes, a matrix
+# or array is refused rather than flattened, NA and NaN are refused, and
+# integers are coerced (knowledge/environment/r-binding-input-hazards.md).
+payout_shares <- function(shares) {
+  if (!is.numeric(shares) || is.object(shares) || anyNA(shares)) {
+    stop("shares must be a numeric vector without NA or NaN", call. = FALSE)
+  }
+  if (!is.null(dim(shares))) {
+    stop("shares must be a numeric vector, not a matrix or array", call. = FALSE)
+  }
+  as.double(shares)
+}
+
+check_payout <- function(payout) {
+  if (!S7::S7_inherits(payout, reinsurer_payout)) {
+    stop("payout must be a reinsurer_payout", call. = FALSE)
+  }
+}
+
+#' @rdname reinsurer_payout
+#' @export
+payout_layer <- function(payout, layer, shares) {
+  check_payout(payout)
+  if (!is.character(layer) || !length(layer) || anyNA(layer)) {
+    stop("layer must be one or more layer names", call. = FALSE)
+  }
+  if (length(layer) == 1L && !is.list(shares)) shares <- list(shares)
+  if (!is.list(shares) || length(shares) != length(layer)) {
+    stop("shares must be a pattern, or a list of patterns with one per layer", call. = FALSE)
+  }
+  ptr <- payout@ptr
+  for (k in seq_along(layer)) {
+    ptr <- rust_result(ptr$layer(layer[[k]], payout_shares(shares[[k]])))
+  }
+  reinsurer_payout(ptr = ptr)
+}
+
+#' @rdname reinsurer_payout
+#' @export
+apply_panel_payout <- function(panel, result, payout, seed = 0) {
+  check_panel_args(panel, result)
+  check_payout(payout)
+  predictive_distribution(ptr = rust_result(
+    panel@ptr$apply_payout(result@ptr, payout@ptr, as.double(seed))
+  ))
+}
+
+#' @rdname reinsurer_payout
+#' @export
+panel_by_reinsurer_payout <- function(panel, result, payout, seed = 0) {
+  check_panel_args(panel, result)
+  check_payout(payout)
+  predictive_distribution(ptr = rust_result(
+    panel@ptr$by_reinsurer_payout(result@ptr, payout@ptr, as.double(seed))
+  ))
+}
