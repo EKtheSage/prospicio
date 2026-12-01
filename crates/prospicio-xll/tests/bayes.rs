@@ -182,15 +182,17 @@ fn check_rhat_warnings(draws: f64, must_warn: bool) {
         })
         .collect();
     for (name, rhat) in &rhats {
+        // Any R-hat warning for this parameter, and the one whose text and
+        // figure are the params view's R-hat to four decimals.
         let prefix = format!("{name}: R-hat ");
-        let flagged = warnings
-            .iter()
-            .filter(|w| w.starts_with(&prefix) && w.ends_with(" is above 1.01"))
-            .count();
+        let expected = format!("{name}: R-hat {rhat:.4} is above 1.01");
+        let any = warnings.iter().filter(|w| w.starts_with(&prefix)).count();
+        let exact = warnings.iter().filter(|w| **w == expected).count();
+        let want = usize::from(*rhat > 1.01);
         assert_eq!(
-            flagged,
-            usize::from(*rhat > 1.01),
-            "{draws} draws: {name} R-hat {rhat}, warnings {warnings:?}"
+            (any, exact),
+            (want, want),
+            "{draws} draws: {name} R-hat {rhat}, expected {expected:?}, warnings {warnings:?}"
         );
     }
     assert_eq!(
