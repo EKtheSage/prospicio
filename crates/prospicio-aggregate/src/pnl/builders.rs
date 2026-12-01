@@ -37,7 +37,7 @@ use prospicio_core::{Error, Result};
 
 use super::{Group, Layout, Ledger, Leg, LegKind, Marginal, Role, RowKind, Side, Source};
 use crate::bivariate::{BivariateReport, JointGrid, fft_bivariate};
-use crate::reinsurance::{Commission, Layer, LossSensitivePremium, Panel, Tower};
+use crate::reinsurance::{Commission, DefaultFactor, Layer, LossSensitivePremium, Panel, Tower};
 use prospicio_math::special::{bivariate_norm_cdf, norm_cdf, norm_quantile};
 use prospicio_prob::{Counting, Grid};
 
@@ -652,7 +652,10 @@ impl Book {
     /// of each claim). The ledgers rank the years by the gross loss, so a
     /// panel with a [`Panel::driver`] is refused; a panel with a
     /// [`Panel::setoff`] is refused too, since the ledgers' bad debt reads
-    /// no premiums; and a book with a panel needs a tower. The bad debt rows' labels, `reinsurance bad debt` and
+    /// no premiums; a panel with a Student t or Clayton
+    /// [`Panel::factor`] is refused, since the ledgers average the Gaussian
+    /// factor over each atom's ranks; and a book with a panel needs a tower.
+    /// The bad debt rows' labels, `reinsurance bad debt` and
     /// `<layer> bad debt`, are the panel's: a book that labels its premium,
     /// loss or an expense so is refused on every face.
     pub fn panel(mut self, panel: Panel) -> Self {
@@ -1600,6 +1603,14 @@ fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(u
              applies to a tower's result with Panel::apply"
                 .into(),
         ));
+    }
+    if panel.factor != DefaultFactor::Gaussian {
+        return Err(Error::Data(format!(
+            "the ledger's bad debt averages the Gaussian factor over each atom's ranks: a \
+             panel with a {} factor (Panel::factor) applies to a tower's result with \
+             Panel::apply",
+            panel.factor.describe()
+        )));
     }
     let mut distinct: Vec<&str> = Vec::new();
     for &m in names {

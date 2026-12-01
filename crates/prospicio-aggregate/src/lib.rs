@@ -75,8 +75,8 @@ pub use pml::{
     program_occurrence_exceedance, program_occurrence_pml,
 };
 pub use reinsurance::{
-    Basis, CarryForward, Commission, Corridor, Layer, LimitAllocation, LossSensitivePremium,
-    NoClaimsBonus, Panel, Payout, ProfitCommission, Reinsurer, Setoff, Tower,
+    Basis, CarryForward, Commission, Corridor, DefaultFactor, Layer, LimitAllocation,
+    LossSensitivePremium, NoClaimsBonus, Panel, Payout, ProfitCommission, Reinsurer, Setoff, Tower,
 };
 pub use renewal::{RenewalCount, Wait, WaitGrid, renewal_count};
 pub use ruin::{
