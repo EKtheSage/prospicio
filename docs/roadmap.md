@@ -251,8 +251,9 @@ what it is aiming for by v1.0.
     the projected ones below the diagonal for the chain ladder, Mack and
     the expected-loss methods, and each projected cell's standard
     deviation and percentiles from the bootstraps, which keep them at
-    `cell_levels` by default without the draws (#1246). The other models
-    and the segments are #1247 to #1250 (0.5.0).
+    `cell_levels` by default without the draws (#1246), and from
+    `BayesOdp` (#1247). The other Bayesian models, the other methods and
+    the segments are #1247 to #1250 (0.5.0).
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,

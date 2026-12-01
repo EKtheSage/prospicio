@@ -109,6 +109,10 @@ clash_rust <- function(counts) rust_native_result(.Call(wrap__clash_rust, counts
 
 co_statistics_rust <- function(driver, items, percentiles, tvar_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, rule))
 
+completed_bayes_odp_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_rust, fit, triangle, column, levels))
+
+completed_bayes_odp_segments_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_segments_rust, fit, triangle, column, levels))
+
 completed_cape_cod_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_cape_cod_rust, fit, triangle, column))
 
 completed_chain_ladder_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_chain_ladder_rust, fit, triangle, column))
@@ -931,6 +935,8 @@ BayesNewYear$ultimate <- function() .Call(wrap__BayesNewYear__ultimate, self)
 
 BayesOdpFit <- new.env(parent = emptyenv())
 
+BayesOdpFit$cells <- function() .Call(wrap__BayesOdpFit__cells, self)
+
 BayesOdpFit$chain_ladder <- function() .Call(wrap__BayesOdpFit__chain_ladder, self)
 
 BayesOdpFit$chains <- function() .Call(wrap__BayesOdpFit__chains, self)
@@ -976,6 +982,8 @@ BayesOdpFit$ultimates <- function() rust_native_result(.Call(wrap__BayesOdpFit__
 `[[.BayesOdpFit` <- `$.BayesOdpFit`
 
 BayesOdpFits <- new.env(parent = emptyenv())
+
+BayesOdpFits$cells <- function() .Call(wrap__BayesOdpFits__cells, self)
 
 BayesOdpFits$chain_ladder <- function() .Call(wrap__BayesOdpFits__chain_ladder, self)
 
@@ -4875,13 +4883,13 @@ Triangle$bayes_bf_normalised_one_year <- function(column, exposure, priors, proc
 
 Triangle$bayes_bf_one_year <- function(column, exposure, priors, process, run, k_threshold, refit, max_refits, one_year_sims) rust_native_result(.Call(wrap__Triangle__bayes_bf_one_year, self, column, exposure, priors, process, run, k_threshold, refit, max_refits, one_year_sims))
 
-Triangle$bayes_odp <- function(column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth) rust_native_result(.Call(wrap__Triangle__bayes_odp, self, column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth))
+Triangle$bayes_odp <- function(column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_odp, self, column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_odp_one_year <- function(column, priors, process, run, k_threshold, refit, max_refits, one_year_sims) rust_native_result(.Call(wrap__Triangle__bayes_odp_one_year, self, column, priors, process, run, k_threshold, refit, max_refits, one_year_sims))
 
 Triangle$bayes_odp_one_year_segments <- function(column, priors, process, run, k_threshold, refit, max_refits, one_year_sims, dependence, spearman) rust_native_result(.Call(wrap__Triangle__bayes_odp_one_year_segments, self, column, priors, process, run, k_threshold, refit, max_refits, one_year_sims, dependence, spearman))
 
-Triangle$bayes_odp_segments <- function(column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman) rust_native_result(.Call(wrap__Triangle__bayes_odp_segments, self, column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman))
+Triangle$bayes_odp_segments <- function(column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_odp_segments, self, column, intercept_sd, origin_sd, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels))
 
 Triangle$benktander <- function(column, exposure, apriori, n_iters, average, sigma_interpolation, excl, tail, ldf) rust_native_result(.Call(wrap__Triangle__benktander, self, column, exposure, apriori, n_iters, average, sigma_interpolation, excl, tail, ldf))
 

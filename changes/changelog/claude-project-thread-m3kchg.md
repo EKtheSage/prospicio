@@ -26,3 +26,13 @@
   0.25 s and 60 MB more). The summaries are saved in the fit's JSON. The
   new public fields `cell_levels`, `cell_summary` and `cell_summaries` break
   a struct literal without `..Default::default()` (#1246).
+- `BayesOdp` gives a completed triangle: `completed(triangle, column,
+  levels)` on `BayesOdpFit` and `BayesOdpFits` (one segment), each
+  projected cell's mean, standard deviation and percentiles over the
+  posterior predictive simulations, kept at `cell_levels` (5%, 50% and 95%
+  by default) without the draws. `fit_with_cells` and
+  `fit_segments_with_cells` keep every future cell's draws in `cells`;
+  Python's `fit(..., cells=True)` and R's `bayes_odp(cells = TRUE)`. The
+  reserves are the same, bit for bit. New public fields `cell_levels`,
+  `cells`, `cell_summary` and `cell_summaries` break a struct literal
+  without `..Default::default()` (#1247).

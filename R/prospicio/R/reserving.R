@@ -3010,7 +3010,10 @@ meyers_settings <- function(logelr_mean, logelr_sd, origin_sd, development_sd, g
 #' error on a triangle with a negative increment. `as.data.frame()`,
 #' [totals_frame()], [development_frame()] and [segment()] work as for
 #' [odp_bootstrap()], with the `mean` and `std_dev` of the posterior
-#' predictive reserve.
+#' predictive reserve. `cells` is `NULL` unless the fit was made with
+#' `cells = TRUE`, and [completed()] gives the completed triangle with each
+#' projected cell's spread over the simulations, from the summary kept at
+#' `cell_levels` or from the cells.
 #'
 #' Errors: as [odp_bootstrap()]; if the triangle has several segments; if a
 #' prior standard deviation is not positive and finite or a sampler setting
@@ -3039,6 +3042,18 @@ meyers_settings <- function(logelr_mean, logelr_sd, origin_sd, development_sd, g
 #'   adaptation; above NUTS's usual 0.8, which on triangles such as RAA
 #'   usually leaves a few divergent transitions.
 #' @param max_depth Largest NUTS tree depth.
+#' @param cells Whether to keep each future cell's simulated incremental
+#'   value in the fit's `cells` (a [predictive_distribution] with
+#'   dimensions `origin` and `development`, each origin's cells summing to
+#'   its reserve in every simulation); the reserves are the same, bit for
+#'   bit, with and without them. They take `n_sims` times the number of
+#'   future cells in memory, and it is an error when the triangle has no
+#'   future cell.
+#' @param cell_levels The percentile levels, each in `[0, 1]`, at which the
+#'   fit keeps each projected cell's simulated cumulative value summarised
+#'   (with its mean and standard deviation) for [completed()], dropping the
+#'   draws unless `cells = TRUE`; `c(0.05, 0.5, 0.95)` by default, none with
+#'   `numeric(0)`. The reserves are the same at any levels.
 #' @param ptr A `BayesOdpFit` pointer; used internally.
 #' @returns A `bayes_odp_fit` object.
 #' @seealso [odp_bootstrap()], [bayes_loo()].
@@ -3066,6 +3081,7 @@ bayes_odp_fit <- S7::new_class(
     }),
     scale = S7::new_property(S7::class_double, getter = function(self) self@ptr$scale()),
     reserves = predictive_distribution,
+    cells = NULL | predictive_distribution,
     diagnostics = S7::new_property(S7::class_list, getter = function(self) {
       self@ptr$diagnostics()
     }),
@@ -3080,7 +3096,8 @@ bayes_odp_fit <- S7::new_class(
   constructor = function(ptr) {
     S7::new_object(S7::S7_object(), ptr = ptr,
                    chain_ladder = chain_ladder_fit(ptr = ptr$chain_ladder()),
-                   reserves = predictive_distribution(ptr = ptr$reserves()))
+                   reserves = predictive_distribution(ptr = ptr$reserves()),
+                   cells = bootstrap_cells(ptr))
   }
 )
 
@@ -3089,7 +3106,8 @@ bayes_odp_fit <- S7::new_class(
 bayes_odp <- function(triangle, column = NULL, intercept_sd = 10, origin_sd = 10,
                       development_sd = 10, process = c("gamma", "none"), chains = 4,
                       tune = 1000, draws = 1000, n_sims = 10000, seed = 0,
-                      target_accept = 0.95, max_depth = 10) {
+                      target_accept = 0.95, max_depth = 10, cells = FALSE,
+                      cell_levels = c(0.05, 0.5, 0.95)) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   k <- bayes_odp_settings(intercept_sd, origin_sd, development_sd, chains, tune, draws,
@@ -3097,7 +3115,7 @@ bayes_odp <- function(triangle, column = NULL, intercept_sd = 10, origin_sd = 10
   ptr <- reserving_result(triangle@ptr$bayes_odp(
     column, k$intercept_sd, k$origin_sd, k$development_sd, process, k$chains, k$tune, k$draws,
     single_number(n_sims, "n_sims"), single_number(seed, "seed"), k$target_accept,
-    k$max_depth))
+    k$max_depth, single_flag(cells, "cells"), cell_levels_arg(cell_levels)))
   fit <- bayes_odp_fit(ptr = ptr)
   failed <- fit@diagnostics$warnings
   if (length(failed)) {
@@ -3132,6 +3150,9 @@ bayes_odp <- function(triangle, column = NULL, intercept_sd = 10, origin_sd = 10
 #' need a single-segment fit: with several segments use [segment()], or
 #' [totals_frame()] for the scales. `as.data.frame()`, [totals_frame()],
 #' [development_frame()] and [segment()] work as for [odp_bootstrap()].
+#' `cells` holds each segment's future cells with `cells = TRUE`, moving
+#' with the segment's reserves under a rank correlation; [completed()]
+#' needs a fit of one segment (choose it with [segment()]).
 #'
 #' Errors: as [bayes_odp()] for any segment (the message names the
 #' segment); `dependence = "synchronized"`, before any sampling, since it
@@ -3182,6 +3203,7 @@ bayes_odp_fits <- S7::new_class(
       reserving_result(self@ptr$scale(), call = NULL)
     }),
     reserves = predictive_distribution,
+    cells = NULL | predictive_distribution,
     diagnostics = S7::new_property(S7::class_data.frame, getter = function(self) {
       d <- self@ptr$diagnostics_table()
       out <- fit_table_frame(d$table)
@@ -3201,7 +3223,8 @@ bayes_odp_fits <- S7::new_class(
   constructor = function(ptr) {
     S7::new_object(S7::S7_object(), ptr = ptr,
                    chain_ladder = chain_ladder_fit(ptr = ptr$chain_ladder()),
-                   reserves = predictive_distribution(ptr = ptr$reserves()))
+                   reserves = predictive_distribution(ptr = ptr$reserves()),
+                   cells = bootstrap_cells(ptr))
   }
 )
 
@@ -3212,7 +3235,8 @@ bayes_odp_segments <- function(triangle, column = NULL, intercept_sd = 10, origi
                                tune = 1000, draws = 1000, n_sims = 10000, seed = 0,
                                target_accept = 0.95, max_depth = 10,
                                dependence = c("independent", "rank_correlation", "synchronized"),
-                               spearman = NULL) {
+                               spearman = NULL, cells = FALSE,
+                               cell_levels = c(0.05, 0.5, 0.95)) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
@@ -3221,7 +3245,8 @@ bayes_odp_segments <- function(triangle, column = NULL, intercept_sd = 10, origi
     single_number(development_sd, "development_sd"), process, single_number(chains, "chains"),
     single_number(tune, "tune"), single_number(draws, "draws"), single_number(n_sims, "n_sims"),
     single_number(seed, "seed"), single_number(target_accept, "target_accept"),
-    single_number(max_depth, "max_depth"), dependence, spearman_arg(spearman)))
+    single_number(max_depth, "max_depth"), dependence, spearman_arg(spearman),
+    single_flag(cells, "cells"), cell_levels_arg(cell_levels)))
   fit <- bayes_odp_fits(ptr = ptr)
   d <- fit@diagnostics
   failed <- d$warnings != ""

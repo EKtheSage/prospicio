@@ -20,11 +20,15 @@ use crate::bootstrap::{
     ProcessDistribution, component_sums, hash_segment, origin_keys, pick_segment, prepare,
     process_draw, push_moments, segment_sums,
 };
+use crate::bootstrap_cells::{
+    CellDraws, cells_provenance, no_future_cells, segment_cells, segment_part,
+};
 use crate::chain_ladder::ChainLadderFit;
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::dependence::SegmentDependence;
 use crate::error::{Error, Result};
 use crate::frame::TriangleFrame;
-use crate::pattern_draws::{DevelopmentPatterns, predictive_with_patterns};
+use crate::pattern_draws::{CellOutput, CellRequest, DevelopmentPatterns, predictive_with_cells};
 use crate::segments::{FitTable, ReserveFit, SegmentFits, fit_each};
 use crate::tail::Tail;
 use crate::triangle::{Label, Segment, Triangle};
@@ -112,6 +116,14 @@ pub struct BayesOdp {
     /// an error there); [`fit`](Self::fit) has one segment and does
     /// not use it.
     pub dependence: SegmentDependence,
+    /// The percentile levels, each in `[0, 1]`, at which the lifetime fits
+    /// summarise each projected cell's simulated cumulative value (with
+    /// its mean and standard deviation) for
+    /// [`BayesOdpFit::completed`], keeping the summary without the draws
+    /// (`reserving-v02.md` decision 38, #1247); [`DEFAULT_LEVELS`] by
+    /// default, none when empty. [`fit_with_cells`](Self::fit_with_cells)
+    /// keeps the draws too. The reserves are the same at any levels.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for BayesOdp {
@@ -133,6 +145,7 @@ impl Default for BayesOdp {
             n_sims: 10_000,
             seed: 0,
             dependence: SegmentDependence::Independent,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -159,6 +172,15 @@ pub struct BayesOdpFit {
     /// (the shares `exp(b_d)` over their sum), row `i` simulation `i` of
     /// `reserves` (`reserving-v02.md` decision 28).
     pub patterns: DevelopmentPatterns,
+    /// Each future cell's simulated incremental value, row `i` simulation
+    /// `i` of `reserves`, with dimensions `origin` and `development` (the
+    /// age in months), as the bootstraps' cells; only
+    /// [`BayesOdp::fit_with_cells`] keeps them.
+    pub cells: Option<PredictiveDistribution>,
+    /// Each projected cell's simulated cumulative value summarised at
+    /// [`BayesOdp::cell_levels`], for [`completed`](Self::completed);
+    /// `None` when the levels were empty.
+    pub cell_summary: Option<CellSummary>,
     /// The model, for the pointwise log likelihood of [`loo`](Self::loo).
     model: Model,
 }
@@ -250,6 +272,15 @@ pub struct BayesOdpFits {
     /// Each segment's development pattern in every simulation, moving with
     /// the segment's reserves (`reserving-v02.md` decision 28).
     pub patterns: DevelopmentPatterns,
+    /// Each segment's future cells in every simulation, moving with the
+    /// segment's reserves, with dimensions the key names, `origin` and
+    /// `development`; only [`BayesOdp::fit_segments_with_cells`] keeps
+    /// them, and a segment with no future cell has none.
+    pub cells: Option<PredictiveDistribution>,
+    /// Each segment's projected cells summarised at
+    /// [`BayesOdp::cell_levels`], in the order of the segments; `None` when
+    /// the levels were empty.
+    pub cell_summaries: Option<Vec<CellSummary>>,
 }
 
 impl BayesOdpFits {
@@ -283,12 +314,23 @@ impl BayesOdpFits {
     /// The one segment chosen as in [`SegmentFits::position`], with its
     /// part of the joint reserves (same dimensions).
     pub fn segment(&self, keys: &[(&str, &str)]) -> Result<Self> {
+        let at = self.segments.position(keys)?;
         let (segments, reserves) = pick_segment(&self.segments, &self.reserves, keys)?;
         let patterns = self.patterns.only(&segments.labels[0]);
+        let cells = match &self.cells {
+            Some(cells) => segment_part(cells, &segments.labels[0])?,
+            None => None,
+        };
+        let cell_summaries = self
+            .cell_summaries
+            .as_ref()
+            .map(|all| vec![all[at].clone()]);
         Ok(Self {
             segments,
             reserves,
             patterns,
+            cells,
+            cell_summaries,
         })
     }
 }
@@ -301,10 +343,43 @@ impl BayesOdp {
     /// Failed diagnostics do not fail the fit: they are in
     /// [`BayesOdpFit::diagnostics`].
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<BayesOdpFit> {
+        self.fit_lifetime(triangle, column, false)
+    }
+
+    /// As [`fit`](Self::fit), keeping every future cell's draws in
+    /// [`BayesOdpFit::cells`], simulation `i` the same as row `i` of the
+    /// reserves, which are the same, bit for bit (`reserving-v02.md`
+    /// decision 38, #1247). An error when the triangle has no future cell.
+    pub fn fit_with_cells(&self, triangle: &Triangle, column: &str) -> Result<BayesOdpFit> {
+        self.fit_lifetime(triangle, column, true)
+    }
+
+    /// [`fit`](Self::fit), keeping the cells when `with_cells`.
+    fn fit_lifetime(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        with_cells: bool,
+    ) -> Result<BayesOdpFit> {
         self.validate()?;
         let segment = triangle.segment(column)?;
-        let (fit, reserves, patterns) =
-            self.fit_segment(&segment, column, Stream::Chains, Stream::Predictive)?;
+        let (fit, reserves, patterns, cells) = self.fit_segment_cells(
+            &segment,
+            column,
+            Stream::Chains,
+            Stream::Predictive,
+            with_cells,
+        )?;
+        let CellOutput {
+            summary: cell_summary,
+            draws,
+        } = cells;
+        if with_cells && draws.is_none() {
+            return Err(no_future_cells());
+        }
+        let cells = draws
+            .map(|c| c.into_distribution(&[], cells_provenance(&reserves)))
+            .transpose()?;
         let BayesOdpSegment {
             chain_ladder,
             scale,
@@ -319,6 +394,8 @@ impl BayesOdp {
             diagnostics,
             reserves,
             patterns,
+            cells,
+            cell_summary,
             model,
         })
     }
@@ -344,17 +421,43 @@ impl BayesOdp {
     ///
     /// A failure names its segment.
     pub fn fit_segments(&self, triangle: &Triangle, column: &str) -> Result<BayesOdpFits> {
+        self.fit_segments_lifetime(triangle, column, false)
+    }
+
+    /// As [`fit_segments`](Self::fit_segments), keeping each segment's
+    /// future cells in [`BayesOdpFits::cells`], moving with the segment's
+    /// reserves under a rank correlation, as
+    /// [`fit_with_cells`](Self::fit_with_cells) does for one segment. An
+    /// error when no segment has a future cell.
+    pub fn fit_segments_with_cells(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+    ) -> Result<BayesOdpFits> {
+        self.fit_segments_lifetime(triangle, column, true)
+    }
+
+    /// [`fit_segments`](Self::fit_segments), keeping the cells when
+    /// `with_cells`.
+    fn fit_segments_lifetime(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        with_cells: bool,
+    ) -> Result<BayesOdpFits> {
         self.validate()?;
         // Synchronized and a bad rank-correlation matrix fail here, before
         // any sampling.
         self.check_dependence(triangle)?;
         let mut k = 0;
         let fitted = fit_each(triangle, column, |segment| {
-            let fit = self.fit_segment(
+            // A segment with no future cell has none to keep.
+            let fit = self.fit_segment_cells(
                 segment,
                 column,
                 Stream::SegmentChains(k),
                 Stream::SegmentPredictive(k),
+                with_cells,
             );
             k += 1;
             fit
@@ -365,7 +468,7 @@ impl BayesOdp {
         let mut dims = fitted.key_names.clone();
         dims.push("origin".into());
         let mut components = Vec::new();
-        for ((label, (fit, _, _)), segment) in fitted.iter().zip(triangle.segments(column)?) {
+        for ((label, (fit, _, _, _)), segment) in fitted.iter().zip(triangle.segments(column)?) {
             hasher.str(&label.to_string());
             hash_segment(&mut hasher, &segment, &fit.chain_ladder, &segment.ages);
             components.extend(origin_keys(label, &segment.origins));
@@ -373,7 +476,7 @@ impl BayesOdp {
         let n = components.len();
         let mut draws = Vec::with_capacity(self.n_sims * n);
         for i in 0..self.n_sims {
-            for (_, reserves, _) in &fitted.fits {
+            for (_, reserves, _, _) in &fitted.fits {
                 let m = reserves.n_components();
                 draws.extend_from_slice(&reserves.draw_matrix()[i * m..(i + 1) * m]);
             }
@@ -381,7 +484,11 @@ impl BayesOdp {
         let list = |f: fn(&BayesOdpSegment) -> f64| {
             format!(
                 "{:?}",
-                fitted.fits.iter().map(|(s, _, _)| f(s)).collect::<Vec<_>>()
+                fitted
+                    .fits
+                    .iter()
+                    .map(|(s, _, _, _)| f(s))
+                    .collect::<Vec<_>>()
             )
         };
         let provenance = self
@@ -395,22 +502,53 @@ impl BayesOdp {
                 fitted
                     .fits
                     .first()
-                    .map_or(0, |(s, _, _)| s.posterior.n_draws()),
+                    .map_or(0, |(s, _, _, _)| s.posterior.n_draws()),
             )
             .input_hash(hasher.finish());
         let reserves = PredictiveDistribution::from_draws(dims, components, draws, provenance)?;
-        let mut patterns = DevelopmentPatterns::joined(
-            &fitted.labels,
-            fitted.fits.iter().map(|(_, _, p)| p.clone()).collect(),
-        );
-        let segments = fitted.map(|(fit, _, _)| fit.clone());
+        let SegmentFits {
+            key_names,
+            labels,
+            fits,
+        } = fitted;
+        let mut fit_list = Vec::with_capacity(fits.len());
+        let mut pattern_list = Vec::with_capacity(fits.len());
+        let mut summaries = Vec::with_capacity(fits.len());
+        let mut parts = Vec::new();
+        for (label, (fit, _, patterns, cells)) in labels.iter().zip(fits) {
+            fit_list.push(fit);
+            pattern_list.push(patterns);
+            summaries.extend(cells.summary);
+            parts.extend(cells.draws.map(|d| (label.clone(), d)));
+        }
+        if with_cells && parts.is_empty() {
+            return Err(no_future_cells());
+        }
+        let mut patterns = DevelopmentPatterns::joined(&labels, pattern_list);
+        let segments = SegmentFits {
+            key_names,
+            labels,
+            fits: fit_list,
+        };
+        let mut cells = with_cells.then(|| CellDraws::joined(parts));
         let reserves =
             self.dependence
-                .reorder_with(reserves, &segments, self.seed, &mut patterns)?;
+                .reorder_moving(reserves, &segments, self.seed, |s, source| {
+                    patterns.permute(s, source);
+                    if let Some(cells) = cells.as_mut() {
+                        cells.permute_segment(&segments.labels[s], source);
+                    }
+                })?;
+        let cells = cells
+            .map(|c| c.into_distribution(&segments.key_names, cells_provenance(&reserves)))
+            .transpose()?;
+        let cell_summaries = (!self.cell_levels.is_empty()).then_some(summaries);
         Ok(BayesOdpFits {
             segments,
             reserves,
             patterns,
+            cells,
+            cell_summaries,
         })
     }
 
@@ -516,6 +654,8 @@ impl BayesOdp {
             diagnostics,
             reserves,
             patterns,
+            cells: None,
+            cell_summary: None,
             model,
         };
         one_year::assemble(fit, year, &segment, settings, provenance)
@@ -650,6 +790,45 @@ impl BayesOdp {
         chains: Stream,
         predictive: Stream,
     ) -> Result<(BayesOdpSegment, PredictiveDistribution, DevelopmentPatterns)> {
+        self.fit_segment_with(segment, column, chains, predictive, None)
+            .map(|(fit, reserves, patterns, _)| (fit, reserves, patterns))
+    }
+
+    /// As [`fit_segment`](Self::fit_segment), with the segment's future
+    /// cells summarised at [`cell_levels`](Self::cell_levels) and, with
+    /// `keep` and when the segment has any, their draws.
+    fn fit_segment_cells(
+        &self,
+        segment: &Segment,
+        column: &str,
+        chains: Stream,
+        predictive: Stream,
+        keep: bool,
+    ) -> Result<(
+        BayesOdpSegment,
+        PredictiveDistribution,
+        DevelopmentPatterns,
+        CellOutput,
+    )> {
+        self.fit_segment_with(segment, column, chains, predictive, Some(keep))
+    }
+
+    /// [`fit_segment`](Self::fit_segment) and, unless `cells` is `None`,
+    /// [`fit_segment_cells`](Self::fit_segment_cells) with `keep` the
+    /// value it holds.
+    fn fit_segment_with(
+        &self,
+        segment: &Segment,
+        column: &str,
+        chains: Stream,
+        predictive: Stream,
+        cells: Option<bool>,
+    ) -> Result<(
+        BayesOdpSegment,
+        PredictiveDistribution,
+        DevelopmentPatterns,
+        CellOutput,
+    )> {
         let Prepared {
             chain_ladder,
             model,
@@ -664,16 +843,33 @@ impl BayesOdp {
         let latest = &chain_ladder.latest_position;
         let nd = segment.n_dev;
         let (process, phi) = (self.process, model.phi);
-        let (reserves, patterns) = predictive_with_patterns(
+        let future = segment_cells(&segment.origins, latest, &segment.ages, false);
+        let request = cells.map(|keep| CellRequest {
+            keep: keep && !future.is_empty(),
+            cells: future,
+            chain_ladder: &chain_ladder,
+            levels: &self.cell_levels,
+        });
+        let (reserves, patterns, cells) = predictive_with_cells(
             &posterior,
             segment,
+            request,
             self.n_sims,
             derive_seed(self.seed, predictive),
             self.provenance(column, &model, hasher),
-            |theta, rng: &mut StreamRng, row, increments| {
+            |theta, rng: &mut StreamRng, row, increments, mut cells| {
+                let mut at = 0;
                 for (w, reserve) in row.iter_mut().enumerate() {
+                    // The cells are the increments the reserve sums, in
+                    // its order, so the reserve is what it is without them.
                     *reserve = (latest[w] + 1..nd)
                         .map(|d| process_draw(process, phi, model.eta(theta, w, d).exp(), rng))
+                        .inspect(|&x| {
+                            if let Some(cells) = cells.as_deref_mut() {
+                                cells[at] = x;
+                                at += 1;
+                            }
+                        })
                         .sum();
                 }
                 // Every origin's increments are in proportion to exp(b_d).
@@ -692,6 +888,7 @@ impl BayesOdp {
             },
             reserves,
             patterns,
+            cells,
         ))
     }
 
@@ -746,7 +943,7 @@ impl BayesOdp {
                 expected: "a positive number of simulations",
             });
         }
-        Ok(())
+        check_levels(&self.cell_levels)
     }
 
     /// The chain ladder, the model and the Newton start of one segment;

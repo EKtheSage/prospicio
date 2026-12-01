@@ -35,6 +35,8 @@ pub(crate) fn bayes_odp_model(
         n_sims: boot.n_sims,
         seed: boot.seed,
         dependence,
+        // A one-year view keeps no cells.
+        cell_levels: Vec::new(),
     })
 }
 

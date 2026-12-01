@@ -19,7 +19,8 @@ NULL
 #' row is at its ultimate. A cell the triangle does not observe at or
 #' before an origin's latest age stays missing.
 #'
-#' From [odp_bootstrap()] or [mack_bootstrap()], a projected cell is the
+#' From [odp_bootstrap()], [mack_bootstrap()] or [bayes_odp()] (and
+#' [bayes_odp_segments()]), a projected cell is the
 #' mean of its simulated cumulative value, with its standard deviation
 #' (`std_dev`) and its percentiles at `levels` (`percentiles`), a percentile
 #' being the smallest simulated value with at least that share of the
@@ -29,15 +30,16 @@ NULL
 #'
 #' The fit must have one segment: choose one with `segment()` and give that
 #' segment's triangle ([subset()][subset.triangle]). Fits over segments,
-#' the other methods and the Bayesian models come later (issues #1246 to
-#' #1250).
+#' the other methods and the other Bayesian models come later (issues
+#' #1247 to #1250).
 #'
 #' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
-#'   [cape_cod_fit], [odp_bootstrap_fit] or [mack_bootstrap_fit].
+#'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
+#'   [bayes_odp_fit] or [bayes_odp_fits].
 #' @param triangle The [triangle] the fit was made on.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
-#' @param levels For a bootstrap: percentile levels, each in `[0, 1]`; by
+#' @param levels For a bootstrap or a Bayesian model: percentile levels, each in `[0, 1]`; by
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... Unused.
@@ -156,6 +158,8 @@ S7::method(completed, expected_loss_fit) <- completed_point(completed_expected_l
 S7::method(completed, cape_cod_fit) <- completed_point(completed_cape_cod_rust)
 S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bootstrap_rust)
 S7::method(completed, mack_bootstrap_fit) <- completed_bootstrap(completed_mack_bootstrap_rust)
+S7::method(completed, bayes_odp_fit) <- completed_bootstrap(completed_bayes_odp_rust)
+S7::method(completed, bayes_odp_fits) <- completed_bootstrap(completed_bayes_odp_segments_rust)
 
 S7::method(as.data.frame, completed_triangle) <- function(x, ...) {
   fit_table_frame(x@ptr$long_table())

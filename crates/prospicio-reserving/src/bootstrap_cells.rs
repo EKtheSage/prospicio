@@ -48,6 +48,14 @@ pub(crate) fn segment_cells(
         .collect()
 }
 
+/// The error of keeping the cells of a triangle with none in the future
+/// (decision G).
+pub(crate) fn no_future_cells() -> Error {
+    Error::Bootstrap(
+        "the triangle is fully developed and has no tail: there are no future cells to keep",
+    )
+}
+
 /// The cell columns of a lifetime simulation: from column `start` of each
 /// row, each segment's cells in turn.
 pub(crate) struct CellLayout {
@@ -61,9 +69,7 @@ impl CellLayout {
     /// [`Error::Bootstrap`] when no segment has a future cell (decision G).
     pub(crate) fn new(start: usize, segments: Vec<(Label, Vec<(Period, Lag)>)>) -> Result<Self> {
         if segments.iter().all(|(_, cells)| cells.is_empty()) {
-            return Err(Error::Bootstrap(
-                "the triangle is fully developed and has no tail: there are no future cells to keep",
-            ));
+            return Err(no_future_cells());
         }
         Ok(Self { start, segments })
     }
@@ -165,6 +171,33 @@ pub(crate) struct CellDraws {
 }
 
 impl CellDraws {
+    /// The cells of several segments, each `part` the draws of one
+    /// segment simulated alone (a Bayesian model's), labelled `label`, in
+    /// the order given; every part has the same number of simulations.
+    #[cfg(feature = "bayes")]
+    pub(crate) fn joined(parts: Vec<(Label, CellDraws)>) -> Self {
+        let n_sims = parts.first().map_or(0, |(_, p)| p.n_sims);
+        let segments = parts
+            .into_iter()
+            .flat_map(|(label, part)| {
+                debug_assert_eq!(part.n_sims, n_sims);
+                part.segments
+                    .into_iter()
+                    .map(move |(_, cells, draws)| (label.clone(), cells, draws))
+            })
+            .collect();
+        Self { n_sims, segments }
+    }
+
+    /// The rows of the segment labelled `label` reordered as
+    /// [`permute`](Self::permute) does; nothing when it has no cells.
+    #[cfg(feature = "bayes")]
+    pub(crate) fn permute_segment(&mut self, label: &Label, index: &[usize]) {
+        if let Some(s) = self.segments.iter().position(|(l, _, _)| l == label) {
+            self.permute(s, index);
+        }
+    }
+
     /// Segment `s`'s rows reordered: row `i` becomes the input's row
     /// `index[i]`, as a segment's patterns move with its reserves under a
     /// rank correlation (decision F).

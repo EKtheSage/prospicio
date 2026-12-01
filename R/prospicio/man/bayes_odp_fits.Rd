@@ -22,7 +22,9 @@ bayes_odp_segments(
   target_accept = 0.95,
   max_depth = 10,
   dependence = c("independent", "rank_correlation", "synchronized"),
-  spearman = NULL
+  spearman = NULL,
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -70,6 +72,20 @@ accepted as \code{\link[=odp_bootstrap]{odp_bootstrap()}} takes it, and is an er
 
 \item{spearman}{With \code{dependence = "rank_correlation"} only: Spearman's
 rho between the segments' totals, as \code{\link[=odp_bootstrap]{odp_bootstrap()}}'s.}
+
+\item{cells}{Whether to keep each future cell's simulated incremental
+value in the fit's \code{cells} (a \link{predictive_distribution} with
+dimensions \code{origin} and \code{development}, each origin's cells summing to
+its reserve in every simulation); the reserves are the same, bit for
+bit, with and without them. They take \code{n_sims} times the number of
+future cells in memory, and it is an error when the triangle has no
+future cell.}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each projected cell's simulated cumulative value summarised
+(with its mean and standard deviation) for \code{\link[=completed]{completed()}}, dropping the
+draws unless \code{cells = TRUE}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}. The reserves are the same at any levels.}
 }
 \value{
 A \code{bayes_odp_fits} object.
@@ -99,6 +115,9 @@ and \code{warnings}, the segment's messages joined by \code{"; "}). \code{scale}
 need a single-segment fit: with several segments use \code{\link[=segment]{segment()}}, or
 \code{\link[=totals_frame]{totals_frame()}} for the scales. \code{as.data.frame()}, \code{\link[=totals_frame]{totals_frame()}},
 \code{\link[=development_frame]{development_frame()}} and \code{\link[=segment]{segment()}} work as for \code{\link[=odp_bootstrap]{odp_bootstrap()}}.
+\code{cells} holds each segment's future cells with \code{cells = TRUE}, moving
+with the segment's reserves under a rank correlation; \code{\link[=completed]{completed()}}
+needs a fit of one segment (choose it with \code{\link[=segment]{segment()}}).
 
 Errors: as \code{\link[=bayes_odp]{bayes_odp()}} for any segment (the message names the
 segment); \code{dependence = "synchronized"}, before any sampling, since it

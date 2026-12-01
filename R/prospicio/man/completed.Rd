@@ -11,14 +11,15 @@ completed_triangle(ptr)
 }
 \arguments{
 \item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{expected_loss_fit},
-\link{cape_cod_fit}, \link{odp_bootstrap_fit} or \link{mack_bootstrap_fit}.}
+\link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
+\link{bayes_odp_fit} or \link{bayes_odp_fits}.}
 
 \item{triangle}{The \link{triangle} the fit was made on.}
 
 \item{column}{The column the fit was made on; by default the triangle's
 only column.}
 
-\item{levels}{For a bootstrap: percentile levels, each in \verb{[0, 1]}; by
+\item{levels}{For a bootstrap or a Bayesian model: percentile levels, each in \verb{[0, 1]}; by
 default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
 without them).}
 
@@ -55,7 +56,8 @@ has one more age, one development period past the oldest, where every
 row is at its ultimate. A cell the triangle does not observe at or
 before an origin's latest age stays missing.
 
-From \code{\link[=odp_bootstrap]{odp_bootstrap()}} or \code{\link[=mack_bootstrap]{mack_bootstrap()}}, a projected cell is the
+From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}} or \code{\link[=bayes_odp]{bayes_odp()}} (and
+\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), a projected cell is the
 mean of its simulated cumulative value, with its standard deviation
 (\code{std_dev}) and its percentiles at \code{levels} (\code{percentiles}), a percentile
 being the smallest simulated value with at least that share of the
@@ -65,8 +67,8 @@ simulations at or below it. The fit keeps them at its \code{cell_levels} (5\%,
 
 The fit must have one segment: choose one with \code{segment()} and give that
 segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments,
-the other methods and the Bayesian models come later (issues #1246 to
-#1250).
+the other methods and the other Bayesian models come later (issues
+#1247 to #1250).
 }
 \examples{
 tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),

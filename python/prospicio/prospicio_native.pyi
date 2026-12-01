@@ -2739,13 +2739,20 @@ class BayesOdp:
     spearman : list of list of float, optional
         With ``dependence="rank_correlation"`` only: Spearman's rho between
         the segments' totals, as ``OdpBootstrap``'s.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which ``fit`` and
+        ``fit_segments`` keep each projected cell's simulated cumulative
+        value summarised (with its mean and standard deviation) for
+        ``completed``, dropping the draws unless ``cells=True``; 0.05, 0.5
+        and 0.95 by default, none with ``[]``. The reserves are the same at
+        any levels.
     
     Raises
     ------
     ValueError
-        If ``n_sims`` is zero, ``process`` or ``dependence`` is unknown, or
+        If ``n_sims`` is zero, ``process`` or ``dependence`` is unknown,
         ``spearman`` is missing for ``"rank_correlation"``, given for another
-        dependence or not square.
+        dependence or not square, or a cell level is outside ``[0, 1]``.
     OverflowError
         If an integer setting is negative or too large.
     
@@ -2765,8 +2772,14 @@ class BayesOdp:
     >>> fit.parameter_names[:2]
     ['c', 'a[2]']
     """
-    def __new__(cls, /, intercept_sd: float = 10.0, origin_sd: float = 10.0, development_sd: float = 10.0, process: str = "gamma", chains: int = 4, tune: int = 1000, draws: int = 1000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.95, max_depth: int = 10, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None) -> BayesOdp: ...
+    def __new__(cls, /, intercept_sd: float = 10.0, origin_sd: float = 10.0, development_sd: float = 10.0, process: str = "gamma", chains: int = 4, tune: int = 1000, draws: int = 1000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.95, max_depth: int = 10, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, cell_levels: Sequence[float] |None = None) -> BayesOdp: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels at which the fits keep each projected cell's
+        summary.
+        """
     @property
     def chains(self, /) -> int:
         """
@@ -2788,7 +2801,7 @@ class BayesOdp:
         """
         Kept draws per chain.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> BayesOdpFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> BayesOdpFit:
         """
         Samples the posterior of one measure column of a single-segment
         cumulative triangle and simulates its reserves. Every origin must be
@@ -2802,6 +2815,12 @@ class BayesOdp:
         triangle : Triangle
             Cumulative, with one segment.
         column : str
+        cells : bool, default False
+            Keep every future cell's simulated increment in the fit's
+            ``cells``, row ``i`` simulation ``i`` of the reserves, which are
+            the same with and without them; they take ``n_sims`` times the
+            number of future cells in memory. An error when the triangle has
+            no future cell.
         
         Returns
         -------
@@ -2815,7 +2834,7 @@ class BayesOdp:
             sampler setting is invalid; or if an origin's or a development
             column's increments do not sum to more than zero.
         """
-    def fit_segments(self, /, triangle: Triangle, column: str) -> BayesOdpFits:
+    def fit_segments(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> BayesOdpFits:
         """
         Samples the posterior of one measure column in every segment of a
         cumulative triangle, each segment with its own posterior (the same
@@ -2833,6 +2852,10 @@ class BayesOdp:
         triangle : Triangle
             Cumulative, with any number of segments.
         column : str
+        cells : bool, default False
+            Keep each segment's future cells in the fit's ``cells``, moving
+            with the segment's reserves under a rank correlation, as
+            ``fit(cells=True)``; an error when no segment has a future cell.
         
         Returns
         -------
@@ -3071,6 +3094,19 @@ class BayesOdpFit:
     """
     def __repr__(self, /) -> str: ...
     @property
+    def cells(self, /) -> PredictiveDistribution |None:
+        """
+        Each future cell's simulated incremental value, kept only by
+        ``fit(..., cells=True)``: dimensions ``origin`` and ``development`` (the
+        age in months), each origin's cells after its latest age in age
+        order, row ``i`` simulation ``i`` of ``reserves``. Each origin's
+        cells sum to its reserve in every simulation.
+        
+        Returns
+        -------
+        PredictiveDistribution or None
+        """
+    @property
     def chain_ladder(self, /) -> ChainLadderFit:
         """
         The volume-weighted chain ladder of the triangle, whose latest
@@ -3080,6 +3116,42 @@ class BayesOdpFit:
     def chains(self, /) -> int:
         """
         Number of chains.
+        """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread over the posterior predictive simulations: the mean,
+        standard deviation and percentiles at ``levels`` of the cell's
+        simulated cumulative value, as ``OdpBootstrapFit.completed``. Each
+        row's last mean is the latest value plus the mean simulated
+        reserve. It reads the summary the fit kept at the model's
+        ``cell_levels`` (5%, 50% and 95% by default) when that has every
+        level asked for, otherwise the cells of ``fit(..., cells=True)``,
+        which give any level.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the model's
+            ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
+            them).
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
+        ValueError
+            If a level is outside ``[0, 1]`` or, without the cells,
+            not one of ``cell_levels``, or the triangle's column is not the
+            one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -3296,6 +3368,19 @@ class BayesOdpFits:
     """
     def __repr__(self, /) -> str: ...
     @property
+    def cells(self, /) -> PredictiveDistribution |None:
+        """
+        Each future cell's simulated incremental value, kept only by
+        ``fit(..., cells=True)``: dimensions the triangle's keys, ``origin`` and ``development`` (the
+        age in months), each origin's cells after its latest age in age
+        order, row ``i`` simulation ``i`` of ``reserves``. Each origin's
+        cells sum to its reserve in every simulation.
+        
+        Returns
+        -------
+        PredictiveDistribution or None
+        """
+    @property
     def chain_ladder(self, /) -> ChainLadderFit:
         """
         The volume-weighted chain ladder of every segment, whose latest
@@ -3305,6 +3390,44 @@ class BayesOdpFits:
     def chains(self, /) -> int:
         """
         Number of chains of a single-segment fit.
+        """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread over the posterior predictive simulations: the mean,
+        standard deviation and percentiles at ``levels`` of the cell's
+        simulated cumulative value, as ``OdpBootstrapFit.completed``. Each
+        row's last mean is the latest value plus the mean simulated
+        reserve. It reads the summary the fit kept at the model's
+        ``cell_levels`` (5%, 50% and 95% by default) when that has every
+        level asked for, otherwise the cells of ``fit_segments(..., cells=True)``,
+        which give any level. Needs a single-segment fit:
+        choose one with ``segment(...)`` and give that segment's triangle
+        (``Triangle.select``).
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the model's
+            ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
+            them).
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
+        ValueError
+            If the fit has several segments, a level is outside ``[0, 1]`` or, without the cells,
+            not one of ``cell_levels``, or the triangle's column is not the
+            one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
