@@ -90,11 +90,17 @@ use super::*;
 ///     example ``IndustryPrior.pattern``. Its ages must be the fitted
 ///     triangle's (``PatternPrior.truncated`` or ``IndustryPrior.at_age``
 ///     cut a longer one). ``None`` (the default) keeps the vague prior.
+/// cell_levels : list of float, optional
+///     The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+///     each projected cell's simulated cumulative value summarised for
+///     ``completed``, dropping the draws unless ``cells=True``, as
+///     ``BayesOdp``'s; 0.05, 0.5 and 0.95 by default, none with ``[]``.
 ///
 /// Raises
 /// ------
 /// ValueError
-///     If ``n_sims`` is zero or ``process`` is unknown.
+///     If ``n_sims`` is zero, ``process`` is unknown or a cell level is
+///     outside ``[0, 1]``.
 /// OverflowError
 ///     If an integer setting is negative or too large.
 ///
@@ -141,6 +147,7 @@ impl PyBayesBfNormalised {
         max_depth = 10,
         common_cv = None,
         pattern_prior = None,
+        cell_levels = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -157,6 +164,7 @@ impl PyBayesBfNormalised {
         max_depth: u64,
         common_cv: Option<f64>,
         pattern_prior: Option<PyRef<'_, PyPatternPrior>>,
+        cell_levels: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         if n_sims == 0 {
             return Err(PyValueError::new_err("n_sims must be positive"));
@@ -178,9 +186,17 @@ impl PyBayesBfNormalised {
                 n_sims,
                 seed,
                 common_cv,
+                cell_levels: cell_levels_arg(cell_levels)?,
             },
             pattern_prior: pattern_prior.map(|p| p.inner.clone()),
         })
+    }
+
+    /// The percentile levels at which ``fit`` keeps each projected cell's
+    /// summary.
+    #[getter]
+    fn cell_levels(&self) -> Vec<f64> {
+        self.inner.cell_levels.clone()
     }
 
     /// The coefficient of variation of the multiplier common to all
@@ -281,6 +297,11 @@ impl PyBayesBfNormalised {
     /// exposure : str
     ///     The exposure column; each origin's latest observed cumulative
     ///     value is its exposure, as for ``BornhuetterFerguson``.
+    /// cells : bool, default False
+    ///     Keep every future cell's simulated increment in the fit's
+    ///     ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves are the
+    ///     same with and without them. An error when the triangle has no
+    ///     future cell.
     ///
     /// Returns
     /// -------
@@ -295,18 +316,21 @@ impl PyBayesBfNormalised {
     ///     setting is; if a development column's increments do not sum to
     ///     more than zero; or if an origin's sum to ``-phi / cv**2`` or
     ///     less.
+    #[pyo3(signature = (triangle, column, exposure, *, cells = false))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         exposure: &str,
+        cells: bool,
     ) -> PyResult<PyBayesBfNormalisedFit> {
         let (model, tri, prior) = (&self.inner, &triangle.inner, &self.pattern_prior);
         let inner = py
-            .detach(|| match prior {
-                Some(p) => model.fit_with_pattern_prior(tri, column, exposure, p),
-                None => model.fit(tri, column, exposure),
+            .detach(|| match (prior, cells) {
+                (prior, true) => model.fit_with_cells(tri, column, exposure, prior.as_ref()),
+                (Some(p), false) => model.fit_with_pattern_prior(tri, column, exposure, p),
+                (None, false) => model.fit(tri, column, exposure),
             })
             .map_err(err)?;
         let warnings = &inner.diagnostics.warnings;
@@ -583,6 +607,63 @@ impl PyBayesBfNormalisedFit {
             .detach(|| fit.new_year(premium, n_sims, seed))
             .map_err(err)?;
         Ok(PyNewYear { inner })
+    }
+
+    /// Each future cell's simulated incremental value, kept only by
+    /// ``fit(..., cells=True)``, as ``BayesBfFit.cells``.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution or None
+    #[getter]
+    fn cells(&self) -> Option<PyPredictiveDistribution> {
+        self.inner
+            .cells
+            .clone()
+            .map(|inner| PyPredictiveDistribution { inner })
+    }
+
+    /// The completed triangle (``CompletedTriangle``) with each projected
+    /// cell's spread over the posterior predictive simulations, as
+    /// ``BayesBfFit.completed``.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///     The loss column the fit was made on.
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; by default the model's
+    ///     ``cell_levels``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the fit kept neither a summary (empty ``cell_levels``) nor
+    ///     its cells.
+    /// ValueError
+    ///     If a level is outside ``[0, 1]`` or, without the cells, not one
+    ///     of ``cell_levels``, or the triangle's column is not the one the
+    ///     fit was made on.
+    #[pyo3(signature = (triangle, column, levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(tri, column, &levels))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
     }
 
     /// Each simulation's development pattern, to pair with the

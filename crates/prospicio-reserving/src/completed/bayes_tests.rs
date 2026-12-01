@@ -6,7 +6,7 @@ use super::tests::{raa_by_lob, same_spread};
 use super::*;
 use crate::Grain;
 use crate::SegmentDependence;
-use crate::bayes::{BayesBf, BayesOdp};
+use crate::bayes::{BayesBf, BayesBfNormalised, BayesOdp};
 use crate::triangle::tests::raa;
 use crate::triangle::{DevelopmentColumn, Long};
 use prospicio_bayes::nuts::Sampler;
@@ -258,5 +258,44 @@ fn bayes_bf_keeps_each_cells_summary_without_the_draws() {
         }
         .fit(&tri, "paid", "premium"),
         Err(Error::InvalidSetting { .. })
+    ));
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "slow-tests"),
+    ignore = "samples with NUTS; needs --features slow-tests"
+)]
+fn bayes_bf_normalised_keeps_each_cells_summary_without_the_draws() {
+    let tri = raa_premium();
+    let model = BayesBfNormalised {
+        apriori: 1.0,
+        sampler: quick().sampler,
+        n_sims: 400,
+        seed: 5,
+        ..BayesBfNormalised::default()
+    };
+    let plain = model.fit(&tri, "paid", "premium").unwrap();
+    let kept = model.fit_with_cells(&tri, "paid", "premium", None).unwrap();
+    let none = BayesBfNormalised {
+        cell_levels: Vec::new(),
+        ..model.clone()
+    }
+    .fit(&tri, "paid", "premium")
+    .unwrap();
+    for other in [&kept, &none] {
+        assert_eq!(plain.reserves.draw_matrix(), other.reserves.draw_matrix());
+        assert_eq!(plain.patterns, other.patterns);
+    }
+    assert!(plain.cells.is_none() && none.cell_summary.is_none());
+    let cells = kept.cells.as_ref().unwrap();
+    cells_sum_to_the_reserves(&kept.reserves, cells, 10, 0);
+    same_spread(
+        &plain.completed(&tri, "paid", &[]).unwrap(),
+        &kept.completed(&tri, "paid", &DEFAULT_LEVELS).unwrap(),
+    );
+    assert!(matches!(
+        none.completed(&tri, "paid", &[]),
+        Err(Error::NotSupported { .. })
     ));
 }

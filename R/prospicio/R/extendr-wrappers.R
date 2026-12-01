@@ -109,6 +109,8 @@ clash_rust <- function(counts) rust_native_result(.Call(wrap__clash_rust, counts
 
 co_statistics_rust <- function(driver, items, percentiles, tvar_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, rule))
 
+completed_bayes_bf_normalised_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_bf_normalised_rust, fit, triangle, column, levels))
+
 completed_bayes_bf_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_bf_rust, fit, triangle, column, levels))
 
 completed_bayes_odp_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_rust, fit, triangle, column, levels))
@@ -786,6 +788,8 @@ BayesBfFit$ultimates <- function() rust_native_result(.Call(wrap__BayesBfFit__ul
 `[[.BayesBfFit` <- `$.BayesBfFit`
 
 BayesBfNormalisedFit <- new.env(parent = emptyenv())
+
+BayesBfNormalisedFit$cells <- function() .Call(wrap__BayesBfNormalisedFit__cells, self)
 
 BayesBfNormalisedFit$chain_ladder <- function() .Call(wrap__BayesBfNormalisedFit__chain_ladder, self)
 
@@ -4881,7 +4885,7 @@ Triangle <- new.env(parent = emptyenv())
 
 Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
-Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd))
+Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))
 
 Triangle$bayes_bf_normalised_one_year <- function(column, exposure, priors, process, run, k_threshold, refit, max_refits, one_year_sims, pattern_ages, pattern_mean, pattern_sd) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised_one_year, self, column, exposure, priors, process, run, k_threshold, refit, max_refits, one_year_sims, pattern_ages, pattern_mean, pattern_sd))
 

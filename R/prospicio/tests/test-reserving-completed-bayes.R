@@ -64,3 +64,16 @@ x <- completed(plain_bf, premium, "value")
 y <- completed(kept_bf, premium, "value")
 near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
 expect_error_like(completed(bf(cell_levels = numeric(0)), premium, "value"), "cells")
+
+# bayes_bf_normalised(): the same.
+bfn <- function(...) {
+  suppressWarnings(bayes_bf_normalised(premium, "value", "premium", chains = 2, tune = 200,
+                                       draws = 200, n_sims = 400, seed = 5, ...))
+}
+plain_bfn <- bfn()
+kept_bfn <- bfn(cells = TRUE)
+stopifnot(is.null(plain_bfn@cells), !is.null(kept_bfn@cells),
+          identical(plain_bfn@reserves@ptr$draw_matrix(), kept_bfn@reserves@ptr$draw_matrix()))
+x <- completed(plain_bfn, premium, "value")
+y <- completed(kept_bfn, premium, "value")
+near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)

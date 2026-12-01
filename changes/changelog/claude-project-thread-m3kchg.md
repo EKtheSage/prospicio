@@ -41,3 +41,8 @@
   `BayesBf(cell_levels=...)` and `fit(..., cells=True)`, R's
   `bayes_bf(cells = TRUE, cell_levels = ...)`. New public fields
   `cell_levels`, `cells` and `cell_summary` (#1247).
+- `BayesBfNormalised` gives a completed triangle as `BayesOdp` does:
+  `cell_levels`, `fit_with_cells` (with an optional pattern prior) and
+  `completed` on `BayesBfNormalisedFit`; Python's `fit(..., cells=True)`
+  and R's `bayes_bf_normalised(cells = TRUE)`. New public fields
+  `cell_levels`, `cells` and `cell_summary` (#1247).

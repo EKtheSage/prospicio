@@ -1618,15 +1618,22 @@ impl Triangle {
         pattern_ages: Nullable<Vec<f64>>,
         pattern_mean: Vec<f64>,
         pattern_sd: Vec<f64>,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<BayesBfNormalisedFit> {
-        let model = bayes_bf_normalised_model(
-            &[apriori, cv, development_sd, common_cv],
-            process,
-            &[chains, tune, draws, n_sims, seed, target_accept, max_depth],
-        )?;
-        let inner = match pattern_arg(pattern_ages, pattern_mean, pattern_sd)? {
-            Some(p) => model.fit_with_pattern_prior(&self.inner, column, exposure, &p),
-            None => model.fit(&self.inner, column, exposure),
+        let model = BayesBfNormalised {
+            cell_levels,
+            ..bayes_bf_normalised_model(
+                &[apriori, cv, development_sd, common_cv],
+                process,
+                &[chains, tune, draws, n_sims, seed, target_accept, max_depth],
+            )?
+        };
+        let prior = pattern_arg(pattern_ages, pattern_mean, pattern_sd)?;
+        let inner = match (prior, cells) {
+            (prior, true) => model.fit_with_cells(&self.inner, column, exposure, prior.as_ref()),
+            (Some(p), false) => model.fit_with_pattern_prior(&self.inner, column, exposure, &p),
+            (None, false) => model.fit(&self.inner, column, exposure),
         }
         .map_err(to_r)?;
         Ok(BayesBfNormalisedFit { inner })

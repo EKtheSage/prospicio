@@ -105,6 +105,7 @@ pub(crate) fn bayes_bf_normalised_model(
         n_sims: boot.n_sims,
         seed: boot.seed,
         common_cv: (common_cv != 0.0).then_some(common_cv),
+        cell_levels: prospicio_reserving::completed::DEFAULT_LEVELS.to_vec(),
     })
 }
 

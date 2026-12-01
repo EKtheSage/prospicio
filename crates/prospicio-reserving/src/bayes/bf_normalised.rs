@@ -21,11 +21,15 @@ use super::{Diagnostics, Stream, derive_seed, one_year_seed, psis_loo};
 use crate::bootstrap::{
     ProcessDistribution, component_sums, prepare, process_draw, push_moments, segment_sums,
 };
+use crate::bootstrap_cells::{cells_provenance, segment_cells};
 use crate::chain_ladder::ChainLadderFit;
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::error::{Error, Result};
 use crate::expected_loss::origin_exposure;
 use crate::industry_prior::PatternPrior;
-use crate::pattern_draws::{DevelopmentPatterns, predictive_with_patterns, push_cumulative};
+use crate::pattern_draws::{
+    CellOutput, CellRequest, DevelopmentPatterns, predictive_with_cells, push_cumulative,
+};
 use crate::segments::{FitTable, ReserveFit, SegmentFits};
 use crate::tail::Tail;
 use crate::triangle::{Label, Segment, Triangle};
@@ -190,6 +194,12 @@ pub struct BayesBfNormalised {
     /// independent (design note `reserving-bayes.md`, decision 25). It
     /// needs a finite `cv` and a finite, positive `c`.
     pub common_cv: Option<f64>,
+    /// The percentile levels, each in `[0, 1]`, at which the fits
+    /// summarise each projected cell's simulated cumulative value for
+    /// [`BayesBfNormalisedFit::completed`], keeping the summary without the
+    /// draws, as [`BayesOdp::cell_levels`](super::BayesOdp::cell_levels);
+    /// [`DEFAULT_LEVELS`] by default, none when empty.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for BayesBfNormalised {
@@ -211,6 +221,7 @@ impl Default for BayesBfNormalised {
             n_sims: 10_000,
             seed: 0,
             common_cv: None,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -245,6 +256,16 @@ pub struct BayesBfNormalisedFit {
     /// (`reserving-v02.md` decision 28); [`pattern`](Self::pattern) is
     /// their posterior mean.
     pub patterns: DevelopmentPatterns,
+    /// Each future cell's simulated incremental value, row `i` simulation
+    /// `i` of `reserves`, with dimensions `origin` and `development`, as
+    /// [`BayesOdpFit::cells`](super::BayesOdpFit::cells); only
+    /// [`BayesBfNormalised::fit_with_cells`] keeps them.
+    pub cells: Option<PredictiveDistribution>,
+    /// Each projected cell's simulated cumulative value summarised at
+    /// [`BayesBfNormalised::cell_levels`], for
+    /// [`completed`](Self::completed); `None` when the levels were empty,
+    /// and from a one-year view.
+    pub cell_summary: Option<CellSummary>,
     /// The model, for the pointwise log likelihood of [`loo`](Self::loo).
     model: Model,
     /// The settings' `apriori`, for [`new_year`](Self::new_year).
@@ -288,6 +309,23 @@ impl BayesBfNormalised {
         self.fit_with(triangle, column, exposure, Some(prior))
     }
 
+    /// As [`fit`](Self::fit), or [`fit_with_pattern_prior`] with `prior`,
+    /// keeping every future cell's draws in [`BayesBfNormalisedFit::cells`],
+    /// simulation `i` the same as row `i` of the reserves, which are the
+    /// same, bit for bit (`reserving-v02.md` decision 38, #1247). An error
+    /// when the triangle has no future cell.
+    ///
+    /// [`fit_with_pattern_prior`]: Self::fit_with_pattern_prior
+    pub fn fit_with_cells(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        exposure: &str,
+        prior: Option<&PatternPrior>,
+    ) -> Result<BayesBfNormalisedFit> {
+        self.fit_lifetime(triangle, column, exposure, prior, true)
+    }
+
     fn fit_with(
         &self,
         triangle: &Triangle,
@@ -295,10 +333,29 @@ impl BayesBfNormalised {
         exposure: &str,
         prior: Option<&PatternPrior>,
     ) -> Result<BayesBfNormalisedFit> {
+        self.fit_lifetime(triangle, column, exposure, prior, false)
+    }
+
+    /// The lifetime fit, keeping the cells when `with_cells`.
+    fn fit_lifetime(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        exposure: &str,
+        prior: Option<&PatternPrior>,
+        with_cells: bool,
+    ) -> Result<BayesBfNormalisedFit> {
         self.validate()?;
         let segment = triangle.segment(column)?;
         let exposures = origin_exposure(&segment, &triangle.segment(exposure)?, exposure)?;
-        self.fit_segment_with(&segment, column, exposure, exposures, prior)
+        self.fit_segment_with(
+            &segment,
+            column,
+            exposure,
+            exposures,
+            prior,
+            Some(with_cells),
+        )
     }
 
     /// The one-year view of loss `column` of a single-segment cumulative
@@ -384,7 +441,7 @@ impl BayesBfNormalised {
         settings.validate()?;
         let segment = triangle.segment(column)?;
         let exposures = origin_exposure(&segment, &triangle.segment(exposure)?, exposure)?;
-        let fit = self.fit_segment_with(&segment, column, exposure, exposures, prior)?;
+        let fit = self.fit_segment_with(&segment, column, exposure, exposures, prior, None)?;
         let cells = NormalisedRefit::new(self, &fit);
         let year = OdpYear::new(
             &cells,
@@ -417,10 +474,13 @@ impl BayesBfNormalised {
         exposure: &str,
         exposures: Vec<f64>,
     ) -> Result<BayesBfNormalisedFit> {
-        self.fit_segment_with(segment, column, exposure, exposures, None)
+        self.fit_segment_with(segment, column, exposure, exposures, None, None)
     }
 
-    /// [`fit_segment`](Self::fit_segment) under a pattern prior.
+    /// [`fit_segment`](Self::fit_segment) under a pattern prior; with
+    /// `cells`, the future cells summarised at
+    /// [`cell_levels`](Self::cell_levels) and, when it holds `true`, kept
+    /// (an error when there are none).
     fn fit_segment_with(
         &self,
         segment: &Segment,
@@ -428,6 +488,7 @@ impl BayesBfNormalised {
         exposure: &str,
         exposures: Vec<f64>,
         pattern: Option<&PatternPrior>,
+        cells: Option<bool>,
     ) -> Result<BayesBfNormalisedFit> {
         let (chain_ladder, model, start) = self.prepare_with(segment, &exposures, pattern)?;
         let (posterior, diagnostics) = sample_natural(
@@ -441,17 +502,33 @@ impl BayesBfNormalised {
         let latest = &chain_ladder.latest_position;
         let (no, nd) = (segment.n_origins, segment.n_dev);
         let (process, phi) = (self.process, model.phi);
-        let (reserves, patterns) = predictive_with_patterns(
+        let request = cells.map(|keep| CellRequest {
+            keep,
+            cells: segment_cells(&segment.origins, latest, &segment.ages, false),
+            chain_ladder: &chain_ladder,
+            levels: &self.cell_levels,
+        });
+        let (reserves, patterns, cells) = predictive_with_cells(
             &posterior,
             segment,
+            request,
             self.n_sims,
             derive_seed(self.seed, Stream::Predictive),
             self.provenance(column, exposure, &model, hasher),
-            |theta, rng: &mut StreamRng, row, increments| {
+            |theta, rng: &mut StreamRng, row, increments, mut cells| {
                 let log_share = log_pattern(no, nd, theta);
+                let mut at = 0;
                 for (w, reserve) in row.iter_mut().enumerate() {
+                    // The cells are the increments the reserve sums, in
+                    // its order, so the reserve is what it is without them.
                     *reserve = (latest[w] + 1..nd)
                         .map(|d| process_draw(process, phi, (theta[w] + log_share[d]).exp(), rng))
+                        .inspect(|&x| {
+                            if let Some(cells) = cells.as_deref_mut() {
+                                cells[at] = x;
+                                at += 1;
+                            }
+                        })
                         .sum();
                 }
                 for (x, s) in increments.iter_mut().zip(&log_share) {
@@ -459,6 +536,13 @@ impl BayesBfNormalised {
                 }
             },
         )?;
+        let CellOutput {
+            summary: cell_summary,
+            draws,
+        } = cells;
+        let cells = draws
+            .map(|c| c.into_distribution(&[], cells_provenance(&reserves)))
+            .transpose()?;
         Ok(BayesBfNormalisedFit {
             scale: model.phi,
             prior_ultimate: model.prior_ultimate.clone(),
@@ -468,6 +552,8 @@ impl BayesBfNormalised {
             diagnostics,
             reserves,
             patterns,
+            cells,
+            cell_summary,
             model,
             apriori: self.apriori,
             process: self.process,
@@ -476,6 +562,7 @@ impl BayesBfNormalised {
 
     fn validate(&self) -> Result<()> {
         validate_settings(self.apriori, self.cv, self.development_sd, self.n_sims)?;
+        check_levels(&self.cell_levels)?;
         if let Some(c) = self.common_cv {
             if !(c.is_finite() && c > 0.0) {
                 return Err(Error::InvalidSetting {

@@ -4490,6 +4490,14 @@ bayes_bf_one_year <- function(triangle, column, exposure, apriori = 1, cv = 0.1,
 #' @param target_accept Target mean acceptance rate of the step-size
 #'   adaptation.
 #' @param max_depth Largest NUTS tree depth.
+#' @param cells Whether to keep each future cell's simulated incremental
+#'   value in the fit's `cells`, as [bayes_odp()]'s; the reserves are the
+#'   same, bit for bit, with and without them, and it is an error when the
+#'   triangle has no future cell.
+#' @param cell_levels The percentile levels, each in `[0, 1]`, at which the
+#'   fit keeps each projected cell summarised for [completed()], as in
+#'   [bayes_odp()]; `c(0.05, 0.5, 0.95)` by default, none with
+#'   `numeric(0)`.
 #' @param ptr A `BayesBfNormalisedFit` pointer; used internally.
 #' @returns A `bayes_bf_normalised_fit` object.
 #' @seealso [bayes_bf()], [bayes_odp()], [bornhuetter_ferguson()], [bayes_loo()].
@@ -4528,6 +4536,7 @@ bayes_bf_normalised_fit <- S7::new_class(
       self@ptr$expected_ultimate()
     }),
     reserves = predictive_distribution,
+    cells = NULL | predictive_distribution,
     diagnostics = S7::new_property(S7::class_list, getter = function(self) {
       self@ptr$diagnostics()
     }),
@@ -4542,7 +4551,8 @@ bayes_bf_normalised_fit <- S7::new_class(
   constructor = function(ptr) {
     S7::new_object(S7::S7_object(), ptr = ptr,
                    chain_ladder = chain_ladder_fit(ptr = ptr$chain_ladder()),
-                   reserves = predictive_distribution(ptr = ptr$reserves()))
+                   reserves = predictive_distribution(ptr = ptr$reserves()),
+                   cells = bootstrap_cells(ptr))
   }
 )
 
@@ -4551,7 +4561,8 @@ bayes_bf_normalised_fit <- S7::new_class(
 bayes_bf_normalised <- function(triangle, column, exposure, apriori = 1, cv = 0.1, development_sd = 10,
                      process = c("gamma", "none"), chains = 4, tune = 1000, draws = 1000,
                      n_sims = 10000, seed = 0, target_accept = 0.95, max_depth = 10,
-                     common_cv = 0, pattern_prior = NULL) {
+                     common_cv = 0, pattern_prior = NULL, cells = FALSE,
+                     cell_levels = c(0.05, 0.5, 0.95)) {
   cols <- exposure_columns(triangle, column, exposure)
   process <- match.arg(process)
   pattern <- pattern_prior_args(pattern_prior)
@@ -4561,7 +4572,8 @@ bayes_bf_normalised <- function(triangle, column, exposure, apriori = 1, cv = 0.
     single_number(tune, "tune"), single_number(draws, "draws"), single_number(n_sims, "n_sims"),
     single_number(seed, "seed"), single_number(target_accept, "target_accept"),
     single_number(max_depth, "max_depth"), single_number(common_cv, "common_cv"),
-    pattern[[1]], pattern[[2]], pattern[[3]]))
+    pattern[[1]], pattern[[2]], pattern[[3]], single_flag(cells, "cells"),
+    cell_levels_arg(cell_levels)))
   fit <- bayes_bf_normalised_fit(ptr = ptr)
   failed <- fit@diagnostics$warnings
   if (length(failed)) {

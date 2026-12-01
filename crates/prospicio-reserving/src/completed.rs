@@ -973,3 +973,31 @@ impl crate::bayes::BayesBfFit {
         )
     }
 }
+
+#[cfg(feature = "bayes")]
+impl crate::bayes::BayesBfNormalisedFit {
+    /// The completed triangle with each projected cell's spread over the
+    /// posterior predictive simulations, as
+    /// [`BayesOdpFit::completed`](crate::bayes::BayesOdpFit::completed),
+    /// from the fit's [`cell_summary`](Self::cell_summary), kept at
+    /// [`BayesBfNormalised::cell_levels`](crate::bayes::BayesBfNormalised::cell_levels),
+    /// or the cells of
+    /// [`BayesBfNormalised::fit_with_cells`](crate::bayes::BayesBfNormalised::fit_with_cells).
+    /// Errors as [`OdpBootstrapFit::completed`].
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        from_bootstrap(
+            &self.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summary.as_ref(),
+            levels,
+            triangle,
+            column,
+            "BayesBfNormalisedFit::completed",
+        )
+    }
+}

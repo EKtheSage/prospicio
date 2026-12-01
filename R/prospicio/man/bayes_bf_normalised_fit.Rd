@@ -23,7 +23,9 @@ bayes_bf_normalised(
   target_accept = 0.95,
   max_depth = 10,
   common_cv = 0,
-  pattern_prior = NULL
+  pattern_prior = NULL,
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -69,6 +71,16 @@ adaptation.}
 prior on each \code{beta[d]} with its own mean and standard deviation in
 place of \code{development_sd} (decision 29; \code{\link[=industry_prior]{industry_prior()}} estimates
 one), or \code{NULL}.}
+
+\item{cells}{Whether to keep each future cell's simulated incremental
+value in the fit's \code{cells}, as \code{\link[=bayes_odp]{bayes_odp()}}'s; the reserves are the
+same, bit for bit, with and without them, and it is an error when the
+triangle has no future cell.}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each projected cell summarised for \code{\link[=completed]{completed()}}, as in
+\code{\link[=bayes_odp]{bayes_odp()}}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}.}
 }
 \value{
 A \code{bayes_bf_normalised_fit} object.
