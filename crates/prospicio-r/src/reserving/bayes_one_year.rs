@@ -13,9 +13,9 @@ pub(crate) struct BayesOneYearFit {
 /// The one-year view of each Bayesian model with one, by its lifetime fit.
 #[derive(Clone)]
 pub(crate) enum BayesOneYearOf {
-    Odp(BayesOneYearInner<BayesOdpInner>),
-    Bf(BayesOneYearInner<BayesBfInner>),
-    BfNormalised(BayesOneYearInner<BayesBfNormalisedInner>),
+    Odp(Box<BayesOneYearInner<BayesOdpInner>>),
+    Bf(Box<BayesOneYearInner<BayesBfInner>>),
+    BfNormalised(Box<BayesOneYearInner<BayesBfNormalisedInner>>),
     Meyers(Box<BayesOneYearInner<MeyersInner>>),
 }
 

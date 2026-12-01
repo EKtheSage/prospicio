@@ -489,7 +489,7 @@ impl PyBayesOdp {
             )],
         )?;
         Ok(PyBayesOneYearFit {
-            inner: BayesOneYearOf::Odp(inner),
+            inner: BayesOneYearOf::Odp(Box::new(inner)),
         })
     }
 
