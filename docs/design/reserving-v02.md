@@ -6027,8 +6027,8 @@ fit's own ultimate.
     origin's own speed-up in CSR), the cumulative value at age `d` after
     the latest age `l` being `latest + (ultimate - latest) (s_d - s_l) /
     (1 - s_l)`, the last age taking what is left; no random number is
-    drawn, so each row rises to the simulated ultimate (proposed to the
-    user on 2026-12-01 over drawing each cell from the model's lognormal,
+    drawn, so each row rises to the simulated ultimate (the user's choice
+    of 2026-12-01 over drawing each cell from the model's lognormal,
     whose cells can fall between ages), one fit and over segments, the cells
     moving with the reserves under a rank correlation
     (`reorder_ranges_moving`). Next, in its own PR: `Compartmental`.
