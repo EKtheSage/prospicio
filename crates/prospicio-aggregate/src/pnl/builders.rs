@@ -1637,6 +1637,19 @@ fn panel_lines(panel: &Panel, names: &[&str], first: usize) -> Result<Vec<Vec<(u
             )));
         }
     }
+    // As `Panel::apply` does: lines that sum to 1 only to 1e-9 are divided
+    // by their sum, and lines that sum to exactly 1 are used as written.
+    for lines in &mut lines {
+        for (i, s) in lines.iter_mut() {
+            let d = distinct
+                .iter()
+                .position(|&m| m == names[*i])
+                .expect("a line's layer is a distinct name");
+            if totals[d] != 1.0 {
+                *s /= totals[d];
+            }
+        }
+    }
     Ok(lines)
 }
 

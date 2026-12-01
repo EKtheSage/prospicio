@@ -539,8 +539,10 @@ fn check_amount(
 ///
 /// A line is a share of the layer's ceded loss (after
 /// [`Layer::share`](crate::Layer)), and the lines of a layer the panel
-/// names must sum to 1 (to 1e-9), checked when the panel is applied; a
-/// layer the panel does not name carries no credit risk.
+/// names must sum to 1 (to 1e-9), checked when the panel is applied, and
+/// lines that sum to 1 only to 1e-9 are divided by their sum, so the
+/// reinsurers on a layer never owe more than it ceded; a layer the panel
+/// does not name carries no credit risk.
 ///
 /// # Model
 ///
@@ -3419,34 +3421,37 @@ mod tests {
             .unwrap()
     }
 
-    /// Checks that layer `L`'s credit loss, the reinsurers' and the net
-    /// after default agree in a result `after` and its reinsurers' `by`,
-    /// with `key` making a component's key (adding the year in a term),
-    /// and returns the layer's credit losses.
+    /// Checks that layer `L`'s credit loss, the credit losses of the
+    /// reinsurers `names` and the net after default agree in a result
+    /// `after` and its reinsurers' `by`, and that neither the layer nor the
+    /// reinsurers lose more than `L` ceded, with `key` making a component's
+    /// key (adding the year in a term); returns the layer's credit losses.
     fn reconciled(
         after: &PredictiveDistribution,
         by: &PredictiveDistribution,
+        names: &[&str],
         key: &dyn Fn(&str, &str) -> Vec<KeyValue>,
     ) -> Vec<f64> {
         let draws = |pd: &PredictiveDistribution, k: Vec<KeyValue>| {
             Empirical::draws(&pd.marginal(&k).unwrap()).to_vec()
         };
         let layer = draws(after, key("credit_loss", "L"));
+        let recovered = draws(after, key("recovered", "L"));
         let ceded = draws(after, key("ceded", "L"));
         let net = draws(after, key("net", "retained"));
         let net_after = draws(after, key("net_after_default", "retained"));
-        let x = draws(by, key("credit_loss", "X"));
-        let y = draws(by, key("credit_loss", "Y"));
+        let each: Vec<Vec<f64>> = names
+            .iter()
+            .map(|r| draws(by, key("credit_loss", r)))
+            .collect();
         let close = |a: f64, b: f64| (a - b).abs() <= 4.0 * f64::EPSILON * a.abs().max(b.abs());
         for i in 0..layer.len() {
+            let reinsurers: f64 = each.iter().map(|c| c[i]).sum();
             assert!(layer[i] <= ceded[i], "{} > {}", layer[i], ceded[i]);
-            assert!(
-                close(layer[i], x[i] + y[i]),
-                "{} != {}",
-                layer[i],
-                x[i] + y[i]
-            );
-            assert_eq!(net_after[i], net[i] + (x[i] + y[i]));
+            assert!(recovered[i] >= 0.0, "{}", recovered[i]);
+            assert!(reinsurers <= ceded[i], "{reinsurers} > {}", ceded[i]);
+            assert!(close(layer[i], reinsurers), "{} != {reinsurers}", layer[i]);
+            assert_eq!(net_after[i], net[i] + reinsurers);
             assert!(close(net_after[i], net[i] + layer[i]));
         }
         layer
@@ -3483,12 +3488,14 @@ mod tests {
             let layer = reconciled(
                 &panel.apply(&years, 3).unwrap(),
                 &panel.by_reinsurer(&years, 3).unwrap(),
+                &["X", "Y"],
                 &one_year,
             );
             assert!(close(layer[0], want), "{} != {want}", layer[0]);
             let layer = reconciled(
                 &panel.apply_payout(&years, &payout, 3).unwrap(),
                 &panel.by_reinsurer_payout(&years, &payout, 3).unwrap(),
+                &["X", "Y"],
                 &one_year,
             );
             assert!(close(layer[0], want), "{} != {want}", layer[0]);
@@ -3502,11 +3509,41 @@ mod tests {
                         KeyValue::Int(year),
                     ]
                 };
-                reconciled(&after, &by, &key);
+                reconciled(&after, &by, &["X", "Y"], &key);
             }
             let first = term_column(&after, "credit_loss", "L", 1);
             assert!(close(first[0], want), "{} != {want}", first[0]);
         }
+    }
+
+    #[test]
+    fn a_layer_that_rounding_puts_over_its_ceded_loss_is_cut_with_its_reinsurers() {
+        // Lines of 0.1, 0.1 and 0.8 sum to exactly 1, so they are used as
+        // written, but on a ceded 3 their credit losses add to an ulp more
+        // than 3: the layer is cut to 3, and the reinsurers with it.
+        let x = 3.0;
+        assert_eq!(0.1 + 0.1 + 0.8, 1.0);
+        assert!(0.1 * x + 0.1 * x + 0.8 * x > x);
+        let years = Tower::new(vec![Layer::xol("L", 10.0, 0.0).unwrap()])
+            .unwrap()
+            .apply_annual(&[x])
+            .unwrap();
+        let mut panel = Panel::new(
+            ["X", "Y", "Z"]
+                .iter()
+                .map(|n| Reinsurer::new(n, 1.0, 0.0).unwrap())
+                .collect(),
+        )
+        .unwrap();
+        for (name, s) in [("X", 0.1), ("Y", 0.1), ("Z", 0.8)] {
+            panel = panel.line(name, "L", s).unwrap();
+        }
+        let key = |kind: &str, name: &str| vec![KeyValue::from(kind), KeyValue::from(name)];
+        let after = panel.apply(&years, 3).unwrap();
+        let by = panel.by_reinsurer(&years, 3).unwrap();
+        let layer = reconciled(&after, &by, &["X", "Y", "Z"], &key);
+        assert_eq!(layer, [x]);
+        assert_eq!(column(&after, &["recovered", "L"]), [0.0]);
     }
 
     #[test]
