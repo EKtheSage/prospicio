@@ -1,1 +1,0 @@
-* **Creation**: [Input hazards when R and Python values cross into Rust](/environment/r-binding-input-hazards.md), from the review of PR #1230 (branch claude/v050-pricing-bindings-1219): R factors as level codes, integer storage under extendr, NaN through `max`, and an ulp between two spellings of a bound.
