@@ -148,6 +148,10 @@ pub enum Error {
     /// (`reserving-v02.md` decision 34): lengths that differ, an unknown or
     /// repeated method, or weights that do not sum to 1.
     Exhibit(String),
+    /// A fit's completed triangle cannot be built as asked
+    /// (`reserving-v02.md` decision 38): the triangle or column is not the
+    /// one the fit was made on, or the cells are not the fit's.
+    Completed(String),
     /// A triangle cannot be read from a file (the `io` feature): the file
     /// cannot be opened, a column is missing or a cell cannot be read. The
     /// message names the file line or cell and the column.
@@ -315,6 +319,7 @@ impl fmt::Display for Error {
             Self::Apriori(why) => write!(f, "apriori: {why}"),
             Self::Excess(why) => write!(f, "excess layer: {why}"),
             Self::PatternDraws(why) => write!(f, "pattern draws: {why}"),
+            Self::Completed(why) => write!(f, "completed triangle: {why}"),
             Self::Exhibit(why) => write!(f, "exhibit: {why}"),
             Self::File(why) => write!(f, "reading a triangle: {why}"),
             Self::TooLarge(why) => write!(f, "triangle too large: {why}"),

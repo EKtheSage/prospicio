@@ -491,6 +491,7 @@ reference:
       - underwriting_basis
       - expected_loss_fit
       - cape_cod_fit
+      - completed
       - latest_valuation
       - with_exposure
       - to_chain_ladder

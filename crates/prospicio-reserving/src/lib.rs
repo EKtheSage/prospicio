@@ -60,6 +60,7 @@ pub mod bootstrap;
 mod bootstrap_cells;
 pub mod chain_ladder;
 pub mod clark;
+pub mod completed;
 pub mod curve;
 pub mod dependence;
 pub mod development;
@@ -120,6 +121,7 @@ pub use bootstrap::{
 };
 pub use chain_ladder::{ChainLadder, ChainLadderFit};
 pub use clark::{ClarkCapeCod, ClarkFit, ClarkLdf, GrowthCurve};
+pub use completed::{CellSpread, CellStatus, CompletedTriangle};
 pub use curve::{DevelopmentCurve, DevelopmentCurveFit};
 pub use dependence::SegmentDependence;
 pub use development::{Average, Development, DevelopmentFit, SigmaInterpolation};

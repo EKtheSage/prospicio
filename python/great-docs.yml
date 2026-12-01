@@ -453,6 +453,7 @@ reference:
       - reserving.CapeCod
       - reserving.ExpectedLossFit
       - reserving.CapeCodFit
+      - reserving.CompletedTriangle
       - reserving.LatestDiagonal
       - reserving.OdpBootstrap
       - reserving.OdpBootstrapFit

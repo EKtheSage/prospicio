@@ -67,47 +67,12 @@ impl TriangleView {
     /// `max_rows` origins and `max_cols` ages (0 for no limit), and a note
     /// when some are left out.
     fn cells(&self, max_rows: usize, max_cols: usize) -> (Grid, Option<String>) {
-        let rows = shown(self.origins.len(), max_rows);
-        let cols = shown(self.development.len(), max_cols);
-        let decimals = decimals(self.values.iter().flatten().copied());
-        let mut header = vec![String::new()];
-        header.extend(cols.iter().map(|c| match c {
-            Some(d) => self.development[*d].to_string(),
-            None => ELLIPSIS.to_string(),
-        }));
-        let body = rows
-            .iter()
-            .map(|r| {
-                let Some(o) = *r else {
-                    return vec![ELLIPSIS.to_string(); cols.len() + 1];
-                };
-                let mut row = vec![self.origins[o].to_string()];
-                row.extend(cols.iter().map(|c| {
-                    match c {
-                        Some(d) => self
-                            .get(o, *d)
-                            .map_or_else(String::new, |v| number(v, decimals)),
-                        None => ELLIPSIS.to_string(),
-                    }
-                }));
-                row
-            })
-            .collect();
-        let truncated = rows.len() < self.origins.len() || cols.len() < self.development.len();
-        let note = truncated.then(|| {
-            format!(
-                "[{} origins x {} ages]",
-                self.origins.len(),
-                self.development.len()
-            )
-        });
-        (
-            Grid {
-                header,
-                body,
-                left: 1,
-            },
-            note,
+        value_grid(
+            &self.origins,
+            &self.development,
+            &self.values,
+            max_rows,
+            max_cols,
         )
     }
 
@@ -138,6 +103,86 @@ impl fmt::Display for TriangleView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_text(MAX_ROWS, MAX_COLS))
     }
+}
+
+/// The header row, origin labels and cells of an origin × development grid
+/// of `values` (row-major, `None` blank) as text, truncated as
+/// [`TriangleView::to_text`].
+fn value_grid(
+    origins: &[Period],
+    development: &[Lag],
+    values: &[Option<f64>],
+    max_rows: usize,
+    max_cols: usize,
+) -> (Grid, Option<String>) {
+    let rows = shown(origins.len(), max_rows);
+    let cols = shown(development.len(), max_cols);
+    let decimals = decimals(values.iter().flatten().copied());
+    let mut header = vec![String::new()];
+    header.extend(cols.iter().map(|c| match c {
+        Some(d) => development[*d].to_string(),
+        None => ELLIPSIS.to_string(),
+    }));
+    let body = rows
+        .iter()
+        .map(|r| {
+            let Some(o) = *r else {
+                return vec![ELLIPSIS.to_string(); cols.len() + 1];
+            };
+            let mut row = vec![origins[o].to_string()];
+            row.extend(cols.iter().map(|c| {
+                match c {
+                    Some(d) => values[o * development.len() + *d]
+                        .map_or_else(String::new, |v| number(v, decimals)),
+                    None => ELLIPSIS.to_string(),
+                }
+            }));
+            row
+        })
+        .collect();
+    let truncated = rows.len() < origins.len() || cols.len() < development.len();
+    let note =
+        truncated.then(|| format!("[{} origins x {} ages]", origins.len(), development.len()));
+    (
+        Grid {
+            header,
+            body,
+            left: 1,
+        },
+        note,
+    )
+}
+
+/// A titled origin × development grid of `values` as text, for a grid that
+/// is not a [`TriangleView`] (a completed triangle).
+pub(crate) fn grid_text(
+    title: &str,
+    origins: &[Period],
+    development: &[Lag],
+    values: &[Option<f64>],
+    max_rows: usize,
+    max_cols: usize,
+) -> String {
+    let (grid, note) = value_grid(origins, development, values, max_rows, max_cols);
+    let mut out = format!("{title}\n{}", grid.text());
+    if let Some(note) = note {
+        out.push('\n');
+        out.push_str(&note);
+    }
+    out
+}
+
+/// [`grid_text`] as an HTML table.
+pub(crate) fn grid_html(
+    title: &str,
+    origins: &[Period],
+    development: &[Lag],
+    values: &[Option<f64>],
+    max_rows: usize,
+    max_cols: usize,
+) -> String {
+    let (grid, note) = value_grid(origins, development, values, max_rows, max_cols);
+    grid.html(title, note.as_deref())
 }
 
 /// One segment and measure of a triangle, summarised.

@@ -47,6 +47,7 @@ mod ratemaking;
 mod reinsurance;
 mod reserving;
 mod reserving_apc;
+mod reserving_completed;
 mod reserving_counts;
 mod reserving_discount;
 mod reserving_expense;
@@ -123,6 +124,7 @@ extendr_module! {
     use reinsurance;
     use reserving;
     use reserving_apc;
+    use reserving_completed;
     use reserving_counts;
     use reserving_discount;
     use reserving_expense;

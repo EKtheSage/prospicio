@@ -5858,3 +5858,109 @@ Using Basic Techniques* gives three simple ratio methods for the rest.
     named by the issue but needed to reach the third technique. R:
     `ratio_development()` and `ulae_estimate(method = )`. Both modules are
     separate files, `reserving_expense.rs` and `reserving_expense.R`.
+
+### 38. The completed triangle of a fit
+
+Status: **Accepted** (items 1 to 9, the user's decision of 2026-12-01) and
+built in Rust, issue #1245, PR #1254. The Python and R bindings are #1253,
+in the same PR (item 11). The user's decision of
+2026-12-01: every reserving model gives its completed triangle, a model with
+a distribution gives each projected cell percentiles at default levels the
+user can change, and the draws of every cell only when the user asks. This
+decision builds the shared type and the first methods; the others are #1246
+to #1250 (milestone 0.5.0).
+
+A fit gave ultimates and reserves per origin, and the cells below the
+diagonal had to be filled by hand from its factors. `CompletedTriangle`
+(`prospicio_reserving::completed`) is that grid for one segment and
+measure: cumulative values over origin x age, each cell `Observed`,
+`Projected` or `Missing` (`CellStatus`), each projected row ending at the
+fit's own ultimate.
+
+1. **The name and the call.** `fit.completed(&triangle, column)` returns a
+   `CompletedTriangle`. A fit holds its pattern and latest values, not the
+   observed cells, so the triangle is an argument; a triangle or column
+   other than the fit's (other origins, ages or latest values) is
+   `Error::Completed`. The alternative, the observed cells stored in every
+   fit, was not taken: it grows every fit and its JSON for one output.
+
+2. **The chain ladder and Mack.** A projected cell is
+   `latest x cdf(latest age) / cdf(age)`, and the last cell of a row is the
+   fit's `ultimate` to the bit. Mack's completed triangle is its chain
+   ladder's; a standard error per cell is #1249.
+
+3. **The expected-loss methods** (expected loss, Bornhuetter-Ferguson,
+   Benktander, Cape Cod). The method's reserve emerges by the pattern:
+   `latest + reserve x (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`.
+   For Bornhuetter-Ferguson this is
+   `latest + expected loss x (1/cdf(age) - 1/cdf(latest age))`, and for the
+   chain ladder's own ultimate it is item 2's formula. It is
+   chainladder-python's `full_triangle_` for all three methods compared
+   (item 8).
+
+4. **An origin with no development left.** Where the factor to ultimate at
+   an origin's latest age is exactly 1, the pattern has nothing to emerge:
+   the origin's later cells (a tail age) stay at the latest value, whatever
+   the method's ultimate. The expected loss method on a fully developed
+   origin is the case: its ultimate is the a priori, and its row does not
+   end there.
+
+5. **The tail.** With a tail factor other than 1 the grid has one more age,
+   one development period past the oldest (`has_tail_age`), where every row
+   is at its ultimate. This is the age of the inflation code's tail
+   increment (`reserving-inflation.md` decision 5) and of the bootstraps'
+   tail cell. chainladder-python spreads a tail over two columns (132 and
+   9999 months on a ten-year triangle).
+
+6. **Holes.** A cell the triangle does not observe at or before an origin's
+   latest age stays `Missing`. A completed triangle projects forward; it
+   does not interpolate history.
+
+7. **A model with a distribution.** A projected cell's `value` is the mean
+   of its simulated cumulative value, and `CellSpread` holds its standard
+   deviation (the simulations' own, as `Sampled`) and its percentiles at the
+   levels asked for, a percentile being the smallest simulated value with at
+   least that share of the simulations at or below it (as the other tables'
+   `q05`, `q50`, `q95`). `DEFAULT_LEVELS` are 5%, 50% and 95%; the long
+   table names a level `q05`, `q50`, `q95`, `q99.5`. The ODP and Mack
+   bootstraps read the cells of `fit_with_cells`
+   (`fit.completed(&triangle, column, &levels)`), so any levels can be read
+   after the fit while the draws are kept, and a fit without cells is
+   `Error::NotSupported`. The draws stay where they are, in the fit's
+   `cells`: the completed triangle holds only the summaries. Summaries kept
+   by default without the draws are #1246; the Bayesian models are #1247 and
+   the GLMs #1248.
+
+8. **Parity** (`validation/tests/reserving_completed.rs`, 275 rows of
+   `reference/reserving_completed_python.csv`). Every projected cell of
+   chainladder-python 0.10.1's `full_triangle_` to 1e-9: the chain ladder on
+   GenIns without a tail and with a constant tail of 1.05 (cells up to 120
+   months and the ultimate, item 5), and Bornhuetter-Ferguson, Benktander
+   and Cape Cod on the CAS workers' compensation triangle.
+
+9. **Tables.** `to_long` has one row per cell with a value: `origin`,
+   `age`, `value`, `incremental`, `projected` (0 or 1) and, with a spread,
+   `std_dev` and one column per level, NaN on observed rows. `to_text` and
+   `to_html` print the grid as a triangle's view does.
+
+10. **Not built here.** A fit of a latest diagonal or with a pattern off the
+    triangle's ages, and fits over segments (#1250); Clark, Munich, the
+    paid-incurred chain and the count methods (#1249); the Excel functions
+    (#1251) and the guides (#1252). The library has no machine-learning
+    reserving model; one added later returns the same type.
+
+11. **Python and R** (#1253). Python's `CompletedTriangle` and R's
+    `completed_triangle` hold the grids as nested lists
+    `[origin][development]` and origin x development matrices (`NA` where
+    missing in R; `percentiles` an origin x development x level array),
+    `status` as the strings `observed`, `projected` and `missing`, and the
+    long table as `to_frame()` and `as.data.frame()`. Python calls
+    `fit.completed(triangle, column)` on `ChainLadderFit`, `MackFit`,
+    `ExpectedLossFit` and `CapeCodFit`, and
+    `fit.completed(triangle, column, levels=None)` on `OdpBootstrapFit` and
+    `MackBootstrapFit`; R has the generic
+    `completed(fit, triangle, column = NULL, levels = NULL)` on the six
+    fit classes. Both need a fit of one segment (choose it with
+    `segment()` and give that segment's triangle, `Triangle.select` or
+    `subset()`), as Rust's `OdpBootstrapFits::completed` and
+    `MackBootstrapFits::completed` do; over segments is #1250.

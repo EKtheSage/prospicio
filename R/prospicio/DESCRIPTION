@@ -44,6 +44,7 @@ Collate:
     'reinsurance.R'
     'reserving_inflation.R'
     'reserving_apc.R'
+    'reserving_completed.R'
     'reserving_counts.R'
     'reserving_discount.R'
     'reserving_expense.R'

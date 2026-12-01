@@ -1,0 +1,169 @@
+#' @include reserving.R
+NULL
+
+#' The completed triangle of a fit
+#'
+#' The observed cumulative cells of a triangle column and, after each
+#' origin's latest age, the cells the fit projects, each row ending at the
+#' fit's ultimate (design note `docs/design/reserving-v02.md`, decision 38).
+#' Python's `fit.completed(triangle, column)`.
+#'
+#' The chain ladder and Mack fill a projected cell with
+#' `latest * cdf(latest age) / cdf(age)`. The expected-loss methods
+#' ([expected_loss()], [bornhuetter_ferguson()], [benktander()],
+#' [cape_cod()]) let their reserve emerge by the same pattern, so a
+#' Bornhuetter-Ferguson cell is
+#' `latest + expected loss * (1/cdf(age) - 1/cdf(latest age))`; an origin
+#' with no development left keeps its latest value. With a tail the grid
+#' has one more age, one development period past the oldest, where every
+#' row is at its ultimate. A cell the triangle does not observe at or
+#' before an origin's latest age stays missing.
+#'
+#' From [odp_bootstrap()] or [mack_bootstrap()] fitted with `cells = TRUE`,
+#' a projected cell is the mean of its simulated cumulative value, with its
+#' standard deviation (`std_dev`) and its percentiles at `levels`
+#' (`percentiles`), a percentile being the smallest simulated value with at
+#' least that share of the simulations at or below it. A bootstrap fitted
+#' without the cells has nothing to read them from.
+#'
+#' The fit must have one segment: choose one with `segment()` and give that
+#' segment's triangle ([subset()][subset.triangle]). Fits over segments,
+#' the other methods and the Bayesian models come later (issues #1246 to
+#' #1250).
+#'
+#' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
+#'   [cape_cod_fit], [odp_bootstrap_fit] or [mack_bootstrap_fit].
+#' @param triangle The [triangle] the fit was made on.
+#' @param column The column the fit was made on; by default the triangle's
+#'   only column.
+#' @param levels For a bootstrap: percentile levels, each in `[0, 1]`;
+#'   `c(0.05, 0.5, 0.95)` by default.
+#' @param ... Unused.
+#' @returns A `completed_triangle` with the properties `column`, `origins`,
+#'   `development` (months), `has_tail_age`, `latest_position` (from 1),
+#'   `values` and `incremental` (origin x development matrices, `NA` where
+#'   missing), `status` (a character matrix: `"observed"`, `"projected"` or
+#'   `"missing"`), `ultimate`, `reserves`, and from a bootstrap `levels`,
+#'   `n_sims`, `std_dev` (a matrix, `NA` off the projected cells) and
+#'   `percentiles` (an origin x development x level array), `NULL` from a
+#'   point estimate. `as.data.frame()` gives one row per cell with a
+#'   value: `origin`, `development`, `value`, `incremental`, `projected`
+#'   (1 or 0) and from a bootstrap `std_dev` and one column per level
+#'   (`q05`, `q50`, `q95`), `NA` on observed rows.
+#' @examples
+#' tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),
+#'                            paid = c(100, 150, 200)), "year", "age", "paid")
+#' full <- completed(chain_ladder(tri), tri)
+#' full@values
+#' full@status
+#' @export
+completed <- S7::new_generic("completed", "fit",
+                             function(fit, triangle, column = NULL, levels = NULL, ...) {
+  S7::S7_dispatch()
+})
+
+#' @rdname completed
+#' @export
+completed_triangle <- S7::new_class(
+  "completed_triangle",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("CompletedTriangle"),
+    column = S7::new_property(S7::class_character, getter = function(self) self@ptr$column()),
+    origins = S7::new_property(S7::class_character, getter = function(self) self@ptr$origins()),
+    development = S7::new_property(S7::class_integer,
+                                   getter = function(self) self@ptr$development()),
+    has_tail_age = S7::new_property(S7::class_logical,
+                                    getter = function(self) self@ptr$has_tail_age()),
+    latest_position = S7::new_property(S7::class_integer,
+                                       getter = function(self) self@ptr$latest_position()),
+    values = S7::new_property(S7::class_double,
+                              getter = function(self) completed_matrix(self, self@ptr$values())),
+    incremental = S7::new_property(S7::class_double, getter = function(self) {
+      completed_matrix(self, self@ptr$incremental())
+    }),
+    status = S7::new_property(S7::class_character,
+                              getter = function(self) completed_matrix(self, self@ptr$status())),
+    ultimate = S7::new_property(S7::class_double, getter = function(self) {
+      stats::setNames(self@ptr$ultimate(), self@origins)
+    }),
+    reserves = S7::new_property(S7::class_double, getter = function(self) {
+      stats::setNames(self@ptr$reserves(), self@origins)
+    }),
+    levels = S7::new_property(NULL | S7::class_double, getter = function(self) self@ptr$levels()),
+    n_sims = S7::new_property(NULL | S7::class_integer, getter = function(self) self@ptr$n_sims()),
+    std_dev = S7::new_property(NULL | S7::class_double, getter = function(self) {
+      sd <- self@ptr$std_dev()
+      if (is.null(sd)) NULL else completed_matrix(self, sd)
+    }),
+    percentiles = S7::new_property(NULL | S7::class_double, getter = function(self) {
+      p <- self@ptr$percentiles()
+      if (is.null(p)) return(NULL)
+      levels <- self@levels
+      # Rust gives level fastest, then development, then origin.
+      a <- array(p, dim = c(length(levels), length(self@development), length(self@origins)),
+                 dimnames = list(level = completed_level_names(levels),
+                                 development = as.character(self@development),
+                                 origin = self@origins))
+      a <- aperm(a, c(3, 2, 1))
+      a[is.nan(a)] <- NA_real_
+      a
+    })
+  ),
+  constructor = function(ptr) S7::new_object(S7::S7_object(), ptr = ptr)
+)
+
+# A row-major origin x development vector of a completed triangle as a
+# matrix with dimnames; NaN becomes NA.
+completed_matrix <- function(x, flat) {
+  m <- matrix(flat, nrow = length(x@origins), byrow = TRUE,
+              dimnames = list(origin = x@origins, development = as.character(x@development)))
+  if (is.double(m)) m[is.nan(m)] <- NA_real_
+  m
+}
+
+# The long table's names of percentile levels (q05, q50, q95, q99.5).
+completed_level_names <- function(levels) {
+  percent <- sub("\\.?0+$", "", sprintf("%.6f", levels * 100))
+  whole <- nchar(sub("\\..*$", "", percent))
+  paste0("q", strrep("0", pmax(0, 2 - whole)), percent)
+}
+
+completed_point <- function(rust) {
+  function(fit, triangle, column = NULL, levels = NULL, ...) {
+    if (!is.null(levels)) {
+      stop("`levels` is for a bootstrap's completed triangle; a point estimate has none",
+           call. = FALSE)
+    }
+    column <- fit_column(triangle, column)
+    completed_triangle(ptr = reserving_result(rust(fit@ptr, triangle@ptr, column)))
+  }
+}
+
+completed_bootstrap <- function(rust) {
+  function(fit, triangle, column = NULL, levels = NULL, ...) {
+    column <- fit_column(triangle, column)
+    levels <- if (is.null(levels)) double() else as.double(levels)
+    completed_triangle(ptr = reserving_result(rust(fit@ptr, triangle@ptr, column, levels)))
+  }
+}
+
+S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
+S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
+S7::method(completed, expected_loss_fit) <- completed_point(completed_expected_loss_rust)
+S7::method(completed, cape_cod_fit) <- completed_point(completed_cape_cod_rust)
+S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bootstrap_rust)
+S7::method(completed, mack_bootstrap_fit) <- completed_bootstrap(completed_mack_bootstrap_rust)
+
+S7::method(as.data.frame, completed_triangle) <- function(x, ...) {
+  fit_table_frame(x@ptr$long_table())
+}
+
+S7::method(format, completed_triangle) <- function(x, max_rows = 20, max_cols = 12, ...) {
+  strsplit(x@ptr$text(as.integer(max_rows), as.integer(max_cols)), "\n", fixed = TRUE)[[1]]
+}
+
+S7::method(print, completed_triangle) <- function(x, ...) {
+  cat(format(x, ...), sep = "\n")
+  invisible(x)
+}

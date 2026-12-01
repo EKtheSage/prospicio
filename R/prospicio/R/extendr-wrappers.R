@@ -109,6 +109,18 @@ clash_rust <- function(counts) rust_native_result(.Call(wrap__clash_rust, counts
 
 co_statistics_rust <- function(driver, items, percentiles, tvar_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, rule))
 
+completed_cape_cod_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_cape_cod_rust, fit, triangle, column))
+
+completed_chain_ladder_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_chain_ladder_rust, fit, triangle, column))
+
+completed_expected_loss_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_expected_loss_rust, fit, triangle, column))
+
+completed_mack_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_mack_bootstrap_rust, fit, triangle, column, levels))
+
+completed_mack_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_mack_rust, fit, triangle, column))
+
+completed_odp_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_odp_bootstrap_rust, fit, triangle, column, levels))
+
 compound <- function(frequency, severity, points, method) rust_native_result(.Call(wrap__compound, frequency, severity, points, method))
 
 compound_auto_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star))
@@ -1950,6 +1962,48 @@ CompartmentalOneYearFits$unrefitted <- function() rust_native_result(.Call(wrap_
 
 #' @export
 `[[.CompartmentalOneYearFits` <- `$.CompartmentalOneYearFits`
+
+CompletedTriangle <- new.env(parent = emptyenv())
+
+CompletedTriangle$column <- function() .Call(wrap__CompletedTriangle__column, self)
+
+CompletedTriangle$development <- function() .Call(wrap__CompletedTriangle__development, self)
+
+CompletedTriangle$has_tail_age <- function() .Call(wrap__CompletedTriangle__has_tail_age, self)
+
+CompletedTriangle$html <- function(max_rows, max_cols) .Call(wrap__CompletedTriangle__html, self, max_rows, max_cols)
+
+CompletedTriangle$incremental <- function() .Call(wrap__CompletedTriangle__incremental, self)
+
+CompletedTriangle$latest_position <- function() .Call(wrap__CompletedTriangle__latest_position, self)
+
+CompletedTriangle$levels <- function() .Call(wrap__CompletedTriangle__levels, self)
+
+CompletedTriangle$long_table <- function() .Call(wrap__CompletedTriangle__long_table, self)
+
+CompletedTriangle$n_sims <- function() .Call(wrap__CompletedTriangle__n_sims, self)
+
+CompletedTriangle$origins <- function() .Call(wrap__CompletedTriangle__origins, self)
+
+CompletedTriangle$percentiles <- function() .Call(wrap__CompletedTriangle__percentiles, self)
+
+CompletedTriangle$reserves <- function() .Call(wrap__CompletedTriangle__reserves, self)
+
+CompletedTriangle$status <- function() .Call(wrap__CompletedTriangle__status, self)
+
+CompletedTriangle$std_dev <- function() .Call(wrap__CompletedTriangle__std_dev, self)
+
+CompletedTriangle$text <- function(max_rows, max_cols) .Call(wrap__CompletedTriangle__text, self, max_rows, max_cols)
+
+CompletedTriangle$ultimate <- function() .Call(wrap__CompletedTriangle__ultimate, self)
+
+CompletedTriangle$values <- function() .Call(wrap__CompletedTriangle__values, self)
+
+#' @export
+`$.CompletedTriangle` <- function (self, name) { func <- CompletedTriangle[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.CompletedTriangle` <- `$.CompletedTriangle`
 
 CustomDist <- new.env(parent = emptyenv())
 

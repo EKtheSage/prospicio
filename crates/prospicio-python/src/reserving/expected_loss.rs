@@ -1410,6 +1410,41 @@ impl PyExpectedLossFit {
         })
     }
 
+    /// The completed triangle (``CompletedTriangle``): the observed
+    /// cumulative cells of ``column`` of ``triangle``, which the fit was
+    /// made on, and after each origin's latest age the cells the fit
+    /// projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
+    /// more age). Needs a single-segment fit: choose one with
+    /// ``segment(...)`` and give that segment's triangle
+    /// (``Triangle.select``).
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments, or the triangle's column is not
+    ///     the one the fit was made on (other origins, ages or latest
+    ///     values; a fit of a latest diagonal has no completed triangle
+    ///     yet).
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        completed_point(py, &self.inner, |f| f.completed(tri, column))
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "ExpectedLossFit({}origins={}, total_ultimate={:?}, total_reserve={:?})",
@@ -1653,6 +1688,41 @@ impl PyCapeCodFit {
         Ok(Self {
             inner: pick(&self.inner, keys)?,
         })
+    }
+
+    /// The completed triangle (``CompletedTriangle``): the observed
+    /// cumulative cells of ``column`` of ``triangle``, which the fit was
+    /// made on, and after each origin's latest age the cells the fit
+    /// projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
+    /// more age). Needs a single-segment fit: choose one with
+    /// ``segment(...)`` and give that segment's triangle
+    /// (``Triangle.select``).
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments, or the triangle's column is not
+    ///     the one the fit was made on (other origins, ages or latest
+    ///     values; a fit of a latest diagonal has no completed triangle
+    ///     yet).
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        completed_point(py, &self.inner, |f| f.completed(tri, column))
     }
 
     fn __repr__(&self) -> String {
