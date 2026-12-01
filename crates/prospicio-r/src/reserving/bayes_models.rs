@@ -67,6 +67,7 @@ pub(crate) fn bayes_bf_model(priors: &[f64], process: &str, run: &[f64]) -> Resu
         },
         n_sims: boot.n_sims,
         seed: boot.seed,
+        cell_levels: prospicio_reserving::completed::DEFAULT_LEVELS.to_vec(),
     })
 }
 

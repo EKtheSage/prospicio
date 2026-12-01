@@ -68,11 +68,18 @@ use super::*;
 ///     Target mean acceptance rate of the step-size adaptation.
 /// max_depth : int, default 10
 ///     Largest NUTS tree depth.
+/// cell_levels : list of float, optional
+///     The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+///     each projected cell's simulated cumulative value summarised (with
+///     its mean and standard deviation) for ``completed``, dropping the
+///     draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+///     with ``[]``. The reserves are the same at any levels.
 ///
 /// Raises
 /// ------
 /// ValueError
-///     If ``n_sims`` is zero or ``process`` is unknown.
+///     If ``n_sims`` is zero, ``process`` is unknown or a cell level is
+///     outside ``[0, 1]``.
 /// OverflowError
 ///     If an integer setting is negative or too large.
 ///
@@ -114,6 +121,7 @@ impl PyBayesBf {
         seed = 0,
         target_accept = 0.95,
         max_depth = 10,
+        cell_levels = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -128,6 +136,7 @@ impl PyBayesBf {
         seed: u64,
         target_accept: f64,
         max_depth: u64,
+        cell_levels: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         if n_sims == 0 {
             return Err(PyValueError::new_err("n_sims must be positive"));
@@ -148,8 +157,16 @@ impl PyBayesBf {
                 },
                 n_sims,
                 seed,
+                cell_levels: cell_levels_arg(cell_levels)?,
             },
         })
+    }
+
+    /// The percentile levels at which ``fit`` keeps each projected cell's
+    /// summary.
+    #[getter]
+    fn cell_levels(&self) -> Vec<f64> {
+        self.inner.cell_levels.clone()
     }
 
     /// Prior mean of each origin's ``mu[w]`` per unit of exposure.
@@ -234,6 +251,11 @@ impl PyBayesBf {
     /// exposure : str
     ///     The exposure column; each origin's latest observed cumulative
     ///     value is its exposure, as for ``BornhuetterFerguson``.
+    /// cells : bool, default False
+    ///     Keep every future cell's simulated increment in the fit's
+    ///     ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves are the
+    ///     same with and without them. An error when the triangle has no
+    ///     future cell.
     ///
     /// Returns
     /// -------
@@ -248,16 +270,24 @@ impl PyBayesBf {
     ///     setting is; if a development column's increments do not sum to
     ///     more than zero; or if an origin's sum to ``-phi / cv**2`` or
     ///     less.
+    #[pyo3(signature = (triangle, column, exposure, *, cells = false))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         exposure: &str,
+        cells: bool,
     ) -> PyResult<PyBayesBfFit> {
         let (model, tri) = (&self.inner, &triangle.inner);
         let inner = py
-            .detach(|| model.fit(tri, column, exposure))
+            .detach(|| {
+                if cells {
+                    model.fit_with_cells(tri, column, exposure)
+                } else {
+                    model.fit(tri, column, exposure)
+                }
+            })
             .map_err(err)?;
         let warnings = &inner.diagnostics.warnings;
         if !warnings.is_empty() {
@@ -472,6 +502,70 @@ impl PyBayesBfFit {
             latest_paid,
         };
         discounted(py, &self.inner, args)
+    }
+
+    /// Each future cell's simulated incremental value, kept only by
+    /// ``fit(..., cells=True)``: dimensions ``origin`` and ``development``
+    /// (the age in months), each origin's cells after its latest age in
+    /// age order, row ``i`` simulation ``i`` of ``reserves``. Each origin's
+    /// cells sum to its reserve in every simulation.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution or None
+    #[getter]
+    fn cells(&self) -> Option<PyPredictiveDistribution> {
+        self.inner
+            .cells
+            .clone()
+            .map(|inner| PyPredictiveDistribution { inner })
+    }
+
+    /// The completed triangle (``CompletedTriangle``) with each projected
+    /// cell's spread over the posterior predictive simulations, as
+    /// ``BayesOdpFit.completed``: from the summary the fit kept at the
+    /// model's ``cell_levels`` (5%, 50% and 95% by default) when that has
+    /// every level asked for, otherwise from the cells of
+    /// ``fit(..., cells=True)``. Each row's last mean is the latest value
+    /// plus the mean simulated reserve.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///     The loss column the fit was made on.
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; by default the model's
+    ///     ``cell_levels``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the fit kept neither a summary (empty ``cell_levels``) nor
+    ///     its cells.
+    /// ValueError
+    ///     If a level is outside ``[0, 1]`` or, without the cells, not one
+    ///     of ``cell_levels``, or the triangle's column is not the one the
+    ///     fit was made on.
+    #[pyo3(signature = (triangle, column, levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(tri, column, &levels))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
     }
 
     /// Each simulation's development pattern, to pair with the

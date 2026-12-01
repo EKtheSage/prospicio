@@ -36,3 +36,8 @@
   reserves are the same, bit for bit. New public fields `cell_levels`,
   `cells`, `cell_summary` and `cell_summaries` break a struct literal
   without `..Default::default()` (#1247).
+- `BayesBf` gives a completed triangle as `BayesOdp` does: `cell_levels`,
+  `fit_with_cells` and `completed` on `BayesBfFit`; Python's
+  `BayesBf(cell_levels=...)` and `fit(..., cells=True)`, R's
+  `bayes_bf(cells = TRUE, cell_levels = ...)`. New public fields
+  `cell_levels`, `cells` and `cell_summary` (#1247).

@@ -19,8 +19,8 @@ NULL
 #' row is at its ultimate. A cell the triangle does not observe at or
 #' before an origin's latest age stays missing.
 #'
-#' From [odp_bootstrap()], [mack_bootstrap()] or [bayes_odp()] (and
-#' [bayes_odp_segments()]), a projected cell is the
+#' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
+#' [bayes_odp_segments()]) or [bayes_bf()], a projected cell is the
 #' mean of its simulated cumulative value, with its standard deviation
 #' (`std_dev`) and its percentiles at `levels` (`percentiles`), a percentile
 #' being the smallest simulated value with at least that share of the
@@ -35,7 +35,7 @@ NULL
 #'
 #' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
-#'   [bayes_odp_fit] or [bayes_odp_fits].
+#'   [bayes_odp_fit], [bayes_odp_fits] or [bayes_bf_fit].
 #' @param triangle The [triangle] the fit was made on.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
@@ -160,6 +160,7 @@ S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bo
 S7::method(completed, mack_bootstrap_fit) <- completed_bootstrap(completed_mack_bootstrap_rust)
 S7::method(completed, bayes_odp_fit) <- completed_bootstrap(completed_bayes_odp_rust)
 S7::method(completed, bayes_odp_fits) <- completed_bootstrap(completed_bayes_odp_segments_rust)
+S7::method(completed, bayes_bf_fit) <- completed_bootstrap(completed_bayes_bf_rust)
 
 S7::method(as.data.frame, completed_triangle) <- function(x, ...) {
   fit_table_frame(x@ptr$long_table())

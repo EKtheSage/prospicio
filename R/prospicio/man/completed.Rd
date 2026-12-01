@@ -12,7 +12,7 @@ completed_triangle(ptr)
 \arguments{
 \item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
-\link{bayes_odp_fit} or \link{bayes_odp_fits}.}
+\link{bayes_odp_fit}, \link{bayes_odp_fits} or \link{bayes_bf_fit}.}
 
 \item{triangle}{The \link{triangle} the fit was made on.}
 
@@ -56,8 +56,8 @@ has one more age, one development period past the oldest, where every
 row is at its ultimate. A cell the triangle does not observe at or
 before an origin's latest age stays missing.
 
-From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}} or \code{\link[=bayes_odp]{bayes_odp()}} (and
-\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), a projected cell is the
+From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
+\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}) or \code{\link[=bayes_bf]{bayes_bf()}}, a projected cell is the
 mean of its simulated cumulative value, with its standard deviation
 (\code{std_dev}) and its percentiles at \code{levels} (\code{percentiles}), a percentile
 being the smallest simulated value with at least that share of the
