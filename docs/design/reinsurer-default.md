@@ -2,8 +2,9 @@
 
 Status: **Done** (#980; decisions (a) to (l) accepted by the user on
 2026-11-24 as recommended; PRs 2 to 6 built, #980 done; default over a long
-payout added in v0.5, `[reinsurer-default-payout]`, and set-off,
-`[reinsurer-default-setoff]`) · v0.4 ·
+payout added in v0.5, `[reinsurer-default-payout]`, set-off,
+`[reinsurer-default-setoff]`, and tail dependence,
+`[reinsurer-default-tail]`) · v0.4 ·
 Depends on: `aggregate.md` (`Tower`, `EventSet`, the tower's simulated years
 in parallel, #970), `predictive-distribution.md`, `rng.md` · Lane: Aggregate
 
@@ -286,6 +287,108 @@ The P&L ledger's bad debt (`Book::panel`, `pnl.md` decision 9) reads no
 premiums from the covers, so a book refuses a panel with a set-off with
 an error rather than leave it out silently.
 
+### Tail dependence
+
+The Gaussian factor has no tail dependence: given that the year is among
+the worst `1 - u`, a reinsurer's probability of default tends to its
+average again as `u -> 1` (slowly, but it does), while the history of
+reinsurer failures after catastrophes is of defaults clustering in the
+very worst years. `Panel::factor` takes a `DefaultFactor` with upper tail
+dependence instead (decision (n)), each keeping every reinsurer's one-year
+probability of default and the year's rank `U_i` as the link to the
+losses. With `s_i = 1 - U_i`:
+
+- **Student t** (`DefaultFactor::student_t(nu)`; Schönbucher 2003,
+  Krvavych 2009). Reinsurer `r`'s latent variable is `Y_r = (sqrt(rho_r)
+  Z + sqrt(1 - rho_r) eps_r) / sqrt(W)`, `W` Gamma(`nu / 2`, rate `nu / 2`),
+  so each `Y_r` is a `t_nu` variable and it defaults when `Y_r <
+  t_nu^{-1}(p_r)`. The year's factor is `Y_0 = Z / sqrt(W) = t_nu^{-1}(s_i)
+  = y_i`, so the year's rank and the reinsurers are in a t copula, at
+  correlation `sqrt(rho_r)` with the rank and `sqrt(rho_r rho_s)` between
+  reinsurers, with upper tail dependence `2 t_{nu+1}(-sqrt((nu + 1)(1 -
+  sqrt(rho)) / (1 + sqrt(rho))))` with the rank. Given `y_i`, `W` is
+  Gamma(`(nu + 1) / 2`, rate `(nu + y_i^2) / 2`), so the year draws `G_i`
+  Gamma(`(nu + 1) / 2`, 1), sets `W_i = 2 G_i / (nu + y_i^2)`, and reinsurer
+  `r` defaults with probability
+
+      p_r(y_i, W_i) = Phi(sqrt(W_i) (t_nu^{-1}(p_r) - sqrt(rho_r) y_i) / sqrt(1 - rho_r)),
+
+  whose average over `G_i` is the conditional t, `t_{nu+1}((t_nu^{-1}(p_r)
+  - sqrt(rho_r) y_i) sqrt((nu + 1) / ((1 - rho_r)(nu + y_i^2))))`, and over
+  the years `p_r`. `rho_r = 0` is independent default, as under the
+  Gaussian factor, even though the year still draws `G_i`. As `nu` grows
+  the factor tends to the Gaussian.
+- **Clayton** (`DefaultFactor::clayton(theta)`; Marshall and Olkin 1988).
+  The year draws a frailty `G_i` Gamma(`1 / theta + 1`, 1), and every
+  reinsurer defaults with probability `exp(-G_i s_i^theta (p_r^{-theta} -
+  1))`: `Lambda = G_i s_i^theta` is the Gamma(`1 / theta`, 1) frailty of an
+  exchangeable Clayton copula given that its first variable is `s_i`, so
+  the probability averages to `dC(s_i, p_r) / ds` over `G_i`, to `p_r`
+  over the years, and two reinsurers default together with probability
+  `C(p_r, p_s) = (p_r^{-theta} + p_s^{-theta} - 1)^{-1/theta}`. The upper
+  tail dependence between the year's loss and a default is
+  `2^{-1/theta}`, Kendall's tau `theta / (theta + 2)`. `theta` is the
+  panel's one dependence parameter: the reinsurers' correlations are not
+  used, and no reinsurer defaults independently.
+
+A long payout's later periods (`Panel::apply_payout`) draw a factor of
+their own, independent of the year's rank: under a t factor `u` for `Z =
+-Phi^{-1}(u)`, then `Lambda` Gamma(`nu / 2`, 1) for `W = 2 Lambda / nu`, a
+reinsurer defaulting with probability `Phi((sqrt(W) t_nu^{-1}(p_r) -
+sqrt(rho_r) Z) / sqrt(1 - rho_r))`; under a Clayton factor a frailty
+`Lambda` Gamma(`1 / theta`, 1), a reinsurer defaulting with probability
+`exp(-Lambda (p_r^{-theta} - 1))`. Each keeps `p_r` in every period and
+the copula between reinsurers within it.
+
+Random numbers: the year draws `v_i` for the rank, then `G_i` by Marsaglia
+and Tsang's method (`prospicio_prob::Gamma`, a normal and a uniform per
+attempt, and below shape 1 a draw at the shape plus 1 then one more
+uniform), then one uniform per reinsurer; a later period draws `u` (t only)
+then `Lambda`, then one uniform per reinsurer. `DefaultFactor::Gaussian`,
+the default, draws exactly as before, so every result without a factor is
+unchanged bit for bit; a tail factor adds the provenance parameter
+`default_factor`.
+
+Numerics, each case tested so that no finite positive parameter gives NaN:
+
+- A gamma variate below shape 1 underflows to 0 for much of its mass (the
+  later periods' Gamma(`1 / theta`) at `theta = 200`, Gamma(`nu / 2`) at
+  small `nu`), and a frailty of 0 would default every reinsurer. The draw
+  is kept in logs, `ln G + ln V / shape` for the boost `G V^{1/shape}`.
+- The Clayton probability is `exp(-exp(ln G + theta (ln v - ln p_r) +
+  ln(1 - p_r^theta)))` with `v` the rank's `s_i` or the boost's uniform:
+  `s^theta` and `p^{-theta}` overflow at large `theta`, but in this form
+  only the middle term can be infinite, giving 0 or 1, never `inf - inf`.
+  `ln(1 - p^theta)` is taken from `expm1`, or as `ln(theta) + ln(-ln p)`
+  when `theta ln p` underflows.
+- `y_i^2` overflows when `nu` is small (`y_i` near `1e154` at `nu = 1e-3`),
+  so `sqrt(W_i)` is `sqrt(2 G_i) / h` with `h = hypot(sqrt(nu), y_i)`, and
+  the product is `sqrt(2 G_i) (q / h - sqrt(rho) y_i / h)` with `y_i / h`
+  in [-1, 1]; an infinite quantile is kept at `±f64::MAX`.
+- `student_t_quantile` reflects through `1 - p`, losing relative accuracy
+  below about `1e-6` (wrong by a factor at `1e-16`), so within `1e-6` of 0
+  or 1 the panel bisects on the lower tail of `student_t_cdf`, which keeps
+  it; and above `1e10` degrees of freedom, where `student_t_cdf` drifts
+  (about `1e-3` relative at `1e12`), it takes the normal's quantile.
+- `df` and `theta` must be finite and at least `f64::MIN_POSITIVE`, so `1
+  / theta` and the gamma shapes stay finite.
+
+The P&L ledger (`Book::panel`) averages the Gaussian factor over each
+atom's ranks in closed form; with no bivariate t distribution function in
+`prospicio-math` it refuses a panel with a t or Clayton factor, as it
+refuses a set-off, rather than apply the Gaussian average to it. The
+panel's JSON writes `"factor": {"kind": "student_t", "df": ...}` or
+`{"kind": "clayton", "theta": ...}` for a tail factor, at panel version 2
+and tower version 12 (decision (m)).
+
+```rust
+let panel = Panel::new(reinsurers)?
+    .line("Re A", "1m xs 1m", 0.5)?
+    .line("Re B", "1m xs 1m", 0.5)?
+    .factor(DefaultFactor::student_t(4.0)?)?;
+let after = panel.apply(&years, seed)?;
+```
+
 ## API
 
 ```rust
@@ -319,6 +422,10 @@ impl Panel {
     /// Rank the years by this driver instead of the gross loss: one value
     /// per year, or over a term one per path-year, path-major.
     pub fn driver(self, by_year: Vec<f64>) -> Result<Self>;
+    /// The systematic factor ("Tail dependence"): Gaussian by default, or
+    /// `DefaultFactor::student_t(nu)` or `DefaultFactor::clayton(theta)`.
+    pub fn factor(self, factor: DefaultFactor) -> Result<Self>;
+    pub fn factor_model(&self) -> DefaultFactor;
     /// A one-year result (`apply`, `apply_aggregate`, `apply_annual`) after default.
     pub fn apply(&self, tower: &PredictiveDistribution, seed: u64)
         -> Result<PredictiveDistribution>;
@@ -570,8 +677,8 @@ simpler but changes the mean probability unless rescaled and has a jump; a
 structural model (a reinsurer fails when its share of the industry loss
 exceeds its capital) needs market shares and capital the cedant rarely has,
 and is Next item `[reinsurer-default-structural]`. The Gaussian factor has
-no tail dependence; a t or Clayton factor is Next item
-`[reinsurer-default-tail]`.
+no tail dependence; a t or Clayton factor is `Panel::factor` (decision
+(n), `[reinsurer-default-tail]`).
 
 (h) *Ties in the rank are broken at random within the tie* (the formula
 above), so the factor is standard normal and the mean probability of
@@ -650,7 +757,12 @@ in a fixed order and the amounts in the order given. A panel with a
 set-off is stamped panel format version 2, and a tower's document carrying
 one version 12, so that a reader from before refuses it instead of dropping
 the set-off and overstating the credit loss; without one the documents
-stay at 1 and 11, byte for byte as before. Loading goes through
+stay at 1 and 11, byte for byte as before. A factor other than the
+Gaussian (decision (n), `[reinsurer-default-tail]`) is the key `factor`,
+`{"kind": "student_t", "df": nu}` or `{"kind": "clayton", "theta":
+theta}`, at the same versions 2 and 12 for the same reason; the Gaussian
+writes nothing, and a missing or `null` factor or `{"kind": "gaussian"}`
+reads as the Gaussian. Loading goes through
 `Panel::new`, `line`, `driver` and the `Setoff` builders, so it refuses what they refuse and a
 loaded panel equals the saved one bit for bit (`serde_json` with
 `float_roundtrip`). Whether the lines name the tower's layers and sum to
@@ -676,6 +788,29 @@ other `"panel"` that is not a JSON object is refused. Tests: the unit tests in `
 `validation/tests/aggregate_reinsurer_default_json.rs` (round trips with
 awkward numbers and a driver, the same defaults drawn on one year and over
 a term, the documents' shape, refusals).
+
+(n) *Tail dependence by a Student t or a Clayton factor*
+(`[reinsurer-default-tail]`; proposed by the lane in that PR, not among
+the decisions the user accepted on 2026-11-24), "Tail dependence" above.
+A t factor keeps the Gaussian's parameters, one loading per reinsurer with
+`rho = 0` independent, and adds `nu`; it is the natural extension
+(Schönbucher 2003, Krvavych 2009) and tends to the Gaussian. A Clayton
+factor has one parameter for the panel: an exchangeable Archimedean
+copula has one, and giving each reinsurer its own `theta` would need a
+nested copula, with constraints between the levels. So `theta` governs
+every reinsurer and the correlations are not used, rather than
+reinterpreted (`rho > 0` as an opt-in would make 0.1 and 0.9 the same) or
+refused (a panel switched to Clayton would fail on correlations it
+carries). The panel's draws condition exactly on the year's rank (the
+mixing variable given the t factor; the frailty given the Clayton
+copula's first variable), so each reinsurer keeps `p` and the joint
+default is the copula's in closed form, which the validation checks.
+Alternatives considered: the t copula with `rho = 0` still sharing `W`
+(then `rho = 0` would not be independent default, against decision (g));
+a Gumbel copula (upper tail dependence too, but no closed-form conditional
+draw); and supporting the factors in the P&L ledger, which needs a
+bivariate t distribution function (Clayton has a closed form, but one
+factor supported and the other refused would be harder to explain).
 
 ## Validation
 
@@ -757,6 +892,21 @@ a term, the documents' shape, refusals).
   `aggregate_reinsurer_default_solvency2.rs`. The generator computes
   everything from the formulas, with no simulation, so it does not mirror
   the Rust.
+- **Tail dependence** (`[reinsurer-default-tail]`):
+  `validation/tests/aggregate_reinsurer_default_tail.rs` on 200,000 fixed
+  years (year `i` has rank `i`): each reinsurer's frequency of default, its
+  frequency in the worst 1% of years and its mean credit loss against the
+  conditional t (by Gauss-Legendre quadrature with the library's
+  quantiles) and the Clayton copula's derivative (in closed form), joint
+  default against the bivariate t (an integral over the mixing variable of
+  the bivariate normal) and `C(p_r, p_s)`, the t and Clayton factors
+  putting more defaults in the worst 1% than the Gaussian by many standard
+  errors, a long payout keeping `1 - (1 - p)^K` at `nu = 0.5` and `theta =
+  200`, and the bits on 1, 2, 3 and 8 threads; unit tests in
+  `reinsurance/factor.rs` for the Gaussian bit for bit, the documented
+  stream, extreme parameters (`nu` and `theta` from `f64::MIN_POSITIVE` to
+  `f64::MAX`, `p` from 0 to 1, ranks at both ends) never giving NaN, and
+  the refusals.
 
 ## PR plan
 
@@ -790,6 +940,10 @@ in the PR, if it is still open):
    refusal, the unit tests and
    `validation/tests/aggregate_reinsurer_default_setoff.rs`; Python and R
    bindings in a separate PR (allow-list entries until then).
+9. `[reinsurer-default-tail]`: `DefaultFactor` and `Panel::factor` in Rust,
+   with its JSON (the same versions 2 and 12), the P&L ledger's refusal, the
+   unit tests and `validation/tests/aggregate_reinsurer_default_tail.rs`;
+   Python and R bindings in a separate PR (allow-list entries until then).
 
 Every PR appends a Done bullet repeating its own Next id
 (`[reinsurer-default-core]` and so on) to `docs/lanes/done/aggregate.md`,
@@ -803,11 +957,11 @@ The Next items with ids in `docs/lanes/aggregate.md`:
 `[reinsurer-default-core]`, `[reinsurer-default-validation]`,
 `[reinsurer-default-solvency2]`, `[reinsurer-default-bindings]`,
 `[reinsurer-default-term]` (all done with #980), and after #980:
-`[reinsurer-default-structural]` and `[reinsurer-default-tail]`, still
-open; `[reinsurer-default-pnl]` (`pnl.md` decision 9),
-`[reinsurer-default-json]` (decision (m)), `[reinsurer-default-payout]`
-("Over a long payout") and `[reinsurer-default-setoff]` ("Set-off"),
-done.
+`[reinsurer-default-structural]`, still open; `[reinsurer-default-pnl]`
+(`pnl.md` decision 9), `[reinsurer-default-json]` (decision (m)),
+`[reinsurer-default-payout]` ("Over a long payout"),
+`[reinsurer-default-setoff]` ("Set-off") and `[reinsurer-default-tail]`
+("Tail dependence", decision (n)), done.
 
 ## Sources
 
@@ -827,5 +981,11 @@ done.
   defaults clustered after catastrophes.
 - Krvavych, Reinsurance Credit Risk Modelling, ASTIN Colloquium 2009:
   reinsurer default in a DFA model with copulas.
+- Schönbucher, Credit Derivatives Pricing Models, Wiley 2003, chapter 10:
+  the t and Archimedean (Clayton) one-factor default models and their
+  conditional default probabilities.
+- Marshall and Olkin, Families of Multivariate Distributions, Journal of
+  the American Statistical Association 83(403), 1988: the gamma frailty
+  construction of the Clayton copula.
 - Vasicek, The Distribution of Loan Portfolio Value, Risk 15(12), 2002: the
   one-factor model and its conditional probability of default.

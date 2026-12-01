@@ -26,11 +26,13 @@ fn check_losses(losses: &[f64]) -> Result<()> {
     Ok(())
 }
 
+mod factor;
 mod layer;
 mod panel;
 mod terms;
 mod tower;
 
+pub use factor::*;
 pub use layer::*;
 pub use panel::*;
 pub use terms::*;

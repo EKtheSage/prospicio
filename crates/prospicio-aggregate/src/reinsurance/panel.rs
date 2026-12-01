@@ -14,6 +14,7 @@
 use prospicio_core::StreamRng;
 use prospicio_math::special::{norm_cdf, norm_quantile};
 
+use super::factor::{Tail, TailDraw};
 use super::tower::fill_rows;
 use super::*;
 
@@ -22,7 +23,7 @@ use super::*;
 const DEFAULT_STREAM: u64 = 3 << 62;
 
 /// The largest `f64` below 1, the cap on a year's rank `U`.
-const BELOW_ONE: f64 = 1.0 - f64::EPSILON / 2.0;
+pub(super) const BELOW_ONE: f64 = 1.0 - f64::EPSILON / 2.0;
 
 /// How far a layer's lines may sum from 1.
 const LINES_TOLERANCE: f64 = 1e-9;
@@ -59,7 +60,8 @@ pub struct Reinsurer {
     pub recovery: f64,
     /// Collateral held against this reinsurer, across all its layers, >= 0.
     pub collateral: f64,
-    /// Loading on the systematic factor, in [0, 1); 0 is independent default.
+    /// Loading on the systematic factor, in [0, 1); 0 is independent
+    /// default. A [`DefaultFactor::Clayton`] factor does not use it.
     pub correlation: f64,
 }
 
@@ -90,7 +92,9 @@ impl Reinsurer {
     /// The loading `rho` on the systematic factor, in [0, 1): 0 is
     /// independent default, and a larger `rho` moves the defaults into the
     /// years with the largest driver without changing how often the
-    /// reinsurer defaults.
+    /// reinsurer defaults. The Gaussian and Student t factors use it
+    /// ([`Panel::factor`]); a Clayton factor's `theta` governs every
+    /// reinsurer instead, and the correlation is not used.
     pub fn correlation(mut self, rho: f64) -> Result<Self> {
         self.correlation = rho;
         self.check()?;
@@ -559,6 +563,25 @@ fn check_amount(
 /// included), `U_i = (b_i + v_i t_i) / n`, so ties are broken at random
 /// and `U` is uniform over the years.
 ///
+/// The Gaussian factor has no tail dependence: in rarer and rarer years
+/// the defaults fall back towards independence. [`Panel::factor`] takes a
+/// [`DefaultFactor`] with tail dependence instead, each reinsurer keeping
+/// its probability of default:
+///
+/// - [`DefaultFactor::StudentT`] with `nu` degrees of freedom: with `s_i =
+///   1 - U_i`, `y_i = t_nu^{-1}(s_i)` and a mixing variable `W_i = 2 G_i /
+///   (nu + y_i^2)`, `G_i` Gamma(`(nu + 1) / 2`, 1) (the law of the chi-square
+///   mixing variable given the t factor `y_i`), reinsurer `r` defaults with
+///   probability `Phi(sqrt(W_i) (t_nu^{-1}(p_r) - sqrt(rho_r) y_i) /
+///   sqrt(1 - rho_r))`, so that its latent variable `(sqrt(rho_r) Z +
+///   sqrt(1 - rho_r) e_r) / sqrt(W)` is a t variable with the year's rank
+///   in a t copula; `rho_r = 0` is independent default.
+/// - [`DefaultFactor::Clayton`] with `theta`: with a frailty `G_i`
+///   Gamma(`1 / theta + 1`, 1), every reinsurer defaults with probability
+///   `exp(-G_i s_i^theta (p_r^{-theta} - 1))`, so that `s_i` and the
+///   reinsurers' default variables are in an exchangeable Clayton copula;
+///   the correlations are not used.
+///
 /// # Random numbers
 ///
 /// Year `i` draws from its own stream, `StreamRng::new(seed,
@@ -567,7 +590,12 @@ fn check_amount(
 /// times) even when the caller passes the events' seed. The year draws, in
 /// this order, `v_i` for the rank, then one uniform per reinsurer in panel
 /// order, drawn whether or not the reinsurer has an exposure that year;
-/// reinsurer `r` defaults when its uniform is below `p_r(z)`. The ranks
+/// reinsurer `r` defaults when its uniform is below `p_r(z)`. Under a t or
+/// Clayton factor the year draws `G_i` between the two, by Marsaglia and
+/// Tsang's method (`prospicio_prob::Gamma`: a normal and a uniform per
+/// attempt, and below shape 1 one more uniform, taken in logs so that the
+/// draw cannot underflow to 0); [`DefaultFactor::Gaussian`] draws exactly
+/// as a panel without a factor. The ranks
 /// are computed once before the years, and each year depends only on its
 /// index and its rank, so the result has the same bits on any number of
 /// threads. Over a term ([`Panel::apply_term`]) the stream is the path's,
@@ -576,7 +604,8 @@ fn check_amount(
 /// too. The result keeps the tower result's provenance (so `join` sees
 /// that it shares the events' streams) and adds the parameters
 /// `default_seed`, `default_streams` and `default_driver` (and
-/// `default_term_years` over a term).
+/// `default_term_years` over a term, and `default_factor` under a t or
+/// Clayton factor).
 ///
 /// # Example
 ///
@@ -607,6 +636,7 @@ pub struct Panel {
     pub(crate) lines: Vec<Line>,
     pub(crate) driver: Option<Vec<f64>>,
     pub(crate) setoff: Option<Setoff>,
+    pub(crate) factor: DefaultFactor,
 }
 
 impl Panel {
@@ -630,6 +660,7 @@ impl Panel {
             lines: Vec::new(),
             driver: None,
             setoff: None,
+            factor: DefaultFactor::Gaussian,
         })
     }
 
@@ -692,6 +723,34 @@ impl Panel {
     pub fn setoff(mut self, setoff: Setoff) -> Self {
         self.setoff = Some(setoff);
         self
+    }
+
+    /// The systematic factor behind the defaults (`reinsurer-default.md`,
+    /// decision (g)): [`DefaultFactor::Gaussian`] unless set here, or a
+    /// Student t or Clayton factor for tail dependence between the worst
+    /// years and the defaults. Every method that applies the panel uses it,
+    /// with or without a [`Setoff`]; [`DefaultFactor::Gaussian`] draws
+    /// exactly as a panel without a factor. Fails on a factor whose
+    /// parameter is out of range.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{DefaultFactor, Panel, Reinsurer};
+    ///
+    /// let panel = Panel::new(vec![Reinsurer::new("Re A", 0.02, 0.4).unwrap()])
+    ///     .unwrap()
+    ///     .factor(DefaultFactor::student_t(4.0).unwrap())
+    ///     .unwrap();
+    /// assert_eq!(panel.factor_model(), DefaultFactor::student_t(4.0).unwrap());
+    /// ```
+    pub fn factor(mut self, factor: DefaultFactor) -> Result<Self> {
+        factor.check()?;
+        self.factor = factor;
+        Ok(self)
+    }
+
+    /// The systematic factor ([`Panel::factor`]).
+    pub fn factor_model(&self) -> DefaultFactor {
+        self.factor
     }
 
     /// The panel's reinsurers, in panel order (the order they draw in).
@@ -852,7 +911,15 @@ impl Panel {
     /// it survives to, and defaults by period `K` with probability
     /// `1 - (1 - p)^K`, while defaults in the same period stay correlated
     /// (Vasicek, `sqrt(rho_r rho_s)`); the wrong-way risk, through the
-    /// year's rank, is in period 1 alone.
+    /// year's rank, is in period 1 alone. Under a t factor ([`Panel::factor`])
+    /// a later period draws `u` for `z`, then its own mixing variable
+    /// `Lambda` Gamma(`nu / 2`, 1) for `W = 2 Lambda / nu`, and a reinsurer
+    /// defaults with probability `Phi((sqrt(W) t_nu^{-1}(p_r) - sqrt(rho_r)
+    /// z) / sqrt(1 - rho_r))`; under a Clayton factor it draws only its own
+    /// frailty `Lambda` Gamma(`1 / theta`, 1), and a reinsurer defaults with
+    /// probability `exp(-Lambda (p_r^{-theta} - 1))`. Either keeps each
+    /// reinsurer's probability and the copula between reinsurers within a
+    /// period.
     ///
     /// A reinsurer pays its shares in full in each period before it
     /// defaults. Defaulting in period `k`, it owes what is unpaid on all
@@ -1007,6 +1074,8 @@ struct Overlay<'a> {
     payout: Option<String>,
     /// The panel's set-off, read from the result.
     setoff: Option<Debts>,
+    /// A Student t or Clayton factor's constants; `None` for the Gaussian.
+    tail: Option<Tail>,
 }
 
 /// What a [`Setoff`] reads from a tower's result: each year's counted
@@ -1195,6 +1264,7 @@ impl<'a> Overlay<'a> {
             }
         }
         let n = tower.n_sims() * n_years;
+        let tail = Tail::new(panel.factor, &panel.reinsurers)?;
         let ranks = match &panel.driver {
             Some(d) if d.len() != n => {
                 return Err(Error::Data(if term.is_some() {
@@ -1237,6 +1307,7 @@ impl<'a> Overlay<'a> {
             tails: Vec::new(),
             payout: None,
             setoff,
+            tail,
         })
     }
 
@@ -1373,12 +1444,14 @@ impl<'a> Overlay<'a> {
             // below 1 so the factor stays finite.
             let u = ((b as f64 + v * tied as f64) / self.ranks.len() as f64).min(BELOW_ONE);
             let z = -norm_quantile(u);
+            // A t or Clayton factor's mixing variable, after the rank.
+            let tail = self.tail.as_ref().map(|f| (f, f.ranked(&mut rng, u)));
             for (r, re) in reinsurers.iter().enumerate() {
                 // Every reinsurer draws, in default or not, so the draws
                 // do not depend on the path's history.
                 let draw = rng.next_open01();
                 // A probability of 1 defaults even on a draw of exactly 1.0.
-                let pz = re.given(self.quantiles[r], z);
+                let pz = self.given(r, re, z, tail.as_ref());
                 let defaults = w.in_default[r] || pz >= 1.0 || draw < pz;
                 let (e, base) = self.exposure(r, x, pay);
                 let held = w.left[r];
@@ -1412,9 +1485,17 @@ impl<'a> Overlay<'a> {
         w.period.clear();
         w.period.resize(reinsurers.len(), 0);
         for k in 1..self.periods {
-            // As in period 1, keep `u` below 1 so the factor stays finite.
-            let u = rng.next_open01().min(BELOW_ONE);
-            let z = -norm_quantile(u);
+            // A t or Clayton factor draws its own, independent of the rank;
+            // the Gaussian's draws are kept as they were.
+            let (z, tail) = match &self.tail {
+                None => {
+                    // As in period 1, keep `u` below 1 so the factor stays
+                    // finite.
+                    let u = rng.next_open01().min(BELOW_ONE);
+                    (-norm_quantile(u), None)
+                }
+                Some(f) => (0.0, Some((f, f.free(rng)))),
+            };
             for (r, re) in reinsurers.iter().enumerate() {
                 // Every reinsurer draws, in default or not, so the draws
                 // do not depend on the year's history.
@@ -1422,7 +1503,7 @@ impl<'a> Overlay<'a> {
                 if w.in_default[r] {
                     continue;
                 }
-                let pz = re.given(self.quantiles[r], z);
+                let pz = self.given(r, re, z, tail.as_ref());
                 if pz >= 1.0 || draw < pz {
                     // The line's loss first, then its unpaid share, so a
                     // tiny line and share cannot underflow before a large
@@ -1441,6 +1522,15 @@ impl<'a> Overlay<'a> {
                     w.credit[r] = (1.0 - re.recovery) * uncovered;
                 }
             }
+        }
+    }
+
+    /// Reinsurer `r`'s probability of default given the year's Gaussian
+    /// factor `z` or, under a t or Clayton factor, its draw `tail`.
+    fn given(&self, r: usize, re: &Reinsurer, z: f64, tail: Option<&(&Tail, TailDraw)>) -> f64 {
+        match tail {
+            None => re.given(self.quantiles[r], z),
+            Some((f, d)) => f.given(r, d),
         }
     }
 
@@ -1584,6 +1674,9 @@ impl<'a> Overlay<'a> {
         }
         if let Some(setoff) = &self.panel.setoff {
             p = p.param("default_setoff", setoff.describe());
+        }
+        if self.panel.factor != DefaultFactor::Gaussian {
+            p = p.param("default_factor", self.panel.factor.describe());
         }
         for (r, re) in self.panel.reinsurers.iter().enumerate() {
             p = p.param(format!("reinsurer:{}", re.name), self.panel.terms(r));
