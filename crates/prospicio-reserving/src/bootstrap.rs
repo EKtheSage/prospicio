@@ -240,7 +240,7 @@ pub struct OdpBootstrap {
     /// [`OdpBootstrapFit::completed`](crate::OdpBootstrapFit::completed);
     /// the draws themselves are dropped unless the fit keeps its cells
     /// (`reserving-v02.md` decision 38 item 12, #1246). The default is
-    /// [`DEFAULT_LEVELS`](crate::completed::DEFAULT_LEVELS), 5%, 50% and
+    /// [`DEFAULT_LEVELS`], 5%, 50% and
     /// 95%; an empty list keeps no summary. The reserves and patterns are
     /// the same, bit for bit, at any levels. While the fit runs it holds
     /// the cells' draws, as [`fit_with_cells`](Self::fit_with_cells) does,
