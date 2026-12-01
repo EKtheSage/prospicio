@@ -52,6 +52,14 @@ sources:
   --library=/c/...` still installs there, but `Rscript` then loads the
   older `prospicio` of the default library, and a test fails on a function
   that is new in the branch.[^r-libs]
+* `cargo xtask generated` ends with pkgdown's reference index, which
+  needs pandoc: without it, it fails with `Pandoc not available` after
+  every file is written. Quarto's pandoc serves:
+  `RSTUDIO_PANDOC="C:\Program Files\Quarto\bin\tools"`. The user
+  library's roxygen2 8.1.0 is older than the 8.1.1 the package was
+  documented with. It warns of that and reports an inline code span in
+  `risk.R` that failed to evaluate, then writes the new `man/` pages and `NAMESPACE`
+  without touching any other page (#1242, 2026-12-01).
 * `PYTHONUTF8=1` is needed: without it great-docs fails at "Prepare freeze
   cache" with `'utf-8' codec can't decode byte 0x96`.
 * `cargo xtask r` and `cargo xtask python` (without `--check`) regenerate

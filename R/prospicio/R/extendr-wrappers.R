@@ -4469,6 +4469,30 @@ ReinsurerPayout$shares <- function() .Call(wrap__ReinsurerPayout__shares, self)
 #' @export
 `[[.ReinsurerPayout` <- `$.ReinsurerPayout`
 
+ReinsurerStructuralPanel <- new.env(parent = emptyenv())
+
+ReinsurerStructuralPanel$apply <- function(result, industry_loss) rust_native_result(.Call(wrap__ReinsurerStructuralPanel__apply, self, result, industry_loss))
+
+ReinsurerStructuralPanel$apply_term <- function(result, n_years, industry_loss) rust_native_result(.Call(wrap__ReinsurerStructuralPanel__apply_term, self, result, n_years, industry_loss))
+
+ReinsurerStructuralPanel$by_reinsurer <- function(result, industry_loss) rust_native_result(.Call(wrap__ReinsurerStructuralPanel__by_reinsurer, self, result, industry_loss))
+
+ReinsurerStructuralPanel$by_reinsurer_term <- function(result, n_years, industry_loss) rust_native_result(.Call(wrap__ReinsurerStructuralPanel__by_reinsurer_term, self, result, n_years, industry_loss))
+
+ReinsurerStructuralPanel$line <- function(reinsurer, layer, line) rust_native_result(.Call(wrap__ReinsurerStructuralPanel__line, self, reinsurer, layer, line))
+
+ReinsurerStructuralPanel$new <- function(reinsurers) rust_native_result(.Call(wrap__ReinsurerStructuralPanel__new, reinsurers))
+
+ReinsurerStructuralPanel$reinsurer_names <- function() .Call(wrap__ReinsurerStructuralPanel__reinsurer_names, self)
+
+ReinsurerStructuralPanel$reinsurers <- function() .Call(wrap__ReinsurerStructuralPanel__reinsurers, self)
+
+#' @export
+`$.ReinsurerStructuralPanel` <- function (self, name) { func <- ReinsurerStructuralPanel[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.ReinsurerStructuralPanel` <- `$.ReinsurerStructuralPanel`
+
 ReservingTail <- new.env(parent = emptyenv())
 
 ReservingTail$bondy <- function(earliest_age, attachment_age) rust_native_result(.Call(wrap__ReservingTail__bondy, earliest_age, attachment_age))
@@ -4744,6 +4768,28 @@ StackingModel$weights <- function(x, p) rust_native_result(.Call(wrap__StackingM
 
 #' @export
 `[[.StackingModel` <- `$.StackingModel`
+
+StructuralPanelReinsurer <- new.env(parent = emptyenv())
+
+StructuralPanelReinsurer$capital <- function() .Call(wrap__StructuralPanelReinsurer__capital, self)
+
+StructuralPanelReinsurer$collateral <- function() .Call(wrap__StructuralPanelReinsurer__collateral, self)
+
+StructuralPanelReinsurer$market_share <- function() .Call(wrap__StructuralPanelReinsurer__market_share, self)
+
+StructuralPanelReinsurer$name <- function() .Call(wrap__StructuralPanelReinsurer__name, self)
+
+StructuralPanelReinsurer$new <- function(name, market_share, capital, recovery, collateral, pro_rata_estate) rust_native_result(.Call(wrap__StructuralPanelReinsurer__new, name, market_share, capital, recovery, collateral, pro_rata_estate))
+
+StructuralPanelReinsurer$pro_rata_estate <- function() .Call(wrap__StructuralPanelReinsurer__pro_rata_estate, self)
+
+StructuralPanelReinsurer$recovery <- function() .Call(wrap__StructuralPanelReinsurer__recovery, self)
+
+#' @export
+`$.StructuralPanelReinsurer` <- function (self, name) { func <- StructuralPanelReinsurer[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.StructuralPanelReinsurer` <- `$.StructuralPanelReinsurer`
 
 TabularNetModel <- new.env(parent = emptyenv())
 

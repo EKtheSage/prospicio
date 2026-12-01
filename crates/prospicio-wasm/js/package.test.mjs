@@ -171,3 +171,48 @@ test("a seed or a count of years must be a number: anything else is a TypeError,
   assert.equal(panel.byReinsurerTerm(term, 2, Number.MAX_SAFE_INTEGER).nSims, 200);
   assert.equal(p.EventSet.fromYears(years, 7).nSims, 3);
 });
+
+/** One component's draws, by its key as text. */
+function column(pd, ...key) {
+  const j = pd.components.findIndex((c) => c.length === key.length && c.every((k, i) => k === String(key[i])));
+  assert.ok(j >= 0, `no component ${key}`);
+  const all = pd.draws();
+  return Array.from({ length: pd.nSims }, (_, i) => all[i * pd.nComponents + j]);
+}
+
+test("a structural panel: built from objects, applied with an industry loss, over a term", () => {
+  const tower = p.Tower.fromJson(towerJson()); // "first" 200 xs 100, "second" 700 xs 300
+  const ceded = tower.apply(p.EventSet.fromYears([[150], [900], [40, 260]]));
+  const panel = new p.StructuralPanel([
+    { name: "Re A", marketShare: 0.1, capital: 50, recovery: 0.25 },
+    { name: "Re B", marketShare: 0.2, capital: 100, recovery: 0, collateral: 0, proRataEstate: false },
+  ])
+    .withLine("Re A", "first", 1)
+    .withLine("Re B", "second", 1);
+  assert.deepEqual(panel.reinsurers.map((r) => r.name), ["Re A", "Re B"]);
+  assert.equal(panel.reinsurers[0].proRataEstate, false);
+  // Both owe more than their capital in year 2 alone: (1 - 0.25) 200 and 600.
+  const after = panel.apply(ceded, [100, 800, 400]);
+  assert.deepEqual(column(after, "credit_loss", "first"), [0, 150, 0]);
+  assert.deepEqual(column(after, "credit_loss", "second"), [0, 600, 0]);
+  const by = panel.byReinsurer(ceded, new Float64Array([100, 800, 400]));
+  assert.deepEqual(by.dims, ["kind", "reinsurer"]);
+  assert.deepEqual(column(by, "default", "Re A"), [0, 1, 0]);
+  // A term of two paths: path 0 cedes 50 then 160 to "first"; the industry
+  // loss is path-major, so Re A fails in path 0's second year alone.
+  const term = tower.applyTerm(p.EventSet.fromYears([[150], [900], [40, 260], [500]]), 2);
+  const sole = new p.StructuralPanel([{ name: "Re A", marketShare: 0.1, capital: 50, recovery: 0.25 }])
+    .withLine("Re A", "first", 1);
+  const termAfter = sole.applyTerm(term, 2, [0, 600, 0, 0]);
+  assert.deepEqual(column(termAfter, "credit_loss", "first", 1), [0, 0]);
+  assert.deepEqual(column(termAfter, "credit_loss", "first", 2), [120, 0]);
+  const termBy = sole.byReinsurerTerm(term, 2, [0, 600, 0, 0]);
+  assert.deepEqual(termBy.dims, ["kind", "reinsurer", "year"]);
+  // What JavaScript would convert is refused.
+  assert.throws(() => new p.StructuralPanel([{ name: "Re A", marketShare: "0.1", capital: 50, recovery: 0 }]), /reinsurer 0/);
+  assert.throws(() => new p.StructuralPanel([{ name: "Re A", marketshare: 0.1, capital: 50, recovery: 0 }]), /unknown field/);
+  assert.throws(() => sole.withLine("Re A", "second", "1"), TypeError);
+  assert.throws(() => sole.apply(ceded, ["100", 800, 400]), TypeError);
+  assert.throws(() => sole.apply(ceded, [100, 800]), /3 simulated years/);
+  assert.throws(() => sole.applyTerm(term, "2", [0, 0, 0, 0]), TypeError);
+});

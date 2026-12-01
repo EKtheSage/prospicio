@@ -163,10 +163,34 @@ Default stays final, as for `Panel`.
 - **Determinism**: `apply`, `by_reinsurer`, `apply_term` and
   `by_reinsurer_term` give the same bits on 1, 2, 3 and 8 threads.
 
+## Bindings
+
+Python, R and JavaScript reach both types (#1242), with the core's values
+bit for bit and no JSON document (the panel has none in Rust either):
+
+- Python: `StructuralReinsurer(name, market_share, capital, recovery,
+  collateral=0.0, pro_rata_estate=False)` (frozen, with a getter per
+  field) and `StructuralPanel(reinsurers)` with `with_line`,
+  `reinsurers`, `apply(result, industry_loss)`, `by_reinsurer`,
+  `apply_term(result, n_years, industry_loss)` and `by_reinsurer_term`.
+  A structural panel does not pickle, since it has no document.
+- R: `structural_reinsurer()`, `structural_panel()`,
+  `structural_panel_line()` (vectorised as `panel_line()`),
+  `apply_structural_panel()`, `structural_panel_by_reinsurer()`,
+  `apply_structural_panel_term()` and
+  `structural_panel_by_reinsurer_term()`. Every number, flag and name is
+  checked in R before it is coerced: a factor, a character or logical
+  value where a number is due, a matrix or array, NA and NaN, and a vector
+  where one value is due are refused, integers accepted
+  (`knowledge/environment/r-binding-input-hazards.md`).
+- JavaScript: `new StructuralPanel(reinsurers)` from plain objects
+  `{ name, marketShare, capital, recovery, collateral?, proRataEstate? }`,
+  `withLine`, `reinsurers`, `apply(result, industryLoss)`,
+  `byReinsurer`, `applyTerm(result, nYears, industryLoss)` and
+  `byReinsurerTerm` (`wasm.md` decision 13).
+
 ## Next
 
-- Python and R bindings, in a bindings PR of their own
-  (`validation/bindings-allowlist.toml` lists the two types until then).
 - Capital carried over a term (decision (f)), if a user has the reinsurers'
   premium and reserving to make it meaningful.
 - Sharing the tower result's parse with `Panel`.

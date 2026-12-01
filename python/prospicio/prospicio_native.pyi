@@ -37195,6 +37195,302 @@ class StandAlone:
         """
 
 @final
+class StructuralPanel:
+    """
+    Reinsurers that fail when their share of an industry loss exceeds
+    their capital, with their signed lines on a tower, applied to the
+    tower's simulated years with the industry's loss in each
+    (``docs/design/reinsurer-default-structural.md``).
+    
+    The lines, collateral, exposure and credit loss by layer are those of a
+    :class:`Panel`: the lines of a layer the panel names must sum to 1 (to
+    1e-9), checked when the panel is applied, the exposure is ``E = sum
+    over l of s_rl X_l``, and on default the cedant loses ``(1 - R) (E -
+    C)^+``. Only who defaults, and with what recovery, differs: reinsurer
+    ``r`` defaults in a year exactly when ``market_share * L > capital``.
+    Default needs no random numbers, so the methods take no seed.
+    
+    Parameters
+    ----------
+    reinsurers : list of StructuralReinsurer
+        At least one, with unique names.
+    
+    Raises
+    ------
+    ValueError
+        For no reinsurers or two with the same name.
+    
+    Examples
+    --------
+    >>> from prospicio.reinsurance import Layer, StructuralPanel, StructuralReinsurer, Tower
+    >>> years = Tower([Layer("10 xs 10", 10.0, 10.0)]).apply_annual([5.0, 25.0, 25.0])
+    >>> panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.25)]).with_line(
+    ...     "Re A", "10 xs 10", 1.0)
+    >>> # Re A fails in the third year only, where it owes 0.1 * 800 > 50.
+    >>> after = panel.apply(years, [100.0, 100.0, 800.0])
+    >>> list(after.marginal(["credit_loss", "10 xs 10"]).draws)
+    [0.0, 0.0, 7.5]
+    """
+    def __new__(cls, /, reinsurers: Sequence[StructuralReinsurer]) -> StructuralPanel: ...
+    def __repr__(self, /) -> str: ...
+    def apply(self, /, result: PredictiveDistribution, industry_loss: Sequence[float]) -> PredictiveDistribution:
+        """
+        A tower's one-year result after its reinsurers' defaults, given the
+        industry's loss in each simulated year.
+        
+        The result has the input's components, copied bit for bit, then
+        ``("credit_loss", l)`` and ``("recovered", l)`` for every layer
+        ``l`` of the input and ``("net_after_default", "retained")``, as
+        :meth:`Panel.apply` gives, with ``""`` in any label dimension. A
+        reinsurer's credit loss is split over its layers in proportion to
+        its exposure on each.
+        
+        Parameters
+        ----------
+        result : PredictiveDistribution
+            A tower's one-year result (``Tower.apply``, ``apply_aggregate``
+            or ``apply_annual``, labelled or not).
+        industry_loss : sequence of float
+            The industry's loss in each simulated year, finite and
+            non-negative, one per year in the result's order.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        
+        Raises
+        ------
+        ValueError
+            For a result that is no tower's one-year result (a term's paths
+            go to :meth:`apply_term`), an industry loss of the wrong length
+            or with a negative or non-finite value, a line on a layer the
+            result does not have, or a named layer whose lines do not sum
+            to 1.
+        """
+    def apply_term(self, /, result: PredictiveDistribution, n_years: int, industry_loss: Sequence[float]) -> PredictiveDistribution:
+        """
+        A term's paths (``Tower.apply_term``) after the reinsurers'
+        defaults, given the industry's loss in each path-year.
+        
+        A reinsurer that fails in a year stays in default for the rest of
+        the path, with the recovery of the year it failed in, and its
+        collateral is used up across its years in default, as over
+        :meth:`Panel.apply_term`. Each year's new components carry the
+        year. A term of one year gives :meth:`apply`'s values.
+        
+        Parameters
+        ----------
+        result : PredictiveDistribution
+            A term's paths, with dims ``["kind", "layer", "year"]`` and
+            years 1 to ``n_years``.
+        n_years : int
+            The term's years, at least 1.
+        industry_loss : sequence of float
+            One value per path-year, path-major: year ``t`` (from 0) of path
+            ``j`` at ``j * n_years + t``.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        
+        Raises
+        ------
+        ValueError
+            For a one-year result, ``n_years`` of 0, years outside 1 to
+            ``n_years``, or an industry loss or lines :meth:`apply` refuses.
+        OverflowError
+            For a negative ``n_years``.
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import EventSet
+        >>> from prospicio.reinsurance import Layer, StructuralPanel, StructuralReinsurer, Tower
+        >>> # One path of two years, ceding 5 and then 10.
+        >>> years = [EventSet.from_years([[15.0]]), EventSet.from_years([[25.0]])]
+        >>> term = Tower([Layer("10x10", 10.0, 10.0)]).apply_term(years)
+        >>> # Re A fails in year 1 and stays in default, recovering nothing.
+        >>> panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.0)]).with_line(
+        ...     "Re A", "10x10", 1.0)
+        >>> after = panel.apply_term(term, 2, [600.0, 0.0])
+        >>> [list(after.marginal(["credit_loss", "10x10", t]).draws) for t in (1, 2)]
+        [[5.0], [10.0]]
+        """
+    def by_reinsurer(self, /, result: PredictiveDistribution, industry_loss: Sequence[float]) -> PredictiveDistribution:
+        """
+        Each reinsurer's credit loss, exposure and default in each year.
+        
+        Parameters
+        ----------
+        result : PredictiveDistribution
+            A tower's one-year result.
+        industry_loss : sequence of float
+            As for :meth:`apply`.
+        
+        Returns
+        -------
+        PredictiveDistribution
+            Dimensions ``["kind", "reinsurer"]``: ``("credit_loss", r)`` for
+            every reinsurer ``r`` in panel order, then ``("exposure", r)``,
+            its exposure after collateral ``(E - C)^+``, then ``("default",
+            r)``, 1 in a year it defaults and 0 otherwise.
+        
+        Raises
+        ------
+        ValueError
+            As :meth:`apply` does.
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, StructuralPanel, StructuralReinsurer, Tower
+        >>> years = Tower([Layer("10x10", 10.0, 10.0)]).apply_annual([15.0, 30.0])
+        >>> panel = StructuralPanel([StructuralReinsurer("Re A", 0.1, 50.0, 0.4)]).with_line(
+        ...     "Re A", "10x10", 1.0)
+        >>> by = panel.by_reinsurer(years, [400.0, 600.0])
+        >>> list(by.marginal(["default", "Re A"]).draws)
+        [0.0, 1.0]
+        """
+    def by_reinsurer_term(self, /, result: PredictiveDistribution, n_years: int, industry_loss: Sequence[float]) -> PredictiveDistribution:
+        """
+        Each reinsurer's credit loss, exposure and default in each year of
+        a term's paths.
+        
+        Parameters
+        ----------
+        result : PredictiveDistribution
+            A term's paths.
+        n_years : int
+        industry_loss : sequence of float
+            As for :meth:`apply_term`.
+        
+        Returns
+        -------
+        PredictiveDistribution
+            Dimensions ``["kind", "reinsurer", "year"]``: the components of
+            :meth:`by_reinsurer` for each year in turn, with the year (from
+            1) as the last key; ``("default", r, t)`` is 1 in every year from
+            the one the reinsurer defaults in.
+        
+        Raises
+        ------
+        ValueError
+            As :meth:`apply_term` does.
+        OverflowError
+            For a negative ``n_years``.
+        """
+    @property
+    def reinsurers(self, /) -> list[StructuralReinsurer]:
+        """
+        The panel's reinsurers, in the order given.
+        """
+    def with_line(self, /, reinsurer: str, layer: str, line: float) -> StructuralPanel:
+        """
+        The panel with reinsurer ``reinsurer`` writing ``line`` of layer
+        ``layer``'s ceded loss.
+        
+        Whether ``layer`` is in the tower, and whether its lines sum to 1,
+        is checked when the panel is applied.
+        
+        Parameters
+        ----------
+        reinsurer : str
+            A reinsurer on the panel.
+        layer : str
+            A layer's name.
+        line : float
+            In ``(0, 1]``.
+        
+        Returns
+        -------
+        StructuralPanel
+        
+        Raises
+        ------
+        ValueError
+            For a reinsurer not on the panel, an empty layer name, a line out
+            of range or a line given twice.
+        """
+
+@final
+class StructuralReinsurer:
+    """
+    A reinsurer that fails when its share of the industry's loss exceeds
+    its capital, for a :class:`StructuralPanel`
+    (``docs/design/reinsurer-default-structural.md``).
+    
+    Reinsurer ``r`` owes ``I = market_share * L`` on the year's industry
+    loss ``L`` and defaults in that year exactly when ``I > capital``: no
+    random number is drawn. On default the cedant recovers ``recovery`` of
+    its uncollateralised exposure, or with ``pro_rata_estate=True`` the
+    estate's pro-rata share ``min(recovery * capital / I, 1)``, where
+    ``recovery`` is then one minus the bankruptcy haircut.
+    
+    Parameters
+    ----------
+    name : str
+        Unique on a panel.
+    market_share : float
+        Its share of the industry's loss, in ``[0, 1]``.
+    capital : float
+        The capital that absorbs its industry loss: finite and
+        non-negative.
+    recovery : float
+        In ``[0, 1]``: the share recovered on default, or with
+        ``pro_rata_estate`` one minus the bankruptcy haircut.
+    collateral : float, default 0.0
+        Collateral held against this reinsurer, netted once across all its
+        layers (and over a term used up across its years in default):
+        finite and non-negative.
+    pro_rata_estate : bool, default False
+        Whether the recovery is the estate's pro-rata share.
+    
+    Raises
+    ------
+    ValueError
+        For an empty name, a share or recovery outside ``[0, 1]``, or
+        capital or collateral that is negative or not finite.
+    
+    Examples
+    --------
+    >>> from prospicio.reinsurance import StructuralReinsurer
+    >>> r = StructuralReinsurer("Re A", 0.1, 50.0, 0.8, pro_rata_estate=True)
+    >>> r.market_share, r.capital, r.pro_rata_estate
+    (0.1, 50.0, True)
+    """
+    def __new__(cls, /, name: str, market_share: float, capital: float, recovery: float, collateral: float = 0.0, pro_rata_estate: bool = False) -> StructuralReinsurer: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def capital(self, /) -> float:
+        """
+        The capital that absorbs its industry loss.
+        """
+    @property
+    def collateral(self, /) -> float:
+        """
+        Collateral held against this reinsurer, across all its layers.
+        """
+    @property
+    def market_share(self, /) -> float:
+        """
+        Its share of the industry's loss.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        The reinsurer's name.
+        """
+    @property
+    def pro_rata_estate(self, /) -> bool:
+        """
+        Whether the recovery is the estate's pro-rata share.
+        """
+    @property
+    def recovery(self, /) -> float:
+        """
+        The recovery on default, or one minus the haircut with a pro-rata
+        estate.
+        """
+
+@final
 class StudentTCopula:
     """
     The Student t copula with correlation matrix ``correlation`` and ``nu``

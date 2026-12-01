@@ -91,6 +91,14 @@ it.
   a seed argument takes a number only (#1222, #1228).
 - **Typed arrays are accepted as sequences.** A `Float64Array` or
   `Uint32Array` reads into a `Vec` like a plain array.
+- **A `Vec<f64>` argument converts each element.** The glue of an
+  exported function's `Vec<f64>` argument copies a plain array into a
+  `Float64Array`, converting each element as `Number(x)` does, so
+  `["1", null, true]` arrives as `[1, 0, 1]` and `"a"` as `NaN`
+  (checked under Node on `Panel.withDriver`, 2026-12-01). An argument whose
+  elements must be numbers is taken as a `JsValue` and read element by
+  element with `JsValue::as_f64`; `StructuralPanel`'s `industryLoss`
+  does so and throws a `TypeError` naming the index (#1242).
 - **Rayon without threads.** `wasm32-unknown-unknown` has no threads;
   Rayon's global pool then runs on the calling thread. The ODP bootstrap's
   draws and a tower's cessions equal the native ones bit for bit, since
