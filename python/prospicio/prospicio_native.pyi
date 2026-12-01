@@ -30381,6 +30381,67 @@ class Panel:
         OverflowError
             For a negative seed or a seed of ``2**64`` or more.
         """
+    def apply_payout(self, /, result: PredictiveDistribution, payout: Payout, seed: int = 0) -> PredictiveDistribution:
+        """
+        A tower's one-year result after reinsurer default part way through
+        a long payout (``docs/design/reinsurer-default.md``, decision (e)).
+        
+        Each layer's ceded loss from the year is paid over the settlement
+        periods of ``payout``, and a reinsurer can default in any of them,
+        failing on what it has not yet paid. Period 1 is the year of the
+        losses and draws exactly as :meth:`apply` does, from the year's
+        rank. Each later period draws its own factor, standard normal and
+        independent of the year's loss, then one uniform per reinsurer. So
+        each reinsurer keeps its one-year probability of default in each
+        period it survives to, and defaults by period ``K`` with
+        probability ``1 - (1 - p)**K``; the wrong-way risk is in period 1
+        alone.
+        
+        A reinsurer pays its shares in full in each period before it
+        defaults. Defaulting in period ``k``, it owes what is unpaid on all
+        its layers, ``E_k = sum over l of s_rl X_l T_lk``, with ``T_lk`` the
+        share of layer ``l``'s pattern from period ``k`` on (``T_l1 = 1``).
+        Its collateral, untouched until then, covers part of it, and the
+        credit loss is ``(1 - R) (E_k - C)^+``, split over its layers in
+        proportion to ``s_rl X_l T_lk`` and capped at each layer's ceded
+        loss. A reinsurer defaults at most once.
+        
+        Parameters
+        ----------
+        result : PredictiveDistribution
+            A tower's one-year result (``Tower.apply``, ``apply_aggregate``
+            or ``apply_annual``); a term's paths are refused.
+        payout : Payout
+            The layers' settlement patterns.
+        seed : int, default 0
+            The default draws' seed, as :meth:`apply`'s.
+        
+        Returns
+        -------
+        PredictiveDistribution
+            :meth:`apply`'s components, with the credit loss over all
+            periods (``"recovered"`` is the ceded loss less it). With one
+            period (every pattern ``[1.0]``) it is :meth:`apply`'s result
+            with the same ``seed``, bit for bit.
+        
+        Raises
+        ------
+        ValueError
+            As :meth:`apply` does (a term's paths included), and for a
+            pattern on a layer the result does not have.
+        OverflowError
+            For a negative seed or a seed of ``2**64`` or more.
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Panel, Payout, Reinsurer, Tower
+        >>> years = Tower([Layer("10x10", 10.0, 10.0)]).apply_annual([15.0, 30.0])
+        >>> # Re A certainly defaults, in period 1, before paying anything.
+        >>> panel = Panel([Reinsurer("Re A", 1.0, 0.0)]).with_line("Re A", "10x10", 1.0)
+        >>> after = panel.apply_payout(years, Payout([0.25, 0.75]), seed=7)
+        >>> list(after.marginal(["credit_loss", "10x10"]).draws)
+        [5.0, 10.0]
+        """
     def apply_term(self, /, result: PredictiveDistribution, n_years: int, seed: int = 0) -> PredictiveDistribution:
         """
         A term's paths after reinsurer default.
@@ -30481,6 +30542,51 @@ class Panel:
         [0.0, 3.0, 8.0]
         >>> [round(x, 12) for x in by.marginal(["credit_loss", "Re A"]).draws]
         [0.0, 1.8, 4.8]
+        """
+    def by_reinsurer_payout(self, /, result: PredictiveDistribution, payout: Payout, seed: int = 0) -> PredictiveDistribution:
+        """
+        Each reinsurer's credit loss, exposure and default over a long
+        payout, from the same draws as :meth:`apply_payout` with the same
+        ``seed``.
+        
+        Period 1 draws as :meth:`by_reinsurer` does, so this result's
+        ``default`` less :meth:`by_reinsurer`'s with the same ``seed`` is
+        the defaults in the later periods.
+        
+        Parameters
+        ----------
+        result : PredictiveDistribution
+            A tower's one-year result.
+        payout : Payout
+            The layers' settlement patterns.
+        seed : int, default 0
+        
+        Returns
+        -------
+        PredictiveDistribution
+            Dimensions ``["kind", "reinsurer"]``: ``("credit_loss", r)``,
+            the reinsurer's credit loss over all periods, ``("exposure",
+            r)``, what it owes after collateral, ``(E_k - C)^+`` in the
+            period ``k`` it defaults and ``(E_1 - C)^+`` if it never does,
+            and ``("default", r)``, 1 when it defaults in any period and 0
+            otherwise. With one period it is :meth:`by_reinsurer`'s result,
+            bit for bit.
+        
+        Raises
+        ------
+        ValueError
+            As :meth:`apply_payout` does.
+        OverflowError
+            For a negative seed or a seed of ``2**64`` or more.
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Panel, Payout, Reinsurer, Tower
+        >>> years = Tower([Layer("10x10", 10.0, 10.0)]).apply_annual([15.0, 30.0])
+        >>> panel = Panel([Reinsurer("Re A", 1.0, 0.0)]).with_line("Re A", "10x10", 1.0)
+        >>> by = panel.by_reinsurer_payout(years, Payout([0.25, 0.75]))
+        >>> list(by.marginal(["default", "Re A"]).draws)
+        [1.0, 1.0]
         """
     def by_reinsurer_term(self, /, result: PredictiveDistribution, n_years: int, seed: int = 0) -> PredictiveDistribution:
         """
@@ -31269,6 +31375,100 @@ class PaymentPattern:
         >>> p = PaymentPattern([1.0, 2.0, 3.0, 4.0], [0.25] * 4).unpaid_from(2.0)
         >>> p.times, p.shares
         ([1.0, 2.0], [0.5, 0.5])
+        """
+
+@final
+class Payout:
+    """
+    How each layer's ceded loss from a year is paid out over settlement
+    periods, for :meth:`Panel.apply_payout` and
+    :meth:`Panel.by_reinsurer_payout` (``docs/design/reinsurer-default.md``,
+    decision (e)).
+    
+    Period 1 is the year of the losses, and a pattern's ``k``-th share is
+    paid in period ``k``. A pattern is one or more finite, non-negative
+    shares that sum to 1 (to 1e-9). ``Payout(shares)`` gives every layer
+    the same pattern, and :meth:`with_layer` gives one layer its own; a
+    layer with no pattern of its own pays as ``shares`` does. Patterns of
+    different lengths are padded with zeros to the longest, whose length is
+    the number of periods. ``Payout([1.0])`` pays everything in period 1,
+    which is :meth:`Panel.apply`'s model.
+    
+    Parameters
+    ----------
+    shares : sequence of float
+        Every layer's pattern, one share per settlement period.
+    
+    Raises
+    ------
+    ValueError
+        For an empty pattern, a share that is negative or not finite, or
+        shares that do not sum to 1.
+    TypeError
+        For shares that are not a sequence of numbers.
+    
+    Examples
+    --------
+    >>> from prospicio.reinsurance import Payout
+    >>> # Property pays in the year; the casualty layer over four years.
+    >>> payout = Payout([1.0]).with_layer("casualty", [0.1, 0.3, 0.4, 0.2])
+    >>> payout.periods
+    4
+    >>> payout
+    Payout([1.0]).with_layer("casualty", [0.1, 0.3, 0.4, 0.2])
+    """
+    def __new__(cls, /, shares: Sequence[float]) -> Payout: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[list[float], list[tuple[str, list[float]]]]]: ...
+    def __repr__(self, /) -> str: ...
+    @staticmethod
+    def _from_patterns(shares: Sequence[float], layers: Sequence[tuple[str, Sequence[float]]]) -> Payout:
+        """
+        The payout rebuilt from its patterns, for pickling.
+        """
+    @property
+    def layers(self, /) -> dict:
+        """
+        The layers' own patterns, by layer name, in the order given.
+        """
+    @property
+    def periods(self, /) -> int:
+        """
+        The number of settlement periods: the longest pattern's length.
+        """
+    @property
+    def shares(self, /) -> list[float]:
+        """
+        Every layer's pattern, for a layer with no pattern of its own.
+        """
+    def with_layer(self, /, layer: str, shares: Sequence[float]) -> Payout:
+        """
+        The payout with layer ``layer`` paid out by its own pattern.
+        
+        Whether ``layer`` is in the tower is checked when the payout is
+        applied, since a payout is built before it meets a tower.
+        
+        Parameters
+        ----------
+        layer : str
+            A layer's name, not given a pattern before.
+        shares : sequence of float
+            The layer's pattern, checked as the constructor's.
+        
+        Returns
+        -------
+        Payout
+        
+        Raises
+        ------
+        ValueError
+            For an empty layer name, a layer given twice, or a pattern the
+            constructor refuses.
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Payout
+        >>> Payout([1.0]).with_layer("casualty", [0.5, 0.5]).layers
+        {'casualty': [0.5, 0.5]}
         """
 
 @final

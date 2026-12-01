@@ -5,7 +5,7 @@ use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_aggregate::pnl::ExpenseBasis;
 use prospicio_aggregate::{
-    Commission, DealScale, Deduction, Layer, LimitAllocation, LossSensitivePremium, Panel,
+    Commission, DealScale, Deduction, Layer, LimitAllocation, LossSensitivePremium, Panel, Payout,
     Reinsurer, Tower,
 };
 
@@ -1351,6 +1351,103 @@ impl ReinsurerPanel {
             .map_err(to_r)?;
         Ok(PredictiveDistribution { inner })
     }
+
+    fn apply_payout(
+        &self,
+        result: Robj,
+        payout: Robj,
+        seed: f64,
+    ) -> Result<PredictiveDistribution> {
+        let inner = self
+            .inner
+            .apply_payout(
+                &tower_result(&result)?.inner,
+                &payout_arg(&payout)?.inner,
+                whole(seed, "seed")?,
+            )
+            .map_err(to_r)?;
+        Ok(PredictiveDistribution { inner })
+    }
+
+    fn by_reinsurer_payout(
+        &self,
+        result: Robj,
+        payout: Robj,
+        seed: f64,
+    ) -> Result<PredictiveDistribution> {
+        let inner = self
+            .inner
+            .by_reinsurer_payout(
+                &tower_result(&result)?.inner,
+                &payout_arg(&payout)?.inner,
+                whole(seed, "seed")?,
+            )
+            .map_err(to_r)?;
+        Ok(PredictiveDistribution { inner })
+    }
+}
+
+/// How each layer's ceded loss from a year is paid out over settlement
+/// periods: one pattern for every layer and, for some layers, their own.
+#[extendr]
+pub(crate) struct ReinsurerPayout {
+    inner: Payout,
+    /// The patterns as given, since `Payout` does not expose them.
+    shares: Vec<f64>,
+    layers: Vec<(String, Vec<f64>)>,
+}
+
+/// The payout an R caller passed.
+fn payout_arg(payout: &Robj) -> Result<&ReinsurerPayout> {
+    <&ReinsurerPayout>::try_from(payout)
+        .map_err(|_| Error::Other("payout must be a reinsurer_payout".into()))
+}
+
+#[extendr]
+impl ReinsurerPayout {
+    /// Every layer's ceded loss paid out by `shares`, one share per period.
+    fn new(shares: &[f64]) -> Result<Self> {
+        let inner = Payout::new(shares.to_vec()).map_err(to_r)?;
+        Ok(Self {
+            inner,
+            shares: shares.to_vec(),
+            layers: Vec::new(),
+        })
+    }
+
+    /// The payout with layer `layer` paid out by its own `shares`.
+    fn layer(&self, layer: &str, shares: &[f64]) -> Result<Self> {
+        let inner = self
+            .inner
+            .clone()
+            .layer(layer, shares.to_vec())
+            .map_err(to_r)?;
+        let mut layers = self.layers.clone();
+        layers.push((layer.to_string(), shares.to_vec()));
+        Ok(Self {
+            inner,
+            shares: self.shares.clone(),
+            layers,
+        })
+    }
+
+    fn shares(&self) -> Vec<f64> {
+        self.shares.clone()
+    }
+
+    fn layer_names(&self) -> Vec<String> {
+        self.layers.iter().map(|(l, _)| l.clone()).collect()
+    }
+
+    /// The layers' own patterns, in the order of `layer_names()`.
+    fn layer_patterns(&self) -> List {
+        List::from_values(self.layers.iter().map(|(_, p)| Robj::from(p.clone())))
+    }
+
+    /// The number of settlement periods: the longest pattern's length.
+    fn periods(&self) -> f64 {
+        self.inner.periods() as f64
+    }
 }
 
 extendr_module! {
@@ -1368,4 +1465,5 @@ extendr_module! {
     impl ReinsuranceTower;
     impl PanelReinsurer;
     impl ReinsurerPanel;
+    impl ReinsurerPayout;
 }
