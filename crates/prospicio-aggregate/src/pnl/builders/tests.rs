@@ -370,3 +370,86 @@ fn the_default_given_rank_averages_the_factor() {
     // A point interval takes the value at the point.
     assert!((default_given_rank(p, q, rho, 0.5, 0.5) - given(0.5)).abs() < 1e-15);
 }
+
+/// A source whose masses sum to less than 1 (an FFT grid that dropped its
+/// tail) ranks on the masses it kept: the intervals are each atom's share
+/// of the kept mass and still partition [0, 1], so the widths-weighted
+/// probabilities of default average to `p`, conditional on the kept grid.
+#[test]
+fn rank_bounds_normalise_a_truncated_mass() {
+    let (values, kept) = ([1.0, 2.0, 3.0, 4.0], [0.3, 0.3, 0.2, 0.1]);
+    let b = rank_bounds(&values, &kept);
+    let total: f64 = kept.iter().sum();
+    let mut below = 0.0;
+    for ((lo, hi), p) in b.iter().zip(&kept) {
+        assert!((lo - below / total).abs() < 1e-15, "{b:?}");
+        below += p;
+        assert!((hi - below / total).abs() < 1e-15, "{b:?}");
+    }
+    assert_eq!(b[3].1, 1.0);
+    let (p, rho) = (0.1_f64, 0.5_f64);
+    let q = norm_quantile(p);
+    let average: f64 = b
+        .iter()
+        .map(|&(lo, hi)| (hi - lo) * default_given_rank(p, q, rho, lo, hi))
+        .sum();
+    assert!((average - p).abs() < 1e-14, "{average}");
+}
+
+/// A panel's lines on the covers: same-named layers share a line, a line
+/// on a layer the covers lack, lines that do not sum to 1, a driver and a
+/// name both towers use are refused, and the occurrence tier is one column
+/// at a reinsurer's common line.
+#[test]
+fn panel_lines_on_the_covers() {
+    let panel = |lines: &[(&str, &str, f64)]| {
+        let mut p = Panel::new(vec![
+            crate::Reinsurer::new("R", 0.1, 0.4).unwrap(),
+            crate::Reinsurer::new("S", 0.0, 0.0).unwrap(),
+        ])
+        .unwrap();
+        for &(r, l, s) in lines {
+            p = p.line(r, l, s).unwrap();
+        }
+        p
+    };
+    let full = panel(&[("R", "A", 0.6), ("S", "A", 0.4)]);
+    let got = panel_lines(&full, &["A", "B", "A"], 3).unwrap();
+    assert_eq!(
+        got,
+        vec![vec![(0, 0.6), (2, 0.6)], vec![(0, 0.4), (2, 0.4)]]
+    );
+    assert!(panel_lines(&panel(&[("R", "Z", 1.0)]), &["A"], 1).is_err());
+    assert!(panel_lines(&panel(&[("R", "A", 0.6)]), &["A"], 1).is_err());
+    let driven = full.clone().driver(vec![1.0, 2.0]).unwrap();
+    assert!(panel_lines(&driven, &["A"], 1).is_err());
+    // "A" in both towers, with a line on it.
+    assert!(panel_lines(&full, &["A", "A"], 1).is_err());
+
+    let agg = Tower::new(vec![Layer::xol("A", 10.0, 5.0).unwrap()]).unwrap();
+    let occ = Tower::new(vec![
+        Layer::xol("O1", 5.0, 5.0).unwrap(),
+        Layer::xol("O2", 10.0, 10.0).unwrap(),
+    ])
+    .unwrap();
+    let even = panel(&[
+        ("R", "A", 1.0),
+        ("R", "O1", 0.5),
+        ("R", "O2", 0.5),
+        ("S", "O1", 0.5),
+        ("S", "O2", 0.5),
+    ]);
+    let got = ledger_lines(&even, Some(&occ), Some(&agg)).unwrap();
+    assert_eq!(got, vec![vec![(0, 1.0), (1, 0.5)], vec![(1, 0.5)]]);
+    let uneven = panel(&[
+        ("R", "O1", 0.5),
+        ("R", "O2", 0.3),
+        ("S", "O1", 0.5),
+        ("S", "O2", 0.7),
+    ]);
+    assert!(ledger_lines(&uneven, Some(&occ), None).is_err());
+    // A layer with no share cedes nothing, so its line is not compared.
+    let mut dead = occ.clone();
+    dead.layers[1].share = 0.0;
+    assert!(ledger_lines(&uneven, Some(&dead), None).is_ok());
+}
