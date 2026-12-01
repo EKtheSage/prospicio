@@ -43,11 +43,12 @@ on the same machine, an Intel Core Ultra 9 285H:
   same. `f64::exp` and `f64::ln` call the C runtime's maths library, and a
   hash of both over a million points from -20 to 20 differs between all
   three (six spot values agreed bit for bit, so only some inputs round
-  differently). The two Windows builds ran on the same CPU, so `faer`'s
-  SIMD kernels, which `pulp` picks from the CPU's features at run time,
-  were the same there: the maths library alone was enough to move the
-  draws. Between Windows and the Linux runner the CPU differs too, and its
-  share was not isolated. The first differing step was not located.
+  differently). On the same Windows CPU, the MSVC and GNU builds produced
+  different `exp`/`ln` hashes and different first kept draws. The probe
+  did not record which SIMD kernels ran or isolate which build difference
+  changed the sampler trajectory. Between Windows and the Linux runner the
+  CPU differs too, and its share was not isolated. The first differing
+  step was not located.
 * Every build's fit is a valid posterior; only their Monte Carlo noise
   differs. A statistic that sits near a threshold, like the largest R-hat
   of 500-draw chains around 1.01, falls on either side of it by build.
