@@ -8,7 +8,13 @@ import warnings
 
 import pytest
 from helpers import VALIDATION, dataset, read_csv
-from prospicio.reserving import BayesBf, BayesOdp, NotSupportedError, Triangle
+from prospicio.reserving import (
+    BayesBf,
+    BayesBfNormalised,
+    BayesOdp,
+    NotSupportedError,
+    Triangle,
+)
 
 
 def quick(**kwargs):
@@ -103,3 +109,19 @@ def test_bayes_bf_keeps_each_cells_summary_without_the_draws():
         assert a == pytest.approx(b, nan_ok=True)
     with pytest.raises(NotSupportedError):
         none.completed(tri, "paid")
+
+
+def test_bayes_bf_normalised_keeps_each_cells_summary_without_the_draws():
+    tri = raa_premium()
+    model = BayesBfNormalised(chains=2, tune=200, draws=200, n_sims=400, seed=5)
+    assert model.cell_levels == [0.05, 0.5, 0.95]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = model.fit(tri, "paid", "premium")
+        kept = model.fit(tri, "paid", "premium", cells=True)
+    assert plain.cells is None and kept.cells.dims == ["origin", "development"]
+    assert plain.ultimate_draws() == kept.ultimate_draws()
+    full = plain.completed(tri, "paid")
+    other = kept.completed(tri, "paid")
+    for a, b in zip(full.std_dev, other.std_dev):
+        assert a == pytest.approx(b, nan_ok=True)

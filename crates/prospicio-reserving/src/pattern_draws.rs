@@ -563,44 +563,14 @@ impl PatternLayout {
 }
 
 /// A Bayesian model's posterior predictive reserves of one segment with
-/// its development pattern in each simulation: `simulate(theta, rng,
-/// reserves, increments)` fills each origin's reserve as before and
-/// `increments[d]`, without drawing, with a number proportional to the
-/// expected increment at age `d` of the posterior draw `theta`; the
-/// pattern is their running sum over the total (decision 28 item 1). The
-/// reserves are what `posterior.predictive` gives without the pattern.
-#[cfg(feature = "bayes")]
-pub(crate) fn predictive_with_patterns<F>(
-    posterior: &prospicio_bayes::nuts::PosteriorDraws,
-    segment: &crate::triangle::Segment,
-    n_sims: usize,
-    seed: u64,
-    provenance: prospicio_prob::Provenance,
-    simulate: F,
-) -> Result<(PredictiveDistribution, DevelopmentPatterns)>
-where
-    F: Fn(&[f64], &mut prospicio_core::StreamRng, &mut [f64], &mut [f64]) + Sync,
-{
-    predictive_with(
-        posterior,
-        segment,
-        n_sims,
-        seed,
-        provenance,
-        |theta, rng, reserves, shares| {
-            simulate(theta, rng, reserves, shares);
-            let mut cumulative = Vec::with_capacity(shares.len());
-            push_cumulative(shares.iter().copied(), &mut cumulative);
-            shares.copy_from_slice(&cumulative);
-        },
-    )
-}
-
-/// As [`predictive_with_patterns`], with the segment's future cells:
-/// `simulate(theta, rng, reserves, increments, cells)` also writes, when
-/// `cells` is given, each future cell's simulated incremental value in the
-/// order of `request.cells` (origin by origin, ages increasing), the same
-/// numbers the reserves sum, so that the reserves are what they are
+/// its development pattern in each simulation and its future cells:
+/// `simulate(theta, rng, reserves, increments, cells)` fills each origin's
+/// reserve, `increments[d]`, without drawing, with a number proportional
+/// to the expected increment at age `d` of the posterior draw `theta` (the
+/// pattern is their running sum over the total, decision 28 item 1), and,
+/// when `cells` is given, each future cell's simulated incremental value in
+/// the order of `request.cells` (origin by origin, ages increasing), the
+/// same numbers the reserves sum, so that the reserves are what they are
 /// without the cells, bit for bit (`reserving-v02.md` decision 38, #1247).
 #[cfg(feature = "bayes")]
 #[allow(clippy::too_many_arguments)]
@@ -636,7 +606,7 @@ where
     )
 }
 
-/// As [`predictive_with_patterns`], with `simulate(theta, rng, values,
+/// As [`predictive_with_cells`] without the cells, with `simulate(theta, rng, values,
 /// shares)` writing the cumulative `shares` of the posterior draw `theta`
 /// at the segment's ages itself, without drawing (Meyers' models, whose
 /// development effects are on the cumulative values).

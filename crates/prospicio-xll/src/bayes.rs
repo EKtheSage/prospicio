@@ -225,6 +225,8 @@ fn bf_fit(args: &[Grid]) -> Result<Arc<BayesBfNormalisedFit>> {
             n_sims,
             seed,
             common_cv,
+            // The worksheet reads no completed triangle.
+            cell_levels: Vec::new(),
         };
         match prior {
             Some(prior) => model.fit_with_pattern_prior(&tri, COLUMN, EXPOSURE, &prior),

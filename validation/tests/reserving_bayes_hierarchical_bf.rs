@@ -845,7 +845,7 @@ fn thin_panel(index: usize, separate: &BayesBfNormalised) -> Thin {
             );
             continue;
         }
-        let alone = BayesBfNormalised { seed, ..*separate }
+        let alone = BayesBfNormalised { seed, ..separate.clone() }
             .fit(&alone, "paid", "premium")
             .expect("fits");
         let truth_reserve: f64 = program.expected_reserve.iter().sum();
