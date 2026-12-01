@@ -1,7 +1,7 @@
 ### Aggregate and reinsurance
 
 - Python, R and JavaScript bindings for the structural reinsurer panel
-  (#1242). Python: `prospicio.reinsurance.StructuralReinsurer(name,
+  (#1242, #1258). Python: `prospicio.reinsurance.StructuralReinsurer(name,
   market_share, capital, recovery, collateral=0.0, pro_rata_estate=False)`
   and `StructuralPanel(reinsurers)` with `with_line`, `reinsurers`,
   `apply(result, industry_loss)`, `by_reinsurer`,
