@@ -243,11 +243,11 @@ what it is aiming for by v1.0.
   - v0.2 methods: expected loss, BF, Benktander, Cape Cod, tails, Clark,
     Merz–Wüthrich.
   - The completed triangle of a fit (`reserving-v02.md` decision 38,
-    #1245, in Rust): the observed cells and the projected ones below the
-    diagonal for the chain ladder, Mack and the expected-loss methods, and
-    each projected cell's standard deviation and percentiles from the
-    bootstraps' kept cells. The other models, the segments and the Python
-    and R bindings are #1246 to #1250 and #1253 (0.5.0).
+    #1245, with its Python and R bindings, #1253): the observed cells and
+    the projected ones below the diagonal for the chain ladder, Mack and
+    the expected-loss methods, and each projected cell's standard
+    deviation and percentiles from the bootstraps' kept cells. The other
+    models and the segments are #1246 to #1250 (0.5.0).
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,

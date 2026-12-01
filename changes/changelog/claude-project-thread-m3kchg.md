@@ -10,3 +10,8 @@
   default). chainladder-python's `full_triangle_` is matched on GenIns and
   the CAS workers' compensation triangle. `Error` gains the variant
   `Completed` (breaking for an exhaustive match) (#1245, #1254).
+- The completed triangle in Python and R: `CompletedTriangle` from
+  `fit.completed(triangle, column)` (and `levels=` on the bootstraps), and
+  R's `completed(fit, triangle)` returning a `completed_triangle`; each
+  needs a fit of one segment. In Rust, `OdpBootstrapFits::completed` and
+  `MackBootstrapFits::completed` (#1253, #1254).

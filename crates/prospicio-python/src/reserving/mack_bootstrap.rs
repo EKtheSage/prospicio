@@ -933,6 +933,52 @@ impl PyMackBootstrapFit {
         })
     }
 
+    /// The completed triangle (``CompletedTriangle``) with each projected
+    /// cell's spread: the mean, standard deviation and percentiles at
+    /// ``levels`` of the cell's simulated cumulative value, the latest
+    /// value plus the simulation's increments up to the cell. Each row's
+    /// last mean is the latest value plus the mean simulated reserve; with
+    /// a tail the grid has one more age. It reads the cells the fit kept,
+    /// so the fit must come from ``fit(..., cells=True)``. Needs a
+    /// single-segment fit: choose one with ``segment(...)`` and give that
+    /// segment's triangle (``Triangle.select``).
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; 0.05, 0.5 and 0.95 by
+    ///     default.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the fit kept no cells.
+    /// ValueError
+    ///     If the fit has several segments, a level is outside ``[0, 1]``,
+    ///     or the triangle's column is not the one the fit was made on.
+    #[pyo3(signature = (triangle, column, levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(tri, column, &levels))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "MackBootstrapFit({}origins={}, n_sims={})",

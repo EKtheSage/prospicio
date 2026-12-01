@@ -931,6 +931,48 @@ impl PyChainLadderFit {
         })
     }
 
+    /// The completed triangle (``CompletedTriangle``): the observed
+    /// cumulative cells of ``column`` of ``triangle``, which the fit was
+    /// made on, and after each origin's latest age the cells the fit
+    /// projects, ``latest * cdf(latest age) / cdf(age)``, ending at the fit's ultimate (with a tail at one
+    /// more age). Needs a single-segment fit: choose one with
+    /// ``segment(...)`` and give that segment's triangle
+    /// (``Triangle.select``).
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments, or the triangle's column is not
+    ///     the one the fit was made on (other origins, ages or latest
+    ///     values; a fit of a latest diagonal has no completed triangle
+    ///     yet).
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reserving import ChainLadder, Triangle
+    /// >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+    /// >>> ChainLadder().fit(tri, "paid").completed(tri, "paid").values
+    /// [[100.0, 150.0], [200.0, 300.0]]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        completed_point(py, &self.inner, |f| f.completed(tri, column))
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "ChainLadderFit({}origins={}, total_ultimate={:?}, total_reserve={:?})",

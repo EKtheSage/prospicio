@@ -5863,7 +5863,7 @@ Using Basic Techniques* gives three simple ratio methods for the rest.
 
 Status: **Built in Rust** (2026-12-01), issue #1245, PR #1254;
 items 1 to 9 are proposed for the user's
-acceptance. The Python and R bindings are #1253. The user's decision of
+acceptance. The Python and R bindings are #1253, in the same PR (item 11). The user's decision of
 2026-12-01: every reserving model gives its completed triangle, a model with
 a distribution gives each projected cell percentiles at default levels the
 user can change, and the draws of every cell only when the user asks. This
@@ -5948,3 +5948,19 @@ fit's own ultimate.
     paid-incurred chain and the count methods (#1249); the Excel functions
     (#1251) and the guides (#1252). The library has no machine-learning
     reserving model; one added later returns the same type.
+
+11. **Python and R** (#1253). Python's `CompletedTriangle` and R's
+    `completed_triangle` hold the grids as nested lists
+    `[origin][development]` and origin x development matrices (`NA` where
+    missing in R; `percentiles` an origin x development x level array),
+    `status` as the strings `observed`, `projected` and `missing`, and the
+    long table as `to_frame()` and `as.data.frame()`. Python calls
+    `fit.completed(triangle, column)` on `ChainLadderFit`, `MackFit`,
+    `ExpectedLossFit` and `CapeCodFit`, and
+    `fit.completed(triangle, column, levels=None)` on `OdpBootstrapFit` and
+    `MackBootstrapFit`; R has the generic
+    `completed(fit, triangle, column = NULL, levels = NULL)` on the six
+    fit classes. Both need a fit of one segment (choose it with
+    `segment()` and give that segment's triangle, `Triangle.select` or
+    `subset()`), as Rust's `OdpBootstrapFits::completed` and
+    `MackBootstrapFits::completed` do; over segments is #1250.

@@ -36,14 +36,14 @@ use std::fmt;
 use prospicio_core::{Lag, Period};
 use prospicio_prob::{Distribution, KeyValue, PredictiveDistribution, Sampled};
 
-use crate::bootstrap::OdpBootstrapFit;
+use crate::bootstrap::{OdpBootstrapFit, OdpBootstrapFits};
 use crate::chain_ladder::ChainLadderFit;
 use crate::error::{Error, Result};
 use crate::expected_loss::{CapeCodFit, ExpectedLossFit};
 use crate::mack::MackFit;
-use crate::mack_bootstrap::MackBootstrapFit;
+use crate::mack_bootstrap::{MackBootstrapFit, MackBootstrapFits};
 use crate::pattern_draws::pattern_ages;
-use crate::segments::FitTable;
+use crate::segments::{FitTable, SegmentFits};
 use crate::triangle::{Segment, Triangle};
 use crate::view::{MAX_COLS, MAX_ROWS, grid_html, grid_text};
 
@@ -427,8 +427,9 @@ pub(crate) fn from_cell_draws(
     let segment = history(fit, triangle, column)?;
     let ages = &fit.development.development;
     let key = |j: usize| -> Result<(usize, Lag)> {
+        // A segment's cells of a fit over segments lead with its key values.
         match &cells.components()[j][..] {
-            [KeyValue::Period(origin), KeyValue::Int(age)] => fit
+            [.., KeyValue::Period(origin), KeyValue::Int(age)] => fit
                 .origins
                 .iter()
                 .position(|p| p == origin)
@@ -621,6 +622,61 @@ impl MackBootstrapFit {
             .as_ref()
             .ok_or_else(|| no_cells("MackBootstrapFit::completed"))?;
         from_cell_draws(&self.mack.chain_ladder, cells, levels, triangle, column)
+    }
+}
+
+/// The one segment of a fit over segments, for a completed triangle; a fit
+/// of several segments is #1250.
+fn one_segment<'a, T>(fits: &'a SegmentFits<T>, method: &str) -> Result<&'a T> {
+    match fits.fits.as_slice() {
+        [one] => Ok(one),
+        _ => Err(err(format!(
+            "{method} needs a fit of one segment, and this one has {}: choose one with \
+             segment() and give that segment's triangle",
+            fits.len()
+        ))),
+    }
+}
+
+impl OdpBootstrapFits {
+    /// The completed triangle of a fit of one segment, as
+    /// [`OdpBootstrapFit::completed`], from the cells of
+    /// [`OdpBootstrap::fit_segments_with_cells`](crate::OdpBootstrap::fit_segments_with_cells).
+    ///
+    /// Fails with [`Error::Completed`] on a fit of several segments (choose
+    /// one with [`segment`](Self::segment)), and as
+    /// [`OdpBootstrapFit::completed`].
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        let one = one_segment(&self.segments, "OdpBootstrapFits::completed")?;
+        let cells = self
+            .cells
+            .as_ref()
+            .ok_or_else(|| no_cells("OdpBootstrapFits::completed"))?;
+        from_cell_draws(&one.chain_ladder, cells, levels, triangle, column)
+    }
+}
+
+impl MackBootstrapFits {
+    /// The completed triangle of a fit of one segment, as
+    /// [`OdpBootstrapFits::completed`], from the cells of
+    /// [`MackBootstrap::fit_segments_with_cells`](crate::MackBootstrap::fit_segments_with_cells).
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        let one = one_segment(&self.segments, "MackBootstrapFits::completed")?;
+        let cells = self
+            .cells
+            .as_ref()
+            .ok_or_else(|| no_cells("MackBootstrapFits::completed"))?;
+        from_cell_draws(&one.mack.chain_ladder, cells, levels, triangle, column)
     }
 }
 

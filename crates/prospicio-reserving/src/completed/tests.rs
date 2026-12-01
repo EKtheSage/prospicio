@@ -56,8 +56,8 @@ fn chain_ladder_by_hand() {
     );
     close(full.incremental(2, 2).unwrap(), 27.0, 1e-12);
     // Each row ends at the ultimate exactly, and the reserves are the fit's.
-    for o in 0..3 {
-        assert_eq!(full.get(o, 2), Some(fit.ultimate[o]));
+    for (o, &ultimate) in fit.ultimate.iter().enumerate() {
+        assert_eq!(full.get(o, 2), Some(ultimate));
     }
     assert_eq!(full.reserves(), fit.reserves());
     assert_eq!(full.std_dev(2, 2), None);
@@ -347,4 +347,97 @@ fn the_printout_shows_the_grid() {
     assert!(text.starts_with("Completed triangle: paid (cumulative"));
     assert!(text.contains("216") && text.contains("162"));
     assert!(full.to_html(0, 0).contains("<table"));
+}
+
+/// RAA as two segments of key `lob`: `a` as published, `b` doubled.
+fn raa_by_lob() -> Triangle {
+    let one = raa();
+    let segment = one.segment("values").unwrap();
+    let mut keys = Vec::new();
+    let mut origin = Vec::new();
+    let mut ages = Vec::new();
+    let mut values = Vec::new();
+    for (lob, scale) in [("a", 1.0), ("b", 2.0)] {
+        for o in 0..segment.n_origins {
+            for (d, &age) in segment.ages.iter().enumerate() {
+                if let Some(v) = segment.get(o, d) {
+                    keys.push(lob);
+                    origin.push(Month::january(1981 + o as i32));
+                    ages.push(age);
+                    values.push(v * scale);
+                }
+            }
+        }
+    }
+    Triangle::from_long(&Long {
+        keys: &[("lob", &keys)],
+        origin: &origin,
+        development: DevelopmentColumn::Age(&ages),
+        values: &[("values", &values)],
+        origin_grain: Grain::Year,
+        development_grain: Grain::Year,
+        cumulative: true,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_bootstrap_over_segments_completes_one_segment() {
+    let both = raa_by_lob();
+    let odp = OdpBootstrap {
+        n_sims: 300,
+        seed: 3,
+        tail: 1.05.into(),
+        ..Default::default()
+    }
+    .fit_segments_with_cells(&both, "values")
+    .unwrap();
+    let mack = MackBootstrap {
+        n_sims: 300,
+        seed: 3,
+        ..Default::default()
+    }
+    .fit_segments_with_cells(&both, "values")
+    .unwrap();
+    // Several segments: choose one first (#1250).
+    assert!(matches!(
+        odp.completed(&both, "values", &DEFAULT_LEVELS),
+        Err(Error::Completed(_))
+    ));
+    assert!(matches!(
+        mack.completed(&both, "values", &DEFAULT_LEVELS),
+        Err(Error::Completed(_))
+    ));
+    let b = both.select(&[("lob", &["b"])]).unwrap();
+    let levels = [0.25, 0.5, 0.995];
+    let one = odp.segment(&[("lob", "b")]).unwrap();
+    let full = one.completed(&b, "values", &levels).unwrap();
+    assert!(full.has_tail_age);
+    check_spread(
+        &full,
+        &one.segments.fits[0].chain_ladder,
+        one.cells.as_ref().unwrap(),
+        &one.reserves,
+    );
+    let one = mack.segment(&[("lob", "b")]).unwrap();
+    let full = one.completed(&b, "values", &levels).unwrap();
+    check_spread(
+        &full,
+        &one.segments.fits[0].mack.chain_ladder,
+        one.cells.as_ref().unwrap(),
+        &one.reserves,
+    );
+    // Without the cells there is nothing to read.
+    let plain = OdpBootstrap {
+        n_sims: 50,
+        ..Default::default()
+    }
+    .fit_segments(&raa(), "values")
+    .unwrap();
+    assert!(
+        plain
+            .completed(&raa(), "values", &DEFAULT_LEVELS)
+            .unwrap_err()
+            .is_not_supported()
+    );
 }

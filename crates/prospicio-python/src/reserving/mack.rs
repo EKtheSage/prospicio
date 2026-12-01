@@ -808,6 +808,41 @@ impl PyMackFit {
         })
     }
 
+    /// The completed triangle (``CompletedTriangle``): the observed
+    /// cumulative cells of ``column`` of ``triangle``, which the fit was
+    /// made on, and after each origin's latest age the cells the fit
+    /// projects, ``latest * cdf(latest age) / cdf(age)`` (the chain ladder's; a standard error per cell is #1249), ending at the fit's ultimate (with a tail at one
+    /// more age). Needs a single-segment fit: choose one with
+    /// ``segment(...)`` and give that segment's triangle
+    /// (``Triangle.select``).
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments, or the triangle's column is not
+    ///     the one the fit was made on (other origins, ages or latest
+    ///     values; a fit of a latest diagonal has no completed triangle
+    ///     yet).
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        completed_point(py, &self.inner, |f| f.completed(tri, column))
+    }
+
     fn __repr__(&self) -> String {
         let se = match self.inner.fits.as_slice() {
             [one] => format!(", total_standard_error={:?}", one.total_standard_error),
