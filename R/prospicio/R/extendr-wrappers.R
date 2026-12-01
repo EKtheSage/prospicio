@@ -109,6 +109,8 @@ clash_rust <- function(counts) rust_native_result(.Call(wrap__clash_rust, counts
 
 co_statistics_rust <- function(driver, items, percentiles, tvar_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, rule))
 
+completed_bayes_bf_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_bf_rust, fit, triangle, column, levels))
+
 completed_bayes_odp_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_rust, fit, triangle, column, levels))
 
 completed_bayes_odp_segments_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_segments_rust, fit, triangle, column, levels))
@@ -732,6 +734,8 @@ AttentionCannModel$validation_history <- function() .Call(wrap__AttentionCannMod
 `[[.AttentionCannModel` <- `$.AttentionCannModel`
 
 BayesBfFit <- new.env(parent = emptyenv())
+
+BayesBfFit$cells <- function() .Call(wrap__BayesBfFit__cells, self)
 
 BayesBfFit$chain_ladder <- function() .Call(wrap__BayesBfFit__chain_ladder, self)
 
@@ -4875,7 +4879,7 @@ TowerModel$severity <- function() .Call(wrap__TowerModel__severity, self)
 
 Triangle <- new.env(parent = emptyenv())
 
-Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth))
+Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd))
 

@@ -1261,11 +1261,18 @@ class BayesBf:
         Target mean acceptance rate of the step-size adaptation.
     max_depth : int, default 10
         Largest NUTS tree depth.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+        each projected cell's simulated cumulative value summarised (with
+        its mean and standard deviation) for ``completed``, dropping the
+        draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+        with ``[]``. The reserves are the same at any levels.
     
     Raises
     ------
     ValueError
-        If ``n_sims`` is zero or ``process`` is unknown.
+        If ``n_sims`` is zero, ``process`` is unknown or a cell level is
+        outside ``[0, 1]``.
     OverflowError
         If an integer setting is negative or too large.
     
@@ -1288,12 +1295,18 @@ class BayesBf:
     >>> fit.parameter_names[:2]
     ['alpha[1]', 'alpha[2]']
     """
-    def __new__(cls, /, apriori: float = 1.0, cv: float = 0.1, development_sd: float = 10.0, process: str = "gamma", chains: int = 4, tune: int = 1000, draws: int = 1000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.95, max_depth: int = 10) -> BayesBf: ...
+    def __new__(cls, /, apriori: float = 1.0, cv: float = 0.1, development_sd: float = 10.0, process: str = "gamma", chains: int = 4, tune: int = 1000, draws: int = 1000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.95, max_depth: int = 10, cell_levels: Sequence[float] |None = None) -> BayesBf: ...
     def __repr__(self, /) -> str: ...
     @property
     def apriori(self, /) -> float:
         """
         Prior mean of each origin's ``mu[w]`` per unit of exposure.
+        """
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels at which ``fit`` keeps each projected cell's
+        summary.
         """
     @property
     def chains(self, /) -> int:
@@ -1315,7 +1328,7 @@ class BayesBf:
         """
         Kept draws per chain.
         """
-    def fit(self, /, triangle: Triangle, column: str, exposure: str) -> BayesBfFit:
+    def fit(self, /, triangle: Triangle, column: str, exposure: str, *, cells: bool = False) -> BayesBfFit:
         """
         Samples the posterior of one loss column of a single-segment
         cumulative triangle, with each origin's exposure from another
@@ -1333,6 +1346,11 @@ class BayesBf:
         exposure : str
             The exposure column; each origin's latest observed cumulative
             value is its exposure, as for ``BornhuetterFerguson``.
+        cells : bool, default False
+            Keep every future cell's simulated increment in the fit's
+            ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves are the
+            same with and without them. An error when the triangle has no
+            future cell.
         
         Returns
         -------
@@ -1466,6 +1484,19 @@ class BayesBfFit:
     """
     def __repr__(self, /) -> str: ...
     @property
+    def cells(self, /) -> PredictiveDistribution |None:
+        """
+        Each future cell's simulated incremental value, kept only by
+        ``fit(..., cells=True)``: dimensions ``origin`` and ``development``
+        (the age in months), each origin's cells after its latest age in
+        age order, row ``i`` simulation ``i`` of ``reserves``. Each origin's
+        cells sum to its reserve in every simulation.
+        
+        Returns
+        -------
+        PredictiveDistribution or None
+        """
+    @property
     def chain_ladder(self, /) -> ChainLadderFit:
         """
         The volume-weighted chain ladder of the triangle, whose latest
@@ -1475,6 +1506,40 @@ class BayesBfFit:
     def chains(self, /) -> int:
         """
         Number of chains.
+        """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread over the posterior predictive simulations, as
+        ``BayesOdpFit.completed``: from the summary the fit kept at the
+        model's ``cell_levels`` (5%, 50% and 95% by default) when that has
+        every level asked for, otherwise from the cells of
+        ``fit(..., cells=True)``. Each row's last mean is the latest value
+        plus the mean simulated reserve.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+            The loss column the fit was made on.
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the model's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
+        ValueError
+            If a level is outside ``[0, 1]`` or, without the cells, not one
+            of ``cell_levels``, or the triangle's column is not the one the
+            fit was made on.
         """
     @property
     def development(self, /) -> list[int]:

@@ -17,10 +17,12 @@ use crate::bootstrap::{
     ProcessDistribution, component_sums, hash_segment, prepare, process_draw, push_combined,
     push_moments, segment_sums,
 };
+use crate::bootstrap_cells::{cells_provenance, segment_cells};
 use crate::chain_ladder::ChainLadderFit;
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::error::{Error, Result};
 use crate::expected_loss::origin_exposure;
-use crate::pattern_draws::{DevelopmentPatterns, predictive_with_patterns};
+use crate::pattern_draws::{CellOutput, CellRequest, DevelopmentPatterns, predictive_with_cells};
 use crate::segments::{FitTable, ReserveFit, SegmentFits};
 use crate::tail::Tail;
 use crate::triangle::{Label, Segment, Triangle};
@@ -135,6 +137,12 @@ pub struct BayesBf {
     /// Seed of the chains and of the simulations, each through its own
     /// derived seed (module docs, "Seeds").
     pub seed: u64,
+    /// The percentile levels, each in `[0, 1]`, at which [`fit`](Self::fit)
+    /// summarises each projected cell's simulated cumulative value for
+    /// [`BayesBfFit::completed`], keeping the summary without the draws, as
+    /// [`BayesOdp::cell_levels`](super::BayesOdp::cell_levels);
+    /// [`DEFAULT_LEVELS`] by default, none when empty.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for BayesBf {
@@ -155,6 +163,7 @@ impl Default for BayesBf {
             },
             n_sims: 10_000,
             seed: 0,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -188,6 +197,15 @@ pub struct BayesBfFit {
     /// (the shares `exp(beta_d)` over their sum), row `i` simulation `i` of
     /// `reserves` (`reserving-v02.md` decision 28).
     pub patterns: DevelopmentPatterns,
+    /// Each future cell's simulated incremental value, row `i` simulation
+    /// `i` of `reserves`, with dimensions `origin` and `development`, as
+    /// [`BayesOdpFit::cells`](super::BayesOdpFit::cells); only
+    /// [`BayesBf::fit_with_cells`] keeps them.
+    pub cells: Option<PredictiveDistribution>,
+    /// Each projected cell's simulated cumulative value summarised at
+    /// [`BayesBf::cell_levels`], for [`completed`](Self::completed);
+    /// `None` when the levels were empty, and from a one-year view.
+    pub cell_summary: Option<CellSummary>,
     /// The model, for the pointwise log likelihood of [`loo`](Self::loo).
     model: Model,
 }
@@ -200,10 +218,34 @@ impl BayesBf {
     /// diagnostics do not fail the fit: they are in
     /// [`BayesBfFit::diagnostics`].
     pub fn fit(&self, triangle: &Triangle, column: &str, exposure: &str) -> Result<BayesBfFit> {
+        self.fit_lifetime(triangle, column, exposure, false)
+    }
+
+    /// As [`fit`](Self::fit), keeping every future cell's draws in
+    /// [`BayesBfFit::cells`], simulation `i` the same as row `i` of the
+    /// reserves, which are the same, bit for bit (`reserving-v02.md`
+    /// decision 38, #1247). An error when the triangle has no future cell.
+    pub fn fit_with_cells(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        exposure: &str,
+    ) -> Result<BayesBfFit> {
+        self.fit_lifetime(triangle, column, exposure, true)
+    }
+
+    /// [`fit`](Self::fit), keeping the cells when `with_cells`.
+    fn fit_lifetime(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        exposure: &str,
+        with_cells: bool,
+    ) -> Result<BayesBfFit> {
         self.validate()?;
         let segment = triangle.segment(column)?;
         let exposures = origin_exposure(&segment, &triangle.segment(exposure)?, exposure)?;
-        self.fit_segment(&segment, column, exposure, exposures)
+        self.fit_segment(&segment, column, exposure, exposures, Some(with_cells))
     }
 
     /// The one-year view of loss `column` of a single-segment cumulative
@@ -276,7 +318,7 @@ impl BayesBf {
         settings.validate()?;
         let segment = triangle.segment(column)?;
         let exposures = origin_exposure(&segment, &triangle.segment(exposure)?, exposure)?;
-        let fit = self.fit_segment(&segment, column, exposure, exposures)?;
+        let fit = self.fit_segment(&segment, column, exposure, exposures, None)?;
         let cells = BfRefit::new(self, &fit);
         let year = OdpYear::new(
             &cells,
@@ -300,13 +342,16 @@ impl BayesBf {
     }
 
     /// The fit of one segment, with exposure `exposures` from the column
-    /// named `exposure`.
+    /// named `exposure`; with `cells`, the future cells summarised at
+    /// [`cell_levels`](Self::cell_levels) and, when it holds `true`, kept
+    /// (an error when there are none).
     fn fit_segment(
         &self,
         segment: &Segment,
         column: &str,
         exposure: &str,
         exposures: Vec<f64>,
+        cells: Option<bool>,
     ) -> Result<BayesBfFit> {
         let (chain_ladder, model, start) = self.prepare(segment, &exposures)?;
         let (posterior, diagnostics) = sample_natural(
@@ -320,17 +365,34 @@ impl BayesBf {
         let latest = &chain_ladder.latest_position;
         let (no, nd) = (segment.n_origins, segment.n_dev);
         let (process, phi) = (self.process, model.phi);
-        let (reserves, patterns) = predictive_with_patterns(
+        let future = segment_cells(&segment.origins, latest, &segment.ages, false);
+        let request = cells.map(|keep| CellRequest {
+            keep,
+            cells: future,
+            chain_ladder: &chain_ladder,
+            levels: &self.cell_levels,
+        });
+        let (reserves, patterns, cells) = predictive_with_cells(
             &posterior,
             segment,
+            request,
             self.n_sims,
             derive_seed(self.seed, Stream::Predictive),
             self.provenance(column, exposure, &model, hasher),
-            |theta, rng: &mut StreamRng, row, increments| {
+            |theta, rng: &mut StreamRng, row, increments, mut cells| {
+                let mut at = 0;
                 for (w, reserve) in row.iter_mut().enumerate() {
+                    // The cells are the increments the reserve sums, in
+                    // its order, so the reserve is what it is without them.
                     *reserve = (latest[w] + 1..nd)
                         .map(|d| {
                             process_draw(process, phi, natural_eta(no, theta, w, d).exp(), rng)
+                        })
+                        .inspect(|&x| {
+                            if let Some(cells) = cells.as_deref_mut() {
+                                cells[at] = x;
+                                at += 1;
+                            }
                         })
                         .sum();
                 }
@@ -340,6 +402,13 @@ impl BayesBf {
                 }
             },
         )?;
+        let CellOutput {
+            summary: cell_summary,
+            draws,
+        } = cells;
+        let cells = draws
+            .map(|c| c.into_distribution(&[], cells_provenance(&reserves)))
+            .transpose()?;
         Ok(BayesBfFit {
             scale: model.phi,
             prior_ultimate: model.prior_ultimate.clone(),
@@ -349,12 +418,15 @@ impl BayesBf {
             diagnostics,
             reserves,
             patterns,
+            cells,
+            cell_summary,
             model,
         })
     }
 
     fn validate(&self) -> Result<()> {
-        validate_settings(self.apriori, self.cv, self.development_sd, self.n_sims)
+        validate_settings(self.apriori, self.cv, self.development_sd, self.n_sims)?;
+        check_levels(&self.cell_levels)
     }
 
     /// The chain ladder, the model and the Newton start of one segment.
@@ -1613,7 +1685,7 @@ mod tests {
                         origin_exposure(&segment, &tri.segment("premium").unwrap(), "premium")
                             .unwrap();
                     let fit = model
-                        .fit_segment(&segment, "values", "premium", exposure)
+                        .fit_segment(&segment, "values", "premium", exposure, None)
                         .unwrap();
                     (tri, segment, fit)
                 })

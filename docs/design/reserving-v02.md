@@ -6012,6 +6012,8 @@ fit's own ultimate.
     `BayesOdp` (no tail, so no tail age), in Rust, Python
     (`BayesOdp(cell_levels=...)`, `fit(..., cells=True)`,
     `fit_segments(..., cells=True)`) and R (`bayes_odp()` and
-    `bayes_odp_segments()` with `cells` and `cell_levels`). Next, each in
-    its own PR: `BayesBf`, `BayesBfNormalised`, `HierarchicalBf`, Meyers'
-    CRC, CSR and CAY, and `Compartmental`.
+    `bayes_odp_segments()` with `cells` and `cell_levels`); `BayesBf`
+    (one segment: `fit_with_cells`, Python's `fit(..., cells=True)`, R's
+    `bayes_bf(cells = TRUE)`). Next, each in its own PR:
+    `BayesBfNormalised`, `HierarchicalBf`, Meyers' CRC, CSR and CAY, and
+    `Compartmental`.

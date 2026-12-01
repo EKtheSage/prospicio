@@ -1538,13 +1538,23 @@ impl Triangle {
         seed: f64,
         target_accept: f64,
         max_depth: f64,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<BayesBfFit> {
-        let model = bayes_bf_model(
-            &[apriori, cv, development_sd],
-            process,
-            &[chains, tune, draws, n_sims, seed, target_accept, max_depth],
-        )?;
-        let inner = model.fit(&self.inner, column, exposure).map_err(to_r)?;
+        let model = BayesBf {
+            cell_levels,
+            ..bayes_bf_model(
+                &[apriori, cv, development_sd],
+                process,
+                &[chains, tune, draws, n_sims, seed, target_accept, max_depth],
+            )?
+        };
+        let inner = if cells {
+            model.fit_with_cells(&self.inner, column, exposure)
+        } else {
+            model.fit(&self.inner, column, exposure)
+        }
+        .map_err(to_r)?;
         Ok(BayesBfFit { inner })
     }
 

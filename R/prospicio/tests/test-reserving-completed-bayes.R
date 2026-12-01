@@ -48,3 +48,19 @@ b <- subset(both, lob = "b")
 x <- completed(segment(fits, lob = "b"), b)
 y <- completed(segment(kept_fits, lob = "b"), b)
 near(x@percentiles[!is.na(x@percentiles)], y@percentiles[!is.na(y@percentiles)], rel = 1e-12)
+
+# bayes_bf(): the same, with a premium column.
+premium <- triangle(transform(raw, premium = 20000), "origin", "development",
+                    c("value", "premium"))
+bf <- function(...) {
+  suppressWarnings(bayes_bf(premium, "value", "premium", chains = 2, tune = 200, draws = 200,
+                            n_sims = 400, seed = 5, ...))
+}
+plain_bf <- bf()
+kept_bf <- bf(cells = TRUE)
+stopifnot(is.null(plain_bf@cells), !is.null(kept_bf@cells),
+          identical(plain_bf@reserves@ptr$draw_matrix(), kept_bf@reserves@ptr$draw_matrix()))
+x <- completed(plain_bf, premium, "value")
+y <- completed(kept_bf, premium, "value")
+near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
+expect_error_like(completed(bf(cell_levels = numeric(0)), premium, "value"), "cells")

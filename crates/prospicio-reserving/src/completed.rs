@@ -943,3 +943,33 @@ impl crate::bayes::BayesOdpFits {
         )
     }
 }
+
+#[cfg(feature = "bayes")]
+impl crate::bayes::BayesBfFit {
+    /// The completed triangle with each projected cell's spread over the
+    /// posterior predictive simulations, as
+    /// [`BayesOdpFit::completed`](crate::bayes::BayesOdpFit::completed),
+    /// from the fit's [`cell_summary`](Self::cell_summary), kept at
+    /// [`BayesBf::cell_levels`](crate::bayes::BayesBf::cell_levels), or the
+    /// cells of
+    /// [`BayesBf::fit_with_cells`](crate::bayes::BayesBf::fit_with_cells).
+    /// Each row's last mean is the latest value plus the mean simulated
+    /// reserve, this model's ultimate. Errors as
+    /// [`OdpBootstrapFit::completed`].
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        from_bootstrap(
+            &self.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summary.as_ref(),
+            levels,
+            triangle,
+            column,
+            "BayesBfFit::completed",
+        )
+    }
+}

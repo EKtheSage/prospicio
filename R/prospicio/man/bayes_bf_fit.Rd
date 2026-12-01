@@ -21,7 +21,9 @@ bayes_bf(
   n_sims = 10000,
   seed = 0,
   target_accept = 0.95,
-  max_depth = 10
+  max_depth = 10,
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -63,6 +65,16 @@ whole number.}
 adaptation.}
 
 \item{max_depth}{Largest NUTS tree depth.}
+
+\item{cells}{Whether to keep each future cell's simulated incremental
+value in the fit's \code{cells}, as \code{\link[=bayes_odp]{bayes_odp()}}'s; the reserves are the
+same, bit for bit, with and without them, and it is an error when the
+triangle has no future cell.}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each projected cell summarised for \code{\link[=completed]{completed()}}, as in
+\code{\link[=bayes_odp]{bayes_odp()}}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}.}
 }
 \value{
 A \code{bayes_bf_fit} object.

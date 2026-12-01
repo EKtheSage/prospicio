@@ -4,10 +4,13 @@
 
 use super::tests::{raa_by_lob, same_spread};
 use super::*;
+use crate::Grain;
 use crate::SegmentDependence;
-use crate::bayes::BayesOdp;
+use crate::bayes::{BayesBf, BayesOdp};
 use crate::triangle::tests::raa;
+use crate::triangle::{DevelopmentColumn, Long};
 use prospicio_bayes::nuts::Sampler;
+use prospicio_core::Month;
 
 /// A short sampler: the tests compare a fit with itself, not with a
 /// reference.
@@ -173,6 +176,87 @@ fn bayes_odp_refuses_a_level_outside_the_unit_interval() {
     };
     assert!(matches!(
         model.fit(&raa(), "values"),
+        Err(Error::InvalidSetting { .. })
+    ));
+}
+
+/// RAA's paid with a premium of 20,000 in every origin.
+fn raa_premium() -> Triangle {
+    let one = raa();
+    let segment = one.segment("values").unwrap();
+    let (mut origin, mut ages, mut paid) = (vec![], vec![], vec![]);
+    for o in 0..segment.n_origins {
+        for (d, &age) in segment.ages.iter().enumerate() {
+            if let Some(v) = segment.get(o, d) {
+                origin.push(Month::january(1981 + o as i32));
+                ages.push(age);
+                paid.push(v);
+            }
+        }
+    }
+    let premium = vec![20_000.0; paid.len()];
+    Triangle::from_long(&Long {
+        keys: &[],
+        origin: &origin,
+        development: DevelopmentColumn::Age(&ages),
+        values: &[("paid", &paid), ("premium", &premium)],
+        origin_grain: Grain::Year,
+        development_grain: Grain::Year,
+        cumulative: true,
+    })
+    .unwrap()
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "slow-tests"),
+    ignore = "samples with NUTS; needs --features slow-tests"
+)]
+fn bayes_bf_keeps_each_cells_summary_without_the_draws() {
+    let tri = raa_premium();
+    let model = BayesBf {
+        apriori: 1.0,
+        sampler: quick().sampler,
+        n_sims: 400,
+        seed: 5,
+        ..BayesBf::default()
+    };
+    let plain = model.fit(&tri, "paid", "premium").unwrap();
+    let kept = model.fit_with_cells(&tri, "paid", "premium").unwrap();
+    let none = BayesBf {
+        cell_levels: Vec::new(),
+        ..model.clone()
+    }
+    .fit(&tri, "paid", "premium")
+    .unwrap();
+    for other in [&kept, &none] {
+        assert_eq!(plain.reserves.draw_matrix(), other.reserves.draw_matrix());
+        assert_eq!(plain.patterns, other.patterns);
+    }
+    assert!(plain.cells.is_none() && none.cell_summary.is_none());
+    let cells = kept.cells.as_ref().unwrap();
+    assert_eq!(cells.n_components(), 45);
+    cells_sum_to_the_reserves(&kept.reserves, cells, 10, 0);
+    let full = plain.completed(&tri, "paid", &[]).unwrap();
+    same_spread(
+        &full,
+        &kept.completed(&tri, "paid", &DEFAULT_LEVELS).unwrap(),
+    );
+    let means = component_means(&plain.reserves);
+    for (o, row_end) in full.ultimate.iter().enumerate() {
+        let want = plain.chain_ladder.latest[o] + means[o];
+        assert!((row_end - want).abs() <= 1e-9 * want, "origin {o}");
+    }
+    assert!(matches!(
+        none.completed(&tri, "paid", &[]),
+        Err(Error::NotSupported { .. })
+    ));
+    assert!(matches!(
+        BayesBf {
+            cell_levels: vec![-0.1],
+            ..model
+        }
+        .fit(&tri, "paid", "premium"),
         Err(Error::InvalidSetting { .. })
     ));
 }

@@ -8,8 +8,8 @@ use extendr_api::{Error, Result};
 use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, SegmentFits};
 
 use crate::reserving::{
-    BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit, ExpectedLossFit, MackBootstrapFit,
-    MackFit, OdpBootstrapFit, Triangle, fit_table, to_r,
+    BayesBfFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit, ExpectedLossFit,
+    MackBootstrapFit, MackFit, OdpBootstrapFit, Triangle, fit_table, to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -238,6 +238,16 @@ fn completed_bayes_odp_segments_rust(
     wrap(fit.inner.completed(&triangle.inner, column, &levels))
 }
 
+#[extendr]
+fn completed_bayes_bf_rust(
+    fit: &BayesBfFit,
+    triangle: &Triangle,
+    column: &str,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangle> {
+    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+}
+
 extendr_module! {
     mod reserving_completed;
     impl CompletedTriangle;
@@ -249,4 +259,5 @@ extendr_module! {
     fn completed_mack_bootstrap_rust;
     fn completed_bayes_odp_rust;
     fn completed_bayes_odp_segments_rust;
+    fn completed_bayes_bf_rust;
 }
