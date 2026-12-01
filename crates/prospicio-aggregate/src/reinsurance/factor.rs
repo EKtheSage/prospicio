@@ -628,6 +628,8 @@ mod tests {
             t(3.0),
             t(1e6),
             t(1e8),
+            t(1e9),
+            t(1e10),
             t(1e12),
             t(f64::MAX),
             clayton(f64::MIN_POSITIVE),
@@ -768,28 +770,35 @@ mod tests {
         // probability, but the year still draws its mixing variable
         // between the rank and the reinsurers' uniforms.
         let years = tower().apply_annual(&losses(300)).unwrap();
-        let independent = Panel::new(vec![
-            Reinsurer::new("X", 0.3, 0.3).unwrap(),
-            Reinsurer::new("Y", 0.15, 0.5).unwrap(),
-        ])
-        .unwrap()
-        .line("X", "a", 0.6)
-        .unwrap()
-        .line("Y", "a", 0.4)
-        .unwrap()
-        .factor(t(5.0))
-        .unwrap();
-        let by = independent.by_reinsurer(&years, 4).unwrap();
-        let ps = [0.3, 0.15];
-        // Shape `(5 + 1) / 2 = 3`: no boost uniform.
-        let gamma = Gamma::new(3.0, 1.0).unwrap();
-        for i in 0..years.n_sims() {
-            let mut rng = StreamRng::new(4, (3 << 62) + i as u64);
-            let _v = rng.next_open01();
-            let _g = gamma.sample_one(&mut rng);
-            for (k, &p) in ps.iter().enumerate() {
-                let want = f64::from(u8::from(rng.next_open01() < p));
-                assert_eq!(by.row(i).unwrap()[2 * ps.len() + k], want, "year {i}");
+        // At 5 degrees of freedom the shape is `(5 + 1) / 2 = 3`, with no
+        // boost uniform; at 0.5 it is 0.75, drawn at 1.75 then one more
+        // uniform.
+        for (df, at, boost) in [(5.0, 3.0, false), (0.5, 1.75, true)] {
+            let independent = Panel::new(vec![
+                Reinsurer::new("X", 0.3, 0.3).unwrap(),
+                Reinsurer::new("Y", 0.15, 0.5).unwrap(),
+            ])
+            .unwrap()
+            .line("X", "a", 0.6)
+            .unwrap()
+            .line("Y", "a", 0.4)
+            .unwrap()
+            .factor(t(df))
+            .unwrap();
+            let by = independent.by_reinsurer(&years, 4).unwrap();
+            let ps = [0.3, 0.15];
+            let gamma = Gamma::new(at, 1.0).unwrap();
+            for i in 0..years.n_sims() {
+                let mut rng = StreamRng::new(4, (3 << 62) + i as u64);
+                let _v = rng.next_open01();
+                let _g = gamma.sample_one(&mut rng);
+                if boost {
+                    let _u = rng.next_open01();
+                }
+                for (k, &p) in ps.iter().enumerate() {
+                    let want = f64::from(u8::from(rng.next_open01() < p));
+                    assert_eq!(by.row(i).unwrap()[2 * ps.len() + k], want, "year {i}");
+                }
             }
         }
     }

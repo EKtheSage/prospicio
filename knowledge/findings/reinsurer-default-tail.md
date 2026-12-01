@@ -44,7 +44,8 @@ sources:
   leaves one term that can be infinite, so the probability is 0 or 1 but
   never NaN, for `theta` from `f64::MIN_POSITIVE` to `f64::MAX`.[^factor]
 * `student_t_quantile` reflects through `1 - p`, so its relative error is
-  about `eps / p`: 3e-5 at `p = 1e-12` and a factor of 2 at `1e-16`.
+  about `eps / p` in the probability it returns: 3e-5 at `p = 1e-12`, 18% to
+  67% at `1e-16`, and below that the same quantile as at `1.1e-16`.
   `student_t_cdf` keeps its lower tail, so within `1e-6` of either end the
   panel bisects on it. `student_t_cdf` itself drifts at very large degrees
   of freedom (about `1e-3` relative at `1e12`, where `nu / (nu + t^2)`

@@ -366,8 +366,9 @@ Numerics, each case tested so that no finite positive parameter gives NaN:
   the product is `sqrt(2 G_i) (q / h - sqrt(rho) y_i / h)` with `y_i / h`
   in [-1, 1]; an infinite quantile is kept at `±f64::MAX`.
 - `student_t_quantile` reflects through `1 - p`, losing relative accuracy
-  below about `1e-6` (wrong by a factor at `1e-16`), so within `1e-6` of 0
-  or 1 the panel bisects on the lower tail of `student_t_cdf`, which keeps
+  below about `1e-6` (18% to 67% off in the probability at `1e-16`,
+  and below that the quantile of `1.1e-16`), so within `1e-6` of 0 or 1
+  the panel bisects on the lower tail of `student_t_cdf`, which keeps
   it; and above `1e10` degrees of freedom, where `student_t_cdf` drifts
   (about `1e-3` relative at `1e12`), it takes the normal's quantile.
 - `df` and `theta` must be finite and at least `f64::MIN_POSITIVE`, so `1
