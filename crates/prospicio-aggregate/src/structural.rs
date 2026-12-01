@@ -162,7 +162,7 @@ fn frexp(x: f64) -> (f64, i32) {
     // A subnormal is lifted into the normal range first: by a power of 2,
     // so exactly.
     let (x, lift) = if x < f64::MIN_POSITIVE {
-        (x * 2f64.powi(64), -64)
+        (x * pow2(64), -64)
     } else {
         (x, 0)
     };
@@ -172,17 +172,23 @@ fn frexp(x: f64) -> (f64, i32) {
     (f64::from_bits((bits & !EXPONENT) | (1022 << 52)), e + lift)
 }
 
+/// `2^n` for `n` in `[-1022, 1023]`, built from its bits, so exactly.
+fn pow2(n: i32) -> f64 {
+    debug_assert!((-1022..=1023).contains(&n));
+    f64::from_bits(((n + 1023) as u64) << 52)
+}
+
 /// `x 2^n`, exactly unless the result is subnormal or out of range.
 fn ldexp(mut x: f64, mut n: i32) -> f64 {
     while n > 1000 {
-        x *= 2f64.powi(1000);
+        x *= pow2(1000);
         n -= 1000;
     }
     while n < -1000 {
-        x *= 2f64.powi(-1000);
+        x *= pow2(-1000);
         n += 1000;
     }
-    x * 2f64.powi(n)
+    x * pow2(n)
 }
 
 /// `K / (m L)` when `m L > K` exactly, `None` when `m L <= K`, for `m` in
@@ -219,7 +225,7 @@ fn solvency_ratio(m: f64, l: f64, k: f64) -> Option<f64> {
         ..=-2 => false,
         _ => {
             // A power of 2 from 1/2 to 2: exact.
-            let s = 2f64.powi(d);
+            let s = pow2(d);
             let (hi, lo) = (hi * s, lo * s);
             hi > fk || (hi == fk && lo > 0.0)
         }
@@ -293,7 +299,8 @@ impl StructuralPanel {
     /// Fails on an unknown reinsurer, an empty layer name, a line outside
     /// `(0, 1]` or a second line of the same reinsurer on the same layer.
     /// Whether the layer exists, and whether its lines sum to 1, is checked
-    /// when the panel is applied.
+    /// when the panel is applied; lines summing to 1 within 1e-9 but not
+    /// exactly are then scaled to sum to 1.
     pub fn line(mut self, reinsurer: &str, layer: &str, line: f64) -> Result<Self> {
         let Some(r) = self.reinsurers.iter().position(|x| x.name == reinsurer) else {
             return Err(Error::Data(format!(
@@ -1423,7 +1430,7 @@ mod tests {
         );
         let by = p.by_reinsurer(&years, &[1.0]).unwrap();
         let by_lost = column(&by, &["credit_loss", "X"])[0] + column(&by, &["credit_loss", "Y"])[0];
-        assert!(close(by_lost), "{by_lost}");
+        assert_eq!(by_lost, lost);
         // The same over a term of one year.
         let events = EventSet::from_years(vec![vec![x]], 0).unwrap();
         let paths = tower.apply_term(std::slice::from_ref(&events)).unwrap();
@@ -1438,7 +1445,7 @@ mod tests {
         let by = p.by_reinsurer_term(&paths, 1, &[1.0]).unwrap();
         let by_lost =
             term_column(&by, "credit_loss", "X", 1)[0] + term_column(&by, "credit_loss", "Y", 1)[0];
-        assert!(close(by_lost), "{by_lost}");
+        assert_eq!(by_lost, lost);
     }
 
     #[test]
