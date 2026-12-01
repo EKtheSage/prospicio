@@ -1,7 +1,7 @@
 ### Aggregate and reinsurance
 
 - Python, R and JavaScript bindings for the set-off and the default factor
-  of a reinsurer panel (#1243). Python: `prospicio.reinsurance.Setoff`
+  of a reinsurer panel (#1243, #1265). Python: `prospicio.reinsurance.Setoff`
   (`per_layer()`, `counterparty()`, `with_reinstatement_premium()`,
   `with_swing_premium()`, `with_ceding_commissions()`, `with_brokerage()`,
   `with_profit_commissions()`, `with_no_claims_bonuses()`,
