@@ -4365,9 +4365,13 @@ ReinsurerPanel <- new.env(parent = emptyenv())
 
 ReinsurerPanel$apply <- function(result, seed) rust_native_result(.Call(wrap__ReinsurerPanel__apply, self, result, seed))
 
+ReinsurerPanel$apply_payout <- function(result, payout, seed) rust_native_result(.Call(wrap__ReinsurerPanel__apply_payout, self, result, payout, seed))
+
 ReinsurerPanel$apply_term <- function(result, n_years, seed) rust_native_result(.Call(wrap__ReinsurerPanel__apply_term, self, result, n_years, seed))
 
 ReinsurerPanel$by_reinsurer <- function(result, seed) rust_native_result(.Call(wrap__ReinsurerPanel__by_reinsurer, self, result, seed))
+
+ReinsurerPanel$by_reinsurer_payout <- function(result, payout, seed) rust_native_result(.Call(wrap__ReinsurerPanel__by_reinsurer_payout, self, result, payout, seed))
 
 ReinsurerPanel$by_reinsurer_term <- function(result, n_years, seed) rust_native_result(.Call(wrap__ReinsurerPanel__by_reinsurer_term, self, result, n_years, seed))
 
@@ -4390,6 +4394,26 @@ ReinsurerPanel$to_json <- function() .Call(wrap__ReinsurerPanel__to_json, self)
 
 #' @export
 `[[.ReinsurerPanel` <- `$.ReinsurerPanel`
+
+ReinsurerPayout <- new.env(parent = emptyenv())
+
+ReinsurerPayout$layer <- function(layer, shares) rust_native_result(.Call(wrap__ReinsurerPayout__layer, self, layer, shares))
+
+ReinsurerPayout$layer_names <- function() .Call(wrap__ReinsurerPayout__layer_names, self)
+
+ReinsurerPayout$layer_patterns <- function() .Call(wrap__ReinsurerPayout__layer_patterns, self)
+
+ReinsurerPayout$new <- function(shares) rust_native_result(.Call(wrap__ReinsurerPayout__new, shares))
+
+ReinsurerPayout$periods <- function() .Call(wrap__ReinsurerPayout__periods, self)
+
+ReinsurerPayout$shares <- function() .Call(wrap__ReinsurerPayout__shares, self)
+
+#' @export
+`$.ReinsurerPayout` <- function (self, name) { func <- ReinsurerPayout[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.ReinsurerPayout` <- `$.ReinsurerPayout`
 
 ReservingTail <- new.env(parent = emptyenv())
 
