@@ -1070,6 +1070,8 @@ impl Triangle {
         seed: f64,
         target_accept: f64,
         max_depth: f64,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<MeyersFit> {
         let meyers = meyers_settings(
             model,
@@ -1084,7 +1086,16 @@ impl Triangle {
             [chains, tune, draws, n_sims, seed, target_accept, max_depth],
             SegmentDependence::Independent,
         )?;
-        let inner = meyers.fit(&self.inner, column, premium).map_err(to_r)?;
+        let meyers = Meyers {
+            cell_levels,
+            ..meyers
+        };
+        let inner = if cells {
+            meyers.fit_with_cells(&self.inner, column, premium)
+        } else {
+            meyers.fit(&self.inner, column, premium)
+        }
+        .map_err(to_r)?;
         Ok(MeyersFit { inner })
     }
 
@@ -1114,6 +1125,8 @@ impl Triangle {
         max_depth: f64,
         dependence: &str,
         spearman: Nullable<Vec<f64>>,
+        cells: bool,
+        cell_levels: Vec<f64>,
     ) -> Result<MeyersFits> {
         let dependence = segment_dependence(dependence, spearman)?;
         let meyers = meyers_settings(
@@ -1129,9 +1142,16 @@ impl Triangle {
             [chains, tune, draws, n_sims, seed, target_accept, max_depth],
             dependence,
         )?;
-        let inner = meyers
-            .fit_segments(&self.inner, column, premium)
-            .map_err(to_r)?;
+        let meyers = Meyers {
+            cell_levels,
+            ..meyers
+        };
+        let inner = if cells {
+            meyers.fit_segments_with_cells(&self.inner, column, premium)
+        } else {
+            meyers.fit_segments(&self.inner, column, premium)
+        }
+        .map_err(to_r)?;
         Ok(MeyersFits { inner })
     }
 

@@ -3724,6 +3724,16 @@ bayes_odp_one_year_segments <- function(triangle, column = NULL, intercept_sd = 
 #'   adaptation; at NUTS's usual 0.8 the paid fits of group 353 leave
 #'   divergent transitions.
 #' @param max_depth Largest NUTS tree depth.
+#' @param cells Whether to keep each future cell's simulated incremental
+#'   value in the fit's `cells`, as [bayes_odp()]'s: the models draw only
+#'   each origin's ultimate, so a simulation's reserve is spread over the
+#'   origin's future ages along the pattern of its posterior draw. The
+#'   reserves are the same, bit for bit, with and without them, and it is
+#'   an error when the triangle has no future cell.
+#' @param cell_levels The percentile levels, each in `[0, 1]`, at which the
+#'   fit keeps each projected cell summarised for [completed()], as in
+#'   [bayes_odp()]; `c(0.05, 0.5, 0.95)` by default, none with
+#'   `numeric(0)`.
 #' @param ptr A `MeyersFit` pointer; used internally.
 #' @returns A `meyers_fit` object.
 #' @seealso [meyers_segments()] for several segments, [bayes_odp()], [cape_cod()],
@@ -3758,6 +3768,7 @@ meyers_fit <- S7::new_class(
     premium = S7::new_property(S7::class_double, getter = function(self) self@ptr$premium()),
     ultimates = predictive_distribution,
     reserves = predictive_distribution,
+    cells = NULL | predictive_distribution,
     diagnostics = S7::new_property(S7::class_list, getter = function(self) {
       self@ptr$diagnostics()
     }),
@@ -3773,7 +3784,8 @@ meyers_fit <- S7::new_class(
     S7::new_object(S7::S7_object(), ptr = ptr,
                    chain_ladder = chain_ladder_fit(ptr = ptr$chain_ladder()),
                    ultimates = predictive_distribution(ptr = ptr$ultimates()),
-                   reserves = predictive_distribution(ptr = ptr$reserves()))
+                   reserves = predictive_distribution(ptr = ptr$reserves()),
+                   cells = bootstrap_cells(ptr))
   }
 )
 
@@ -3788,7 +3800,8 @@ meyers <- function(triangle, column, premium, model = c("crc", "csr", "cay"),
                    logelr_mean = -0.4, logelr_sd = 3.162, origin_sd = 3.162,
                    development_sd = 3.162, gamma_sd = 0.05, rho_shape = 2,
                    chains = 4, tune = 1000, draws = 2000, n_sims = 10000, seed = 0,
-                   target_accept = 0.95, max_depth = 10) {
+                   target_accept = 0.95, max_depth = 10, cells = FALSE,
+                   cell_levels = c(0.05, 0.5, 0.95)) {
   check_triangle(triangle)
   for (arg in c("column", "premium")) {
     value <- get(arg)
@@ -3802,7 +3815,8 @@ meyers <- function(triangle, column, premium, model = c("crc", "csr", "cay"),
   ptr <- reserving_result(triangle@ptr$meyers(
     column, premium, model, k$logelr_mean, k$logelr_sd, k$origin_sd, k$development_sd,
     k$gamma_sd, k$rho_shape, k$chains, k$tune, k$draws, single_number(n_sims, "n_sims"),
-    single_number(seed, "seed"), k$target_accept, k$max_depth))
+    single_number(seed, "seed"), k$target_accept, k$max_depth, single_flag(cells, "cells"),
+    cell_levels_arg(cell_levels)))
   fit <- meyers_fit(ptr = ptr)
   failed <- fit@diagnostics$warnings
   if (length(failed)) {
@@ -3898,6 +3912,7 @@ meyers_fits <- S7::new_class(
     premium = S7::new_property(S7::class_double, getter = function(self) self@ptr$premium()),
     ultimates = predictive_distribution,
     reserves = predictive_distribution,
+    cells = NULL | predictive_distribution,
     diagnostics = S7::new_property(S7::class_data.frame, getter = function(self) {
       d <- self@ptr$diagnostics_table()
       out <- fit_table_frame(d$table)
@@ -3918,7 +3933,8 @@ meyers_fits <- S7::new_class(
     S7::new_object(S7::S7_object(), ptr = ptr,
                    chain_ladder = chain_ladder_fit(ptr = ptr$chain_ladder()),
                    ultimates = predictive_distribution(ptr = ptr$ultimates()),
-                   reserves = predictive_distribution(ptr = ptr$reserves()))
+                   reserves = predictive_distribution(ptr = ptr$reserves()),
+                   cells = bootstrap_cells(ptr))
   }
 )
 
@@ -3930,7 +3946,7 @@ meyers_segments <- function(triangle, column, premium, model = c("crc", "csr", "
                             chains = 4, tune = 1000, draws = 2000, n_sims = 10000, seed = 0,
                             target_accept = 0.95, max_depth = 10,
                             dependence = c("independent", "rank_correlation", "synchronized"),
-                            spearman = NULL) {
+                            spearman = NULL, cells = FALSE, cell_levels = c(0.05, 0.5, 0.95)) {
   check_triangle(triangle)
   for (arg in c("column", "premium")) {
     value <- get(arg)
@@ -3948,7 +3964,8 @@ meyers_segments <- function(triangle, column, premium, model = c("crc", "csr", "
     single_number(tune, "tune"), single_number(draws, "draws"),
     single_number(n_sims, "n_sims"), single_number(seed, "seed"),
     single_number(target_accept, "target_accept"), single_number(max_depth, "max_depth"),
-    dependence, spearman_arg(spearman)))
+    dependence, spearman_arg(spearman), single_flag(cells, "cells"),
+    cell_levels_arg(cell_levels)))
   fit <- meyers_fits(ptr = ptr)
   d <- fit@diagnostics
   failed <- d$warnings != ""

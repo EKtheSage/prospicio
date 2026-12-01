@@ -42,8 +42,6 @@ use prospicio_prob::{KeyValue, PredictiveDistribution};
 
 use crate::bootstrap::components_of;
 use crate::error::{Error, Result};
-#[cfg(feature = "bayes")]
-use crate::pattern_draws::DevelopmentPatterns;
 use crate::segments::{ReserveFit, SegmentFits};
 use crate::triangle::Segment;
 
@@ -241,23 +239,24 @@ impl SegmentDependence {
         }
     }
 
-    /// As [`reorder_ranges`](Self::reorder_ranges), with each segment's
-    /// patterns moved with its rows, as
-    /// [`reorder_moving`](Self::reorder_moving) moves them: the draws are those
-    /// `reorder_ranges` gives.
+    /// As [`reorder_ranges`](Self::reorder_ranges), calling `moved(s,
+    /// source)` for each segment under a rank correlation, as
+    /// [`reorder_moving`](Self::reorder_moving) does, so that its patterns
+    /// and cells move with its rows: the draws are those `reorder_ranges`
+    /// gives.
     #[cfg(feature = "bayes")]
-    pub(crate) fn reorder_ranges_with(
+    pub(crate) fn reorder_ranges_moving(
         &self,
         draws: PredictiveDistribution,
         ranges: &[Range<usize>],
         seed: u64,
-        patterns: &mut DevelopmentPatterns,
+        mut moved: impl FnMut(usize, &[usize]),
     ) -> Result<PredictiveDistribution> {
         match self {
             Self::RankCorrelation { spearman } => {
                 let (draws, source) = rank_correlate_indexed(draws, ranges, spearman, seed)?;
                 for (s, source) in source.iter().enumerate() {
-                    patterns.permute(s, source);
+                    moved(s, source);
                 }
                 Ok(draws)
             }
@@ -276,7 +275,7 @@ impl SegmentDependence {
     /// Under a rank correlation, `moved(s, index)` is called for each
     /// segment `s`, row `i` of the result being row `index[i]` of `rows` in
     /// that segment's columns: the index
-    /// [`DevelopmentPatterns::permute`] takes, so a segment's patterns move
+    /// [`DevelopmentPatterns::permute`](crate::pattern_draws::DevelopmentPatterns::permute) takes, so a segment's patterns move
     /// with its rows (`reserving-v02.md` decision 28).
     #[cfg(feature = "bayes")]
     pub(crate) fn reorder_rows_with(

@@ -279,6 +279,62 @@ impl Model {
         }
     }
 
+    /// The increments of each open origin's future cells in one simulation
+    /// into `cells`, origin by origin, ages increasing (`reserving-v02.md`
+    /// decision 38 item 13): the models draw only the ultimate, so the
+    /// simulation's reserve `ultimate - latest` emerges along the origin's
+    /// own pattern of the same posterior draw, `s_d = exp(beta_d g_w)` with
+    /// `g_w` its speed-up in CSR and 1 otherwise, the cumulative value at
+    /// age `d` after the latest age `l` being `latest + (ultimate - latest)
+    /// (s_d - s_l) / (1 - s_l)`. The last age takes what is left, so each
+    /// origin's increments sum to its reserve. When `s_l` is not below 1
+    /// the whole reserve falls at the last age. No random number is drawn.
+    pub(super) fn allocate_cells(
+        &self,
+        nat: &[f64],
+        latest_position: &[usize],
+        latest: &[f64],
+        ultimates: &[f64],
+        cells: &mut [f64],
+    ) {
+        let gamma = if self.csr() {
+            nat[self.after_beta()]
+        } else {
+            0.0
+        };
+        let m = self.n_dev;
+        let mut next = 0;
+        for (w, &l) in latest_position.iter().enumerate() {
+            if l + 1 >= m {
+                continue;
+            }
+            let g = self.speedup(gamma, w).0;
+            let share = |d: usize| {
+                if d + 1 < m {
+                    (nat[self.beta0() + d] * g).exp()
+                } else {
+                    1.0
+                }
+            };
+            let reserve = ultimates[w] - latest[w];
+            let from = share(l);
+            let left = 1.0 - from;
+            let mut emerged = 0.0;
+            for d in l + 1..m {
+                let total = if d + 1 == m {
+                    reserve
+                } else if left > 0.0 {
+                    reserve * (share(d) - from) / left
+                } else {
+                    0.0
+                };
+                cells[next] = total - emerged;
+                emerged = total;
+                next += 1;
+            }
+        }
+    }
+
     /// CAY's residuals of the observed cells from a natural-scale draw, in
     /// `residuals`; empty for CRC and CSR, which do not use them.
     pub(super) fn cay_residuals(&self, nat: &[f64], residuals: &mut Vec<f64>) {

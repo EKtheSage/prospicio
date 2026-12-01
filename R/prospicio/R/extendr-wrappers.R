@@ -129,6 +129,10 @@ completed_mack_bootstrap_rust <- function(fit, triangle, column, levels) rust_na
 
 completed_mack_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_mack_rust, fit, triangle, column))
 
+completed_meyers_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_meyers_rust, fit, triangle, column, levels))
+
+completed_meyers_segments_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_meyers_segments_rust, fit, triangle, column, levels))
+
 completed_odp_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_odp_bootstrap_rust, fit, triangle, column, levels))
 
 compound <- function(frequency, severity, points, method) rust_native_result(.Call(wrap__compound, frequency, severity, points, method))
@@ -3511,6 +3515,8 @@ Mbbefd$total_loss_probability <- function() .Call(wrap__Mbbefd__total_loss_proba
 
 MeyersFit <- new.env(parent = emptyenv())
 
+MeyersFit$cells <- function() .Call(wrap__MeyersFit__cells, self)
+
 MeyersFit$chain_ladder <- function() .Call(wrap__MeyersFit__chain_ladder, self)
 
 MeyersFit$chains <- function() .Call(wrap__MeyersFit__chains, self)
@@ -3560,6 +3566,8 @@ MeyersFit$ultimates <- function() .Call(wrap__MeyersFit__ultimates, self)
 `[[.MeyersFit` <- `$.MeyersFit`
 
 MeyersFits <- new.env(parent = emptyenv())
+
+MeyersFits$cells <- function() .Call(wrap__MeyersFits__cells, self)
 
 MeyersFits$chain_ladder <- function() .Call(wrap__MeyersFits__chain_ladder, self)
 
@@ -4977,13 +4985,13 @@ Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, t
 
 Triangle$max_age <- function(age) rust_native_result(.Call(wrap__Triangle__max_age, self, age))
 
-Triangle$meyers <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth) rust_native_result(.Call(wrap__Triangle__meyers, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth))
+Triangle$meyers <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__meyers, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$meyers_one_year <- function(column, premium, model, priors, run, k_threshold, refit, max_refits, one_year_sims) rust_native_result(.Call(wrap__Triangle__meyers_one_year, self, column, premium, model, priors, run, k_threshold, refit, max_refits, one_year_sims))
 
 Triangle$meyers_one_year_segments <- function(column, premium, model, priors, run, k_threshold, refit, max_refits, one_year_sims, dependence, spearman) rust_native_result(.Call(wrap__Triangle__meyers_one_year_segments, self, column, premium, model, priors, run, k_threshold, refit, max_refits, one_year_sims, dependence, spearman))
 
-Triangle$meyers_segments <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman) rust_native_result(.Call(wrap__Triangle__meyers_segments, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman))
+Triangle$meyers_segments <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__meyers_segments, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels))
 
 Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred))
 

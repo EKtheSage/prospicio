@@ -98,13 +98,21 @@ fn meyers_model(name: &str) -> PyResult<MeyersModel> {
 /// spearman : list of list of float, optional
 ///     With ``dependence="rank_correlation"`` only: Spearman's rho between
 ///     the segments' total reserves, as ``OdpBootstrap``'s.
+/// cell_levels : list of float, optional
+///     The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+///     each projected cell's simulated cumulative value summarised (with
+///     its mean and standard deviation) for ``completed``, dropping the
+///     draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+///     with ``[]``. The models draw only each origin's ultimate, so a
+///     simulation's cells spread its reserve along the pattern of its
+///     posterior draw. The reserves are the same at any levels.
 ///
 /// Raises
 /// ------
 /// ValueError
-///     If ``n_sims`` is zero, ``model`` or ``dependence`` is unknown, or
+///     If ``n_sims`` is zero, ``model`` or ``dependence`` is unknown,
 ///     ``spearman`` is missing for ``"rank_correlation"``, given for another
-///     dependence or not square.
+///     dependence or not square, or a cell level is outside ``[0, 1]``.
 /// OverflowError
 ///     If an integer setting is negative or too large.
 ///
@@ -154,6 +162,7 @@ impl PyMeyers {
         max_depth = 10,
         dependence = "independent",
         spearman = None,
+        cell_levels = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -173,6 +182,7 @@ impl PyMeyers {
         max_depth: u64,
         dependence: &str,
         spearman: Option<Vec<Vec<f64>>>,
+        cell_levels: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         if n_sims == 0 {
             return Err(PyValueError::new_err("n_sims must be positive"));
@@ -197,8 +207,16 @@ impl PyMeyers {
                 n_sims,
                 seed,
                 dependence: segment_dependence(dependence, spearman)?,
+                cell_levels: cell_levels_arg(cell_levels)?,
             },
         })
+    }
+
+    /// The percentile levels at which ``fit`` keeps each projected cell's
+    /// summary.
+    #[getter]
+    fn cell_levels(&self) -> Vec<f64> {
+        self.inner.cell_levels.clone()
     }
 
     /// The model: ``"crc"``, ``"csr"`` or ``"cay"``.
@@ -315,6 +333,11 @@ impl PyMeyers {
     ///     The losses: paid, or case incurred.
     /// premium : str
     ///     The premium of each origin.
+    /// cells : bool, default False
+    ///     Keep every future cell's simulated increment in the fit's
+    ///     ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves are the
+    ///     same with and without them. An error when the triangle has no
+    ///     future cell.
     ///
     /// Returns
     /// -------
@@ -330,15 +353,25 @@ impl PyMeyers {
     ///     invalid; if an observed cell is not positive; if there are no more
     ///     observed cells than parameters; or, under ``"cay"``, if a cell
     ///     lacks the previous origin's cell at the same age.
+    #[pyo3(signature = (triangle, column, premium, *, cells = false))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         premium: &str,
+        cells: bool,
     ) -> PyResult<PyMeyersFit> {
         let (model, tri) = (&self.inner, &triangle.inner);
-        let inner = py.detach(|| model.fit(tri, column, premium)).map_err(err)?;
+        let inner = py
+            .detach(|| {
+                if cells {
+                    model.fit_with_cells(tri, column, premium)
+                } else {
+                    model.fit(tri, column, premium)
+                }
+            })
+            .map_err(err)?;
         warn_diagnostics(py, "Meyers", &inner.diagnostics.warnings)?;
         Ok(PyMeyersFit { inner })
     }
@@ -363,6 +396,10 @@ impl PyMeyers {
     ///     The losses: paid, or case incurred.
     /// premium : str
     ///     The premium of each origin.
+    /// cells : bool, default False
+    ///     Keep each segment's future cells in the fit's ``cells``, moving
+    ///     with the segment's reserves under a rank correlation, as
+    ///     ``fit(cells=True)`` does for one segment.
     ///
     /// Returns
     /// -------
@@ -396,16 +433,24 @@ impl PyMeyers {
     /// (['Auto', 'Home'], ['lob', 'origin'])
     /// >>> fits.segment(lob="Home").premium[:2]
     /// [11624.0, 9816.0]
+    #[pyo3(signature = (triangle, column, premium, *, cells = false))]
     fn fit_segments(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         premium: &str,
+        cells: bool,
     ) -> PyResult<PyMeyersFits> {
         let (model, tri) = (&self.inner, &triangle.inner);
         let inner = py
-            .detach(|| model.fit_segments(tri, column, premium))
+            .detach(|| {
+                if cells {
+                    model.fit_segments_with_cells(tri, column, premium)
+                } else {
+                    model.fit_segments(tri, column, premium)
+                }
+            })
             .map_err(err)?;
         let warnings = segment_warnings(&inner.segments, |s| &s.diagnostics);
         warn_diagnostics(py, "Meyers", &warnings)?;
@@ -925,6 +970,70 @@ impl PyMeyersFit {
         }
     }
 
+    /// Each future cell's simulated incremental value, kept only by
+    /// ``fit(..., cells=True)``: dimensions ``origin`` and ``development``
+    /// (the age in months), row ``i`` simulation ``i`` of ``reserves``. The
+    /// models draw only the ultimate, so each simulation's reserve is
+    /// spread over the origin's future ages along the pattern of its
+    /// posterior draw; an origin's cells sum to its reserve.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution or None
+    #[getter]
+    fn cells(&self) -> Option<PyPredictiveDistribution> {
+        self.inner
+            .cells
+            .clone()
+            .map(|inner| PyPredictiveDistribution { inner })
+    }
+
+    /// The completed triangle (``CompletedTriangle``) with each projected
+    /// cell's spread over the posterior predictive simulations, as
+    /// ``BayesOdpFit.completed``: from the summary the fit kept at the
+    /// model's ``cell_levels`` (5%, 50% and 95% by default) when that has
+    /// every level asked for, otherwise from the cells of ``fit(...,
+    /// cells=True)``. Each row ends at the mean simulated ultimate.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///     The loss column the fit was made on.
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; by default the model's
+    ///     ``cell_levels``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the fit kept neither a summary (empty ``cell_levels``) nor
+    ///     its cells.
+    /// ValueError
+    ///     If a level is outside ``[0, 1]`` or, without the cells, not one
+    ///     of ``cell_levels``, or the triangle's column is not the one the
+    ///     fit was made on.
+    #[pyo3(signature = (triangle, column, levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(tri, column, &levels))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     /// Each simulation's ultimate, for a tower, a deal book or the cash-flow
     /// engine: index ``i`` is simulation ``i`` for every origin and every
     /// call, the same as row ``i`` of ``reserves`` and ``ultimates``, and
@@ -1285,6 +1394,71 @@ impl PyMeyersFits {
         PyPredictiveDistribution {
             inner: self.inner.reserves.clone(),
         }
+    }
+
+    /// Each future cell's simulated incremental value, kept only by
+    /// ``fit_segments(..., cells=True)``: dimensions the key names,
+    /// ``origin`` and ``development`` (the age in months), row ``i`` simulation ``i`` of ``reserves``. The
+    /// models draw only the ultimate, so each simulation's reserve is
+    /// spread over the origin's future ages along the pattern of its
+    /// posterior draw; an origin's cells sum to its reserve.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution or None
+    #[getter]
+    fn cells(&self) -> Option<PyPredictiveDistribution> {
+        self.inner
+            .cells
+            .clone()
+            .map(|inner| PyPredictiveDistribution { inner })
+    }
+
+    /// The completed triangle (``CompletedTriangle``) with each projected
+    /// cell's spread over the posterior predictive simulations, as
+    /// ``BayesOdpFit.completed``: from the summary the fit kept at the
+    /// model's ``cell_levels`` (5%, 50% and 95% by default) when that has
+    /// every level asked for, otherwise from the cells of
+    /// ``fit_segments(..., cells=True)``, for a fit of one segment. Each row ends at the mean simulated ultimate.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///     The loss column the fit was made on.
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; by default the model's
+    ///     ``cell_levels``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the fit kept neither a summary (empty ``cell_levels``) nor
+    ///     its cells.
+    /// ValueError
+    ///     If a level is outside ``[0, 1]`` or, without the cells, not one
+    ///     of ``cell_levels``, or the triangle's column is not the one the
+    ///     fit was made on, or the fit has several
+    ///     segments (choose one with ``segment``).
+    #[pyo3(signature = (triangle, column, levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(tri, column, &levels))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
     }
 
     /// Each simulation's ultimate, for a tower, a deal book or the cash-flow

@@ -6021,5 +6021,14 @@ fit's own ultimate.
     run to the fit's last age, so a thin program projects the ages it never
     observed (its `cell_summary` per program, the fit's `cells` with the
     program key; `completed` takes the program's triangle, or in Python and
-    R the fit's with `program`). Next, each in its own PR: Meyers' CRC, CSR
-    and CAY, and `Compartmental`.
+    R the fit's with `program`); Meyers' CRC, CSR and CAY, which draw only
+    each origin's ultimate: a simulation's reserve is spread over the
+    origin's future ages along the pattern of its own posterior draw (the
+    origin's own speed-up in CSR), the cumulative value at age `d` after
+    the latest age `l` being `latest + (ultimate - latest) (s_d - s_l) /
+    (1 - s_l)`, the last age taking what is left; no random number is
+    drawn, so each row rises to the simulated ultimate (proposed to the
+    user on 2026-12-01 over drawing each cell from the model's lognormal,
+    whose cells can fall between ages), one fit and over segments, the cells
+    moving with the reserves under a rank correlation
+    (`reorder_ranges_moving`). Next, in its own PR: `Compartmental`.

@@ -54,3 +54,12 @@
   R's `bayes_hierarchical_bf(cells = TRUE, cell_levels = ...)` and
   `completed(fit, triangle, column, program = ...)`. New public fields
   `cell_levels`, `cells` and `cell_summary` (#1247).
+- Meyers' CRC, CSR and CAY give a completed triangle: the models draw
+  only each origin's ultimate, so a simulation's reserve is spread over
+  the origin's future ages along its posterior draw's pattern.
+  `cell_levels`, `fit_with_cells`, `fit_segments_with_cells` and
+  `completed` on `MeyersFit` and `MeyersFits`; Python's
+  `Meyers(cell_levels=...)` and `fit(..., cells=True)`; R's
+  `meyers(cells = TRUE, cell_levels = ...)` and `meyers_segments()`. New
+  public fields `cell_levels`, `cells`, `cell_summary` and
+  `cell_summaries` (#1247).

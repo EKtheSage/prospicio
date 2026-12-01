@@ -1048,6 +1048,66 @@ impl crate::bayes::BayesBfNormalisedFit {
 }
 
 #[cfg(feature = "bayes")]
+impl crate::bayes::MeyersFit {
+    /// The completed triangle with each projected cell's spread over the
+    /// posterior predictive simulations, as
+    /// [`BayesOdpFit::completed`](crate::bayes::BayesOdpFit::completed),
+    /// from the fit's [`cell_summary`](Self::cell_summary), kept at
+    /// [`Meyers::cell_levels`](crate::bayes::Meyers::cell_levels), or the
+    /// cells of
+    /// [`Meyers::fit_with_cells`](crate::bayes::Meyers::fit_with_cells). The
+    /// models draw only each origin's ultimate, so a simulation's cells
+    /// spread its reserve along its posterior draw's pattern
+    /// (`reserving-v02.md` decision 38 item 13); each row ends at the
+    /// latest value plus the mean simulated reserve, the mean ultimate.
+    /// Errors as [`OdpBootstrapFit::completed`].
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        from_bootstrap(
+            &self.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summary.as_ref(),
+            levels,
+            triangle,
+            column,
+            "MeyersFit::completed",
+        )
+    }
+}
+
+#[cfg(feature = "bayes")]
+impl crate::bayes::MeyersFits {
+    /// The completed triangle of a fit of one segment, as
+    /// [`MeyersFit::completed`](crate::bayes::MeyersFit::completed), from
+    /// the segment's [`cell_summaries`](Self::cell_summaries) or the cells
+    /// of
+    /// [`Meyers::fit_segments_with_cells`](crate::bayes::Meyers::fit_segments_with_cells).
+    /// Fails with [`Error::Completed`] on a fit of several segments (choose
+    /// one with [`segment`](Self::segment)).
+    pub fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+    ) -> Result<CompletedTriangle> {
+        let one = one_segment(&self.segments, "MeyersFits::completed")?;
+        from_bootstrap(
+            &one.chain_ladder,
+            self.cells.as_ref(),
+            self.cell_summaries.as_ref().and_then(|s| s.first()),
+            levels,
+            triangle,
+            column,
+            "MeyersFits::completed",
+        )
+    }
+}
+
+#[cfg(feature = "bayes")]
 impl crate::bayes::HierarchicalBfFit {
     /// The completed triangle of one program, with each projected cell's
     /// spread over the posterior predictive simulations: `triangle` is

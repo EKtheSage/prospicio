@@ -20,8 +20,9 @@ NULL
 #' before an origin's latest age stays missing.
 #'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
-#' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()] or
-#' [bayes_hierarchical_bf()], a projected cell is the
+#' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()],
+#' [bayes_hierarchical_bf()] or [meyers()] (and [meyers_segments()]), a
+#' projected cell is the
 #' mean of its simulated cumulative value, with its standard deviation
 #' (`std_dev`) and its percentiles at `levels` (`percentiles`), a percentile
 #' being the smallest simulated value with at least that share of the
@@ -35,12 +36,15 @@ NULL
 #' #1247 to #1250). A [hierarchical_bf_fit] gives one program's triangle:
 #' give that program's triangle, or the fit's own (a triangle or a named
 #' list, as [bayes_hierarchical_bf()] takes) with `program` its label. Its
-#' rows run to the fit's last age, past a thin program's own ages.
+#' rows run to the fit's last age, past a thin program's own ages. Meyers'
+#' models draw only each origin's ultimate, so a simulation's cells spread
+#' its reserve along the pattern of its posterior draw.
 #'
 #' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
-#'   [bayes_bf_normalised_fit] or [hierarchical_bf_fit].
+#'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit] or
+#'   [meyers_fits].
 #' @param triangle The [triangle] the fit was made on.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
@@ -170,6 +174,8 @@ S7::method(completed, bayes_bf_fit) <- completed_bootstrap(completed_bayes_bf_ru
 S7::method(completed, bayes_bf_normalised_fit) <-
   completed_bootstrap(completed_bayes_bf_normalised_rust)
 
+S7::method(completed, meyers_fit) <- completed_bootstrap(completed_meyers_rust)
+S7::method(completed, meyers_fits) <- completed_bootstrap(completed_meyers_segments_rust)
 S7::method(completed, hierarchical_bf_fit) <- function(fit, triangle, column = NULL,
                                                        levels = NULL, program = NULL, ...) {
   if (is.list(triangle) && !S7::S7_inherits(triangle)) {

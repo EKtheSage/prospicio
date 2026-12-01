@@ -26,7 +26,9 @@ meyers_segments(
   target_accept = 0.95,
   max_depth = 10,
   dependence = c("independent", "rank_correlation", "synchronized"),
-  spearman = NULL
+  spearman = NULL,
+  cells = FALSE,
+  cell_levels = c(0.05, 0.5, 0.95)
 )
 }
 \arguments{
@@ -87,6 +89,18 @@ error here.}
 
 \item{spearman}{With \code{dependence = "rank_correlation"} only: Spearman's
 rho between the segments' total reserves, as \code{\link[=odp_bootstrap]{odp_bootstrap()}}'s.}
+
+\item{cells}{Whether to keep each future cell's simulated incremental
+value in the fit's \code{cells}, as \code{\link[=bayes_odp]{bayes_odp()}}'s: the models draw only
+each origin's ultimate, so a simulation's reserve is spread over the
+origin's future ages along the pattern of its posterior draw. The
+reserves are the same, bit for bit, with and without them, and it is
+an error when the triangle has no future cell.}
+
+\item{cell_levels}{The percentile levels, each in \verb{[0, 1]}, at which the
+fit keeps each projected cell summarised for \code{\link[=completed]{completed()}}, as in
+\code{\link[=bayes_odp]{bayes_odp()}}; \code{c(0.05, 0.5, 0.95)} by default, none with
+\code{numeric(0)}.}
 }
 \value{
 A \code{meyers_fits} object.

@@ -13,6 +13,7 @@ from prospicio.reserving import (
     BayesBfNormalised,
     BayesOdp,
     HierarchicalBf,
+    Meyers,
     NotSupportedError,
     Triangle,
 )
@@ -172,3 +173,60 @@ def test_hierarchical_bf_completes_each_program_to_the_last_age():
         plain.completed(tri, "paid")
     with pytest.raises(ValueError, match="cell_levels"):
         HierarchicalBf(cell_levels=[2.0])
+
+
+def meyers_triangle(keys=False):
+    """Six origins of paid with premium; with ``keys`` the same doubled as
+    a second line."""
+    paid = [[952, 1529, 2813, 3647, 3724, 3832], [849, 1564, 2202, 2432, 2468],
+            [983, 2211, 2830, 3832], [1657, 2685, 3169], [932, 1940], [1162]]
+    premium = [5812, 4908, 5454, 5165, 5214, 5230]
+    lines = [("a", 1.0), ("b", 2.0)] if keys else [("a", 1.0)]
+    rows = [(lob, 1988 + w, 12 * (d + 1), k * v, k * premium[w])
+            for lob, k in lines for w, row in enumerate(paid) for d, v in enumerate(row)]
+    lob, origin, age, values, prem = map(list, zip(*rows))
+    return Triangle.from_long(
+        origin, age, {"paid": values, "premium": prem}, keys={"lob": lob} if keys else None
+    )
+
+
+@pytest.mark.parametrize("kind", ["crc", "csr", "cay"])
+def test_meyers_spreads_each_reserve_along_its_pattern(kind):
+    tri = meyers_triangle()
+    model = Meyers(kind, chains=2, tune=200, draws=200, n_sims=400, seed=5)
+    assert model.cell_levels == [0.05, 0.5, 0.95]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = model.fit(tri, "paid", "premium")
+        kept = model.fit(tri, "paid", "premium", cells=True)
+    assert plain.cells is None
+    assert kept.cells.dims == ["origin", "development"]
+    assert plain.reserves.draw_matrix() == kept.reserves.draw_matrix()
+    full = plain.completed(tri, "paid")
+    other = kept.completed(tri, "paid")
+    for a, b in zip(full.std_dev, other.std_dev):
+        assert a == pytest.approx(b, nan_ok=True)
+    means = [sum(c) / len(c) for c in zip(*plain.ultimates.draw_matrix())]
+    for end, mean in zip(full.ultimate, means):
+        assert end == pytest.approx(mean, rel=1e-9)
+    with pytest.raises(ValueError, match="cell_levels"):
+        Meyers(cell_levels=[-1.0])
+
+
+def test_meyers_over_segments_completes_one_segment():
+    tri = meyers_triangle(keys=True)
+    model = Meyers(chains=2, tune=200, draws=200, n_sims=400, seed=5,
+                   dependence="rank_correlation", spearman=[[1.0, 0.5], [0.5, 1.0]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = model.fit_segments(tri, "paid", "premium")
+        kept = model.fit_segments(tri, "paid", "premium", cells=True)
+    assert plain.cells is None
+    assert kept.cells.dims == ["lob", "origin", "development"]
+    b = tri.select(lob="b")
+    x = plain.segment(lob="b").completed(b, "paid")
+    y = kept.segment(lob="b").completed(b, "paid")
+    for p, q in zip(x.std_dev, y.std_dev):
+        assert p == pytest.approx(q, nan_ok=True)
+    with pytest.raises(ValueError, match="one segment"):
+        plain.completed(tri, "paid")

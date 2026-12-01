@@ -1,6 +1,7 @@
 use super::model::softplus;
 use super::*;
 use crate::bayes::laplace::tests::assert_gradient;
+use crate::completed::DEFAULT_LEVELS;
 use crate::triangle::Long;
 use crate::{DevelopmentColumn, Grain, Month};
 use prospicio_bayes::nuts::LogDensity;
@@ -2090,4 +2091,135 @@ fn the_loo_is_pinned_on_linux() {
         let fit = model.fit(&comauto(), "paid", "premium").unwrap();
         crate::bayes::pins::loo_hash(&fit.loo().unwrap())
     });
+}
+
+/// Each simulation's cells of origin `w`, summed in order, against its
+/// reserve: the last age takes what is left, so they agree to rounding.
+fn cells_sum_to_the_reserves(reserves: &PredictiveDistribution, cells: &PredictiveDistribution) {
+    let (n, m) = (reserves.n_components(), cells.n_components());
+    for (i, row) in reserves.draw_matrix().chunks_exact(n).enumerate() {
+        let cell_row = &cells.draw_matrix()[i * m..(i + 1) * m];
+        for (w, key) in reserves.components().iter().enumerate() {
+            let sum: f64 = cells
+                .components()
+                .iter()
+                .zip(cell_row)
+                .filter(|(k, _)| k[..k.len() - 1] == key[..])
+                .map(|(_, x)| x)
+                .sum();
+            let scale = row[w].abs().max(1.0);
+            assert!((row[w] - sum).abs() <= 1e-9 * scale, "sim {i}, origin {w}");
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "slow-tests"),
+    ignore = "samples with NUTS; needs --features slow-tests"
+)]
+fn the_cells_spread_each_reserve_along_its_draws_pattern() {
+    // reserving-v02.md decision 38 item 13.
+    let tri = comauto();
+    for kind in [MeyersModel::Crc, MeyersModel::Csr, MeyersModel::Cay] {
+        let model = Meyers {
+            n_sims: 400,
+            ..quick(kind, 3)
+        };
+        let plain = model.fit(&tri, "paid", "premium").unwrap();
+        let kept = model.fit_with_cells(&tri, "paid", "premium").unwrap();
+        let none = Meyers {
+            cell_levels: Vec::new(),
+            ..model.clone()
+        }
+        .fit(&tri, "paid", "premium")
+        .unwrap();
+        for other in [&kept, &none] {
+            assert_eq!(plain.ultimates.draw_matrix(), other.ultimates.draw_matrix());
+            assert_eq!(plain.reserves.draw_matrix(), other.reserves.draw_matrix());
+            assert_eq!(plain.patterns, other.patterns);
+        }
+        assert!(plain.cells.is_none() && none.cell_summary.is_none());
+        let cells = kept.cells.as_ref().unwrap();
+        assert_eq!(cells.dims(), ["origin", "development"]);
+        assert_eq!(cells.n_components(), 45);
+        cells_sum_to_the_reserves(&kept.reserves, cells);
+        let full = plain.completed(&tri, "paid", &[]).unwrap();
+        assert_eq!(full, kept.completed(&tri, "paid", &DEFAULT_LEVELS).unwrap());
+        // Each row ends at the mean simulated ultimate.
+        let k = plain.ultimates.n_components();
+        for (w, row_end) in full.ultimate.iter().enumerate() {
+            let mean = plain
+                .ultimates
+                .draw_matrix()
+                .chunks_exact(k)
+                .map(|row| row[w])
+                .sum::<f64>()
+                / plain.ultimates.n_sims() as f64;
+            assert!((row_end - mean).abs() <= 1e-9 * mean, "{kind:?} origin {w}");
+        }
+        assert!(matches!(
+            plain.completed(&tri, "paid", &[0.995]),
+            Err(Error::Completed(_))
+        ));
+        assert!(kept.completed(&tri, "paid", &[0.995]).is_ok());
+        assert!(matches!(
+            none.completed(&tri, "paid", &[]),
+            Err(Error::NotSupported { .. })
+        ));
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "slow-tests"),
+    ignore = "samples with NUTS; needs --features slow-tests"
+)]
+fn over_segments_the_cells_move_with_the_reserves() {
+    let tri = twins();
+    let model = Meyers {
+        n_sims: 400,
+        dependence: SegmentDependence::RankCorrelation {
+            spearman: vec![1.0, 0.6, 0.6, 1.0],
+        },
+        ..quick(MeyersModel::Crc, 3)
+    };
+    let plain = model.fit_segments(&tri, "paid", "premium").unwrap();
+    let kept = model
+        .fit_segments_with_cells(&tri, "paid", "premium")
+        .unwrap();
+    assert_eq!(plain.reserves.draw_matrix(), kept.reserves.draw_matrix());
+    assert!(plain.cells.is_none());
+    assert_eq!(plain.cell_summaries.as_ref().unwrap().len(), 2);
+    let cells = kept.cells.as_ref().unwrap();
+    assert_eq!(cells.dims(), ["lob", "origin", "development"]);
+    cells_sum_to_the_reserves(&kept.reserves, cells);
+    let b = tri.select(&[("lob", &["b"])]).unwrap();
+    let from_summary = plain
+        .segment(&[("lob", "b")])
+        .unwrap()
+        .completed(&b, "paid", &[])
+        .unwrap();
+    let from_cells = kept
+        .segment(&[("lob", "b")])
+        .unwrap()
+        .completed(&b, "paid", &DEFAULT_LEVELS)
+        .unwrap();
+    assert_eq!(from_summary, from_cells);
+    assert!(matches!(
+        plain.completed(&tri, "paid", &[]),
+        Err(Error::Completed(_))
+    ));
+}
+
+#[test]
+fn a_cell_level_outside_the_unit_interval_is_refused() {
+    let model = Meyers {
+        cell_levels: vec![1.01],
+        ..quick(MeyersModel::Crc, 3)
+    };
+    assert!(matches!(
+        model.fit(&comauto(), "paid", "premium"),
+        Err(Error::InvalidSetting { .. })
+    ));
 }

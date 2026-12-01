@@ -33,12 +33,18 @@ use crate::bootstrap::{
     component_sums, hash_segment, origin_keys, pick_segment, push_combined, push_moments,
     segment_sums,
 };
+use crate::bootstrap_cells::{
+    CellDraws, cells_provenance, no_future_cells, segment_cells, segment_part,
+};
 use crate::chain_ladder::{ChainLadder, ChainLadderFit};
+use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::dependence::SegmentDependence;
 use crate::error::{Error, Result};
 use crate::expected_loss::origin_exposure;
 use crate::frame::TriangleFrame;
-use crate::pattern_draws::{DevelopmentPatterns, predictive_with_shares};
+use crate::pattern_draws::{
+    CellOutput, CellRequest, DevelopmentPatterns, origin_grain, predictive_keyed_with_cells,
+};
 use crate::segments::{FitTable, ReserveFit, SegmentFits, fit_each_with_exposure};
 use crate::triangle::{Label, Segment, Triangle};
 
@@ -267,6 +273,10 @@ pub struct Meyers {
     /// an error there); [`fit`](Self::fit) has one segment and does not
     /// use it.
     pub dependence: SegmentDependence,
+    /// The percentile levels at which the projected cells are summarised
+    /// ([`MeyersFit::cell_summary`], `reserving-v02.md` decision 38 item
+    /// 13), each in `[0, 1]`; empty keeps no summary.
+    pub cell_levels: Vec<f64>,
 }
 
 impl Default for Meyers {
@@ -274,7 +284,8 @@ impl Default for Meyers {
     /// development effects `N(0, 3.162^2)`, `gamma ~ N(0, 0.05^2)`,
     /// `(1 - rho) / 2 ~ Beta(2, 2)`), four
     /// chains of 1,000 warm-up and 2,000 kept draws with target acceptance
-    /// 0.95, 10,000 simulations, seed 0, independent segments. On Meyers'
+    /// 0.95, 10,000 simulations, seed 0, independent segments, the cells
+    /// summarised at 5%, 50% and 95%. On Meyers'
     /// group 353 data, at
     /// target acceptance 0.8 the paid fits gave 1 to 56 divergent
     /// transitions at nearly every one of 30 seeds (the late `sigma_d`,
@@ -298,6 +309,7 @@ impl Default for Meyers {
             n_sims: 10_000,
             seed: 0,
             dependence: SegmentDependence::Independent,
+            cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
 }
@@ -324,18 +336,54 @@ impl Meyers {
     /// Failed diagnostics do not fail the fit: they are in
     /// [`MeyersFit::diagnostics`].
     pub fn fit(&self, triangle: &Triangle, column: &str, premium: &str) -> Result<MeyersFit> {
+        self.fit_lifetime(triangle, column, premium, false)
+    }
+
+    /// [`fit`](Self::fit), keeping each future cell's simulated increment
+    /// in [`MeyersFit::cells`] (`reserving-v02.md` decision 38 item 13):
+    /// the simulation's reserve spread over the origin's future ages along
+    /// the pattern of the same posterior draw, without a random number, so
+    /// the ultimates and reserves are the same, bit for bit. Fails with
+    /// [`Error::Bootstrap`] when the triangle has no future cell.
+    pub fn fit_with_cells(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        premium: &str,
+    ) -> Result<MeyersFit> {
+        self.fit_lifetime(triangle, column, premium, true)
+    }
+
+    fn fit_lifetime(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        premium: &str,
+        with_cells: bool,
+    ) -> Result<MeyersFit> {
         self.validate()?;
         let segment = triangle.segment(column)?;
         let premium_segment = triangle.segment(premium)?;
-        let (fit, ultimates, reserves, patterns) = self.fit_segment(
+        let (fit, ultimates, reserves, patterns, cells) = self.fit_segment_with(
             &segment,
             &premium_segment,
             column,
             premium,
             Stream::Chains,
             Stream::Predictive,
+            Some(with_cells),
         )?;
-        Ok(fit.into_fit(ultimates, reserves, patterns))
+        let CellOutput { summary, draws } = cells;
+        if with_cells && draws.is_none() {
+            return Err(no_future_cells());
+        }
+        let cells = draws
+            .map(|c| c.into_distribution(&[], cells_provenance(&reserves)))
+            .transpose()?;
+        let mut fit = fit.into_fit(ultimates, reserves, patterns);
+        fit.cells = cells;
+        fit.cell_summary = summary;
+        Ok(fit)
     }
 
     /// The one-year view of `column` of a single-segment cumulative
@@ -624,6 +672,30 @@ impl Meyers {
         column: &str,
         premium: &str,
     ) -> Result<MeyersFits> {
+        self.fit_segments_lifetime(triangle, column, premium, false)
+    }
+
+    /// [`fit_segments`](Self::fit_segments), keeping each segment's
+    /// future cells in [`MeyersFits::cells`], moving with the segment's
+    /// reserves under a rank correlation, as
+    /// [`fit_with_cells`](Self::fit_with_cells) does for one segment. An
+    /// error when no segment has a future cell.
+    pub fn fit_segments_with_cells(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        premium: &str,
+    ) -> Result<MeyersFits> {
+        self.fit_segments_lifetime(triangle, column, premium, true)
+    }
+
+    fn fit_segments_lifetime(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        premium: &str,
+        with_cells: bool,
+    ) -> Result<MeyersFits> {
         self.validate()?;
         if self.dependence == SegmentDependence::Synchronized {
             return Err(super::synchronized_error());
@@ -631,13 +703,14 @@ impl Meyers {
         self.dependence.validate(triangle.index().len())?;
         let mut k = 0;
         let fitted = fit_each_with_exposure(triangle, column, premium, |segment, prem| {
-            let fit = self.fit_segment(
+            let fit = self.fit_segment_with(
                 segment,
                 prem,
                 column,
                 premium,
                 Stream::SegmentChains(k),
                 Stream::SegmentPredictive(k),
+                Some(with_cells),
             );
             k += 1;
             fit
@@ -649,7 +722,7 @@ impl Meyers {
         let mut dims = fitted.key_names.clone();
         dims.push("origin".into());
         let mut components = Vec::new();
-        for ((label, (fit, _, _, _)), segment) in fitted.iter().zip(triangle.segments(column)?) {
+        for ((label, (fit, _, _, _, _)), segment) in fitted.iter().zip(triangle.segments(column)?) {
             hasher.str(&label.to_string());
             hash_segment(&mut hasher, &segment, &fit.chain_ladder, &segment.ages);
             hasher.f64s(&fit.premium);
@@ -663,14 +736,14 @@ impl Meyers {
         // reserves do.
         let mut ranges = Vec::with_capacity(fitted.len());
         let mut start = 0;
-        for (fit, _, _, _) in &fitted.fits {
+        for (fit, _, _, _, _) in &fitted.fits {
             let m = fit.chain_ladder.origins.len();
             ranges.push(start..start + 2 * m);
             start += 2 * m;
         }
         let mut both = Vec::with_capacity(self.n_sims * 2 * n);
         for i in 0..self.n_sims {
-            for (_, ultimates, reserves, _) in &fitted.fits {
+            for (_, ultimates, reserves, _, _) in &fitted.fits {
                 let m = reserves.n_components();
                 both.extend_from_slice(&reserves.draw_matrix()[i * m..(i + 1) * m]);
                 both.extend_from_slice(&ultimates.draw_matrix()[i * m..(i + 1) * m]);
@@ -682,7 +755,7 @@ impl Meyers {
                 fitted
                     .fits
                     .iter()
-                    .map(|(s, _, _, _)| f(s))
+                    .map(|(s, _, _, _, _)| f(s))
                     .collect::<Vec<_>>()
             )
         };
@@ -696,7 +769,7 @@ impl Meyers {
                 fitted
                     .fits
                     .first()
-                    .map_or(0, |(s, _, _, _)| s.posterior.n_draws()),
+                    .map_or(0, |(s, _, _, _, _)| s.posterior.n_draws()),
             );
         let both = PredictiveDistribution::from_draws(
             vec!["column".into()],
@@ -704,13 +777,34 @@ impl Meyers {
             both,
             provenance,
         )?;
-        let mut patterns = DevelopmentPatterns::joined(
-            &fitted.labels,
-            fitted.fits.iter().map(|(_, _, _, p)| p.clone()).collect(),
-        );
-        let both = self
-            .dependence
-            .reorder_ranges_with(both, &ranges, self.seed, &mut patterns)?;
+        let SegmentFits {
+            key_names,
+            labels,
+            fits,
+        } = fitted;
+        let mut fit_list = Vec::with_capacity(fits.len());
+        let mut pattern_list = Vec::with_capacity(fits.len());
+        let mut summaries = Vec::with_capacity(fits.len());
+        let mut parts = Vec::new();
+        for (label, (fit, _, _, patterns, cells)) in labels.iter().zip(fits) {
+            fit_list.push(fit);
+            pattern_list.push(patterns);
+            summaries.extend(cells.summary);
+            parts.extend(cells.draws.map(|d| (label.clone(), d)));
+        }
+        if with_cells && parts.is_empty() {
+            return Err(no_future_cells());
+        }
+        let mut patterns = DevelopmentPatterns::joined(&labels, pattern_list);
+        let mut cells = with_cells.then(|| CellDraws::joined(parts));
+        let both =
+            self.dependence
+                .reorder_ranges_moving(both, &ranges, self.seed, |s, source| {
+                    patterns.permute(s, source);
+                    if let Some(cells) = cells.as_mut() {
+                        cells.permute_segment(&labels[s], source);
+                    }
+                })?;
         let (mut reserve_draws, mut ultimate_draws) = (
             Vec::with_capacity(self.n_sims * n),
             Vec::with_capacity(self.n_sims * n),
@@ -735,12 +829,22 @@ impl Meyers {
             ultimate_draws,
             provenance.param("output", "ultimates"),
         )?;
-        let segments = fitted.map(|(fit, _, _, _)| fit.clone());
+        let segments = SegmentFits {
+            key_names,
+            labels,
+            fits: fit_list,
+        };
+        let cells = cells
+            .map(|c| c.into_distribution(&segments.key_names, cells_provenance(&reserves)))
+            .transpose()?;
+        let cell_summaries = (!self.cell_levels.is_empty()).then_some(summaries);
         Ok(MeyersFits {
             segments,
             ultimates,
             reserves,
             patterns,
+            cells,
+            cell_summaries,
         })
     }
 
@@ -761,6 +865,38 @@ impl Meyers {
         PredictiveDistribution,
         DevelopmentPatterns,
     )> {
+        self.fit_segment_with(
+            segment,
+            premium_segment,
+            column,
+            premium,
+            chains,
+            predictive,
+            None,
+        )
+        .map(|(fit, ultimates, reserves, patterns, _)| (fit, ultimates, reserves, patterns))
+    }
+
+    /// [`fit_segment`](Self::fit_segment) with `cells` `Some(keep)` the
+    /// future cells summarised at the `cell_levels` and with `keep` kept,
+    /// with `None` (a one-year view) neither.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn fit_segment_with(
+        &self,
+        segment: &Segment,
+        premium_segment: &Segment,
+        column: &str,
+        premium: &str,
+        chains: Stream,
+        predictive: Stream,
+        cells: Option<bool>,
+    ) -> Result<(
+        MeyersSegment,
+        PredictiveDistribution,
+        PredictiveDistribution,
+        DevelopmentPatterns,
+        CellOutput,
+    )> {
         let chain_ladder = ChainLadder::default().fit_segment(segment, &segment.ages)?;
         let premiums = origin_exposure(segment, premium_segment, premium)?;
         let model = self.model_of(segment, &chain_ladder, &premiums)?;
@@ -780,17 +916,32 @@ impl Meyers {
             .map(|&d| d + 1 == nd)
             .collect();
         let latest = &chain_ladder.latest;
+        let latest_position = &chain_ladder.latest_position;
         let no = segment.n_origins;
-        let (ultimates, patterns) = predictive_with_shares(
+        let future = segment_cells(&segment.origins, latest_position, &segment.ages, false);
+        let request = cells.map(|keep| CellRequest {
+            keep: keep && !future.is_empty(),
+            cells: future,
+            chain_ladder: &chain_ladder,
+            levels: &self.cell_levels,
+        });
+        let (ultimates, patterns, cells) = predictive_keyed_with_cells(
             &posterior,
-            segment,
+            "origin",
+            segment.origins.iter().map(|&o| vec![o.into()]).collect(),
+            origin_grain(&segment.origins),
+            segment.ages.clone(),
+            request,
             self.n_sims,
             derive_seed(self.seed, predictive),
             provenance.param("output", "ultimates"),
-            |nat, rng: &mut StreamRng, row, shares| {
+            |nat, rng: &mut StreamRng, row, shares, cells| {
                 model.draw_ultimates(nat, &premiums, &closed, latest, rng, row);
                 // No random number: the ultimates are what they were.
                 model.pattern(nat, shares);
+                if let Some(cells) = cells {
+                    model.allocate_cells(nat, latest_position, latest, row, cells);
+                }
             },
         )?;
         let reserve_draws: Vec<f64> = ultimates
@@ -824,6 +975,7 @@ impl Meyers {
             ultimates,
             reserves,
             patterns,
+            cells,
         ))
     }
 
@@ -909,7 +1061,7 @@ impl Meyers {
                 expected: "a positive number of simulations",
             });
         }
-        Ok(())
+        check_levels(&self.cell_levels)
     }
 
     /// The log posterior of the observed cells of `segment`.
