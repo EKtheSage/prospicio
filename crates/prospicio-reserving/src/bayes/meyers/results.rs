@@ -29,6 +29,17 @@ pub struct MeyersFit {
     /// next origin's speed-up in CSR and 1 otherwise), row `i` simulation
     /// `i` of `ultimates` and `reserves` (`reserving-v02.md` decision 28).
     pub patterns: DevelopmentPatterns,
+    /// Each future cell's simulated increment from
+    /// [`Meyers::fit_with_cells`]: the simulation's reserve spread over the
+    /// origin's future ages along the pattern of its posterior draw
+    /// (`reserving-v02.md` decision 38 item 13), dimensions `origin` and
+    /// `development`, row `i` simulation `i` of
+    /// [`reserves`](Self::reserves); `None` from [`Meyers::fit`].
+    pub cells: Option<PredictiveDistribution>,
+    /// Each projected cell's mean, standard deviation and percentiles at
+    /// [`Meyers::cell_levels`], which [`completed`](Self::completed)
+    /// reads; `None` when the levels are empty.
+    pub cell_summary: Option<CellSummary>,
     /// The model, for the pointwise log likelihood of [`loo`](Self::loo).
     pub(super) model: Model,
 }
@@ -157,6 +168,15 @@ pub struct MeyersFits {
     /// the segment's ultimates and reserves (`reserving-v02.md` decision
     /// 28), as in [`MeyersFit::patterns`].
     pub patterns: DevelopmentPatterns,
+    /// Each segment's future cells in every simulation, moving with the
+    /// segment's reserves, with dimensions the key names, `origin` and
+    /// `development`; only [`Meyers::fit_segments_with_cells`] keeps them,
+    /// and a segment with no future cell has none.
+    pub cells: Option<PredictiveDistribution>,
+    /// Each segment's projected cells summarised at
+    /// [`Meyers::cell_levels`], in the order of the segments; `None` when
+    /// the levels were empty.
+    pub cell_summaries: Option<Vec<CellSummary>>,
 }
 
 /// Appends `ulr_mean`, the row's posterior mean ultimate `ultimate_mean`
@@ -209,14 +229,25 @@ impl MeyersFits {
     /// The one segment chosen as in [`SegmentFits::position`], with its
     /// part of the joint ultimates and reserves (same dimensions).
     pub fn segment(&self, keys: &[(&str, &str)]) -> Result<Self> {
+        let at = self.segments.position(keys)?;
         let (segments, reserves) = pick_segment(&self.segments, &self.reserves, keys)?;
         let (_, ultimates) = pick_segment(&self.segments, &self.ultimates, keys)?;
         let patterns = self.patterns.only(&segments.labels[0]);
+        let cells = match &self.cells {
+            Some(cells) => segment_part(cells, &segments.labels[0])?,
+            None => None,
+        };
+        let cell_summaries = self
+            .cell_summaries
+            .as_ref()
+            .map(|all| vec![all[at].clone()]);
         Ok(Self {
             segments,
             ultimates,
             reserves,
             patterns,
+            cells,
+            cell_summaries,
         })
     }
 }
@@ -245,6 +276,8 @@ impl MeyersSegment {
             ultimates,
             reserves,
             patterns,
+            cells: None,
+            cell_summary: None,
             model,
         }
     }

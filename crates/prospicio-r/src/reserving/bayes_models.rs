@@ -265,6 +265,7 @@ pub(crate) fn meyers_settings(
         n_sims,
         seed: whole(seed, "seed")?,
         dependence,
+        cell_levels: prospicio_reserving::completed::DEFAULT_LEVELS.to_vec(),
     })
 }
 

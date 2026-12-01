@@ -56,6 +56,17 @@ impl MeyersFit {
         }
     }
 
+    /// Each simulation's future incremental values, or `NULL` when the fit
+    /// did not keep them (`cells = FALSE`).
+    fn cells(&self) -> Nullable<PredictiveDistribution> {
+        match &self.inner.cells {
+            Some(inner) => Nullable::NotNull(PredictiveDistribution {
+                inner: inner.clone(),
+            }),
+            None => Nullable::Null,
+        }
+    }
+
     fn reserves(&self) -> PredictiveDistribution {
         PredictiveDistribution {
             inner: self.inner.reserves.clone(),
@@ -269,6 +280,17 @@ impl MeyersFits {
     fn ultimates(&self) -> PredictiveDistribution {
         PredictiveDistribution {
             inner: self.inner.ultimates.clone(),
+        }
+    }
+
+    /// Each simulation's future incremental values, or `NULL` when the fit
+    /// did not keep them (`cells = FALSE`).
+    fn cells(&self) -> Nullable<PredictiveDistribution> {
+        match &self.inner.cells {
+            Some(inner) => Nullable::NotNull(PredictiveDistribution {
+                inner: inner.clone(),
+            }),
+            None => Nullable::Null,
         }
     }
 

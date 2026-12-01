@@ -101,3 +101,42 @@ stopifnot(identical(x@development, c(12L, 24L, 36L)), x@status[1, 3] == "project
 y <- completed(kept_h, subset(panel, program = "b"), "paid")
 near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
 expect_error_like(completed(plain_h, panel, "paid"), "one program")
+
+# meyers() and meyers_segments(): each reserve spread along its draw's pattern.
+mlong <- data.frame(year = rep(1988:1993, 6:1),
+                    age = unlist(lapply(6:1, function(k) 12 * seq_len(k))),
+                    paid = c(952, 1529, 2813, 3647, 3724, 3832, 849, 1564, 2202, 2432,
+                             2468, 983, 2211, 2830, 3832, 1657, 2685, 3169, 932, 1940, 1162),
+                    premium = rep(c(5812, 4908, 5454, 5165, 5214, 5230), 6:1))
+mtri <- triangle(mlong, "year", "age", c("paid", "premium"))
+for (kind in c("crc", "csr", "cay")) {
+  my <- function(...) {
+    suppressWarnings(meyers(mtri, "paid", "premium", model = kind, chains = 2, tune = 200,
+                            draws = 200, n_sims = 400, seed = 5, ...))
+  }
+  plain_m <- my()
+  kept_m <- my(cells = TRUE)
+  stopifnot(is.null(plain_m@cells), identical(kept_m@cells@dims, c("origin", "development")),
+            identical(plain_m@reserves@ptr$draw_matrix(), kept_m@reserves@ptr$draw_matrix()))
+  x <- completed(plain_m, mtri, "paid")
+  y <- completed(kept_m, mtri, "paid")
+  near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
+}
+two <- rbind(cbind(lob = "a", mlong), cbind(lob = "b", transform(mlong, paid = 2 * paid,
+                                                                    premium = 2 * premium)))
+mtwo <- triangle(two, "year", "age", c("paid", "premium"), keys = "lob")
+ms <- function(...) {
+  suppressWarnings(meyers_segments(mtwo, "paid", "premium", chains = 2, tune = 200,
+                                   draws = 200, n_sims = 400, seed = 5,
+                                   dependence = "rank_correlation",
+                                   spearman = matrix(c(1, 0.5, 0.5, 1), 2), ...))
+}
+plain_ms <- ms()
+kept_ms <- ms(cells = TRUE)
+stopifnot(is.null(plain_ms@cells),
+          identical(kept_ms@cells@dims, c("lob", "origin", "development")))
+mb <- subset(mtwo, lob = "b")
+x <- completed(segment(plain_ms, lob = "b"), mb, "paid")
+y <- completed(segment(kept_ms, lob = "b"), mb, "paid")
+near(x@std_dev[!is.na(x@std_dev)], y@std_dev[!is.na(y@std_dev)], rel = 1e-12)
+expect_error_like(completed(plain_ms, mtwo, "paid"), "one segment")

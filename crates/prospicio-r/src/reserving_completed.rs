@@ -9,8 +9,8 @@ use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, Segme
 
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
-    ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit, MackFit, OdpBootstrapFit, Triangle,
-    fit_table, to_r,
+    ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit, MackFit, MeyersFit, MeyersFits,
+    OdpBootstrapFit, Triangle, fit_table, to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -259,6 +259,26 @@ fn completed_bayes_bf_normalised_rust(
     wrap(fit.inner.completed(&triangle.inner, column, &levels))
 }
 
+#[extendr]
+fn completed_meyers_rust(
+    fit: &MeyersFit,
+    triangle: &Triangle,
+    column: &str,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangle> {
+    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+}
+
+#[extendr]
+fn completed_meyers_segments_rust(
+    fit: &MeyersFits,
+    triangle: &Triangle,
+    column: &str,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangle> {
+    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+}
+
 /// The completed triangle of one program of a hierarchical BF: `triangle`
 /// is that program's, or with `program` (its label) the fit's whole one.
 #[extendr]
@@ -306,4 +326,6 @@ extendr_module! {
     fn completed_bayes_bf_rust;
     fn completed_bayes_bf_normalised_rust;
     fn completed_hierarchical_bf_rust;
+    fn completed_meyers_rust;
+    fn completed_meyers_segments_rust;
 }

@@ -606,56 +606,10 @@ where
     )
 }
 
-/// As [`predictive_with_cells`] without the cells, with `simulate(theta, rng, values,
-/// shares)` writing the cumulative `shares` of the posterior draw `theta`
-/// at the segment's ages itself, without drawing (Meyers' models, whose
-/// development effects are on the cumulative values).
-#[cfg(feature = "bayes")]
-pub(crate) fn predictive_with_shares<F>(
-    posterior: &prospicio_bayes::nuts::PosteriorDraws,
-    segment: &crate::triangle::Segment,
-    n_sims: usize,
-    seed: u64,
-    provenance: prospicio_prob::Provenance,
-    simulate: F,
-) -> Result<(PredictiveDistribution, DevelopmentPatterns)>
-where
-    F: Fn(&[f64], &mut prospicio_core::StreamRng, &mut [f64], &mut [f64]) + Sync,
-{
-    predictive_with(posterior, segment, n_sims, seed, provenance, simulate)
-}
-
-/// The simulations of one segment's values by origin with its pattern
-/// columns after them, taken apart: `simulate(theta, rng, values, shares)`
-/// fills both.
-#[cfg(feature = "bayes")]
-fn predictive_with<F>(
-    posterior: &prospicio_bayes::nuts::PosteriorDraws,
-    segment: &crate::triangle::Segment,
-    n_sims: usize,
-    seed: u64,
-    provenance: prospicio_prob::Provenance,
-    simulate: F,
-) -> Result<(PredictiveDistribution, DevelopmentPatterns)>
-where
-    F: Fn(&[f64], &mut prospicio_core::StreamRng, &mut [f64], &mut [f64]) + Sync,
-{
-    predictive_keyed_with_shares(
-        posterior,
-        "origin",
-        segment.origins.iter().map(|&o| vec![o.into()]).collect(),
-        origin_grain(&segment.origins),
-        segment.ages.clone(),
-        n_sims,
-        seed,
-        provenance,
-        simulate,
-    )
-}
-
-/// As [`predictive_with_shares`], with the simulated values keyed by
-/// `components` in the one dimension `dim` instead of by a segment's
-/// origins, and the pattern at `ages` of origins of grain `grain`
+/// A Bayesian model's posterior predictive values keyed by `components`
+/// in the one dimension `dim`, with `simulate(theta, rng, values, shares)`
+/// writing the cumulative `shares` of the posterior draw `theta` at
+/// `ages` (origins of grain `grain`) itself, without drawing
 /// (`Compartmental`, whose values are the future cells of its square and
 /// whose pattern runs over the square's ages).
 #[cfg(feature = "bayes")]

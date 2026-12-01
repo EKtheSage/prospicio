@@ -13,7 +13,8 @@ completed_triangle(ptr)
 \item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
 \link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
-\link{bayes_bf_normalised_fit} or \link{hierarchical_bf_fit}.}
+\link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit} or
+\link{meyers_fits}.}
 
 \item{triangle}{The \link{triangle} the fit was made on.}
 
@@ -59,8 +60,9 @@ row is at its ultimate. A cell the triangle does not observe at or
 before an origin's latest age stays missing.
 
 From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
-\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}} or
-\code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}}, a projected cell is the
+\code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}},
+\code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} or \code{\link[=meyers]{meyers()}} (and \code{\link[=meyers_segments]{meyers_segments()}}), a
+projected cell is the
 mean of its simulated cumulative value, with its standard deviation
 (\code{std_dev}) and its percentiles at \code{levels} (\code{percentiles}), a percentile
 being the smallest simulated value with at least that share of the
@@ -74,7 +76,9 @@ the other methods and the other Bayesian models come later (issues
 #1247 to #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
 give that program's triangle, or the fit's own (a triangle or a named
 list, as \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} takes) with \code{program} its label. Its
-rows run to the fit's last age, past a thin program's own ages.
+rows run to the fit's last age, past a thin program's own ages. Meyers'
+models draw only each origin's ultimate, so a simulation's cells spread
+its reserve along the pattern of its posterior draw.
 }
 \examples{
 tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),

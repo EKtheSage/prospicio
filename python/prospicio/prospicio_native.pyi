@@ -26837,13 +26837,21 @@ class Meyers:
     spearman : list of list of float, optional
         With ``dependence="rank_correlation"`` only: Spearman's rho between
         the segments' total reserves, as ``OdpBootstrap``'s.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which ``fit`` keeps
+        each projected cell's simulated cumulative value summarised (with
+        its mean and standard deviation) for ``completed``, dropping the
+        draws unless ``cells=True``; 0.05, 0.5 and 0.95 by default, none
+        with ``[]``. The models draw only each origin's ultimate, so a
+        simulation's cells spread its reserve along the pattern of its
+        posterior draw. The reserves are the same at any levels.
     
     Raises
     ------
     ValueError
-        If ``n_sims`` is zero, ``model`` or ``dependence`` is unknown, or
+        If ``n_sims`` is zero, ``model`` or ``dependence`` is unknown,
         ``spearman`` is missing for ``"rank_correlation"``, given for another
-        dependence or not square.
+        dependence or not square, or a cell level is outside ``[0, 1]``.
     OverflowError
         If an integer setting is negative or too large.
     
@@ -26869,8 +26877,14 @@ class Meyers:
     >>> fit.premium[:2]
     [5812.0, 4908.0]
     """
-    def __new__(cls, /, model: str = "crc", logelr_mean: float = ..., logelr_sd: float = 3.162, origin_sd: float = 3.162, development_sd: float = 3.162, gamma_sd: float = 0.05, rho_shape: float = 2.0, chains: int = 4, tune: int = 1000, draws: int = 2000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.95, max_depth: int = 10, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None) -> Meyers: ...
+    def __new__(cls, /, model: str = "crc", logelr_mean: float = ..., logelr_sd: float = 3.162, origin_sd: float = 3.162, development_sd: float = 3.162, gamma_sd: float = 0.05, rho_shape: float = 2.0, chains: int = 4, tune: int = 1000, draws: int = 2000, n_sims: int = 10000, seed: int = 0, target_accept: float = 0.95, max_depth: int = 10, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, cell_levels: Sequence[float] |None = None) -> Meyers: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels at which ``fit`` keeps each projected cell's
+        summary.
+        """
     @property
     def chains(self, /) -> int:
         """
@@ -26892,7 +26906,7 @@ class Meyers:
         """
         Kept draws per chain.
         """
-    def fit(self, /, triangle: Triangle, column: str, premium: str) -> MeyersFit:
+    def fit(self, /, triangle: Triangle, column: str, premium: str, *, cells: bool = False) -> MeyersFit:
         """
         Samples the posterior of one measure column of a single-segment
         cumulative triangle, with each origin's premium from another column
@@ -26910,6 +26924,11 @@ class Meyers:
             The losses: paid, or case incurred.
         premium : str
             The premium of each origin.
+        cells : bool, default False
+            Keep every future cell's simulated increment in the fit's
+            ``cells``, as ``BayesOdp.fit(cells=True)``; the reserves are the
+            same with and without them. An error when the triangle has no
+            future cell.
         
         Returns
         -------
@@ -26926,7 +26945,7 @@ class Meyers:
             observed cells than parameters; or, under ``"cay"``, if a cell
             lacks the previous origin's cell at the same age.
         """
-    def fit_segments(self, /, triangle: Triangle, column: str, premium: str) -> MeyersFits:
+    def fit_segments(self, /, triangle: Triangle, column: str, premium: str, *, cells: bool = False) -> MeyersFits:
         """
         Samples the posterior of one measure column in every segment of a
         cumulative triangle, each segment with its own posterior (the same
@@ -26948,6 +26967,10 @@ class Meyers:
             The losses: paid, or case incurred.
         premium : str
             The premium of each origin.
+        cells : bool, default False
+            Keep each segment's future cells in the fit's ``cells``, moving
+            with the segment's reserves under a rank correlation, as
+            ``fit(cells=True)`` does for one segment.
         
         Returns
         -------
@@ -27204,6 +27227,20 @@ class MeyersFit:
     """
     def __repr__(self, /) -> str: ...
     @property
+    def cells(self, /) -> PredictiveDistribution |None:
+        """
+        Each future cell's simulated incremental value, kept only by
+        ``fit(..., cells=True)``: dimensions ``origin`` and ``development``
+        (the age in months), row ``i`` simulation ``i`` of ``reserves``. The
+        models draw only the ultimate, so each simulation's reserve is
+        spread over the origin's future ages along the pattern of its
+        posterior draw; an origin's cells sum to its reserve.
+        
+        Returns
+        -------
+        PredictiveDistribution or None
+        """
+    @property
     def chain_ladder(self, /) -> ChainLadderFit:
         """
         The volume-weighted chain ladder of the fitted column, whose latest
@@ -27213,6 +27250,39 @@ class MeyersFit:
     def chains(self, /) -> int:
         """
         Number of chains.
+        """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread over the posterior predictive simulations, as
+        ``BayesOdpFit.completed``: from the summary the fit kept at the
+        model's ``cell_levels`` (5%, 50% and 95% by default) when that has
+        every level asked for, otherwise from the cells of ``fit(...,
+        cells=True)``. Each row ends at the mean simulated ultimate.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+            The loss column the fit was made on.
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the model's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
+        ValueError
+            If a level is outside ``[0, 1]`` or, without the cells, not one
+            of ``cell_levels``, or the triangle's column is not the one the
+            fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -27481,6 +27551,20 @@ class MeyersFits:
     """
     def __repr__(self, /) -> str: ...
     @property
+    def cells(self, /) -> PredictiveDistribution |None:
+        """
+        Each future cell's simulated incremental value, kept only by
+        ``fit_segments(..., cells=True)``: dimensions the key names,
+        ``origin`` and ``development`` (the age in months), row ``i`` simulation ``i`` of ``reserves``. The
+        models draw only the ultimate, so each simulation's reserve is
+        spread over the origin's future ages along the pattern of its
+        posterior draw; an origin's cells sum to its reserve.
+        
+        Returns
+        -------
+        PredictiveDistribution or None
+        """
+    @property
     def chain_ladder(self, /) -> ChainLadderFit:
         """
         The volume-weighted chain ladder of every segment's fitted column,
@@ -27490,6 +27574,40 @@ class MeyersFits:
     def chains(self, /) -> int:
         """
         Number of chains of a single-segment fit.
+        """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) with each projected
+        cell's spread over the posterior predictive simulations, as
+        ``BayesOdpFit.completed``: from the summary the fit kept at the
+        model's ``cell_levels`` (5%, 50% and 95% by default) when that has
+        every level asked for, otherwise from the cells of
+        ``fit_segments(..., cells=True)``, for a fit of one segment. Each row ends at the mean simulated ultimate.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+            The loss column the fit was made on.
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the model's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the fit kept neither a summary (empty ``cell_levels``) nor
+            its cells.
+        ValueError
+            If a level is outside ``[0, 1]`` or, without the cells, not one
+            of ``cell_levels``, or the triangle's column is not the one the
+            fit was made on, or the fit has several
+            segments (choose one with ``segment``).
         """
     @property
     def development(self, /) -> list[int]:
