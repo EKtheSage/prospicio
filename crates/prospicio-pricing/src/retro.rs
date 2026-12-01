@@ -1016,7 +1016,9 @@ impl DividendPlan {
     ///
     /// Fails when the target is above the premium less the flat dividend
     /// (no threshold pays so little), or at or below it less the cap on the
-    /// sliding dividend (no threshold pays so much).
+    /// sliding dividend (no threshold pays so much). A target within four
+    /// ulps of the premium of either bound is taken as on it, since
+    /// `P (1 - f)` and `P - f P` can differ in the last place.
     pub fn balance(&self, charge: &InsuranceCharge, net_premium: f64) -> Result<DividendResult> {
         if !net_premium.is_finite() {
             return Err(Error::InvalidParameter {

@@ -208,4 +208,14 @@ bad_tab$earned <- c(NA_integer_, 1L)
 expect_error_like(annual(short_rate = list(bad_tab)), "without NA")
 bad_tab$earned <- c("0", "1")
 expect_error_like(annual(short_rate = list(bad_tab)), "numbers")
+# The core reads integer knots too, should a caller pass them past the wrapper.
+direct <- function(elapsed, earned) {
+  prospicio:::rust_result(prospicio:::earned_exposure_rust(
+    "2023-01-01", "2024-01-01", 3650, format(windows, "%Y-%m-%d"), "calendar", "daily", "",
+    character(), numeric(), character(), numeric(), "2023-07-01",
+    NaN, list(elapsed), list(earned), numeric(), character(), numeric()))
+}
+stopifnot(near_abs(direct(c(0L, 1L), c(1L, 1L))$written[1], 3650, 1e-9))
+stopifnot(near_abs(direct(c(0, 1), c(1, 1))$written[1], 3650, 1e-9))
+expect_error_like(direct(c("0", "1"), c(1, 1)), "numbers")
 cat("ok\n")
