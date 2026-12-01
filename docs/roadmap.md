@@ -179,7 +179,10 @@ what it is aiming for by v1.0.
     tower's result, one year or a multi-year term, with a one-factor
     wrong-way model ranked on the gross loss and collateral per
     reinsurer, and the Solvency II counterparty default module for type
-    1 exposures (#980, `docs/design/reinsurer-default.md`).
+    1 exposures (#980, `docs/design/reinsurer-default.md`); and a
+    structural default model, a reinsurer failing when its share of an
+    industry loss exceeds its capital
+    (`docs/design/reinsurer-default-structural.md`).
 - **Next:** open. (Done: deficit and credit carry-forward in profit
   commissions and sliding scales over multi-year terms,
   `Tower::apply_term`, `docs/design/aggregate.md`; the P&L ledger, the

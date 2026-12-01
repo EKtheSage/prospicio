@@ -46,6 +46,7 @@ pub mod ruin;
 pub mod serial;
 pub mod sizing;
 pub mod solvency2;
+pub mod structural;
 pub mod term;
 pub mod timeline;
 pub mod trials;
@@ -89,5 +90,6 @@ pub use sizing::{
     dyadic_lattice_step, fft_auto, lattice_bucket, lattice_candidates, recommend_grid,
     recommend_portfolio_grid, round_bucket, validate_grid,
 };
+pub use structural::{StructuralPanel, StructuralReinsurer};
 pub use trials::TrialStatistics;
 pub use ylt::YearLossTable;
