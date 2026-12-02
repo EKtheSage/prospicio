@@ -13,8 +13,8 @@ use crate::odp_glm::OdpGlmFit;
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
     ClarkFit, CompartmentalFit, CompartmentalFits, ExpectedLossFit, HierarchicalBfFit,
-    MackBootstrapFit, MackFit, MeyersFit, MeyersFits, OdpBootstrapFit, Triangle, choice, fit_table,
-    to_r,
+    MackBootstrapFit, MackFit, MeyersFit, MeyersFits, MunichFit, OdpBootstrapFit, PaidIncurredFit,
+    Triangle, choice, fit_table, to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -157,7 +157,9 @@ impl CompletedTriangle {
     }
 }
 
-fn wrap(inner: prospicio_reserving::Result<CompletedInner>) -> Result<CompletedTriangle> {
+pub(crate) fn wrap(
+    inner: prospicio_reserving::Result<CompletedInner>,
+) -> Result<CompletedTriangle> {
     Ok(CompletedTriangle {
         inner: inner.map_err(to_r)?,
     })
@@ -201,6 +203,34 @@ fn completed_clark_rust(
     column: &str,
 ) -> Result<CompletedTriangle> {
     wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+}
+
+#[extendr]
+fn completed_munich_rust(
+    fit: &MunichFit,
+    triangle: &Triangle,
+    column: &str,
+    response: &str,
+) -> Result<CompletedTriangle> {
+    let fit = one(&fit.inner)?;
+    wrap(match response {
+        "paid" => fit.completed_paid(&triangle.inner, column),
+        "incurred" => fit.completed_incurred(&triangle.inner, column),
+        other => {
+            return Err(Error::Other(format!(
+                "response must be \"paid\" or \"incurred\", not {other:?}"
+            )));
+        }
+    })
+}
+
+#[extendr]
+fn completed_paid_incurred_rust(
+    fit: &PaidIncurredFit,
+    triangle: &Triangle,
+    paid: &str,
+) -> Result<CompletedTriangle> {
+    wrap(fit.inner.completed(&triangle.inner, paid))
 }
 
 #[extendr]
@@ -414,7 +444,9 @@ extendr_module! {
     impl CompletedTriangle;
     fn completed_chain_ladder_rust;
     fn completed_mack_rust;
+    fn completed_munich_rust;
     fn completed_clark_rust;
+    fn completed_paid_incurred_rust;
     fn completed_expected_loss_rust;
     fn completed_cape_cod_rust;
     fn completed_odp_bootstrap_rust;

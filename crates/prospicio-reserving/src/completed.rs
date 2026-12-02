@@ -331,13 +331,13 @@ pub fn level_name(level: f64) -> String {
     format!("q{}{percent}", "0".repeat(2usize.saturating_sub(whole)))
 }
 
-fn err(why: String) -> Error {
+pub(crate) fn err(why: String) -> Error {
     Error::Completed(why)
 }
 
 /// The triangle's segment of `column`, checked to be the one `fit` was
 /// made on: the same origins and ages and each origin's latest value.
-fn history(fit: &ChainLadderFit, triangle: &Triangle, column: &str) -> Result<Segment> {
+pub(crate) fn history(fit: &ChainLadderFit, triangle: &Triangle, column: &str) -> Result<Segment> {
     let segment = triangle.segment(column)?;
     let ages = &fit.development.development;
     if segment.origins != fit.origins || &segment.ages != ages {
@@ -364,7 +364,7 @@ fn history(fit: &ChainLadderFit, triangle: &Triangle, column: &str) -> Result<Se
 
 /// The observed part of a completed triangle on `n_dev` ages (the
 /// segment's, and one more with a tail age): values and statuses.
-fn observed(
+pub(crate) fn observed(
     segment: &Segment,
     latest: &[usize],
     n_dev: usize,

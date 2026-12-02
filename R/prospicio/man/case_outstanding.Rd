@@ -28,7 +28,9 @@ case_outstanding_fit(
   latest_incurred = numeric(0),
   ultimate = numeric(0),
   ibnr = numeric(0),
-  reserve = numeric(0)
+  reserve = numeric(0),
+  completed_paid = NULL,
+  completed_incurred = NULL
 )
 
 case_development_factor(reported_cdf, paid_cdf)
@@ -44,6 +46,9 @@ oldest age.}
 \item{paid_on_case, case_on_case}{Selections, as in \code{\link[=disposal_method]{disposal_method()}}.}
 
 \item{origins, ages, selected_paid_on_case, selected_case_on_case, case_outstanding, incremental_paid, latest_paid, latest_incurred, ultimate, ibnr, reserve}{The fit's values.}
+
+\item{completed_paid, completed_incurred}{The fit's completed triangles,
+which \code{\link[=completed]{completed()}} reads.}
 
 \item{reported_cdf, paid_cdf}{Reported and paid factors to ultimate.}
 }

@@ -19,6 +19,7 @@ use prospicio_reserving::{
 };
 
 use crate::reserving::{Triangle, pattern, to_r};
+use crate::reserving_completed::wrap;
 use crate::whole;
 
 fn triangle_of(triangle: &Robj) -> Result<&Triangle> {
@@ -259,7 +260,14 @@ fn disposal_rust(
     }
     .fit(tri)
     .map_err(to_r)?;
-    Ok(disposal_list(&fit))
+    let mut out = disposal_list(&fit);
+    // The completed triangles, read by `completed()`: the fit object keeps
+    // no triangle.
+    let completed_paid: Robj = wrap(fit.completed(tri, paid))?.into();
+    let completed_counts: Robj = wrap(fit.completed_counts(tri, closed_counts))?.into();
+    out.set_attrib("completed_paid", completed_paid)?;
+    out.set_attrib("completed_counts", completed_counts)?;
+    Ok(out)
 }
 
 fn case_outstanding_list(fit: &CaseOutstandingFit) -> List {
@@ -300,7 +308,12 @@ fn case_outstanding_rust(
     }
     .fit(tri)
     .map_err(to_r)?;
-    Ok(case_outstanding_list(&fit))
+    let mut out = case_outstanding_list(&fit);
+    let completed_paid: Robj = wrap(fit.completed(tri, paid))?.into();
+    let completed_incurred: Robj = wrap(fit.completed_incurred(tri, incurred))?.into();
+    out.set_attrib("completed_paid", completed_paid)?;
+    out.set_attrib("completed_incurred", completed_incurred)?;
+    Ok(out)
 }
 
 fn case_adequacy(

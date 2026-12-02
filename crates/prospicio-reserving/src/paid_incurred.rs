@@ -32,6 +32,7 @@
 use prospicio_core::{Lag, Period};
 use prospicio_math::linalg::{cholesky, cholesky_inverse, cholesky_solve};
 
+use crate::completed::{CellStatus, CompletedTriangle, err, observed};
 use crate::error::{Error, Result};
 use crate::segments::FitTable;
 use crate::triangle::{Segment, Triangle};
@@ -599,6 +600,108 @@ fn estimated_sd(
 }
 
 impl PicFit {
+    /// The posterior mean and the square root of the mean squared error of
+    /// prediction of origin `o`'s cumulative paid at period `j`, after its
+    /// latest period `k = J - o`, given both its latest paid and latest
+    /// incurred value.
+    ///
+    /// Given the parameters, `X = log(P[o,j] / P[o,k])` and the observed
+    /// `y = log(I[o,k] / P[o,k])` are jointly normal: `X` has mean
+    /// `sum_{k<m<=j} Phi_m` and variance `S_j = sum_{k<m<=j} sigma_m^2`,
+    /// `y` mean `sum_{m>k} Phi_m - sum_{n>=k} Psi_n` and variance
+    /// `v_k^2 - w_k^2` (`gap`), and their covariance is `S_j`. So with
+    /// `beta = S_j / gap`, `log P[o,j]` given `y` is normal with mean
+    /// `log P[o,k] + beta y + e . theta`, where `e` puts `1 - beta` on
+    /// `Phi_m` for `k < m <= j`, `-beta` on `Phi_m` for `m > j` and `beta`
+    /// on `Psi_n` for `n >= k`, and variance `S_j (1 - beta)`. Averaging
+    /// over the normal posterior of `theta` gives a log-normal mean and
+    /// mean squared error, which at `j = J` are the fit's ultimate and
+    /// `std_err` (`beta` is then the credibility weight `b_k`).
+    fn cell(&self, o: usize, j: usize) -> (f64, f64) {
+        let n = self.n();
+        let jj = n - 1;
+        let k = jj - o;
+        let dim = self.posterior_mean.len();
+        let s2: Vec<f64> = self.sigma.iter().map(|s| s * s).collect();
+        let t2: Vec<f64> = self.tau.iter().map(|t| t * t).collect();
+        let gap = s2[k + 1..].iter().sum::<f64>() + t2[k..].iter().sum::<f64>();
+        let to_cell: f64 = s2[k + 1..=j].iter().sum();
+        let beta = to_cell / gap;
+        let mut e = vec![0.0; dim];
+        e[k + 1..=j].fill(1.0 - beta);
+        e[j + 1..n].fill(-beta);
+        e[n + k..].fill(beta);
+        let (latest_paid, latest_incurred) = (self.latest_paid[o], self.latest_incurred[o]);
+        let y = (latest_incurred / latest_paid).ln();
+        let mu: f64 = e.iter().zip(&self.posterior_mean).map(|(a, t)| a * t).sum();
+        let own = to_cell * (1.0 - beta);
+        let quad = quadratic(&self.posterior_covariance, &e, &e);
+        let mean = (latest_paid.ln() + beta * y + mu + own / 2.0 + quad / 2.0).exp();
+        (mean, (own + quad).exp_m1().sqrt() * mean)
+    }
+
+    /// The completed paid triangle: the observed cumulative paid cells of
+    /// `paid` of `triangle`, which the fit was made on, and after each
+    /// origin's latest period its posterior mean paid given both its latest
+    /// paid and its latest incurred value (`reserving-v02.md` decision 38
+    /// item 18), the last at the fit's `ultimate`. Each projected cell
+    /// carries the square root of its mean squared error of prediction in
+    /// [`CompletedTriangle::prediction_error`], the last cell's the origin's
+    /// `std_err`. The oldest origin is settled at its last paid value. The
+    /// model has no tail, so the grid is the triangle's ages; incurred is
+    /// not completed, since the model develops incurred backwards from the
+    /// ultimate.
+    ///
+    /// Fails with [`Error::Completed`] when the triangle's column is not
+    /// the paid column the fit was made on (other origins, ages or latest
+    /// values), and as reading the column does.
+    pub fn completed(&self, triangle: &Triangle, paid: &str) -> Result<CompletedTriangle> {
+        let segment = triangle.segment(paid)?;
+        if segment.origins != self.origins || segment.ages != self.ages {
+            return Err(err(format!(
+                "the triangle's column {paid:?} has {} origins and ages {:?}, the fit {} origins \
+                 and ages {:?}: give the triangle and paid column the fit was made on",
+                segment.origins.len(),
+                segment.ages,
+                self.origins.len(),
+                self.ages
+            )));
+        }
+        let n = self.n();
+        let latest_position: Vec<usize> = (0..n).map(|o| n - 1 - o).collect();
+        for (o, origin) in self.origins.iter().enumerate() {
+            if segment.latest(o)? != (latest_position[o], self.latest_paid[o]) {
+                return Err(err(format!(
+                    "origin {origin}'s latest value in column {paid:?} is not the fit's latest \
+                     paid: give the triangle and paid column the fit was made on"
+                )));
+            }
+        }
+        let (mut values, mut status) = observed(&segment, &latest_position, n);
+        let mut prediction_error = vec![None; values.len()];
+        for (o, &k) in latest_position.iter().enumerate() {
+            for j in k + 1..n {
+                let (mean, se) = self.cell(o, j);
+                let at = o * n + j;
+                values[at] = Some(if j == n - 1 { self.ultimate[o] } else { mean });
+                status[at] = CellStatus::Projected;
+                prediction_error[at] = Some(se);
+            }
+        }
+        Ok(CompletedTriangle {
+            column: paid.to_string(),
+            origins: self.origins.clone(),
+            development: self.ages.clone(),
+            has_tail_age: false,
+            latest_position,
+            values,
+            status,
+            ultimate: self.ultimate.clone(),
+            spread: None,
+            prediction_error: Some(prediction_error),
+        })
+    }
+
     /// Number of development periods, `J + 1`.
     fn n(&self) -> usize {
         self.ages.len()
@@ -939,6 +1042,26 @@ mod tests {
             assert!(close(fit.ultimate[o], u, 1e-9), "origin {o}");
             let process = u * ((1.0 - b) * after).exp_m1().sqrt();
             assert!(close(fit.std_err[o], process, 1e-6), "origin {o}");
+        }
+    }
+
+    #[test]
+    fn a_cell_at_the_last_period_is_the_ultimate() {
+        // `cell` at `j = J` is the fit's own prediction and msep, under
+        // both conventions.
+        for convention in [PicConvention::Model, PicConvention::RChainLadder] {
+            let fit = PaidIncurredChain {
+                convention,
+                ..Default::default()
+            }
+            .fit(&dahms(), "paid", "incurred")
+            .unwrap();
+            let n = fit.ages.len();
+            for o in 1..n {
+                let (mean, se) = fit.cell(o, n - 1);
+                assert!(close(mean, fit.ultimate[o], 1e-13), "{o}");
+                assert!(close(se, fit.std_err[o], 1e-10), "{o}");
+            }
         }
     }
 

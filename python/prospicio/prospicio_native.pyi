@@ -6605,6 +6605,46 @@ class CaseOutstandingFit:
         """
         Observed and projected case outstanding.
         """
+    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle of paid claims (``CompletedTriangle``): the
+        observed cumulative cells of ``column`` (the paid column the fit was
+        made on) of ``triangle``, then the latest paid plus the projected
+        incremental payments, with one more age, one development period past
+        the oldest, for the step to ultimate, which holds the ultimate.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the triangle's origins, ages or latest values are not the
+            fit's.
+        """
+    def completed_incurred(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle of incurred claims (``CompletedTriangle``), as
+        ``completed`` for ``column`` the incurred column the fit was made
+        on: each projected cell the projected cumulative paid plus the
+        projected case outstanding, the step to ultimate the ultimate.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        """
     @property
     def ibnr(self, /) -> list[float]:
         """
@@ -13698,6 +13738,46 @@ class DisposalFit:
     def ages(self, /) -> list[int]:
         """
         Development ages in months.
+        """
+    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle of paid claims (``CompletedTriangle``): the
+        observed cumulative cells of ``column`` (the paid column the fit was
+        made on) of ``triangle``, then the latest paid plus the projected
+        incremental payments, with one more age, one development period past
+        the oldest, for the step to ultimate, which holds the ultimate.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the triangle's origins, ages or latest values are not the
+            fit's.
+        """
+    def completed_counts(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+        """
+        The completed triangle of closed claim counts (``CompletedTriangle``),
+        as ``completed`` for ``column`` the closed counts the fit was made
+        on: the latest count plus the projected closings, each row ending at
+        its ultimate count.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+        column : str
+        
+        Returns
+        -------
+        CompletedTriangle
         """
     @property
     def disposal_rates(self, /) -> list[list[float |None]]:
@@ -28675,6 +28755,38 @@ class MunichFit:
         """
         The separate chain ladder's paid ultimate per origin.
         """
+    def completed(self, /, triangle: Triangle, column: str |None = None, *, response: str = "paid") -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) of paid or incurred:
+        the observed cumulative cells of ``column`` of ``triangle``, which
+        the fit was made on, and after each origin's latest age the Munich
+        projection, paid and incurred developed together step by step with
+        each factor corrected by the ratio's residual, each row ending at
+        ``ultimate_paid`` or ``ultimate_incurred``. With a tail on either
+        column the grid has one more age, one development period past the
+        oldest. No standard error per cell: the method gives none. Needs a
+        single-segment fit: choose one with ``segment(...)``.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str, optional
+            The column of ``response``; ``"paid"`` or ``"incurred"`` (the
+            response's name) by default.
+        response : str
+            ``"paid"`` (the default) or ``"incurred"``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If ``response`` is neither, the fit has several segments, or the
+            triangle's column is not the one the fit was made on.
+        """
     @property
     def development(self, /) -> list[int]:
         """
@@ -31155,6 +31267,33 @@ class PaidIncurredFit:
     its last paid value, with no reserve and no error.
     """
     def __repr__(self, /) -> str: ...
+    def completed(self, /, triangle: Triangle, paid: str) -> CompletedTriangle:
+        """
+        The completed paid triangle (``CompletedTriangle``): the observed
+        cumulative paid cells of ``paid`` of ``triangle``, which the fit was
+        made on, and after each origin's latest age its posterior mean paid
+        given both its latest paid and its latest incurred value, ending at
+        the fit's ``ultimate``. Each projected cell carries the square root
+        of its mean squared error of prediction (``prediction_error``), the
+        last cell's the origin's ``std_err``. The oldest origin is settled.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        paid : str
+            The paid column the fit was made on.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the triangle's column is not the paid column the fit was made
+            on.
+        """
     @property
     def development(self, /) -> list[int]:
         """

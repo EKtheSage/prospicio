@@ -1,4 +1,4 @@
-#' @include reserving.R odp_glm.R reserving_apc.R
+#' @include reserving.R odp_glm.R reserving_apc.R reserving_counts.R
 NULL
 
 #' The completed triangle of a fit
@@ -33,6 +33,14 @@ NULL
 #' delta-method parameter error of the emergence up to it, the last cell's
 #' the origin's `standard_error`.
 #'
+#' A [munich_fit] ([munich_chain_ladder()]) completes paid (`response =
+#' "paid"`, the default) or incurred (`response = "incurred"`) by the
+#' Munich projection, both columns developed together step by step with
+#' each factor corrected by the ratio's residual, each row ending at the
+#' Munich ultimate; `column` is the response's column, its name by default.
+#' With a tail on either column the grid has one more age. No standard
+#' error per cell: the method gives none.
+#'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
 #' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()],
 #' [bayes_hierarchical_bf()] or [meyers()] (and [meyers_segments()]), a
@@ -62,6 +70,25 @@ NULL
 #' many simulations of [predict_distribution()] with `seed`, with its
 #' standard deviation and percentiles; the draws are not kept.
 #'
+#' A [disposal_fit] ([disposal_method()]) and a [case_outstanding_fit]
+#' ([case_outstanding()]) keep the completed triangles of the triangle they
+#' were fitted on, so they need no triangle: `response` is `"paid"` (the
+#' default), and `"counts"` for the disposal method's closed counts or
+#' `"incurred"` for case outstanding development's incurred claims (the
+#' projected paid plus the projected case outstanding). Each projected cell
+#' is the method's own cumulative projection, and the method's step to
+#' ultimate is one more age, one development period past the oldest,
+#' holding the ultimate (the ultimate count for counts). They have no
+#' standard error. Frequency-severity projects ultimates only and has no
+#' completed triangle.
+#'
+#' A [paid_incurred_fit] ([paid_incurred_chain()]) completes the paid
+#' triangle: give the triangle and its paid column as `column`. Each future
+#' cell is its posterior mean given the origin's latest paid and latest
+#' incurred value, the last the fit's `ultimate`, with the square root of
+#' its mean squared error of prediction (`prediction_error`), the last
+#' cell's the origin's `std_err`; the oldest origin is settled.
+#'
 #' A [compartmental_fit] (and [compartmental_fits]) keeps its observed cells
 #' and every posterior predictive draw, so it needs no triangle and reads
 #' any `levels`: `response` is `"paid"` (the default) or the second response
@@ -71,21 +98,23 @@ NULL
 #' its last value). Over segments, name the segment by key in `...`, as in
 #' `segment()`.
 #'
-#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [expected_loss_fit],
+#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [munich_fit], [paid_incurred_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
-#'   [meyers_fits], [odp_glm_fit], [apc_glm_fit], [compartmental_fit] or
-#'   [compartmental_fits].
+#'   [meyers_fits], [odp_glm_fit], [apc_glm_fit], [compartmental_fit],
+#'   [compartmental_fits], [disposal_fit] or [case_outstanding_fit].
 #' @param triangle The [triangle] the fit was made on; not needed for a
-#'   compartmental fit.
+#'   compartmental, disposal or case outstanding fit.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
 #' @param levels For a bootstrap or a Bayesian model: percentile levels, each in `[0, 1]`; by
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
-#'   For a compartmental fit, `response`, and over segments the segment's
+#'   For a [munich_fit], `response` (`"paid"` or `"incurred"`). For a
+#'   disposal or case outstanding fit, `response`. For a
+#'   compartmental fit, `response`, and over segments the segment's
 #'   key values (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit],
 #'   `n_sims` and `seed`. Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
@@ -205,7 +234,16 @@ completed_bootstrap <- function(rust) {
 
 S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
 S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
+S7::method(completed, paid_incurred_fit) <- completed_point(completed_paid_incurred_rust)
 S7::method(completed, clark_fit) <- completed_point(completed_clark_rust)
+
+S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                              response = "paid", ...) {
+  response <- match.arg(response, c("paid", "incurred"))
+  if (is.null(column)) column <- response
+  completed_triangle(ptr = reserving_result(
+    completed_munich_rust(fit@ptr, triangle@ptr, as.character(column), response)))
+}
 S7::method(completed, expected_loss_fit) <- completed_point(completed_expected_loss_rust)
 S7::method(completed, cape_cod_fit) <- completed_point(completed_cape_cod_rust)
 S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bootstrap_rust)
@@ -247,6 +285,18 @@ S7::method(completed, odp_glm_fit) <- function(fit, triangle, column = NULL, lev
 S7::method(completed, apc_glm_fit) <- function(fit, triangle, column = NULL, levels = NULL,
                                                n_sims = NULL, seed = 0, ...) {
   completed_glm(fit@odp_fit, triangle, column, levels, n_sims, seed)
+}
+
+S7::method(completed, disposal_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                                response = "paid", ...) {
+  response <- match.arg(response, c("paid", "counts"))
+  completed_triangle(ptr = if (response == "paid") fit@completed_paid else fit@completed_counts)
+}
+
+S7::method(completed, case_outstanding_fit) <- function(fit, triangle, column = NULL,
+                                                        levels = NULL, response = "paid", ...) {
+  response <- match.arg(response, c("paid", "incurred"))
+  completed_triangle(ptr = if (response == "paid") fit@completed_paid else fit@completed_incurred)
 }
 
 S7::method(completed, compartmental_fit) <- function(fit, triangle, column = NULL, levels = NULL,
