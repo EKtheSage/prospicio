@@ -795,7 +795,7 @@ what it is aiming for by v1.0.
   classical credibility; ratemaking (rate level, trend and the
   indication); the burning cost; aggregate distributions and layer
   statistics; the Bayesian ODP chain ladder by MCMC; the Munich chain
-  ladder and the paid-incurred chain; development curves over every age; Friedland's development exhibit and
+  ladder and the paid-incurred chain; completed triangles of the chain ladder, Mack, the expected-loss methods, both bootstraps and the Bayesian ODP and BF (#1251); development curves over every age; Friedland's development exhibit and
   the weighted selection of ultimates; the methods on claim counts and the Berquist-Sherman adjustments; recoveries, ALAE and ULAE; the Bayesian Bornhuetter-Ferguson's new year and pattern prior, and the industry prior; zero-inflated and hurdle counts, quantile and expectile regression; Mack's assumption tests and the diagonal backtest; excess-layer development and the benchmark curve; the occurrence and
   aggregate PML curves; aggregate covers on the annual total; towers
   priced on a grid; severity fits to large losses (body and Pareto

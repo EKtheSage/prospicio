@@ -20,6 +20,7 @@ pub mod bayes;
 pub mod cashflow;
 pub mod cat;
 pub mod chf;
+pub mod completed;
 pub mod copulas;
 pub mod counts;
 pub mod credibility;
@@ -269,6 +270,22 @@ const MACK_PROCESS: Arg = Arg {
     help: "\"gamma\" (default), \"lognormal\", \"residuals\", \"normal\", or \"none\" for parameter error only",
 };
 
+const STATISTIC: Arg = Arg {
+    name: "statistic",
+    help: "\"value\" (default), \"incremental\" or \"status\" (observed, projected or missing per cell)",
+};
+const MACK_STATISTIC: Arg = Arg {
+    name: "statistic",
+    help: "\"value\" (default), \"se\" (Mack's standard error per projected cell), \"incremental\" or \"status\"",
+};
+const SIM_STATISTIC: Arg = Arg {
+    name: "statistic",
+    help: "\"mean\" (default), \"sd\", \"percentile\" (one grid per level), \"incremental\" or \"status\" (observed, projected or missing per cell)",
+};
+const LEVELS: Arg = Arg {
+    name: "levels",
+    help: "Percentile levels of each projected cell, a row or column of probabilities such as {0.05,0.5,0.95,0.995}; omitted for 5%, 50%, 95%",
+};
 const EXPOSURE: Arg = Arg {
     name: "exposure",
     help: "Exposure (premium) per origin, a row or column, one value per triangle row",
@@ -921,6 +938,163 @@ pub static FUNCTIONS: &[Function] = &[
             SELECTED_AGES,
         ],
         run: reserving::cape_cod,
+    },
+    Function {
+        symbol: "pro_res_cl_completed",
+        name: "PRO.RES.CL.COMPLETED",
+        help: "Chain ladder completed triangle: the observed cells and each projected cell, every row ending at its ultimate; or the increments or each cell's status.",
+        args: &[
+            TRIANGLE,
+            AVERAGE,
+            TAIL,
+            ORIGINS,
+            SELECTED,
+            KIND,
+            WEIGHT,
+            SELECTED_AGES,
+            STATISTIC,
+        ],
+        run: completed::cl_completed,
+    },
+    Function {
+        symbol: "pro_res_mack_completed",
+        name: "PRO.RES.MACK.COMPLETED",
+        help: "Mack completed triangle: the chain ladder's, or each projected cell's standard error, the increments or each cell's status.",
+        args: &[
+            TRIANGLE,
+            AVERAGE,
+            TAIL,
+            ORIGINS,
+            SELECTED,
+            KIND,
+            WEIGHT,
+            SIGMA,
+            SELECTED_AGES,
+            MACK_STATISTIC,
+        ],
+        run: completed::mack_completed,
+    },
+    Function {
+        symbol: "pro_res_el_completed",
+        name: "PRO.RES.EL.COMPLETED",
+        help: "Expected loss method's completed triangle by the chain ladder's pattern; an origin with no development left (factor to ultimate 1) stays at its latest value, not the a priori ultimate.",
+        args: &[
+            TRIANGLE,
+            EXPOSURE,
+            APRIORI,
+            AVERAGE,
+            TAIL,
+            ORIGINS,
+            SELECTED,
+            KIND,
+            WEIGHT,
+            SELECTED_AGES,
+            STATISTIC,
+        ],
+        run: completed::el_completed,
+    },
+    Function {
+        symbol: "pro_res_bf_completed",
+        name: "PRO.RES.BF.COMPLETED",
+        help: "Bornhuetter-Ferguson completed triangle: the reserve emerges by the chain ladder's pattern, every row ending at its ultimate.",
+        args: &[
+            TRIANGLE,
+            EXPOSURE,
+            APRIORI,
+            AVERAGE,
+            TAIL,
+            ORIGINS,
+            SELECTED,
+            KIND,
+            WEIGHT,
+            SELECTED_AGES,
+            STATISTIC,
+        ],
+        run: completed::bf_completed,
+    },
+    Function {
+        symbol: "pro_res_benktander_completed",
+        name: "PRO.RES.BENKTANDER.COMPLETED",
+        help: "Benktander completed triangle: the reserve emerges by the chain ladder's pattern, every row ending at its ultimate.",
+        args: &[
+            TRIANGLE,
+            EXPOSURE,
+            APRIORI,
+            Arg {
+                name: "iterations",
+                help: "Number of iterations, 1 (Bornhuetter-Ferguson) if omitted",
+            },
+            AVERAGE,
+            TAIL,
+            ORIGINS,
+            SELECTED,
+            KIND,
+            WEIGHT,
+            SELECTED_AGES,
+            STATISTIC,
+        ],
+        run: completed::benktander_completed,
+    },
+    Function {
+        symbol: "pro_res_capecod_completed",
+        name: "PRO.RES.CAPECOD.COMPLETED",
+        help: "Cape Cod completed triangle: the reserve emerges by the chain ladder's pattern, every row ending at its ultimate.",
+        args: &[
+            TRIANGLE,
+            EXPOSURE,
+            Arg {
+                name: "trend",
+                help: "Annual trend of the loss ratio between origins, 0 if omitted",
+            },
+            Arg {
+                name: "decay",
+                help: "Weight decay by distance between origins, 0 to 1; 1 if omitted",
+            },
+            AVERAGE,
+            TAIL,
+            ORIGINS,
+            SELECTED,
+            KIND,
+            WEIGHT,
+            SELECTED_AGES,
+            STATISTIC,
+        ],
+        run: completed::capecod_completed,
+    },
+    Function {
+        symbol: "pro_res_odp_completed",
+        name: "PRO.RES.ODP.COMPLETED",
+        help: "ODP bootstrap completed triangle: each projected cell's simulated mean, SD or percentiles at the levels asked for, one grid per statistic.",
+        args: &[
+            TRIANGLE,
+            SIMS,
+            SEED,
+            LEVELS,
+            TAIL,
+            PROCESS,
+            ORIGINS,
+            ODP_AVERAGE,
+            SIM_STATISTIC,
+        ],
+        run: completed::odp_completed,
+    },
+    Function {
+        symbol: "pro_res_mack_boot_completed",
+        name: "PRO.RES.MACK.BOOT.COMPLETED",
+        help: "Mack bootstrap completed triangle: each projected cell's simulated mean, SD or percentiles at the levels asked for, one grid per statistic.",
+        args: &[
+            TRIANGLE,
+            SIMS,
+            SEED,
+            LEVELS,
+            AVERAGE,
+            TAIL,
+            MACK_PROCESS,
+            ORIGINS,
+            SIGMA,
+            SIM_STATISTIC,
+        ],
+        run: completed::mack_boot_completed,
     },
     Function {
         symbol: "pro_res_diag_cl",
@@ -2836,6 +3010,81 @@ pub static FUNCTIONS: &[Function] = &[
             },
         ],
         run: bayes::bayes_bf,
+    },
+    Function {
+        symbol: "pro_res_bayes_odp_completed",
+        name: "PRO.RES.BAYES.ODP.COMPLETED",
+        help: "Bayesian ODP completed triangle by MCMC (NUTS): each projected cell's posterior predictive mean, SD or percentiles at the levels asked for.",
+        args: &[
+            TRIANGLE,
+            SIM_STATISTIC,
+            Arg {
+                name: "draws",
+                help: "Kept draws per chain, after as many warm-up draws (1000 if omitted, at most 20000)",
+            },
+            Arg {
+                name: "chains",
+                help: "Number of chains, run in parallel (4 if omitted, at most 8)",
+            },
+            SEED,
+            SIMS,
+            LEVELS,
+            Arg {
+                name: "prior_sd",
+                help: "SD of the normal priors on the log-scale intercept, origin and development effects (10 if omitted)",
+            },
+            PROCESS,
+            ORIGINS,
+        ],
+        run: bayes::bayes_odp_completed,
+    },
+    Function {
+        symbol: "pro_res_bayes_bf_completed",
+        name: "PRO.RES.BAYES.BF.COMPLETED",
+        help: "Bayesian BF completed triangle by MCMC (NUTS): each projected cell's posterior predictive mean, SD or percentiles at the levels asked for.",
+        args: &[
+            TRIANGLE,
+            EXPOSURE,
+            Arg {
+                name: "apriori",
+                help: "The a priori expected loss ratio, ultimate per unit of exposure, such as 0.75: one number for every origin",
+            },
+            Arg {
+                name: "cv",
+                help: "CV of the gamma prior on each origin's ultimate (0.1 if omitted); \"flat\" is the Bayesian chain ladder",
+            },
+            SIM_STATISTIC,
+            Arg {
+                name: "draws",
+                help: "Kept draws per chain, after as many warm-up draws (1000 if omitted, at most 20000)",
+            },
+            Arg {
+                name: "chains",
+                help: "Number of chains, run in parallel (4 if omitted, at most 8)",
+            },
+            SEED,
+            SIMS,
+            LEVELS,
+            Arg {
+                name: "prior_sd",
+                help: "SD of the normal priors on the pattern's log share ratios to the first age (10 if omitted)",
+            },
+            PROCESS,
+            ORIGINS,
+            Arg {
+                name: "common_cv",
+                help: "CV of one multiplier common to all origins' prior ultimates (omitted for none); needs a numeric cv",
+            },
+            Arg {
+                name: "pattern_mean",
+                help: "Prior mean of the log share ratio to the first age, one cell per triangle column (first blank): PRO.RES.INDUSTRY.PRIOR's pattern",
+            },
+            Arg {
+                name: "pattern_sd",
+                help: "Its prior SD, as pattern_mean; with both, prior_sd is unused",
+            },
+        ],
+        run: bayes::bayes_bf_completed,
     },
     Function {
         symbol: "pro_res_industry_prior",

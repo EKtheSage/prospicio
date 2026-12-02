@@ -514,6 +514,14 @@ mod exports {
     udf!(pro_res_bf, triangle, exposure, apriori, average, tail, origins, selected, kind, weight, pattern_ages);
     udf!(pro_res_benktander, triangle, exposure, apriori, iterations, average, tail, origins, selected, kind, weight, pattern_ages);
     udf!(pro_res_capecod, triangle, exposure, trend, decay, average, tail, origins, selected, kind, weight, pattern_ages);
+    udf!(pro_res_cl_completed, triangle, average, tail, origins, selected, kind, weight, pattern_ages, statistic);
+    udf!(pro_res_mack_completed, triangle, average, tail, origins, selected, kind, weight, sigma, pattern_ages, statistic);
+    udf!(pro_res_el_completed, triangle, exposure, apriori, average, tail, origins, selected, kind, weight, pattern_ages, statistic);
+    udf!(pro_res_bf_completed, triangle, exposure, apriori, average, tail, origins, selected, kind, weight, pattern_ages, statistic);
+    udf!(pro_res_benktander_completed, triangle, exposure, apriori, iterations, average, tail, origins, selected, kind, weight, pattern_ages, statistic);
+    udf!(pro_res_capecod_completed, triangle, exposure, trend, decay, average, tail, origins, selected, kind, weight, pattern_ages, statistic);
+    udf_async!(pro_res_odp_completed, triangle, sims, seed, levels, tail, process, origins, average, statistic);
+    udf_async!(pro_res_mack_boot_completed, triangle, sims, seed, levels, average, tail, process, origins, sigma, statistic);
     udf!(pro_res_diag_cl, origins, ages, latest, pattern, pattern_ages, kind, tail, grain, valuation, past_end, pattern_origin);
     udf!(pro_res_diag_el, origins, ages, latest, exposure, apriori, pattern, pattern_ages, kind, tail, grain, valuation, past_end, pattern_origin);
     udf!(pro_res_diag_bf, origins, ages, latest, exposure, apriori, pattern, pattern_ages, kind, tail, grain, valuation, past_end, pattern_origin);
@@ -602,6 +610,8 @@ mod exports {
     udf!(pro_cap_agg_pml, count_mean, dispersion, family, p1, p2, p3, return_periods, step, points);
     udf_async!(pro_res_bayes_odp, triangle, output, draws, chains, seed, sims, percentiles, prior_sd, process, origins);
     udf_async!(pro_res_bayes_bf, triangle, exposure, apriori, cv, output, draws, chains, seed, sims, percentiles, prior_sd, process, origins, common_cv, new_premium, pattern_mean, pattern_sd);
+    udf_async!(pro_res_bayes_odp_completed, triangle, statistic, draws, chains, seed, sims, levels, prior_sd, process, origins);
+    udf_async!(pro_res_bayes_bf_completed, triangle, exposure, apriori, cv, statistic, draws, chains, seed, sims, levels, prior_sd, process, origins, common_cv, pattern_mean, pattern_sd);
     udf!(pro_res_industry_prior, triangles, companies, premiums, min_developed, subtract_process, age, output);
     udf!(pro_sev_fit, losses, family, output, t, truncation, thresholds, censored, weights, upper, points);
     udf!(pro_sev_fit_grouped, bounds, counts, family, method, output);
