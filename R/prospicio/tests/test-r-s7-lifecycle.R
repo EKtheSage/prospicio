@@ -67,3 +67,25 @@ stopifnot(identical(quantile(d, 0.5), 1), identical(call_of(VaR(d, 2)), quote(Va
 m <- glm_fit(y ~ x, df)
 stopifnot(identical(call_of(predict(m, df, offset = c(1, 2))), quote(predict(m, df, offset = c(1, 2)))))
 stopifnot(identical(capture.output(print(d)), "<lognormal> meanlog = 0, sdlog = 1"))
+
+# A method retrieved with S7::method() runs outside dispatch: its error call
+# is a promise that rust_result() forces only on an error, so a successful
+# call gives the same result as the dispatched one.
+tw <- reinsurance_tower(list(xol_layer("L", 10, 5)))
+direct <- S7::method(apply_tower, reinsurance_tower)(tw, c(5, 15, 30))
+dispatched <- apply_tower(tw, c(5, 15, 30))
+stopifnot(S7::S7_inherits(direct, predictive_distribution),
+          identical(draw_matrix(direct), draw_matrix(dispatched)))
+stopifnot(identical(call_of(apply_tower(tw, -1)), quote(apply_tower(tw, -1))))
+
+# An S3 method's error call is the method's own call under the bare generic
+# name: the caller's argument expressions, names and order, without a
+# `stats::` prefix.
+o <- c(1, 2)
+cl <- call_of(stats::predict(offset = o, newdata = df, object = m))
+stopifnot(identical(cl, quote(predict(offset = o, newdata = df, object = m))),
+          identical(names(as.list(cl)), c("", "offset", "newdata", "object")))
+cl <- call_of(stats::predict(newdata = df, m, offset = o))
+stopifnot(identical(cl, quote(predict(newdata = df, m, offset = o))))
+forward <- function(...) stats::predict(m, ...)
+stopifnot(identical(call_of(forward(df, offset = o)), quote(predict(m, ...))))

@@ -59,7 +59,10 @@ sources:
   level, or the caller's own call from inside a function. Those now take
   `s3_call(sys.call(), quote(predict))`, which replaces the method name
   in the method's own call (`predict.prospicio::glm_model(...)`), or their
-  own `sys.call()`.[^probe] [^test]
+  own `sys.call()`. The S3 method's call keeps the caller's argument
+  expressions, names and order (a forwarded `...` stays `...`), but not
+  a `stats::` prefix or an alias: `stats::predict(offset = o, newdata = d,
+  object = m)` reads `predict(offset = o, newdata = d, object = m)`.[^probe] [^test]
 * `deprecated_class()`, `deprecated_generic()` and `deprecated_property()`
   keep an old name working while warning: a renamed generic forwards calls
   and method registrations to `new`, and a renamed property forwards reads

@@ -102,16 +102,24 @@ its package API:
   registration: roxygen2 writes `Collate` from the `@include` tags, and
   `zzz.R` sorts last and is included by no file. A new file needs no
   change to it. No other file defines `.onLoad()` or `.onUnload()`.
+  `S7_on_unload()` unregisters methods on S7 generics of other packages
+  and removes `S7_on_load()`'s hooks; the S3 methods registered on base
+  and stats generics stay registered after an unload, as base R leaves
+  them, until the next load replaces them.
 - **Error calls.** A Rust error is raised in R by `rust_result(x, call)`
-  and names the call the user made, never the method or a helper:
+  and names the call that reached the generic or function, never the
+  method or a helper. This holds for the errors `rust_result()` raises,
+  not for errors that R itself raises earlier in a method:
   - in a method of an S7 generic (`VaR`, `draws`, `ceded`,
     `predict_distribution`), `call` is `S7::S7_generic_call()`, which
     also works from a helper the method calls;
   - in a method that an S7 class registers on an S3 generic of base or
     stats (`predict`, `residuals`, `quantile`, `vcov`), where
     `S7_generic_call()` is not supported, `call` is
-    `s3_call(sys.call(), quote(<generic>))`, the method's own call under
-    the generic's name;
+    `s3_call(sys.call(), quote(<generic>))`: the method's own call, with
+    the arguments as the caller wrote them (names, order, and a forwarded
+    `...` as `...`), under the generic's bare name, so `stats::predict`
+    or an alias of `predict` shows as `predict`;
   - in a plain function, `call` is left to `rust_result()`'s default, the
     function's own call, or is `sys.call()`; an internal helper takes the
     exported function's `sys.call()` as an argument (`zero_fit()`).

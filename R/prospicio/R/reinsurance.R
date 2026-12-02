@@ -999,14 +999,15 @@ tower_ceded <- function(tower, losses) {
 apply_tower <- S7::new_generic("apply_tower", "tower", function(tower, events, ...) S7::S7_dispatch())
 
 S7::method(apply_tower, reinsurance_tower) <- function(tower, events, ...) {
-  call <- S7::S7_generic_call()
+  # The call is a promise that rust_result() forces only on an error, so the
+  # method also runs when called directly, outside dispatch.
   ptr <- rust_result(if (S7::S7_inherits(events, predictive_distribution)) {
     tower@ptr$apply_aggregate(events@ptr)
   } else if (is.numeric(events)) {
     tower@ptr$apply_annual(as.double(events))
   } else {
     tower@ptr$apply(events@ptr)
-  }, call)
+  }, S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 #' Reinsurance tower over a contract term
