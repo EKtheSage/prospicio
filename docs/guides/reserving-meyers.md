@@ -433,14 +433,20 @@ next two models corrects one of these failures.
 ### The completed triangle: each cell's range against the outcome
 
 The checks above read the 120-month total. `crc_paid.completed(tri, "paid")`
-gives the whole lower triangle: each projected cell is the mean of its simulated cumulative paid,
-with its standard deviation and its 5%, 50% and 95% percentiles, which the fit
+gives the whole lower triangle: each projected cell is the mean of its
+simulated cumulative paid, with its standard deviation and its 5%, 50% and 95%
+percentiles, which the fit
 keeps without the simulations. Meyers' models simulate only each origin's
 ultimate, so a simulation's cells spread its reserve along the development
-pattern of its posterior draw: a cell at age `d` of an origin last seen at age
-`l` is `latest + (ultimate - latest) (s_d - s_l) / (1 - s_l)`, with `s` the
-draw's share of the ultimate at each age. No further random draw is made, so
-each row rises to its simulated ultimate.
+pattern of its posterior draw, with `s_d` the draw's share of the ultimate at
+age `d` and `l` the origin's latest age. When `s_l` is below 1, a cell at age
+`d` is `latest + (ultimate - latest) (s_d - s_l) / (1 - s_l)`. When it is
+not, the cells before the last age keep the latest value and the last age
+(120 months here) takes the whole reserve. Either way the last age holds what
+is left, so each draw's row ends at its simulated ultimate. No further random
+draw is made. A draw's cumulative cells between the latest age and 120 months
+need not rise: a share `s_d` above 1 puts a cell above the ultimate, so the
+row can fall before its last age.
 
 The database holds the lower triangle, so every projected cell has an outcome.
 The checks below leave room for the platform's NUTS path, as in section 4; the
