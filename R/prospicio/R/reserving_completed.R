@@ -33,6 +33,14 @@ NULL
 #' delta-method parameter error of the emergence up to it, the last cell's
 #' the origin's `standard_error`.
 #'
+#' A [munich_fit] ([munich_chain_ladder()]) completes paid (`response =
+#' "paid"`, the default) or incurred (`response = "incurred"`) by the
+#' Munich projection, both columns developed together step by step with
+#' each factor corrected by the ratio's residual, each row ending at the
+#' Munich ultimate; `column` is the response's column, its name by default.
+#' With a tail on either column the grid has one more age. No standard
+#' error per cell: the method gives none.
+#'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
 #' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()],
 #' [bayes_hierarchical_bf()] or [meyers()] (and [meyers_segments()]), a
@@ -71,7 +79,7 @@ NULL
 #' its last value). Over segments, name the segment by key in `...`, as in
 #' `segment()`.
 #'
-#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [expected_loss_fit],
+#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [munich_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
@@ -85,7 +93,8 @@ NULL
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
-#'   For a compartmental fit, `response`, and over segments the segment's
+#'   For a [munich_fit], `response` (`"paid"` or `"incurred"`). For a
+#'   compartmental fit, `response`, and over segments the segment's
 #'   key values (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit],
 #'   `n_sims` and `seed`. Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
@@ -206,6 +215,14 @@ completed_bootstrap <- function(rust) {
 S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
 S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
 S7::method(completed, clark_fit) <- completed_point(completed_clark_rust)
+
+S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                              response = "paid", ...) {
+  response <- match.arg(response, c("paid", "incurred"))
+  if (is.null(column)) column <- response
+  completed_triangle(ptr = reserving_result(
+    completed_munich_rust(fit@ptr, triangle@ptr, as.character(column), response)))
+}
 S7::method(completed, expected_loss_fit) <- completed_point(completed_expected_loss_rust)
 S7::method(completed, cape_cod_fit) <- completed_point(completed_cape_cod_rust)
 S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bootstrap_rust)

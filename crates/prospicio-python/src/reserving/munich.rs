@@ -421,6 +421,54 @@ impl PyMunichFit {
         })
     }
 
+    /// The completed triangle (``CompletedTriangle``) of paid or incurred:
+    /// the observed cumulative cells of ``column`` of ``triangle``, which
+    /// the fit was made on, and after each origin's latest age the Munich
+    /// projection, paid and incurred developed together step by step with
+    /// each factor corrected by the ratio's residual, each row ending at
+    /// ``ultimate_paid`` or ``ultimate_incurred``. With a tail on either
+    /// column the grid has one more age, one development period past the
+    /// oldest. No standard error per cell: the method gives none. Needs a
+    /// single-segment fit: choose one with ``segment(...)``.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str, optional
+    ///     The column of ``response``; ``"paid"`` or ``"incurred"`` (the
+    ///     response's name) by default.
+    /// response : str
+    ///     ``"paid"`` (the default) or ``"incurred"``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``response`` is neither, the fit has several segments, or the
+    ///     triangle's column is not the one the fit was made on.
+    #[pyo3(signature = (triangle, column=None, *, response="paid"))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: Option<&str>,
+        response: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let column = column.unwrap_or(response);
+        match response {
+            "paid" => completed_point(py, &self.inner, |f| f.completed_paid(tri, column)),
+            "incurred" => completed_point(py, &self.inner, |f| f.completed_incurred(tri, column)),
+            other => Err(PyValueError::new_err(format!(
+                "response must be \"paid\" or \"incurred\", not {other:?}"
+            ))),
+        }
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "MunichFit({}origins={}, total_ultimate_paid={:?}, total_ultimate_incurred={:?})",

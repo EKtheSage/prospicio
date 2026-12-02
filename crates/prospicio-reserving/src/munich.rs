@@ -5,9 +5,11 @@
 
 use prospicio_core::{Lag, Period};
 
+use crate::completed::{CellStatus, CompletedTriangle, history, observed};
 use crate::development::{Average, Development, SigmaInterpolation, interpolate_sigma};
 use crate::error::{Error, Result};
 use crate::mack::{Mack, MackFit};
+use crate::pattern_draws::pattern_ages;
 use crate::segments::{FitTable, SegmentFits, collect_labelled};
 use crate::tail::Tail;
 use crate::triangle::{Segment, Triangle};
@@ -351,6 +353,22 @@ impl MunichFit {
     /// `lambda_i`: the fit's with its own, the two separate chain ladders
     /// with 0 and 0.
     pub(crate) fn project(&self, lambda_p: f64, lambda_i: f64) -> (Vec<f64>, Vec<f64>) {
+        self.paths(lambda_p, lambda_i)
+            .into_iter()
+            .enumerate()
+            .map(|(o, path)| {
+                path.last()
+                    .copied()
+                    .unwrap_or((self.latest_paid[o], self.latest_incurred[o]))
+            })
+            .unzip()
+    }
+
+    /// Each origin's paid and incurred values after each step of the
+    /// projection with slopes `lambda_p` and `lambda_i`, from its latest
+    /// cells on: step `k` develops age `k` to the next, and the last step
+    /// is the tail's (factor 1 and uncorrected without a tail).
+    fn paths(&self, lambda_p: f64, lambda_i: f64) -> Vec<Vec<(f64, f64)>> {
         let n_dev = self.development.len();
         let (cp, ci) = (&self.paid.chain_ladder, &self.incurred.chain_ladder);
         let (fp, fi) = (cp.ldf(), ci.ldf());
@@ -374,21 +392,106 @@ impl MunichFit {
                 _ => 0.0,
             }
         };
-        let mut up = Vec::with_capacity(self.origins.len());
-        let mut ui = Vec::with_capacity(self.origins.len());
-        for o in 0..self.origins.len() {
-            let (mut pv, mut iv) = (self.latest_paid[o], self.latest_incurred[o]);
-            for k in self.latest_position[o]..n_dev {
-                let (f_p, s_p) = step(k, fp, sp, &cp.tail);
-                let (f_i, s_i) = step(k, fi, si, &ci.tail);
-                let c_p = correction(lambda_p, s_p, self.rho_paid[k], iv / pv, self.q_inverse[k]);
-                let c_i = correction(lambda_i, s_i, self.rho_incurred[k], pv / iv, self.q[k]);
-                (pv, iv) = (pv * (f_p + c_p), iv * (f_i + c_i));
+        (0..self.origins.len())
+            .map(|o| {
+                let (mut pv, mut iv) = (self.latest_paid[o], self.latest_incurred[o]);
+                (self.latest_position[o]..n_dev)
+                    .map(|k| {
+                        let (f_p, s_p) = step(k, fp, sp, &cp.tail);
+                        let (f_i, s_i) = step(k, fi, si, &ci.tail);
+                        let c_p =
+                            correction(lambda_p, s_p, self.rho_paid[k], iv / pv, self.q_inverse[k]);
+                        let c_i =
+                            correction(lambda_i, s_i, self.rho_incurred[k], pv / iv, self.q[k]);
+                        (pv, iv) = (pv * (f_p + c_p), iv * (f_i + c_i));
+                        (pv, iv)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The completed triangle of paid: the observed cumulative cells of
+    /// `column` of `triangle` (the paid column the fit was made on), and
+    /// after each origin's latest age the Munich projection, paid and
+    /// incurred developed together step by step with each factor corrected
+    /// by the ratio's residual, each row ending at
+    /// [`ultimate_paid`](Self::ultimate_paid). With a tail on either column
+    /// the grid has one more age, one development period past the oldest,
+    /// where every row is at its ultimate. No standard error per cell:
+    /// the method gives none.
+    ///
+    /// Fails with [`Error::Completed`] when the triangle's column is not
+    /// the paid column the fit was made on, and as reading the column does.
+    pub fn completed_paid(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        self.completed(triangle, column, true)
+    }
+
+    /// The completed triangle of incurred, as
+    /// [`completed_paid`](Self::completed_paid), each row ending at
+    /// [`ultimate_incurred`](Self::ultimate_incurred).
+    pub fn completed_incurred(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+    ) -> Result<CompletedTriangle> {
+        self.completed(triangle, column, false)
+    }
+
+    fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        paid: bool,
+    ) -> Result<CompletedTriangle> {
+        let fit = if paid { &self.paid } else { &self.incurred };
+        let cl = &fit.chain_ladder;
+        let segment = history(cl, triangle, column)?;
+        let has_tail_age = [&self.paid, &self.incurred]
+            .iter()
+            .any(|m| m.chain_ladder.tail.factor != 1.0);
+        let development = pattern_ages(&self.development, has_tail_age);
+        let nd = development.len();
+        let (mut values, mut status) = observed(&segment, &self.latest_position, nd);
+        let ultimate = if paid {
+            &self.ultimate_paid
+        } else {
+            &self.ultimate_incurred
+        };
+        for (o, path) in self
+            .paths(self.lambda_paid, self.lambda_incurred)
+            .into_iter()
+            .enumerate()
+        {
+            let start = self.latest_position[o];
+            // Step `j` ends at age `start + j + 1`; without a tail age the
+            // last step (a tail of 1) ends past the grid.
+            for (j, (p, i)) in path.into_iter().enumerate() {
+                let d = start + j + 1;
+                if d < nd {
+                    values[o * nd + d] = Some(if d == nd - 1 {
+                        ultimate[o]
+                    } else if paid {
+                        p
+                    } else {
+                        i
+                    });
+                    status[o * nd + d] = CellStatus::Projected;
+                }
             }
-            up.push(pv);
-            ui.push(iv);
         }
-        (up, ui)
+        Ok(CompletedTriangle {
+            column: column.to_string(),
+            origins: self.origins.clone(),
+            development,
+            has_tail_age,
+            latest_position: self.latest_position.clone(),
+            values,
+            status,
+            ultimate: ultimate.clone(),
+            spread: None,
+            prediction_error: None,
+        })
     }
 
     /// Paid reserve per origin: the Munich paid ultimate minus the latest
