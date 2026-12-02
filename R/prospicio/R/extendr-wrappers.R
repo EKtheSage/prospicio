@@ -115,33 +115,41 @@ completed_bayes_bf_rust <- function(fit, triangle, column, levels) rust_native_r
 
 completed_bayes_odp_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_rust, fit, triangle, column, levels))
 
-completed_bayes_odp_segments_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_odp_segments_rust, fit, triangle, column, levels))
+completed_bayes_odp_segments_rust <- function(fit, triangle, column, levels, all) rust_native_result(.Call(wrap__completed_bayes_odp_segments_rust, fit, triangle, column, levels, all))
 
-completed_cape_cod_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_cape_cod_rust, fit, triangle, column))
+completed_cape_cod_rust <- function(fit, triangle, column, all) rust_native_result(.Call(wrap__completed_cape_cod_rust, fit, triangle, column, all))
 
-completed_chain_ladder_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_chain_ladder_rust, fit, triangle, column))
+completed_chain_ladder_rust <- function(fit, triangle, column, all) rust_native_result(.Call(wrap__completed_chain_ladder_rust, fit, triangle, column, all))
 
-completed_clark_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_clark_rust, fit, triangle, column))
+completed_clark_rust <- function(fit, triangle, column, all) rust_native_result(.Call(wrap__completed_clark_rust, fit, triangle, column, all))
+
+completed_compartmental_all_rust <- function(fit, response, levels) rust_native_result(.Call(wrap__completed_compartmental_all_rust, fit, response, levels))
 
 completed_compartmental_rust <- function(fit, response, levels) rust_native_result(.Call(wrap__completed_compartmental_rust, fit, response, levels))
 
 completed_compartmental_segments_rust <- function(fit, keys, values, response, levels) rust_native_result(.Call(wrap__completed_compartmental_segments_rust, fit, keys, values, response, levels))
 
-completed_expected_loss_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_expected_loss_rust, fit, triangle, column))
+completed_diagonal_cape_cod_rust <- function(fit, diagonal, all) rust_native_result(.Call(wrap__completed_diagonal_cape_cod_rust, fit, diagonal, all))
+
+completed_diagonal_chain_ladder_rust <- function(fit, diagonal, all) rust_native_result(.Call(wrap__completed_diagonal_chain_ladder_rust, fit, diagonal, all))
+
+completed_diagonal_expected_loss_rust <- function(fit, diagonal, all) rust_native_result(.Call(wrap__completed_diagonal_expected_loss_rust, fit, diagonal, all))
+
+completed_expected_loss_rust <- function(fit, triangle, column, all) rust_native_result(.Call(wrap__completed_expected_loss_rust, fit, triangle, column, all))
 
 completed_hierarchical_bf_rust <- function(fit, triangle, column, program, levels) rust_native_result(.Call(wrap__completed_hierarchical_bf_rust, fit, triangle, column, program, levels))
 
-completed_mack_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_mack_bootstrap_rust, fit, triangle, column, levels))
+completed_mack_bootstrap_rust <- function(fit, triangle, column, levels, all) rust_native_result(.Call(wrap__completed_mack_bootstrap_rust, fit, triangle, column, levels, all))
 
-completed_mack_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_mack_rust, fit, triangle, column))
+completed_mack_rust <- function(fit, triangle, column, all) rust_native_result(.Call(wrap__completed_mack_rust, fit, triangle, column, all))
 
 completed_meyers_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_meyers_rust, fit, triangle, column, levels))
 
-completed_meyers_segments_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_meyers_segments_rust, fit, triangle, column, levels))
+completed_meyers_segments_rust <- function(fit, triangle, column, levels, all) rust_native_result(.Call(wrap__completed_meyers_segments_rust, fit, triangle, column, levels, all))
 
-completed_munich_rust <- function(fit, triangle, column, response) rust_native_result(.Call(wrap__completed_munich_rust, fit, triangle, column, response))
+completed_munich_rust <- function(fit, triangle, column, response, all) rust_native_result(.Call(wrap__completed_munich_rust, fit, triangle, column, response, all))
 
-completed_odp_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_odp_bootstrap_rust, fit, triangle, column, levels))
+completed_odp_bootstrap_rust <- function(fit, triangle, column, levels, all) rust_native_result(.Call(wrap__completed_odp_bootstrap_rust, fit, triangle, column, levels, all))
 
 completed_odp_glm_rust <- function(fit, triangle, column, simulate, levels, n_sims, seed) rust_native_result(.Call(wrap__completed_odp_glm_rust, fit, triangle, column, simulate, levels, n_sims, seed))
 
@@ -2040,6 +2048,20 @@ CompletedTriangle$values <- function() .Call(wrap__CompletedTriangle__values, se
 
 #' @export
 `[[.CompletedTriangle` <- `$.CompletedTriangle`
+
+CompletedTriangles <- new.env(parent = emptyenv())
+
+CompletedTriangles$get <- function(i) rust_native_result(.Call(wrap__CompletedTriangles__get, self, i))
+
+CompletedTriangles$long_table <- function() .Call(wrap__CompletedTriangles__long_table, self)
+
+CompletedTriangles$n_segments <- function() .Call(wrap__CompletedTriangles__n_segments, self)
+
+#' @export
+`$.CompletedTriangles` <- function (self, name) { func <- CompletedTriangles[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.CompletedTriangles` <- `$.CompletedTriangles`
 
 CustomDist <- new.env(parent = emptyenv())
 

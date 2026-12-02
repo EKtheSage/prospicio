@@ -3549,7 +3549,7 @@ class BayesOdpFits:
         """
         Number of chains of a single-segment fit.
         """
-    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``) with each projected
         cell's spread over the posterior predictive simulations: the mean,
@@ -3559,9 +3559,8 @@ class BayesOdpFits:
         reserve. It reads the summary the fit kept at the model's
         ``cell_levels`` (5%, 50% and 95% by default) when that has every
         level asked for, otherwise the cells of ``fit_segments(..., cells=True)``,
-        which give any level. Needs a single-segment fit:
-        choose one with ``segment(...)`` and give that segment's triangle
-        (``Triangle.select``).
+        which give any level. Over segments, name the
+        segment by key; ``completed_frame`` gives every segment's.
         
         Parameters
         ----------
@@ -3572,6 +3571,9 @@ class BayesOdpFits:
             Percentile levels, each in ``[0, 1]``; by default the model's
             ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
             them).
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -3583,9 +3585,29 @@ class BayesOdpFits:
             If the fit kept neither a summary (empty ``cell_levels``) nor
             its cells.
         ValueError
-            If the fit has several segments, a level is outside ``[0, 1]`` or, without the cells,
+            If the fit has several segments and no key names one, a level is outside ``[0, 1]`` or, without the cells,
             not one of ``cell_levels``, or the triangle's column is not the
             one the fit was made on.
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment, each from
+        the segment's summary or its part of the cells.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the fit's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        pandas.DataFrame
         """
     @property
     def development(self, /) -> list[int]:
@@ -6359,21 +6381,23 @@ class CapeCodFit:
         The underlying chain-ladder projection, with the chain ladder's
         ultimate.
         """
-    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``): the observed
         cumulative cells of ``column`` of ``triangle``, which the fit was
         made on, and after each origin's latest age the cells the fit
         projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
-        more age). Needs a single-segment fit: choose one with
-        ``segment(...)`` and give that segment's triangle
-        (``Triangle.select``).
+        more age). Over segments, name the segment by key;
+        ``completed_frame`` gives every segment's.
         
         Parameters
         ----------
         triangle : Triangle
             The triangle the fit was made on.
         column : str
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -6382,10 +6406,73 @@ class CapeCodFit:
         Raises
         ------
         ValueError
-            If the fit has several segments, or the triangle's column is not
+            If the fit has several segments and no key names one, or the triangle's column is not
             the one the fit was made on (other origins, ages or latest
-            values; a fit of a latest diagonal has no completed triangle
-            yet).
+            values; a fit of a latest diagonal takes
+            ``completed_diagonal``).
+        """
+    def completed_diagonal(self, /, diagonal: LatestDiagonal, **keys) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) of a fit of a
+        ``LatestDiagonal`` (``fit_diagonal``): on the fit's grid, the
+        diagonal's and the pattern's ages together, each origin's latest
+        value is its only observed cell, the cells before it missing, and
+        the cells after it projected as ``completed`` projects them. The
+        column is named ``latest``.
+        
+        Parameters
+        ----------
+        diagonal : LatestDiagonal
+            The diagonal the fit was made on.
+        **keys
+            Over segments, the segment's key values (``lob="a"``).
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments and no key names one, or the
+            diagonal is not the one the fit was made on.
+        """
+    def completed_diagonal_frame(self, /, diagonal: LatestDiagonal) -> Any:
+        """
+        Every segment's completed triangle of a fit of a ``LatestDiagonal``
+        in one long table (``pandas.DataFrame``), the key columns first; see
+        ``completed_diagonal``.
+        
+        Parameters
+        ----------
+        diagonal : LatestDiagonal
+            The diagonal the fit was made on.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        
+        Returns
+        -------
+        pandas.DataFrame
+        
+        Raises
+        ------
+        ValueError
+            If the triangle has other keys, lacks a segment of the fit, or
+            a segment's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -7744,21 +7831,23 @@ class ChainLadderFit:
         """
         Age-to-ultimate factors, one per age, including the tail.
         """
-    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``): the observed
         cumulative cells of ``column`` of ``triangle``, which the fit was
         made on, and after each origin's latest age the cells the fit
         projects, ``latest * cdf(latest age) / cdf(age)``, ending at the fit's ultimate (with a tail at one
-        more age). Needs a single-segment fit: choose one with
-        ``segment(...)`` and give that segment's triangle
-        (``Triangle.select``).
+        more age). Over segments, name the segment by key;
+        ``completed_frame`` gives every segment's.
         
         Parameters
         ----------
         triangle : Triangle
             The triangle the fit was made on.
         column : str
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -7767,10 +7856,10 @@ class ChainLadderFit:
         Raises
         ------
         ValueError
-            If the fit has several segments, or the triangle's column is not
+            If the fit has several segments and no key names one, or the triangle's column is not
             the one the fit was made on (other origins, ages or latest
-            values; a fit of a latest diagonal has no completed triangle
-            yet).
+            values; a fit of a latest diagonal takes
+            ``completed_diagonal``).
         
         Examples
         --------
@@ -7778,6 +7867,69 @@ class ChainLadderFit:
         >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
         >>> ChainLadder().fit(tri, "paid").completed(tri, "paid").values
         [[100.0, 150.0], [200.0, 300.0]]
+        """
+    def completed_diagonal(self, /, diagonal: LatestDiagonal, **keys) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) of a fit of a
+        ``LatestDiagonal`` (``fit_diagonal``): on the fit's grid, the
+        diagonal's and the pattern's ages together, each origin's latest
+        value is its only observed cell, the cells before it missing, and
+        the cells after it projected as ``completed`` projects them. The
+        column is named ``latest``.
+        
+        Parameters
+        ----------
+        diagonal : LatestDiagonal
+            The diagonal the fit was made on.
+        **keys
+            Over segments, the segment's key values (``lob="a"``).
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments and no key names one, or the
+            diagonal is not the one the fit was made on.
+        """
+    def completed_diagonal_frame(self, /, diagonal: LatestDiagonal) -> Any:
+        """
+        Every segment's completed triangle of a fit of a ``LatestDiagonal``
+        in one long table (``pandas.DataFrame``), the key columns first; see
+        ``completed_diagonal``.
+        
+        Parameters
+        ----------
+        diagonal : LatestDiagonal
+            The diagonal the fit was made on.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        
+        Returns
+        -------
+        pandas.DataFrame
+        
+        Raises
+        ------
+        ValueError
+            If the triangle has other keys, lacks a segment of the fit, or
+            a segment's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -8445,7 +8597,7 @@ class ClarkFit:
         The volume-weighted chain ladder of the same column, with the chain
         ladder's ultimate.
         """
-    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``) by the growth curve:
         the observed cumulative cells of ``column`` of ``triangle``, which
@@ -8457,15 +8609,17 @@ class ClarkFit:
         period past the oldest, holding the ultimate. Each projected cell
         carries its standard error (``prediction_error``): process and
         delta-method parameter error of the emergence up to the cell, the
-        last cell's the origin's ``standard_error``. Needs a single-segment
-        fit: choose one with ``segment(...)`` and give that segment's
-        triangle.
+        last cell's the origin's ``standard_error``. Over segments, name the segment by key; ``completed_frame`` gives
+        every segment's.
         
         Parameters
         ----------
         triangle : Triangle
             The triangle the fit was made on.
         column : str
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -8474,8 +8628,30 @@ class ClarkFit:
         Raises
         ------
         ValueError
-            If the fit has several segments, or the triangle's column is not
+            If the fit has several segments and no key names one, or the triangle's column is not
             the one the fit was made on.
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        
+        Returns
+        -------
+        pandas.DataFrame
+        
+        Raises
+        ------
+        ValueError
+            If the triangle has other keys, lacks a segment of the fit, or
+            a segment's column is not the one the fit was made on.
         """
     @property
     def covariance(self, /) -> list[list[float]]:
@@ -10242,6 +10418,28 @@ class CompartmentalFits:
         ValueError
             As ``CompartmentalFit.completed``, or for key values that choose
             no one segment.
+        """
+    def completed_frame(self, /, response: str = "paid", levels: Sequence[float] |None = None) -> Any:
+        """
+        Every segment's completed triangle of one response in one long
+        table (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        response : str
+            As ``completed``.
+        levels : list of float or None
+            Percentile levels in ``[0, 1]``; the default is 5%, 50% and 95%.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        
+        Raises
+        ------
+        ValueError
+            As ``completed``.
         """
     @property
     def diagnostics(self, /) -> dict:
@@ -16565,21 +16763,23 @@ class ExpectedLossFit:
         The underlying chain-ladder projection, with the chain ladder's
         ultimate.
         """
-    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``): the observed
         cumulative cells of ``column`` of ``triangle``, which the fit was
         made on, and after each origin's latest age the cells the fit
         projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
-        more age). Needs a single-segment fit: choose one with
-        ``segment(...)`` and give that segment's triangle
-        (``Triangle.select``).
+        more age). Over segments, name the segment by key;
+        ``completed_frame`` gives every segment's.
         
         Parameters
         ----------
         triangle : Triangle
             The triangle the fit was made on.
         column : str
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -16588,10 +16788,73 @@ class ExpectedLossFit:
         Raises
         ------
         ValueError
-            If the fit has several segments, or the triangle's column is not
+            If the fit has several segments and no key names one, or the triangle's column is not
             the one the fit was made on (other origins, ages or latest
-            values; a fit of a latest diagonal has no completed triangle
-            yet).
+            values; a fit of a latest diagonal takes
+            ``completed_diagonal``).
+        """
+    def completed_diagonal(self, /, diagonal: LatestDiagonal, **keys) -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) of a fit of a
+        ``LatestDiagonal`` (``fit_diagonal``): on the fit's grid, the
+        diagonal's and the pattern's ages together, each origin's latest
+        value is its only observed cell, the cells before it missing, and
+        the cells after it projected as ``completed`` projects them. The
+        column is named ``latest``.
+        
+        Parameters
+        ----------
+        diagonal : LatestDiagonal
+            The diagonal the fit was made on.
+        **keys
+            Over segments, the segment's key values (``lob="a"``).
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the fit has several segments and no key names one, or the
+            diagonal is not the one the fit was made on.
+        """
+    def completed_diagonal_frame(self, /, diagonal: LatestDiagonal) -> Any:
+        """
+        Every segment's completed triangle of a fit of a ``LatestDiagonal``
+        in one long table (``pandas.DataFrame``), the key columns first; see
+        ``completed_diagonal``.
+        
+        Parameters
+        ----------
+        diagonal : LatestDiagonal
+            The diagonal the fit was made on.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        
+        Returns
+        -------
+        pandas.DataFrame
+        
+        Raises
+        ------
+        ValueError
+            If the triangle has other keys, lacks a segment of the fit, or
+            a segment's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -26067,7 +26330,7 @@ class MackBootstrapFit:
         ``centre_residuals=True``, the default, without a tail or with a
         constant one (an estimated tail's refit has its own mean).
         """
-    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``) with each projected
         cell's spread: the mean, standard deviation and percentiles at
@@ -26077,9 +26340,9 @@ class MackBootstrapFit:
         a tail the grid has one more age. It reads the summary the fit kept
         at its bootstrap's ``cell_levels`` (5%, 50% and 95% by default) when
         that has every level asked for, otherwise the cells of
-        ``fit(..., cells=True)``, which give any level. Needs a
-        single-segment fit: choose one with ``segment(...)`` and give that
-        segment's triangle (``Triangle.select``).
+        ``fit(..., cells=True)``, which give any level. Over
+        segments, name the segment by key; ``completed_frame`` gives every
+        segment's.
         
         Parameters
         ----------
@@ -26090,6 +26353,9 @@ class MackBootstrapFit:
             Percentile levels, each in ``[0, 1]``; by default the bootstrap's
             ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
             them).
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -26101,9 +26367,29 @@ class MackBootstrapFit:
             If the fit kept neither a summary (empty ``cell_levels``) nor
             its cells.
         ValueError
-            If the fit has several segments, a level is outside ``[0, 1]``
+            If the fit has several segments and no key names one, a level is outside ``[0, 1]``
             or, without the cells, not one of ``cell_levels``, or the
             triangle's column is not the one the fit was made on.
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment, each from
+        the segment's summary or its part of the cells.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the fit's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        pandas.DataFrame
         """
     @property
     def development(self, /) -> list[int]:
@@ -26438,7 +26724,7 @@ class MackFit:
             them), or the latest values do not lie on one calendar diagonal
             with one new origin per period.
         """
-    def completed(self, /, triangle: Triangle, column: str) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``): the observed
         cumulative cells of ``column`` of ``triangle``, which the fit was
@@ -26449,15 +26735,17 @@ class MackFit:
         (``prediction_error``): the recursions of ``standard_error`` stopped
         at the cell's age, so each row's last cell carries the origin's
         standard error. No percentiles: ``MackBootstrap`` gives those.
-        Needs a single-segment fit: choose one with
-        ``segment(...)`` and give that segment's triangle
-        (``Triangle.select``).
+        Over segments, name the segment by key;
+        ``completed_frame`` gives every segment's.
         
         Parameters
         ----------
         triangle : Triangle
             The triangle the fit was made on.
         column : str
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -26466,10 +26754,32 @@ class MackFit:
         Raises
         ------
         ValueError
-            If the fit has several segments, or the triangle's column is not
+            If the fit has several segments and no key names one, or the triangle's column is not
             the one the fit was made on (other origins, ages or latest
-            values; a fit of a latest diagonal has no completed triangle
-            yet).
+            values; a fit of a latest diagonal takes
+            ``completed_diagonal``).
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        
+        Returns
+        -------
+        pandas.DataFrame
+        
+        Raises
+        ------
+        ValueError
+            If the triangle has other keys, lacks a segment of the fit, or
+            a segment's column is not the one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
@@ -27903,14 +28213,16 @@ class MeyersFits:
         """
         Number of chains of a single-segment fit.
         """
-    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``) with each projected
         cell's spread over the posterior predictive simulations, as
         ``BayesOdpFit.completed``: from the summary the fit kept at the
         model's ``cell_levels`` (5%, 50% and 95% by default) when that has
         every level asked for, otherwise from the cells of
-        ``fit_segments(..., cells=True)``, for a fit of one segment. Each row ends at the mean simulated ultimate.
+        ``fit_segments(..., cells=True)``. Each row ends at the mean
+        simulated ultimate. Over segments, name the segment by key;
+        ``completed_frame`` gives every segment's.
         
         Parameters
         ----------
@@ -27921,6 +28233,9 @@ class MeyersFits:
         levels : list of float, optional
             Percentile levels, each in ``[0, 1]``; by default the model's
             ``cell_levels``.
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -27934,8 +28249,28 @@ class MeyersFits:
         ValueError
             If a level is outside ``[0, 1]`` or, without the cells, not one
             of ``cell_levels``, or the triangle's column is not the one the
-            fit was made on, or the fit has several
-            segments (choose one with ``segment``).
+            fit was made on, or the fit has several segments and no key
+            names one.
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment, each from
+        the segment's summary or its part of the cells.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the fit's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        pandas.DataFrame
         """
     @property
     def development(self, /) -> list[int]:
@@ -28755,7 +29090,7 @@ class MunichFit:
         """
         The separate chain ladder's paid ultimate per origin.
         """
-    def completed(self, /, triangle: Triangle, column: str |None = None, *, response: str = "paid") -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str |None = None, *, response: str = "paid", **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``) of paid or incurred:
         the observed cumulative cells of ``column`` of ``triangle``, which
@@ -28764,8 +29099,9 @@ class MunichFit:
         each factor corrected by the ratio's residual, each row ending at
         ``ultimate_paid`` or ``ultimate_incurred``. With a tail on either
         column the grid has one more age, one development period past the
-        oldest. No standard error per cell: the method gives none. Needs a
-        single-segment fit: choose one with ``segment(...)``.
+        oldest. No standard error per cell: the method gives none. Over
+        segments, name the segment by key; ``completed_frame`` gives every
+        segment's.
         
         Parameters
         ----------
@@ -28776,6 +29112,9 @@ class MunichFit:
             response's name) by default.
         response : str
             ``"paid"`` (the default) or ``"incurred"``.
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -28784,8 +29123,28 @@ class MunichFit:
         Raises
         ------
         ValueError
-            If ``response`` is neither, the fit has several segments, or the
-            triangle's column is not the one the fit was made on.
+            If ``response`` is neither, the fit has several segments and no
+            key names one, or the triangle's column is not the one the fit
+            was made on.
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str |None = None, *, response: str = "paid") -> Any:
+        """
+        Every segment's completed triangle of ``response`` in one long
+        table (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str, optional
+            The column of ``response``, by default its name.
+        response : str
+            ``"paid"`` (the default) or ``"incurred"``.
+        
+        Returns
+        -------
+        pandas.DataFrame
         """
     @property
     def development(self, /) -> list[int]:
@@ -29990,7 +30349,7 @@ class OdpBootstrapFit:
         The deterministic volume-weighted chain ladder the bootstrap is
         centred on, with the bootstrap's tail.
         """
-    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None, **keys) -> CompletedTriangle:
         """
         The completed triangle (``CompletedTriangle``) with each projected
         cell's spread: the mean, standard deviation and percentiles at
@@ -30000,9 +30359,9 @@ class OdpBootstrapFit:
         a tail the grid has one more age. It reads the summary the fit kept
         at its bootstrap's ``cell_levels`` (5%, 50% and 95% by default) when
         that has every level asked for, otherwise the cells of
-        ``fit(..., cells=True)``, which give any level. Needs a
-        single-segment fit: choose one with ``segment(...)`` and give that
-        segment's triangle (``Triangle.select``).
+        ``fit(..., cells=True)``, which give any level. Over
+        segments, name the segment by key; ``completed_frame`` gives every
+        segment's.
         
         Parameters
         ----------
@@ -30013,6 +30372,9 @@ class OdpBootstrapFit:
             Percentile levels, each in ``[0, 1]``; by default the bootstrap's
             ``cell_levels`` (0.05, 0.5 and 0.95 from cells kept without
             them).
+        **keys
+            Over segments, the segment's key values (``lob="a"``), as in
+            ``segment``; the whole triangle or that segment's then serves.
         
         Returns
         -------
@@ -30024,9 +30386,29 @@ class OdpBootstrapFit:
             If the fit kept neither a summary (empty ``cell_levels``) nor
             its cells.
         ValueError
-            If the fit has several segments, a level is outside ``[0, 1]``
+            If the fit has several segments and no key names one, a level is outside ``[0, 1]``
             or, without the cells, not one of ``cell_levels``, or the
             triangle's column is not the one the fit was made on.
+        """
+    def completed_frame(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None) -> Any:
+        """
+        Every segment's completed triangle in one long table
+        (``pandas.DataFrame``): the key columns, then the columns of
+        ``CompletedTriangle.to_frame()``, segment after segment, each from
+        the segment's summary or its part of the cells.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on, every segment of it.
+        column : str
+        levels : list of float, optional
+            Percentile levels, each in ``[0, 1]``; by default the fit's
+            ``cell_levels``.
+        
+        Returns
+        -------
+        pandas.DataFrame
         """
     @property
     def development(self, /) -> list[int]:

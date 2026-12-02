@@ -3,11 +3,14 @@
 \name{completed}
 \alias{completed}
 \alias{completed_triangle}
+\alias{completed_frame}
 \title{The completed triangle of a fit}
 \usage{
 completed(fit, triangle, column = NULL, levels = NULL, ...)
 
 completed_triangle(ptr)
+
+completed_frame(fit, triangle, column = NULL, levels = NULL, ...)
 }
 \arguments{
 \item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{clark_fit}, \link{munich_fit}, \link{paid_incurred_fit}, \link{expected_loss_fit},
@@ -17,8 +20,9 @@ completed_triangle(ptr)
 \link{meyers_fits}, \link{odp_glm_fit}, \link{apc_glm_fit}, \link{compartmental_fit},
 \link{compartmental_fits}, \link{disposal_fit} or \link{case_outstanding_fit}.}
 
-\item{triangle}{The \link{triangle} the fit was made on; not needed for a
-compartmental, disposal or case outstanding fit.}
+\item{triangle}{The \link{triangle} the fit was made on, or the
+\link{latest_valuation} a chain ladder or expected-loss method was fitted
+to; not needed for a compartmental, disposal or case outstanding fit.}
 
 \item{column}{The column the fit was made on; by default the triangle's
 only column.}
@@ -31,9 +35,9 @@ without them).}
 For a \link{munich_fit} or \link{paid_incurred_fit}, \code{response} (\code{"paid"} or
 \code{"incurred"}). For a
 disposal or case outstanding fit, \code{response}. For a
-compartmental fit, \code{response}, and over segments the segment's
-key values (\code{lob = "A"}). For an \link{odp_glm_fit} or \link{apc_glm_fit},
-\code{n_sims} and \code{seed}. Otherwise unused.}
+compartmental fit, \code{response}. Over segments the segment's key values
+(\code{lob = "A"}). For an \link{odp_glm_fit} or \link{apc_glm_fit}, \code{n_sims} and
+\code{seed}. Otherwise unused.}
 }
 \value{
 A \code{completed_triangle} with the properties \code{column}, \code{origins},
@@ -48,7 +52,8 @@ matrix, \code{NA} off the projected cells), \code{NULL} from the others.
 \code{as.data.frame()} gives one row per cell with a value: \code{origin},
 \code{development}, \code{value}, \code{incremental}, \code{projected} (1 or 0), from Mack, Clark or a GLM
 \code{rmsep}, and from a bootstrap \code{std_dev} and one column per level
-(\code{q05}, \code{q50}, \code{q95}), \code{NA} on observed rows.
+(\code{q05}, \code{q50}, \code{q95}), \code{NA} on observed rows. \code{completed_frame()}
+returns that data frame for every segment, with the key columns first.
 }
 \description{
 The observed cumulative cells of a triangle column and, after each
@@ -99,9 +104,22 @@ simulations at or below it. The fit keeps them at its \code{cell_levels} (5\%,
 50\% and 95\% by default) without the draws; other levels need the cells
 (\code{cells = TRUE}), and a fit with neither has nothing to read them from.
 
-The fit must have one segment: choose one with \code{segment()} and give that
-segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments
-and the other methods come later (issues #1249 and #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
+Over segments, name the segment by key in \code{...} (\code{lob = "a"}), as in
+\code{segment()}, and give the whole triangle (or that segment's,
+\link[=subset.triangle]{subset()}); a fit of one segment needs no key.
+\code{completed_frame()} gives every segment's cells in one data frame, the
+key columns first, then \code{as.data.frame()}'s columns, segment after
+segment; on a fit of one segment it is \code{as.data.frame(completed(...))}.
+This holds for the chain ladder, Mack, Clark, Munich, the expected-loss
+methods, both bootstraps, \code{\link[=bayes_odp_segments]{bayes_odp_segments()}}, \code{\link[=meyers_segments]{meyers_segments()}}
+and \link{compartmental_fits}.
+
+A \link{chain_ladder_fit}, \link{expected_loss_fit} or \link{cape_cod_fit} fitted to a
+\link{latest_valuation} takes that latest valuation as \code{triangle}: its rows
+run over the fit's grid (the latest values' ages and the pattern's
+together), each origin's latest value the only observed cell, the cells
+before it missing, and the cells after it projected as from a triangle;
+the column is named \code{latest}. A \link{hierarchical_bf_fit} gives one program's triangle:
 give that program's triangle, or the fit's own (a triangle or a named
 list, as \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} takes) with \code{program} its label. Its
 rows run to the fit's last age, past a thin program's own ages. Meyers'
