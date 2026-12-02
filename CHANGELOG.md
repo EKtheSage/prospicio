@@ -7,6 +7,260 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-02)
+
+### Breaking changes
+
+- Reserving (Rust): `prospicio_reserving::Error` has a new variant,
+  `Completed`, for the completed triangle (breaking for an exhaustive
+  match) (#1245, #1254).
+- `prospicio_pricing::earned::Date::plus_days` returns `Result<Date>` and
+  fails when the date would fall outside 0001-01-01 to 9999-12-31, the
+  years `Date::new` accepts; it used to wrap through `i32` and make dates
+  whose `year_fraction` panicked (#1208).
+- ESG (Rust, Python, R): `Svensson::spot`, `forward` and `discount` return
+  NaN at a negative or NaN maturity instead of clamping it to 0, which gave
+  the short rate for NaN and a discount factor above 1 for a negative
+  maturity (#1209).
+- Models: the scoring metrics refuse inputs they used to score silently.
+  `metrics::deviance` and `Family::unit_deviance` treat a missing or
+  infinite response, or one outside the family's range, as undefined
+  (an inverse Gaussian response of -1 used to score 0, a negative Poisson
+  response at a zero mean minus infinity), and refuse negative or
+  non-finite weights; `ks_uniform`, `pit_histogram` and `pit_from_draws`
+  refuse values outside [0, 1]; `roc` and `confusion_matrix` refuse a NaN
+  or infinite score (so `roc`'s first threshold, +inf, given to
+  `confusion_matrix`, predicts nothing positive, as its point on the curve
+  does) and `confusion_matrix` a NaN threshold, while an infinite
+  threshold is kept; and the other metrics refuse NaN or infinite losses,
+  predictions, draws, exposures, premiums and weights. `Glm::fit` and
+  `Gam::fit` refuse a tolerance that is not finite and positive,
+  `max_iterations` of 0 and a fixed dispersion that is not finite and
+  positive, and so do `NegativeBinomialGlm`, `DoubleGlm`, `Glmm` and
+  `ElasticNet` for their tolerance and `max_iterations` (the elastic net
+  used to accept an infinite tolerance) (#1212).
+- Reserving: `ifrs17::Group::recognise` and
+  `ifrs17::reinsurance::ReinsuranceHeld::recognise` refuse coverage units
+  whose length differs from the cash flows' periods with
+  `Error::LengthMismatch`, as `Group::add_contracts` already did (#1210).
+- Aggregate: `Hawkes::event_set` asks `Sync` of its severity, as
+  `simulate_events` does, since its years now run in parallel; every
+  distribution of `prospicio-prob` is `Sync`, and an R function as the
+  severity still runs the years in order (#1218).
+- R: `book_occurrence_ledger()` refuses a retrospectively rated
+  `pnl_book(retro = )` with "a retrospectively rated book buys no cover
+  here", as `book_occurrence_peel()` and Rust do; it used to drop the
+  retro and book the occurrence covers on a fixed premium (#1229).
+- Aggregate (Rust): on a walk or a peel, a book with a `Panel` no longer
+  has the single `reinsurance bad debt` group of #1215 after the covers;
+  each cover's group carries its own `<cover> bad debt` leg instead, so a
+  lookup of the `reinsurance bad debt` row, or of the group, on those
+  faces finds nothing (the consolidated face keeps the row). A book with a
+  panel whose premium, loss or expense is labelled `reinsurance bad debt`
+  or `<layer> bad debt` is refused on every face (#1226).
+- R `earned_exposure()` and `in_force_amount()` refuse a `changes` (or
+  `audits`) argument that is not a data frame with exactly the columns
+  `policy`, `date` and `amount`, or whose `policy` is a factor, text or NA:
+  a factor's level codes booked a change to the wrong policy, and a
+  misnamed column was ignored (#1230).
+- Aggregate (JavaScript): a seed given as a number (`EventSet.fromYears`,
+  `Panel.apply`, `byReinsurer` and the new term methods) must be a safe
+  integer, 0 to `Number.MAX_SAFE_INTEGER`; 2^53, which was accepted, now
+  throws, since 2^53 + 1 reads as the same number (#1222).
+- Aggregate (JavaScript): a seed or a count of years (`nYears`) that is not
+  a number, such as `"2"`, `true`, `false`, `null`, an object or a
+  `BigInt`, throws a `TypeError` instead of being converted to a number
+  (`"2"` was read as 2, `true` as 1 and `null` as 0); an omitted seed is
+  still 0, and `nYears` must be at least 1 (#1228).
+
+### Reserving
+
+- `Triangle::grain` marks a coarsened cell observed only if every sub-origin
+  that has reported by its valuation is observed at that valuation, so a
+  missing diagonal, an unobserved coarsened period or one sub-origin's
+  missing cell stays missing instead of repeating the last cumulative value
+  or counting as nil (a Chain Ladder reserve of 240 had become 80); a
+  sub-origin with no rows or no cell yet still adds nothing (#1210).
+- `ifrs17::Group::add_contracts` adds the new contracts' own measurement to
+  the allocated present value, so the accumulated OCI does not jump when
+  they join, and from then on accretes it at the averaged locked-in curve's
+  rates times a constant: under the OCI option the finance expense in profit
+  or loss stays a smooth accretion, the gap between the two measurements
+  runs off over the group's life, and the periods' OCI sums to nil (B130(b))
+  (#1210).
+- `Separation` and `ApcGlm` check that every consecutive age and origin is one
+  origin period apart, not only the first two ages (#1210).
+- The completed triangle of a fit, in Rust: `completed(triangle, column)` on
+  `ChainLadderFit`, `MackFit`, `ExpectedLossFit` and `CapeCodFit` returns a
+  `CompletedTriangle`, the observed cumulative cells and the projected ones
+  below the diagonal, each row ending at the fit's ultimate (with a tail at
+  one more age); on an `OdpBootstrapFit` or `MackBootstrapFit` from
+  `fit_with_cells`, `completed(triangle, column, levels)` also gives each
+  projected cell's standard deviation and percentiles (5%, 50% and 95% by
+  default). chainladder-python's `full_triangle_` is matched on GenIns and
+  the CAS workers' compensation triangle. `Error` gains the variant
+  `Completed` (breaking for an exhaustive match) (#1245, #1254).
+- The completed triangle in Python and R: `CompletedTriangle` from
+  `fit.completed(triangle, column)` (and `levels=` on the bootstraps), and
+  R's `completed(fit, triangle)` returning a `completed_triangle`; each
+  needs a fit of one segment. In Rust, `OdpBootstrapFits::completed` and
+  `MackBootstrapFits::completed` (#1253, #1254).
+- The ODP and Mack bootstraps keep each projected cell's mean, standard
+  deviation and percentiles by default, without the draws, so
+  `completed(triangle, column)` works on a plain `fit`: `cell_levels` on
+  `OdpBootstrap` and `MackBootstrap` (Rust, Python and R's
+  `odp_bootstrap()` and `mack_bootstrap()`) sets the levels, 5%, 50% and
+  95% by default, and an empty list turns the summaries off. The reserves
+  are the same, bit for bit; a fit takes longer and holds the cells while
+  it runs (on a 40 x 40 quarterly triangle at 10,000 simulations, about
+  0.25 s and 60 MB more). The summaries are saved in the fit's JSON. The
+  new public fields `cell_levels`, `cell_summary` and `cell_summaries` break
+  a struct literal without `..Default::default()` (#1246).
+- `BayesOdp` gives a completed triangle: `completed(triangle, column,
+  levels)` on `BayesOdpFit` and `BayesOdpFits` (one segment), each
+  projected cell's mean, standard deviation and percentiles over the
+  posterior predictive simulations, kept at `cell_levels` (5%, 50% and 95%
+  by default) without the draws. `fit_with_cells` and
+  `fit_segments_with_cells` keep every future cell's draws in `cells`;
+  Python's `fit(..., cells=True)` and R's `bayes_odp(cells = TRUE)`. The
+  reserves are the same, bit for bit. New public fields `cell_levels`,
+  `cells`, `cell_summary` and `cell_summaries` break a struct literal
+  without `..Default::default()` (#1247).
+- `BayesBf` gives a completed triangle as `BayesOdp` does: `cell_levels`,
+  `fit_with_cells` and `completed` on `BayesBfFit`; Python's
+  `BayesBf(cell_levels=...)` and `fit(..., cells=True)`, R's
+  `bayes_bf(cells = TRUE, cell_levels = ...)`. New public fields
+  `cell_levels`, `cells` and `cell_summary` (#1247).
+- `BayesBfNormalised` gives a completed triangle as `BayesOdp` does:
+  `cell_levels`, `fit_with_cells` (with an optional pattern prior) and
+  `completed` on `BayesBfNormalisedFit`; Python's `fit(..., cells=True)`
+  and R's `bayes_bf_normalised(cells = TRUE)`. New public fields
+  `cell_levels`, `cells` and `cell_summary` (#1247).
+- `HierarchicalBf` gives a completed triangle per program:
+  `cell_levels`, `fit_with_cells`, `cell_summary` on each program, `cells`
+  and `completed` on `HierarchicalBfFit`, a thin program's rows running to
+  the panel's last age. Python's `HierarchicalBf(cell_levels=...)`,
+  `fit(..., cells=True)` and `completed(triangle, column, program=...)`;
+  R's `bayes_hierarchical_bf(cells = TRUE, cell_levels = ...)` and
+  `completed(fit, triangle, column, program = ...)`. New public fields
+  `cell_levels`, `cells` and `cell_summary` (#1247).
+- Meyers' CRC, CSR and CAY give a completed triangle: the models draw
+  only each origin's ultimate, so a simulation's reserve is spread over
+  the origin's future ages along its posterior draw's pattern.
+  `cell_levels`, `fit_with_cells`, `fit_segments_with_cells` and
+  `completed` on `MeyersFit` and `MeyersFits`; Python's
+  `Meyers(cell_levels=...)` and `fit(..., cells=True)`; R's
+  `meyers(cells = TRUE, cell_levels = ...)` and `meyers_segments()`. New
+  public fields `cell_levels`, `cells`, `cell_summary` and
+  `cell_summaries` (#1247).
+- The compartmental model gives a completed triangle of paid and of its
+  second response (the outstanding, or the incurred as fitted) from its
+  observed cells and the posterior predictive cells it always keeps, on
+  the square's ages, at any percentile levels: `completed(response,
+  levels)` on `CompartmentalFit` and `CompartmentalFits` (one segment by
+  its keys); Python's `fit.completed("paid")` and
+  `fits.completed("outstanding", lob="a")`; R's
+  `completed(fit, response = "paid")`. An origin with no observed cell is
+  projected from its first age. New public type `CompartmentalResponse`
+  (#1247).
+- The ODP GLM and the APC GLM give a completed triangle: the latest plus
+  the fitted future increments, each projected cell with its analytic
+  prediction error (the new `CompletedTriangle::prediction_error` and the
+  long table's `rmsep` column), and with `completed_simulated` (Python's
+  and R's `levels` or `n_sims`) each cell's standard deviation and
+  percentiles from `predict_distribution`, the draws not kept. New public
+  field `CompletedTriangle::prediction_error` (#1248).
+- Mack's completed triangle gives each projected cell its Mack standard
+  error in `prediction_error` (Rust, Python and R), the recursions of the
+  origin's standard error stopped at the cell's age, each row's last cell
+  the origin's `standard_error`; it matches R ChainLadder's `Mack.S.E`
+  (#1249).
+- Clark's LDF and Cape Cod methods give a completed triangle:
+  `completed(triangle, column)` on `ClarkFit` (Python's
+  `fit.completed(triangle, column)`, R's `completed(fit, triangle)`), each
+  reserve emerging by the fitted growth curve, an age past the oldest for
+  the ultimate unless `max_age` is the last age, and each projected cell's
+  standard error in `prediction_error`, the last cell's the origin's
+  (#1249).
+- The Munich chain ladder gives a completed triangle of paid and of
+  incurred: `completed_paid(triangle, column)` and
+  `completed_incurred(triangle, column)` on `MunichFit` (Python's
+  `fit.completed(triangle, response="incurred")`, R's
+  `completed(fit, triangle, response = "incurred")`), both columns
+  developed together by the Munich projection, each row ending at the
+  Munich ultimate; it matches R ChainLadder's `MCLPaid` and `MCLIncurred`
+  (#1249).
+- The paid-incurred chain gives a completed paid triangle:
+  `completed(triangle, paid)` on `PicFit` (Python's
+  `PaidIncurredFit.completed(triangle, "paid")`, R's
+  `completed(fit, triangle, "paid")`), each future paid cell its posterior
+  mean given the latest paid and incurred, with its prediction error in
+  `prediction_error`, each row ending at the fit's ultimate and `std_err`
+  (#1249).
+- The disposal rate method and case outstanding development give a
+  completed triangle: `completed(triangle, column)` on `DisposalFit` and
+  `CaseOutstandingFit` (paid), `DisposalFit::completed_counts` (closed
+  counts) and `CaseOutstandingFit::completed_incurred` (incurred), each
+  with the method's step to ultimate as one more age; Python's methods of
+  the same names, and R's `completed(fit, response = "paid")` on a
+  `disposal_fit` or `case_outstanding_fit`, which now keep their completed
+  triangles (new properties `completed_paid`, `completed_counts`,
+  `completed_incurred`). Frequency-severity projects ultimates only (#1249).
+- The paid-incurred chain also completes its incurred triangle:
+  `PicFit::completed_incurred(triangle, incurred)` (Python's
+  `fit.completed(triangle, response="incurred")`, R's
+  `completed(fit, triangle, response = "incurred")`), each future incurred
+  cell its posterior mean given the latest paid and incurred, with its
+  prediction error, each row ending at the fit's ultimate and `std_err`.
+  Python's `completed` now takes `column` (default the response's name) in
+  place of `paid` (#1249).
+- Completed triangles over segments and of latest diagonals: in Rust,
+  `completed_segments` on every fit over segments (the chain ladder, Mack,
+  Clark, the expected-loss methods, Cape Cod, the ODP and Mack bootstraps,
+  `BayesOdpFits`, `MeyersFits`, `CompartmentalFits`; Munich's
+  `completed_paid_segments` and `completed_incurred_segments`) returns a
+  `SegmentFits<CompletedTriangle>`, whose `to_long` is one long table with
+  the key columns; `completed_diagonal(&diagonal)` on `ChainLadderFit`,
+  `ExpectedLossFit` and `CapeCodFit` completes a fit of a latest diagonal
+  on its pattern's grid, the latest value its only observed cell
+  (`completed_diagonal_segments` over segments). Python's `completed` takes
+  the segment's keys (`lob="a"`) and `completed_frame` gives every
+  segment's table, with `completed_diagonal` and `completed_diagonal_frame`
+  for latest diagonals; R's `completed()` takes the keys in `...`, the new
+  `completed_frame()` gives the data frame, and a `latest_valuation` in
+  `triangle` completes a fit of it (#1250).
+
+### Excel
+
+- Completed triangles on the sheet (#1251, #1272): `PRO.RES.CL.COMPLETED`,
+  `PRO.RES.MACK.COMPLETED`, `PRO.RES.EL.COMPLETED`, `PRO.RES.BF.COMPLETED`,
+  `PRO.RES.BENKTANDER.COMPLETED`, `PRO.RES.CAPECOD.COMPLETED`,
+  `PRO.RES.ODP.COMPLETED`, `PRO.RES.MACK.BOOT.COMPLETED`,
+  `PRO.RES.BAYES.ODP.COMPLETED` and `PRO.RES.BAYES.BF.COMPLETED`. Each
+  takes its model function's arguments in the same order and returns the
+  fit's grid of observed and projected cells, one statistic at a time:
+  the value (the mean for the simulated models), the increments, each
+  cell's status, Mack's standard error per cell, and for the bootstraps
+  and the Bayesian fits each projected cell's SD and its percentiles at
+  the `levels` asked for (5%, 50% and 95% if omitted), one grid per level.
+- The Excel add-in's percentile headings tell apart levels that agree to
+  four decimals: `PRO.RES.ODP`, `PRO.RES.MACK.BOOT`, the CDR exhibits, the
+  Bayesian functions and the completed triangles head 0.5 and 0.5000001 as
+  `P50` and `P50.00001`, where both were `P50` (#1272). Other headings are
+  unchanged.
+
+### Guides
+
+- The completed triangle in the reserving guides (#1252):
+  `reserving-methods` shows the chain ladder's completed triangle, each
+  cell's status, and the Mack bootstrap's mean, standard deviation and 5%,
+  50% and 95% of each projected cell; `reserving-friedland` completes XYZ
+  Insurer's paid triangle by the development and Bornhuetter-Ferguson
+  techniques; `reserving-meyers` checks CRC's completed triangle against the
+  known lower triangle of group 353. Each has its R twin.
+- `reserving-methods.qmd`, the R twin of `reserving-methods.md`, with the
+  same sections, data and numbers (#1252).
+
 ### Aggregate and reinsurance
 
 - `ProjectionPaths::breach` fails on a required capital that is not
@@ -119,123 +373,121 @@ under "Unreleased" until then.
   that a `"panel"` that is `null` reads as no panel, as a missing key does,
   and that any other value that is not an object is refused; the error now
   says "the panel must be a JSON object, or null for none" (#1222).
-- JavaScript (breaking): a seed given as a number (`EventSet.fromYears`,
-  `Panel.apply`, `byReinsurer` and the new term methods) must be a safe
-  integer, 0 to `Number.MAX_SAFE_INTEGER`; 2^53, which was accepted, now
-  throws, since 2^53 + 1 reads as the same number (#1222).
-- JavaScript (breaking): a seed or a count of years (`nYears`) that is not
-  a number, such as `"2"`, `true`, `false`, `null`, an object or a
-  `BigInt`, throws a `TypeError` instead of being converted to a number
-  (`"2"` was read as 2, `true` as 1 and `null` as 0); an omitted seed is
-  still 0, and `nYears` must be at least 1 (#1228).
-
-### Breaking changes
-
-- `prospicio_pricing::earned::Date::plus_days` returns `Result<Date>` and
-  fails when the date would fall outside 0001-01-01 to 9999-12-31, the
-  years `Date::new` accepts; it used to wrap through `i32` and make dates
-  whose `year_fraction` panicked (#1208).
-- ESG (Rust, Python, R): `Svensson::spot`, `forward` and `discount` return
-  NaN at a negative or NaN maturity instead of clamping it to 0, which gave
-  the short rate for NaN and a discount factor above 1 for a negative
-  maturity (#1209).
-- Models: the scoring metrics refuse inputs they used to score silently.
-  `metrics::deviance` and `Family::unit_deviance` treat a missing or
-  infinite response, or one outside the family's range, as undefined
-  (an inverse Gaussian response of -1 used to score 0, a negative Poisson
-  response at a zero mean minus infinity), and refuse negative or
-  non-finite weights; `ks_uniform`, `pit_histogram` and `pit_from_draws`
-  refuse values outside [0, 1]; `roc` and `confusion_matrix` refuse a NaN
-  or infinite score (so `roc`'s first threshold, +inf, given to
-  `confusion_matrix`, predicts nothing positive, as its point on the curve
-  does) and `confusion_matrix` a NaN threshold, while an infinite
-  threshold is kept; and the other metrics refuse NaN or infinite losses,
-  predictions, draws, exposures, premiums and weights. `Glm::fit` and
-  `Gam::fit` refuse a tolerance that is not finite and positive,
-  `max_iterations` of 0 and a fixed dispersion that is not finite and
-  positive, and so do `NegativeBinomialGlm`, `DoubleGlm`, `Glmm` and
-  `ElasticNet` for their tolerance and `max_iterations` (the elastic net
-  used to accept an infinite tolerance) (#1212).
-- Reserving: `ifrs17::Group::recognise` and
-  `ifrs17::reinsurance::ReinsuranceHeld::recognise` refuse coverage units
-  whose length differs from the cash flows' periods with
-  `Error::LengthMismatch`, as `Group::add_contracts` already did (#1210).
-- Aggregate: `Hawkes::event_set` asks `Sync` of its severity, as
-  `simulate_events` does, since its years now run in parallel; every
-  distribution of `prospicio-prob` is `Sync`, and an R function as the
-  severity still runs the years in order (#1218).
-- R: `book_occurrence_ledger()` refuses a retrospectively rated
-  `pnl_book(retro = )` with "a retrospectively rated book buys no cover
-  here", as `book_occurrence_peel()` and Rust do; it used to drop the
-  retro and book the occurrence covers on a fixed premium (#1229).
-- Aggregate (Rust): on a walk or a peel, a book with a `Panel` no longer
-  has the single `reinsurance bad debt` group of #1215 after the covers;
-  each cover's group carries its own `<cover> bad debt` leg instead, so a
-  lookup of the `reinsurance bad debt` row, or of the group, on those
-  faces finds nothing (the consolidated face keeps the row). A book with a
-  panel whose premium, loss or expense is labelled `reinsurance bad debt`
-  or `<layer> bad debt` is refused on every face (#1226).
-- R `earned_exposure()` and `in_force_amount()` refuse a `changes` (or
-  `audits`) argument that is not a data frame with exactly the columns
-  `policy`, `date` and `amount`, or whose `policy` is a factor, text or NA:
-  a factor's level codes booked a change to the wrong policy, and a
-  misnamed column was ignored (#1230).
-
-### Fixes
-
-- Models: a row of weight 0 adds nothing to `metrics::deviance` and
-  `mean_deviance`, even where its deviance is infinite; such a row used to
-  turn the total into NaN (0 times infinity). An undefined deviance still
-  fails at weight 0. The CANN and tabular networks' early-stopping scores
-  leave rows of weight 0 out, as their fits do (#1212).
-- The Python site's user guide sidebar sections collapse again when their
-  chevron is clicked; they used to spring back open (#1224).
-
-### Models
-
-- The GAM's effective degrees of freedom are a direct trace from forward
-  substitutions on the inverse Cholesky factor instead of the full inverse
-  of the penalized information: 2.5 to 2.8 times faster per smoothing
-  trial, the same to 1e-12 at moderate fixed smoothing parameters, and
-  more accurate at large ones, where the former `p - tr(A^-1 S)` was off
-  by up to 4e-6 relative (#1212).
-
-### Distributions and probability
-
-- `Severity::layer_third_moment` keeps its accuracy on a finite layer far
-  wider than the severity's scale (a gamma with scale 2 under a limit of
-  1e8 gave 0 instead of 48), and the macro-built layer second moment no
-  longer cancels on narrow layers far from zero. `Truncated` layer means,
-  second moments and variances are computed from the loss clamped to the
-  window, centred at its median where the inner moments would cancel, so a
-  layer variance is never negative. `Mixture::variance` and
-  `Mixture::layer_variance` use the law of total variance and are infinite
-  when a component's mean is. A NaN limit, attachment or retention now
-  gives NaN from every layer method, instead of being clamped to 0. A
-  layer narrower than a thousandth of its attachment keeps its moments
-  in every family, Grid and SizeOfLoss by exact sums (the layer 1 xs 2^54 of an exponential with mean 2^54
-  gave 0 instead of e^-1), and the default unlimited third moment of a
-  power-law tail is infinite for a tail index at most 3 and carried past
-  the underflow of the survival function above it, instead of stopping
-  at a finite subtotal (#1211).
-
-### Reserving
-
-- `Triangle::grain` marks a coarsened cell observed only if every sub-origin
-  that has reported by its valuation is observed at that valuation, so a
-  missing diagonal, an unobserved coarsened period or one sub-origin's
-  missing cell stays missing instead of repeating the last cumulative value
-  or counting as nil (a Chain Ladder reserve of 240 had become 80); a
-  sub-origin with no rows or no cell yet still adds nothing (#1210).
-- `ifrs17::Group::add_contracts` adds the new contracts' own measurement to
-  the allocated present value, so the accumulated OCI does not jump when
-  they join, and from then on accretes it at the averaged locked-in curve's
-  rates times a constant: under the OCI option the finance expense in profit
-  or loss stays a smooth accretion, the gap between the two measurements
-  runs off over the group's life, and the periods' OCI sums to nil (B130(b))
-  (#1210).
-- `Separation` and `ApcGlm` check that every consecutive age and origin is one
-  origin period apart, not only the first two ages (#1210).
+- Python and R bindings for reinsurer default over a long payout (#1231).
+  Python: `prospicio.reinsurance.Payout(shares)` with
+  `Payout.with_layer(layer, shares)` for one layer's own pattern, the
+  getters `shares`, `layers` and `periods`, and pickling; and
+  `Panel.apply_payout(result, payout, seed=0)` and
+  `Panel.by_reinsurer_payout(result, payout, seed=0)`. R:
+  `reinsurer_payout(shares)`, `payout_layer(payout, layer, shares)` (one
+  layer, or several with a list of patterns),
+  `apply_panel_payout(panel, result, payout, seed = 0)` and
+  `panel_by_reinsurer_payout(panel, result, payout, seed = 0)`. R refuses
+  a factor, character or logical pattern and `NA` or `NaN` shares, and
+  takes an integer pattern such as `1L` as a double.
+- `Panel::setoff` with a `Setoff` sets what the cedant owes a defaulted
+  reinsurer off against what the reinsurer owes it, in every method that
+  applies the panel (`apply`, `apply_term`, `apply_payout` and their
+  `by_reinsurer` forms). On each layer the cedant owes
+  `(U + RP + (W - D)^+ - K)^+`: premium given as unpaid
+  (`Setoff::unpaid_premium`), the year's reinstatement and swing-rated
+  premiums less a swing premium already paid (`swing_paid`), less the
+  ceding commission, brokerage, profit commission and no-claims bonus,
+  each read from the tower's result only when counted.
+  `Setoff::per_layer()` sets each layer's debt off against that layer's
+  recovery, and `Setoff::counterparty()` all of a reinsurer's debts
+  against all its recoveries, before the collateral. A set-off never
+  raises a credit loss, and no layer loses more than it ceded. What is
+  owed is summed with compensation, so a premium and a commission that
+  cancel do not round a small unpaid premium away. Over a
+  term each year sets off its own debts; over a long payout only a
+  default in period 1 does.
+- A panel with a set-off is written at panel format version 2, and a
+  tower's document carrying one at version 12, so that an older reader
+  refuses it; documents without a set-off are unchanged (1 and 11).
+- A layer's lines that sum to 1 only to 1e-9 are divided by their sum
+  before use (lines that sum to exactly 1 are unchanged), and a layer's
+  credit loss is cut to its ceded loss together with the reinsurers'
+  credit losses on it, so the credit loss by layer, by reinsurer and the
+  net after default agree.
+- A panel in JSON with a `"factor"` other than `null` is refused rather
+  than read as Gaussian.
+- The P&L ledger (`Book::panel`) refuses a panel with a set-off, since
+  its bad debt reads no premiums.
+- Python, R and JavaScript bindings for `Setoff` to follow (#1243).
+- `StructuralPanel` and `StructuralReinsurer`, a structural model of
+  reinsurer default: a reinsurer with market share `m` and capital `K`
+  fails in a simulated year when `m L > K` on the industry's loss `L`,
+  given by year (or by path-year over a term), with a fixed recovery or a
+  pro-rata estate's `R K / (m L)`. `apply`, `by_reinsurer`, `apply_term`
+  and `by_reinsurer_term` give the same components as `Panel`'s, take no
+  seed, and stay in default for the rest of a term with the breach year's
+  recovery. Python, R and JavaScript bindings tracked in #1242 (#1238).
+- `Panel::factor` with a `DefaultFactor` gives reinsurer default tail
+  dependence with the worst years: `DefaultFactor::student_t(df)`, a
+  Student t copula between the year's rank and each reinsurer with a
+  correlation (`rho = 0` stays independent default), or
+  `DefaultFactor::clayton(theta)`, a Clayton copula across the whole panel
+  (the correlations are not used). Each keeps every reinsurer's
+  probability of default, in every method that applies the panel (`apply`,
+  `apply_term`, `apply_payout` and their `by_reinsurer` forms, with or
+  without a `Setoff`). `DefaultFactor::Gaussian`, the default, draws as
+  before, bit for bit; `Panel::factor_model` reads the factor back.
+- A panel with a t or Clayton factor is written with a `"factor"` key at
+  panel format version 3, and a tower's document carrying one at version
+  13, with or without a set-off; documents with the Gaussian factor are
+  unchanged.
+- `DefaultFactor::student_t` takes at least 0.25 degrees of freedom:
+  below that the t quantiles leave `f64`'s range and reinsurers stop
+  keeping their probabilities of default.
+- The P&L ledger (`Book::panel`) refuses a panel with a t or Clayton
+  factor, since its bad debt averages the Gaussian factor.
+- Python, R and JavaScript bindings for `DefaultFactor` are tracked in
+  #1243.
+- Python, R and JavaScript bindings for the structural reinsurer panel
+  (#1242, #1258). Python: `prospicio.reinsurance.StructuralReinsurer(name,
+  market_share, capital, recovery, collateral=0.0, pro_rata_estate=False)`
+  and `StructuralPanel(reinsurers)` with `with_line`, `reinsurers`,
+  `apply(result, industry_loss)`, `by_reinsurer`,
+  `apply_term(result, n_years, industry_loss)` and `by_reinsurer_term`.
+  Their numbers are ints, floats or NumPy integer and float scalars, and an
+  industry loss an ordered sequence of them (a list, tuple, range, deque,
+  `UserList` or `array.array`) or an unmasked 1-D NumPy array; a `bool`, a
+  complex number, a `timedelta64`, a 0-d array, text, bytes, a dict, a set,
+  an iterator and a masked array raise `TypeError` rather than being read
+  as numbers.
+  R: `structural_reinsurer()`, `structural_panel()`,
+  `structural_panel_line()`, `apply_structural_panel()`,
+  `structural_panel_by_reinsurer()`, `apply_structural_panel_term()` and
+  `structural_panel_by_reinsurer_term()`, which refuse a factor, text, a
+  logical value, a matrix or array, `NA`, `NaN` and a vector where one value
+  is due rather than coerce them. JavaScript: `new StructuralPanel(reinsurers)`
+  from plain objects, with `withLine`, `reinsurers`, `apply`, `byReinsurer`,
+  `applyTerm` and `byReinsurerTerm`, and `EventSet.withLabels(labels)` to
+  label simulated losses (for example by peril) from JavaScript.
+- Python, R and JavaScript bindings for the set-off and the default factor
+  of a reinsurer panel (#1243, #1265). Python: `prospicio.reinsurance.Setoff`
+  (`per_layer()`, `counterparty()`, `with_reinstatement_premium()`,
+  `with_swing_premium()`, `with_ceding_commissions()`, `with_brokerage()`,
+  `with_profit_commissions()`, `with_no_claims_bonuses()`,
+  `with_unpaid_premium(layer, amount)`, `with_swing_paid(layer, amount)`,
+  getters `scope`, `counts`, `unpaid_premiums` and `swing_paid`) and
+  `DefaultFactor` (`gaussian()`, `student_t(df)`, `clayton(theta)`, getters
+  `kind`, `df` and `theta`), with `Panel.with_setoff`, `Panel.setoff`,
+  `Panel.with_factor` and `Panel.factor_model`; amounts, `df` and `theta`
+  refuse a `bool`, text and bytes. R: `panel_setoff()`,
+  `panel_with_setoff()`, `panel_factor()` and `panel_with_factor()`, and a
+  panel's `setoff` and `factor` properties, refusing rather than coercing
+  what is not a number, a flag or a name. JavaScript: `Setoff`,
+  `DefaultFactor` and `Payout`, with `Panel.withSetoff`, `setoff`,
+  `withFactor`, `factor`, `applyPayout` and `byReinsurerPayout`. The core
+  gains read-only accessors `Setoff::is_counterparty`, `counted_kinds`,
+  `unpaid_premiums`, `paid_swing_premiums` and `Panel::setoff_model`.
+- `StructuralPanel`'s Python loss methods refuse an industry loss that is
+  a mapping, a set or an iterator even when it also claims to be a
+  `Sequence` or is a NumPy array (a `dict` subclass was read by its keys,
+  a self-iterating `UserList` or `ndarray` subclass used up), a follow-up
+  to #1258.
 
 ### Pricing
 
@@ -273,6 +525,44 @@ under "Unreleased" until then.
   or a threshold that is NA, NaN or infinite, which read as no sliding
   dividend and paid the flat one; a short-rate table whose knots are stored
   as integers is read as the same table in R, not dropped (#1230).
+
+### Models
+
+- The GAM's effective degrees of freedom are a direct trace from forward
+  substitutions on the inverse Cholesky factor instead of the full inverse
+  of the penalized information: 2.5 to 2.8 times faster per smoothing
+  trial, the same to 1e-12 at moderate fixed smoothing parameters, and
+  more accurate at large ones, where the former `p - tr(A^-1 S)` was off
+  by up to 4e-6 relative (#1212).
+
+### Distributions and probability
+
+- `Severity::layer_third_moment` keeps its accuracy on a finite layer far
+  wider than the severity's scale (a gamma with scale 2 under a limit of
+  1e8 gave 0 instead of 48), and the macro-built layer second moment no
+  longer cancels on narrow layers far from zero. `Truncated` layer means,
+  second moments and variances are computed from the loss clamped to the
+  window, centred at its median where the inner moments would cancel, so a
+  layer variance is never negative. `Mixture::variance` and
+  `Mixture::layer_variance` use the law of total variance and are infinite
+  when a component's mean is. A NaN limit, attachment or retention now
+  gives NaN from every layer method, instead of being clamped to 0. A
+  layer narrower than a thousandth of its attachment keeps its moments
+  in every family, Grid and SizeOfLoss by exact sums (the layer 1 xs 2^54 of an exponential with mean 2^54
+  gave 0 instead of e^-1), and the default unlimited third moment of a
+  power-law tail is infinite for a tail index at most 3 and carried past
+  the underflow of the survival function above it, instead of stopping
+  at a finite subtotal (#1211).
+
+### Fixes
+
+- Models: a row of weight 0 adds nothing to `metrics::deviance` and
+  `mean_deviance`, even where its deviance is infinite; such a row used to
+  turn the total into NaN (0 times infinity). An undefined deviance still
+  fails at weight 0. The CANN and tabular networks' early-stopping scores
+  leave rows of weight 0 out, as their fits do (#1212).
+- The Python site's user guide sidebar sections collapse again when their
+  chevron is clicked; they used to spring back open (#1224).
 
 ## 0.4.0 (2026-11-29)
 
