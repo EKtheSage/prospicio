@@ -370,20 +370,24 @@ impl PyPaidIncurredFit {
         table_frame(py, self.inner.development_table())
     }
 
-    /// The completed paid triangle (``CompletedTriangle``): the observed
-    /// cumulative paid cells of ``paid`` of ``triangle``, which the fit was
-    /// made on, and after each origin's latest age its posterior mean paid
-    /// given both its latest paid and its latest incurred value, ending at
-    /// the fit's ``ultimate``. Each projected cell carries the square root
-    /// of its mean squared error of prediction (``prediction_error``), the
-    /// last cell's the origin's ``std_err``. The oldest origin is settled.
+    /// The completed paid or incurred triangle (``CompletedTriangle``):
+    /// the observed cumulative cells of ``column`` of ``triangle``, which
+    /// the fit was made on, and after each origin's latest age its
+    /// posterior mean paid (``response="paid"``) or incurred
+    /// (``response="incurred"``) given both its latest paid and its latest
+    /// incurred value, ending at the fit's ``ultimate``. Each projected
+    /// cell carries the square root of its mean squared error of
+    /// prediction (``prediction_error``), the last cell's the origin's
+    /// ``std_err``. The oldest origin is settled.
     ///
     /// Parameters
     /// ----------
     /// triangle : Triangle
     ///     The triangle the fit was made on.
-    /// paid : str
-    ///     The paid column the fit was made on.
+    /// column : str, optional
+    ///     The paid or incurred column the fit was made on; by default the
+    ///     response's name.
+    /// response : {"paid", "incurred"}
     ///
     /// Returns
     /// -------
@@ -392,16 +396,28 @@ impl PyPaidIncurredFit {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the triangle's column is not the paid column the fit was made
-    ///     on.
+    ///     If the response is neither, or the triangle's column is not the
+    ///     one the fit was made on.
+    #[pyo3(signature = (triangle, column=None, *, response="paid"))]
     fn completed(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
-        paid: &str,
+        column: Option<&str>,
+        response: &str,
     ) -> PyResult<PyCompletedTriangle> {
         let (fit, tri) = (&self.inner, &triangle.inner);
-        let inner = py.detach(|| fit.completed(tri, paid)).map_err(err)?;
+        let column = column.unwrap_or(response);
+        let inner = match response {
+            "paid" => py.detach(|| fit.completed(tri, column)),
+            "incurred" => py.detach(|| fit.completed_incurred(tri, column)),
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "response must be \"paid\" or \"incurred\", not {other:?}"
+                )));
+            }
+        }
+        .map_err(err)?;
         Ok(PyCompletedTriangle { inner })
     }
 

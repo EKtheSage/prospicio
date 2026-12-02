@@ -31267,22 +31267,26 @@ class PaidIncurredFit:
     its last paid value, with no reserve and no error.
     """
     def __repr__(self, /) -> str: ...
-    def completed(self, /, triangle: Triangle, paid: str) -> CompletedTriangle:
+    def completed(self, /, triangle: Triangle, column: str |None = None, *, response: str = "paid") -> CompletedTriangle:
         """
-        The completed paid triangle (``CompletedTriangle``): the observed
-        cumulative paid cells of ``paid`` of ``triangle``, which the fit was
-        made on, and after each origin's latest age its posterior mean paid
-        given both its latest paid and its latest incurred value, ending at
-        the fit's ``ultimate``. Each projected cell carries the square root
-        of its mean squared error of prediction (``prediction_error``), the
-        last cell's the origin's ``std_err``. The oldest origin is settled.
+        The completed paid or incurred triangle (``CompletedTriangle``):
+        the observed cumulative cells of ``column`` of ``triangle``, which
+        the fit was made on, and after each origin's latest age its
+        posterior mean paid (``response="paid"``) or incurred
+        (``response="incurred"``) given both its latest paid and its latest
+        incurred value, ending at the fit's ``ultimate``. Each projected
+        cell carries the square root of its mean squared error of
+        prediction (``prediction_error``), the last cell's the origin's
+        ``std_err``. The oldest origin is settled.
         
         Parameters
         ----------
         triangle : Triangle
             The triangle the fit was made on.
-        paid : str
-            The paid column the fit was made on.
+        column : str, optional
+            The paid or incurred column the fit was made on; by default the
+            response's name.
+        response : {"paid", "incurred"}
         
         Returns
         -------
@@ -31291,8 +31295,8 @@ class PaidIncurredFit:
         Raises
         ------
         ValueError
-            If the triangle's column is not the paid column the fit was made
-            on.
+            If the response is neither, or the triangle's column is not the
+            one the fit was made on.
         """
     @property
     def development(self, /) -> list[int]:
