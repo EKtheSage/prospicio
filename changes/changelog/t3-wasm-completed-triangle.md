@@ -5,4 +5,4 @@
   `completedBornhuetterFerguson` and `completedOdpBootstrap` (each cell's
   standard deviation and percentiles at `levels`): a row-major grid per
   segment with each cell's status and the tail's age, and the same cells as
-  one long table, from the Rust core (#1274).
+  one long table, from the Rust core (#1274, #1279).
