@@ -5864,7 +5864,7 @@ Using Basic Techniques* gives three simple ratio methods for the rest.
 Status: **Accepted** (items 1 to 9, the user's decision of 2026-12-01) and
 built in Rust, issue #1245, PR #1254. The Python and R bindings are #1253,
 in the same PR (item 11). The bootstraps' summaries kept by default without
-the draws are #1246 (item 12), and the Bayesian models #1247 (item 13). The user's decision of
+the draws are #1246 (item 12), and the Bayesian models #1247 (item 13). Fits over segments and of latest diagonals are #1250 (item 20). The user's decision of
 2026-12-01: every reserving model gives its completed triangle, a model with
 a distribution gives each projected cell percentiles at default levels the
 user can change, and the draws of every cell only when the user asks. This
@@ -5943,9 +5943,8 @@ fit's own ultimate.
    `std_dev` and one column per level, NaN on observed rows. `to_text` and
    `to_html` print the grid as a triangle's view does.
 
-10. **Not built here.** A fit of a latest diagonal or with a pattern off the
-    triangle's ages, and fits over segments (#1250); the methods of #1249
-    are items 15 to 19; the Excel functions
+10. **Not built here.** The methods of #1249 are items 15 to 19, fits over
+    segments and of latest diagonals item 20 (#1250); the Excel functions
     (#1251) and the guides (#1252). The library has no machine-learning
     reserving model; one added later returns the same type.
 
@@ -5960,10 +5959,9 @@ fit's own ultimate.
     `fit.completed(triangle, column, levels=None)` on `OdpBootstrapFit` and
     `MackBootstrapFit`; R has the generic
     `completed(fit, triangle, column = NULL, levels = NULL)` on the six
-    fit classes. Both need a fit of one segment (choose it with
-    `segment()` and give that segment's triangle, `Triangle.select` or
-    `subset()`), as Rust's `OdpBootstrapFits::completed` and
-    `MackBootstrapFits::completed` do; over segments is #1250.
+    fit classes. Over segments each names the segment by key (item 20,
+    #1250), as Rust's `OdpBootstrapFits::completed` and
+    `MackBootstrapFits::completed` need a fit of one segment.
 
 12. **Summaries by default** (#1246, item 7). `OdpBootstrap` and
     `MackBootstrap` have `cell_levels`, `DEFAULT_LEVELS` unless set, each in
@@ -6196,3 +6194,91 @@ fit's own ultimate.
     chapter 12 Exhibit I (U.S. Industry Auto), every projected cell the
     cell before plus the method's own increment
     (`validation/tests/reserving_completed_counts.rs`).
+
+20. **Over segments and of latest diagonals** (#1250). A fit over segments
+    gives each segment's completed triangle as a
+    `SegmentFits<CompletedTriangle>`, labelled as the fits, and
+    `SegmentFits<CompletedTriangle>::to_long` gives one long table: the key
+    columns, then each segment's rows as item 9 has them, segment after
+    segment in index order (a value column one segment lacks is NaN on its
+    rows). `completed_segments(&triangle, column)` on
+    `SegmentFits<ChainLadderFit>`, `<MackFit>`, `<ClarkFit>`,
+    `<ExpectedLossFit>` and `<CapeCodFit>`, `completed_paid_segments` and
+    `completed_incurred_segments` on `SegmentFits<MunichFit>`,
+    `completed_segments(&triangle, column, levels)` on `OdpBootstrapFits`,
+    `MackBootstrapFits`, `BayesOdpFits` and `MeyersFits`, and
+    `completed_segments(response, levels)` on `CompartmentalFits`.
+    `triangle` is the one the fits were made on: each segment's is read
+    from it by label (`Triangle::select` on every key), and a fit of one
+    segment takes a triangle of one segment whatever its label, as before.
+    A triangle with other keys or without one of the fit's segments is
+    `Error::Completed`; any other failure is the segment's own, wrapped in
+    `Error::InSegment`. Each segment's triangle is to the bit the one its
+    own fit gives (`fits.segment(keys)?.completed(...)`): a simulation's
+    segment reads its own `cell_summaries` entry or its part of the kept
+    cells (`segment_part`), and a segment with no future cell among kept
+    cells (a fully developed square without a tail beside RAA) projects
+    nothing. The single-segment `completed` on the bootstraps' and
+    Bayesian fits over segments still refuses several segments, now
+    pointing to `completed_segments`.
+
+    A fit of a latest diagonal (`fit_diagonal`, decisions 16 and 18) has
+    no history: its ages are the grid of the diagonal's and the pattern's
+    ages together, not a triangle's, and `completed(&triangle, column)`
+    refuses it. `ChainLadderFit::completed_diagonal(&diagonal)`,
+    `ExpectedLossFit::completed_diagonal` and `CapeCodFit::completed_diagonal`
+    give it on that grid: each origin's latest value at its age is the only
+    observed cell, the cells before it are `Missing`, and the cells after it
+    are projected by items 2 to 5 from the fit's factors to ultimate on the
+    grid (so between the pattern's ages by decision 12's `ln CDF` rule:
+    an origin at 18 months on a pattern at 12, 24 and 36 months is
+    developed by `CDF(18) / CDF(24) = sqrt(CDF(12) CDF(24)) / CDF(24)`).
+    With a tail the grid has one more age, one grid period past the last
+    (six months on a half-year grid). The column is named `latest`. A
+    diagonal other than the fit's (other origins, ages or latest values)
+    is `Error::Completed`. Over segments,
+    `completed_diagonal_segments(&diagonals)` on
+    `SegmentFits<ChainLadderFit>`, `<ExpectedLossFit>` and `<CapeCodFit>`
+    reads each segment's diagonal by label. On GenIns' own latest diagonal
+    with its own factors to ultimate the projected cells are the
+    triangle's completed triangle's to 1e-12 relative.
+
+    What stays refused: a pattern applied on the plain triangle path keeps
+    the triangle's ages (decision 18 item 4), so it already has a completed
+    triangle; there is no other fit "off the triangle's ages". Mack, Clark,
+    Munich, the bootstraps and the Bayesian models have no `fit_diagonal`
+    (decision 16 item 6), so they have no completed diagonal. The diagonal
+    route carries no history, so it does not borrow the observed cells of
+    a triangle the diagonal was cut from: `completed` on that triangle with
+    the plain fit gives those.
+
+    Python: `fit.completed(triangle, column, **keys)` on the point fits and
+    `fit.completed(triangle, column, levels=None, **keys)` on
+    `OdpBootstrapFit`, `MackBootstrapFit`, `BayesOdpFits` and `MeyersFits`
+    (Munich's `completed(triangle, column=None, *, response="paid", **keys)`)
+    pick a segment by key, and `completed_frame(...)` (the same arguments
+    without the keys; `CompartmentalFits.completed_frame(response, levels)`)
+    gives every segment's long table as a DataFrame, the key columns first;
+    `ChainLadderFit`, `ExpectedLossFit` and `CapeCodFit` have
+    `completed_diagonal(diagonal, **keys)` and
+    `completed_diagonal_frame(diagonal)`. R: `completed(fit, triangle, ...,
+    lob = "a")` takes the keys in `...` as `segment()` does, the generic
+    `completed_frame(fit, triangle, column = NULL, levels = NULL, ...)` gives
+    the data frame (on any other fit `as.data.frame(completed(...))`), and a
+    `latest_valuation` in `triangle` gives a chain ladder's or expected-loss
+    method's completed diagonal. A fit over segments without a key is still
+    an error that names the choices.
+
+    Checks: `validation/tests/reserving_completed_segments.rs` (each
+    segment equal to its own fit's for the chain ladder with a tail, Mack,
+    Clark, Munich paid and incurred, Bornhuetter-Ferguson, Cape Cod and both
+    bootstraps from summaries and from cells at 99.5%; the fully developed
+    square beside RAA; the long table; the errors; the diagonal against
+    GenIns' triangle, the half-year grid by hand with and without a tail,
+    Bornhuetter-Ferguson's formula on the grid, diagonals over segments),
+    the Bayesian unit tests `bayes_odp_over_segments_moves_the_cells_with_the_reserves`,
+    Meyers' `over_segments_the_cells_move_with_the_reserves` and the
+    compartmental `over_segments_each_segment_completes_from_its_part`, and
+    `python/tests/test_reserving_completed_segments.py` and
+    `R/prospicio/tests/test-reserving-completed-segments.R`.
+

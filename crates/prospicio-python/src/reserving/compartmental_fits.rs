@@ -1190,6 +1190,43 @@ impl PyCompartmentalFits {
         Ok(PyCompletedTriangle { inner })
     }
 
+    /// Every segment's completed triangle of one response in one long
+    /// table (``pandas.DataFrame``): the key columns, then the columns of
+    /// ``CompletedTriangle.to_frame()``, segment after segment.
+    ///
+    /// Parameters
+    /// ----------
+    /// response : str
+    ///     As ``completed``.
+    /// levels : list of float or None
+    ///     Percentile levels in ``[0, 1]``; the default is 5%, 50% and 95%.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As ``completed``.
+    #[pyo3(signature = (response = "paid", levels = None))]
+    fn completed_frame<'py>(
+        &self,
+        py: Python<'py>,
+        response: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let which = compartmental_response(response)?;
+        let levels = levels_or_default(levels);
+        let all = py
+            .detach(|| self.inner.completed_segments(which, &levels))
+            .map_err(err)?;
+        if let Some(first) = all.fits.first() {
+            check_second_name(response, &first.column)?;
+        }
+        table_frame(py, all.to_long())
+    }
+
     /// The fit of one segment, chosen by key values as
     /// ``ChainLadderFit.segment``, with its part of the joint
     /// distributions (same dimensions).

@@ -261,8 +261,10 @@ what it is aiming for by v1.0.
     ladder's paid and incurred cells (matching R's `MCLPaid` and
     `MCLIncurred`), the paid-incurred chain's paid and incurred cells as posterior means
     with their prediction errors, and the disposal rate method's and case
-    outstanding development's projected cells (#1249). The segments and
-    latest-diagonal fits are #1250 (0.5.0).
+    outstanding development's projected cells (#1249). Over segments,
+    each segment's completed triangle by label and one long table with the
+    key columns, and a fit of a latest diagonal completed on its pattern's
+    grid (#1250).
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,

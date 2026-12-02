@@ -103,6 +103,7 @@ pub(crate) use curves::*;
 pub(crate) use exhibits::*;
 pub(crate) use expected_loss::*;
 pub(crate) use hierarchical_bf::*;
+pub(crate) use latest_diagonal::LatestDiagonals;
 pub(crate) use mack::*;
 pub(crate) use mack_bootstrap::*;
 pub(crate) use meyers::*;

@@ -1414,15 +1414,17 @@ impl PyExpectedLossFit {
     /// cumulative cells of ``column`` of ``triangle``, which the fit was
     /// made on, and after each origin's latest age the cells the fit
     /// projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
-    /// more age). Needs a single-segment fit: choose one with
-    /// ``segment(...)`` and give that segment's triangle
-    /// (``Triangle.select``).
+    /// more age). Over segments, name the segment by key;
+    /// ``completed_frame`` gives every segment's.
     ///
     /// Parameters
     /// ----------
     /// triangle : Triangle
     ///     The triangle the fit was made on.
     /// column : str
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``), as in
+    ///     ``segment``; the whole triangle or that segment's then serves.
     ///
     /// Returns
     /// -------
@@ -1431,18 +1433,118 @@ impl PyExpectedLossFit {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the fit has several segments, or the triangle's column is not
+    ///     If the fit has several segments and no key names one, or the triangle's column is not
     ///     the one the fit was made on (other origins, ages or latest
-    ///     values; a fit of a latest diagonal has no completed triangle
-    ///     yet).
+    ///     values; a fit of a latest diagonal takes
+    ///     ``completed_diagonal``).
+    #[pyo3(signature = (triangle, column, **keys))]
     fn completed(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
+        keys: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyCompletedTriangle> {
         let tri = &triangle.inner;
-        completed_point(py, &self.inner, |f| f.completed(tri, column))
+        if no_keys(keys) {
+            return completed_point(py, &self.inner, |f| f.completed(tri, column));
+        }
+        completed_keyed(py, keys, |k| {
+            self.inner.segment(k)?.completed_segments(tri, column)
+        })
+    }
+
+    /// Every segment's completed triangle in one long table
+    /// (``pandas.DataFrame``): the key columns, then the columns of
+    /// ``CompletedTriangle.to_frame()``, segment after segment.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on, every segment of it.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle has other keys, lacks a segment of the fit, or
+    ///     a segment's column is not the one the fit was made on.
+    fn completed_frame<'py>(
+        &self,
+        py: Python<'py>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tri = &triangle.inner;
+        completed_frame(py, || self.inner.completed_segments(tri, column))
+    }
+
+    /// The completed triangle (``CompletedTriangle``) of a fit of a
+    /// ``LatestDiagonal`` (``fit_diagonal``): on the fit's grid, the
+    /// diagonal's and the pattern's ages together, each origin's latest
+    /// value is its only observed cell, the cells before it missing, and
+    /// the cells after it projected as ``completed`` projects them. The
+    /// column is named ``latest``.
+    ///
+    /// Parameters
+    /// ----------
+    /// diagonal : LatestDiagonal
+    ///     The diagonal the fit was made on.
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``).
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments and no key names one, or the
+    ///     diagonal is not the one the fit was made on.
+    #[pyo3(signature = (diagonal, **keys))]
+    fn completed_diagonal(
+        &self,
+        py: Python<'_>,
+        diagonal: PyRef<'_, PyLatestDiagonal>,
+        keys: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        if no_keys(keys) {
+            single(
+                &self.inner,
+                "completed_diagonal",
+                "completed_diagonal_frame",
+            )?;
+        }
+        let d = &diagonal.inner;
+        completed_keyed(py, keys, |k| {
+            self.inner.segment(k)?.completed_diagonal_segments(d)
+        })
+    }
+
+    /// Every segment's completed triangle of a fit of a ``LatestDiagonal``
+    /// in one long table (``pandas.DataFrame``), the key columns first; see
+    /// ``completed_diagonal``.
+    ///
+    /// Parameters
+    /// ----------
+    /// diagonal : LatestDiagonal
+    ///     The diagonal the fit was made on.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    fn completed_diagonal_frame<'py>(
+        &self,
+        py: Python<'py>,
+        diagonal: PyRef<'_, PyLatestDiagonal>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let d = &diagonal.inner;
+        completed_frame(py, || self.inner.completed_diagonal_segments(d))
     }
 
     fn __repr__(&self) -> String {
@@ -1694,15 +1796,17 @@ impl PyCapeCodFit {
     /// cumulative cells of ``column`` of ``triangle``, which the fit was
     /// made on, and after each origin's latest age the cells the fit
     /// projects, the reserve emerging by the pattern, ``latest + reserve * (1/cdf(age) - 1/cdf(latest age)) / (1 - 1/cdf(latest age))`` (for Bornhuetter-Ferguson ``latest + expected loss * (1/cdf(age) - 1/cdf(latest age))``); an origin with no development left keeps its latest value, ending at the fit's ultimate (with a tail at one
-    /// more age). Needs a single-segment fit: choose one with
-    /// ``segment(...)`` and give that segment's triangle
-    /// (``Triangle.select``).
+    /// more age). Over segments, name the segment by key;
+    /// ``completed_frame`` gives every segment's.
     ///
     /// Parameters
     /// ----------
     /// triangle : Triangle
     ///     The triangle the fit was made on.
     /// column : str
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``), as in
+    ///     ``segment``; the whole triangle or that segment's then serves.
     ///
     /// Returns
     /// -------
@@ -1711,18 +1815,118 @@ impl PyCapeCodFit {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the fit has several segments, or the triangle's column is not
+    ///     If the fit has several segments and no key names one, or the triangle's column is not
     ///     the one the fit was made on (other origins, ages or latest
-    ///     values; a fit of a latest diagonal has no completed triangle
-    ///     yet).
+    ///     values; a fit of a latest diagonal takes
+    ///     ``completed_diagonal``).
+    #[pyo3(signature = (triangle, column, **keys))]
     fn completed(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
+        keys: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyCompletedTriangle> {
         let tri = &triangle.inner;
-        completed_point(py, &self.inner, |f| f.completed(tri, column))
+        if no_keys(keys) {
+            return completed_point(py, &self.inner, |f| f.completed(tri, column));
+        }
+        completed_keyed(py, keys, |k| {
+            self.inner.segment(k)?.completed_segments(tri, column)
+        })
+    }
+
+    /// Every segment's completed triangle in one long table
+    /// (``pandas.DataFrame``): the key columns, then the columns of
+    /// ``CompletedTriangle.to_frame()``, segment after segment.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on, every segment of it.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle has other keys, lacks a segment of the fit, or
+    ///     a segment's column is not the one the fit was made on.
+    fn completed_frame<'py>(
+        &self,
+        py: Python<'py>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tri = &triangle.inner;
+        completed_frame(py, || self.inner.completed_segments(tri, column))
+    }
+
+    /// The completed triangle (``CompletedTriangle``) of a fit of a
+    /// ``LatestDiagonal`` (``fit_diagonal``): on the fit's grid, the
+    /// diagonal's and the pattern's ages together, each origin's latest
+    /// value is its only observed cell, the cells before it missing, and
+    /// the cells after it projected as ``completed`` projects them. The
+    /// column is named ``latest``.
+    ///
+    /// Parameters
+    /// ----------
+    /// diagonal : LatestDiagonal
+    ///     The diagonal the fit was made on.
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``).
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments and no key names one, or the
+    ///     diagonal is not the one the fit was made on.
+    #[pyo3(signature = (diagonal, **keys))]
+    fn completed_diagonal(
+        &self,
+        py: Python<'_>,
+        diagonal: PyRef<'_, PyLatestDiagonal>,
+        keys: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        if no_keys(keys) {
+            single(
+                &self.inner,
+                "completed_diagonal",
+                "completed_diagonal_frame",
+            )?;
+        }
+        let d = &diagonal.inner;
+        completed_keyed(py, keys, |k| {
+            self.inner.segment(k)?.completed_diagonal_segments(d)
+        })
+    }
+
+    /// Every segment's completed triangle of a fit of a ``LatestDiagonal``
+    /// in one long table (``pandas.DataFrame``), the key columns first; see
+    /// ``completed_diagonal``.
+    ///
+    /// Parameters
+    /// ----------
+    /// diagonal : LatestDiagonal
+    ///     The diagonal the fit was made on.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    fn completed_diagonal_frame<'py>(
+        &self,
+        py: Python<'py>,
+        diagonal: PyRef<'_, PyLatestDiagonal>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let d = &diagonal.inner;
+        completed_frame(py, || self.inner.completed_diagonal_segments(d))
     }
 
     fn __repr__(&self) -> String {

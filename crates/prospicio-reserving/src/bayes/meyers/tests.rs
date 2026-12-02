@@ -2210,6 +2210,17 @@ fn over_segments_the_cells_move_with_the_reserves() {
         plain.completed(&tri, "paid", &[]),
         Err(Error::Completed(_))
     ));
+    // Every segment's at once (#1250), each its own segment's.
+    let all = plain.completed_segments(&tri, "paid", &[]).unwrap();
+    assert_eq!(all.fits[1], from_summary);
+    let all = kept.completed_segments(&tri, "paid", &[0.995]).unwrap();
+    let a = tri.select(&[("lob", &["a"])]).unwrap();
+    let own = kept
+        .segment(&[("lob", "a")])
+        .unwrap()
+        .completed(&a, "paid", &[0.995])
+        .unwrap();
+    assert_eq!(all.fits[0], own);
 }
 
 #[test]

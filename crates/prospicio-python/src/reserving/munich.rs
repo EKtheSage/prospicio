@@ -428,8 +428,9 @@ impl PyMunichFit {
     /// each factor corrected by the ratio's residual, each row ending at
     /// ``ultimate_paid`` or ``ultimate_incurred``. With a tail on either
     /// column the grid has one more age, one development period past the
-    /// oldest. No standard error per cell: the method gives none. Needs a
-    /// single-segment fit: choose one with ``segment(...)``.
+    /// oldest. No standard error per cell: the method gives none. Over
+    /// segments, name the segment by key; ``completed_frame`` gives every
+    /// segment's.
     ///
     /// Parameters
     /// ----------
@@ -440,6 +441,9 @@ impl PyMunichFit {
     ///     response's name) by default.
     /// response : str
     ///     ``"paid"`` (the default) or ``"incurred"``.
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``), as in
+    ///     ``segment``; the whole triangle or that segment's then serves.
     ///
     /// Returns
     /// -------
@@ -448,25 +452,72 @@ impl PyMunichFit {
     /// Raises
     /// ------
     /// ValueError
-    ///     If ``response`` is neither, the fit has several segments, or the
-    ///     triangle's column is not the one the fit was made on.
-    #[pyo3(signature = (triangle, column=None, *, response="paid"))]
+    ///     If ``response`` is neither, the fit has several segments and no
+    ///     key names one, or the triangle's column is not the one the fit
+    ///     was made on.
+    #[pyo3(signature = (triangle, column=None, *, response="paid", **keys))]
     fn completed(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: Option<&str>,
         response: &str,
+        keys: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyCompletedTriangle> {
         let tri = &triangle.inner;
         let column = column.unwrap_or(response);
-        match response {
-            "paid" => completed_point(py, &self.inner, |f| f.completed_paid(tri, column)),
-            "incurred" => completed_point(py, &self.inner, |f| f.completed_incurred(tri, column)),
-            other => Err(PyValueError::new_err(format!(
-                "response must be \"paid\" or \"incurred\", not {other:?}"
-            ))),
+        let paid = munich_response(response)?;
+        if no_keys(keys) {
+            return if paid {
+                completed_point(py, &self.inner, |f| f.completed_paid(tri, column))
+            } else {
+                completed_point(py, &self.inner, |f| f.completed_incurred(tri, column))
+            };
         }
+        completed_keyed(py, keys, |k| {
+            let one = self.inner.segment(k)?;
+            if paid {
+                one.completed_paid_segments(tri, column)
+            } else {
+                one.completed_incurred_segments(tri, column)
+            }
+        })
+    }
+
+    /// Every segment's completed triangle of ``response`` in one long
+    /// table (``pandas.DataFrame``): the key columns, then the columns of
+    /// ``CompletedTriangle.to_frame()``, segment after segment.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on, every segment of it.
+    /// column : str, optional
+    ///     The column of ``response``, by default its name.
+    /// response : str
+    ///     ``"paid"`` (the default) or ``"incurred"``.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    #[pyo3(signature = (triangle, column=None, *, response="paid"))]
+    fn completed_frame<'py>(
+        &self,
+        py: Python<'py>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: Option<&str>,
+        response: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tri = &triangle.inner;
+        let column = column.unwrap_or(response);
+        let paid = munich_response(response)?;
+        completed_frame(py, || {
+            if paid {
+                self.inner.completed_paid_segments(tri, column)
+            } else {
+                self.inner.completed_incurred_segments(tri, column)
+            }
+        })
     }
 
     fn __repr__(&self) -> String {
@@ -477,5 +528,16 @@ impl PyMunichFit {
             self.total_ultimate_paid(),
             self.total_ultimate_incurred(),
         )
+    }
+}
+
+/// Whether a Munich response named `response` is paid (or incurred).
+fn munich_response(response: &str) -> PyResult<bool> {
+    match response {
+        "paid" => Ok(true),
+        "incurred" => Ok(false),
+        other => Err(PyValueError::new_err(format!(
+            "response must be \"paid\" or \"incurred\", not {other:?}"
+        ))),
     }
 }
