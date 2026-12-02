@@ -94,14 +94,17 @@ fn every_row_of_raa_ends_at_its_ultimate_with_and_without_a_tail() {
             assert_eq!(full.status(0, 9), CellStatus::Observed);
             assert_eq!(full.status(0, 10), CellStatus::Projected);
         }
-        // Mack's completed triangle is the chain ladder's.
+        // Mack's completed triangle is the chain ladder's, with each
+        // projected cell's standard error beside it.
         let mack = Mack {
             tail: tail.into(),
             ..Default::default()
         }
         .fit(&tri, "values")
         .unwrap();
-        assert_eq!(mack.completed(&tri, "values").unwrap(), full);
+        let mut mack = mack.completed(&tri, "values").unwrap();
+        assert!(mack.prediction_error.take().is_some());
+        assert_eq!(mack, full);
     }
 }
 
