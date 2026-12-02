@@ -12,6 +12,8 @@ use prospicio_reserving::{
     CellStatus, CompletedTriangle, DevelopmentColumn, Grain, Long, Month, ReserveFit, SegmentFits,
 };
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use wasm_bindgen::prelude::*;
 
 /// A loss triangle: segments by measure columns by origin periods by
@@ -682,16 +684,21 @@ fn check_level_names(levels: &[f64], what: &str) -> Result<(), JsError> {
              0.5 and 0.95"
         )));
     }
-    for (i, &a) in levels.iter().enumerate() {
-        if let Some(&b) = levels[..i]
-            .iter()
-            .find(|&&b| level_name(b) == level_name(a))
-        {
-            return Err(JsError::new(&format!(
-                "{what}: levels {b} and {a} both have the column name {:?} (levels are named to \
-                 six decimals of a percent); give distinct levels",
-                level_name(a)
-            )));
+    // Each name once, with the first level that has it.
+    let mut first: HashMap<String, f64> = HashMap::with_capacity(levels.len());
+    for &a in levels {
+        match first.entry(level_name(a)) {
+            Entry::Occupied(earlier) => {
+                return Err(JsError::new(&format!(
+                    "{what}: levels {b} and {a} both have the column name {name:?} (levels are \
+                     named to six decimals of a percent); give distinct levels",
+                    b = earlier.get(),
+                    name = earlier.key()
+                )));
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(a);
+            }
         }
     }
     Ok(())

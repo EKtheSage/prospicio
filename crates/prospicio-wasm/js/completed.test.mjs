@@ -287,3 +287,21 @@ test("the TypeScript signatures: options optional where they have defaults, requ
     );
   }
 });
+
+test("many distinct levels: every column, in the order given; a late repeat names its first level", () => {
+  const tri = keyed("lob");
+  const levels = Array.from({ length: 999 }, (_, i) => (999 - i) / 1000);
+  const full = p.completedOdpBootstrap(tri, "paid", { nSims: 50, seed: 3, levels });
+  assert.deepEqual([...full.segments[0].levels], levels);
+  const names = Object.keys(full.cells).slice(-999);
+  assert.equal(names[0], "q99.9");
+  assert.equal(names[998], "q00.1");
+  assert.equal(new Set(names).size, 999);
+  assert.throws(
+    () => p.completedOdpBootstrap(tri, "paid", { nSims: 50, seed: 3, levels: [...levels, 0.5000000001] }),
+    (e) => e instanceof Error && /levels 0\.5 and 0\.5000000001 both have the column name "q50"/.test(e.message),
+  );
+  // A level out of range is the core's error when no names collide.
+  assert.throws(() => p.completedOdpBootstrap(tri, "paid", { levels: [0.5, 1.5] }), (e) => e instanceof Error && /1\.5/.test(e.message));
+  tri.free();
+});
