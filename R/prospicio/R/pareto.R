@@ -1047,11 +1047,11 @@ for (cls in list(pareto, piecewise_pareto, log_affine_pareto, generalized_pareto
     rust_result(x@ptr$quantile(as.double(probs)), call)
   }
   S7::method(draws, cls) <- function(dist, n, seed, stream = 0, ...) {
-    rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), s7_call())
+    rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), S7::S7_generic_call())
   }
   S7::method(lev, cls) <- function(dist, limit, ...) dist@ptr$lev(as.double(limit))
-  S7::method(VaR, cls) <- function(dist, p, ...) rust_result(dist@ptr$quantile(as.double(p)), s7_call())
-  S7::method(TVaR, cls) <- function(dist, p, ...) severity_tvar(dist@ptr, p, s7_call())
+  S7::method(VaR, cls) <- function(dist, p, ...) rust_result(dist@ptr$quantile(as.double(p)), S7::S7_generic_call())
+  S7::method(TVaR, cls) <- function(dist, p, ...) severity_tvar(dist@ptr, p, S7::S7_generic_call())
   S7::method(stop_loss, cls) <- function(dist, retention, ...) dist@ptr$stop_loss(as.double(retention))
   S7::method(layer, cls) <- function(dist, limit, attachment, ...) {
     dist@ptr$layer(as.double(limit), as.double(attachment))
@@ -1209,8 +1209,8 @@ binomial_count <- S7::new_class(
   }
 )
 
-S7::method(pmf, binomial_count) <- function(dist, k, ...) rust_result(dist@ptr$pmf(as.double(k)), s7_call())
-S7::method(cdf, binomial_count) <- function(dist, q, ...) rust_result(dist@ptr$cdf(as.double(q)), s7_call())
+S7::method(pmf, binomial_count) <- function(dist, k, ...) rust_result(dist@ptr$pmf(as.double(k)), S7::S7_generic_call())
+S7::method(cdf, binomial_count) <- function(dist, q, ...) rust_result(dist@ptr$cdf(as.double(q)), S7::S7_generic_call())
 S7::method(mean, binomial_count) <- function(x, ...) x@ptr$mean()
 S7::method(variance, binomial_count) <- function(dist, ...) dist@ptr$variance()
 S7::method(quantile, binomial_count) <- function(x, probs, ...) {
@@ -1219,7 +1219,7 @@ S7::method(quantile, binomial_count) <- function(x, probs, ...) {
   rust_result(x@ptr$quantile(as.double(probs)), call)
 }
 S7::method(draws, binomial_count) <- function(dist, n, seed, stream = 0, ...) {
-  rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), s7_call())
+  rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), S7::S7_generic_call())
 }
 S7::method(print, binomial_count) <- function(x, ...) {
   cat(sprintf("<binomial_count> n = %s, p = %s\n", format(x@n), format(x@p, digits = 15)))

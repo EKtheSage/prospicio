@@ -148,10 +148,10 @@ S7::method(quantile, chf_distribution) <- function(x, probs, ...) {
   rust_result(x@ptr$quantile(as.double(probs)), call)
 }
 S7::method(VaR, chf_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$quantile(as.double(p)), s7_call())
+  rust_result(dist@ptr$quantile(as.double(p)), S7::S7_generic_call())
 }
 S7::method(TVaR, chf_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$tvar(as.double(p)), s7_call())
+  rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
 }
 S7::method(print, chf_distribution) <- function(x, ...) {
   cat(sprintf("<chf_distribution> x_min = %s, step = %s, %d buckets\n",

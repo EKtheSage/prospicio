@@ -1,0 +1,2 @@
+* **Creation**: [S7 1.0's package hooks and error calls in the R package](/environment/s7-package-api.md), from #1261 (branch t3/s7-lifecycle-error-calls): the hooks in `R/zzz.R`, the 17 generics `S7_on_build()` took out of the namespace, `S7_generic_call()` refusing methods on S3 generics, and the error calls the old `s7_call()` got wrong there.
+* **Deprecation**: [S7 refuses some property names](/environment/s7-reserved-property-names.md), from #1261 (branch t3/s7-lifecycle-error-calls): S7 1.0.0 accepts properties named `names`, `class` and `dim`.

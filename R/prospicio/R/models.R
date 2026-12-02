@@ -868,7 +868,7 @@ for (cls in list(glm_model, gam_model, bayes_glm_model)) {
   S7::method(coef, cls) <- function(object, ...) object@coefficients
   S7::method(predict, cls) <- function(object, newdata, offset = NULL, ...) {
     nd <- new_design(object, newdata, offset)
-    rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset), s7_call())
+    rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset), s3_call(sys.call(), quote(predict)))
   }
 }
 
@@ -876,19 +876,19 @@ S7::method(residuals, glm_model) <- function(object, type = c("deviance", "pears
                                               seed = 0, ...) {
   type <- match.arg(type)
   if (type == "quantile") {
-    return(rust_result(object@ptr$quantile_residuals(as.double(seed)), s7_call()))
+    return(rust_result(object@ptr$quantile_residuals(as.double(seed)), s3_call(sys.call(), quote(residuals))))
   }
-  rust_result(object@ptr$diagnostics(), s7_call())[[type]]
+  rust_result(object@ptr$diagnostics(), s3_call(sys.call(), quote(residuals)))[[type]]
 }
 S7::method(hatvalues, glm_model) <- function(model, ...) {
-  rust_result(model@ptr$diagnostics(), s7_call())$leverage
+  rust_result(model@ptr$diagnostics(), s3_call(sys.call(), quote(hatvalues)))$leverage
 }
 S7::method(rstandard, glm_model) <- function(model, type = c("deviance", "pearson"), ...) {
   type <- match.arg(type)
-  rust_result(model@ptr$diagnostics(), s7_call())[[paste0("standardized_", type)]]
+  rust_result(model@ptr$diagnostics(), s3_call(sys.call(), quote(rstandard)))[[paste0("standardized_", type)]]
 }
 S7::method(cooks.distance, glm_model) <- function(model, ...) {
-  rust_result(model@ptr$diagnostics(), s7_call())$cooks_distance
+  rust_result(model@ptr$diagnostics(), s3_call(sys.call(), quote(cooks.distance)))$cooks_distance
 }
 
 #' Diagnostics and prediction errors of a fitted GLM
@@ -1002,7 +1002,7 @@ S7::method(predict_distribution, glm_model) <- function(object, newdata, n_sims,
   w <- if (is.null(weights)) double() else as.double(weights)
   ptr <- rust_result(object@ptr$predict_distribution(
     as.double(nd$x), colnames(nd$x), nd$offset, w, as.double(n_sims), as.double(seed), parameters
-  ), s7_call())
+  ), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 
@@ -1013,7 +1013,7 @@ for (cls in list(gam_model, bayes_glm_model)) {
     w <- if (is.null(weights)) double() else as.double(weights)
     ptr <- rust_result(object@ptr$predict_distribution(
       as.double(nd$x), colnames(nd$x), nd$offset, w, as.double(n_sims), as.double(seed)
-    ), s7_call())
+    ), S7::S7_generic_call())
     predictive_distribution(ptr = ptr)
   }
 }
@@ -2774,7 +2774,7 @@ S7::method(predict, glmm_model) <- function(object, newdata, offset = NULL, ...)
   g <- glmm_labels(object@groups, newdata, required = FALSE)
   rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset, g$names, g$labels,
                                  g$intercepts, g$slope_factor, g$slope_names, g$slope_values),
-              s7_call())
+              s3_call(sys.call(), quote(predict)))
 }
 
 #' Bayesian GLMMs by NUTS
@@ -2885,7 +2885,7 @@ S7::method(predict, bayes_glmm_model) <- function(object, newdata, offset = NULL
   g <- glmm_labels(object@groups, newdata, required = FALSE)
   rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset, g$names, g$labels,
                                  g$intercepts, g$slope_factor, g$slope_names, g$slope_values),
-              s7_call())
+              s3_call(sys.call(), quote(predict)))
 }
 S7::method(print, bayes_glmm_model) <- function(x, ...) {
   cat(sprintf("<bayes_glmm_model> %d divergences\n", as.integer(x@divergences)))
@@ -3006,7 +3006,7 @@ S7::method(predict, dglm_model) <- function(object, newdata, type = c("response"
   if (type == "response") {
     nd <- new_design(object, newdata, offset)
     return(rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset),
-                       s7_call()))
+                       s3_call(sys.call(), quote(predict))))
   }
   mf <- stats::model.frame(object@dterms, newdata, xlev = object@dxlevels,
                            na.action = stats::na.fail)
@@ -3015,7 +3015,7 @@ S7::method(predict, dglm_model) <- function(object, newdata, type = c("response"
   if (!is.null(offset)) off <- if (is.null(off)) offset else off + offset
   rust_result(object@ptr$predict_dispersion(as.double(z), colnames(z),
                                             if (is.null(off)) double() else as.double(off)),
-              s7_call())
+              s3_call(sys.call(), quote(predict)))
 }
 
 #' Auto-calibration: isotonic recalibration, balance and reliability
@@ -3263,7 +3263,7 @@ zero_designs <- function(object, newdata, offset) {
        zoffset = if (is.null(zoff)) double() else as.double(zoff))
 }
 
-zero_fit <- function(model, formula, data, dist, link, offset, weights) {
+zero_fit <- function(model, formula, data, dist, link, offset, weights, call) {
   parts <- two_part_formulas(formula)
   des <- model_design(parts$count, data, offset, weights)
   if (parts$same) {
@@ -3281,7 +3281,7 @@ zero_fit <- function(model, formula, data, dist, link, offset, weights) {
   ptr <- rust_result(zero_fit_design(
     as.double(des$x), colnames(des$x), des$y, des$offset, des$weights,
     as.double(z), colnames(z), zoff, model, dist, link
-  ), s7_call())
+  ), call)
   zero_model(ptr = ptr, terms = des$terms, xlevels = des$xlevels, zterms = zterms,
              zxlevels = zxlevels,
              n = if (length(des$weights)) sum(des$weights > 0) else length(des$y))
@@ -3352,14 +3352,14 @@ zero_fit <- function(model, formula, data, dist, link, offset, weights) {
 #' vuong_test(m, count_log_likelihoods(d$y, g@fitted), k2 = 2)
 zeroinfl_fit <- function(formula, data, dist = "poisson", link = "logit", offset = NULL,
                          weights = NULL) {
-  zero_fit("zeroinfl", formula, data, dist, link, offset, weights)
+  zero_fit("zeroinfl", formula, data, dist, link, offset, weights, sys.call())
 }
 
 #' @rdname zeroinfl_fit
 #' @export
 hurdle_fit <- function(formula, data, dist = "poisson", link = "logit", offset = NULL,
                        weights = NULL) {
-  zero_fit("hurdle", formula, data, dist, link, offset, weights)
+  zero_fit("hurdle", formula, data, dist, link, offset, weights, sys.call())
 }
 
 #' @rdname zeroinfl_fit
@@ -3430,7 +3430,7 @@ S7::method(predict, zero_model) <- function(object, newdata, type = c("response"
   d <- zero_designs(object, newdata, offset)
   out <- rust_result(object@ptr$predict(as.double(d$x), colnames(d$x), d$offset, as.double(d$z),
                                         colnames(d$z), d$zoffset, type, as.double(max)),
-                     s7_call())
+                     s3_call(sys.call(), quote(predict)))
   if (type != "prob") return(out)
   matrix(out, nrow(d$x), dimnames = list(NULL, as.character(0:max)))
 }
@@ -3441,7 +3441,7 @@ S7::method(predict_distribution, zero_model) <- function(object, newdata, n_sims
   ptr <- rust_result(object@ptr$predict_distribution(
     as.double(d$x), colnames(d$x), d$offset, as.double(d$z), colnames(d$z), d$zoffset,
     as.double(n_sims), as.double(seed)
-  ), s7_call())
+  ), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 
@@ -3460,7 +3460,7 @@ S7::method(print, zero_model) <- function(x, ...) {
 count_log_likelihoods <- function(y, mu, theta = NULL) {
   rust_result(count_log_likelihoods_rust(as.double(y), as.double(mu),
                                          if (is.null(theta)) NaN else as.double(theta)),
-              s7_call())
+              sys.call())
 }
 
 #' @rdname zeroinfl_fit
@@ -3476,7 +3476,7 @@ vuong_test <- function(m1, m2, k1 = NULL, k2 = NULL) {
   }
   a <- pointwise(m1, k1, "m1")
   b <- pointwise(m2, k2, "m2")
-  v <- rust_result(vuong_rust(a$ll, b$ll, as.double(a$k), as.double(b$k)), s7_call())
+  v <- rust_result(vuong_rust(a$ll, b$ll, as.double(a$k), as.double(b$k)), sys.call())
   data.frame(statistic = v[1:3], p_value = v[4:6], row.names = c("raw", "aic", "bic"))
 }
 
@@ -3533,7 +3533,7 @@ quantreg_fit <- function(formula, data, tau = 0.5, weights = NULL, offset = NULL
   ptr <- rust_result(quantreg_fit_design(
     as.double(des$x), colnames(des$x), des$y, des$offset, des$weights, as.double(tau),
     bandwidth
-  ), s7_call())
+  ), sys.call())
   quantreg_model(ptr = ptr, terms = des$terms, xlevels = des$xlevels,
                  data = list(x = des$x, y = des$y, offset = des$offset, weights = des$weights))
 }
@@ -3577,12 +3577,12 @@ S7::method(vcov, quantreg_model) <- function(object, se = c("ker", "boot"), n_bo
   se <- match.arg(se)
   nm <- object@ptr$names()
   v <- if (se == "ker") {
-    rust_result(object@ptr$covariance(as.double(k)), s7_call())
+    rust_result(object@ptr$covariance(as.double(k)), s3_call(sys.call(), quote(vcov)))
   } else {
     d <- object@data
     rust_result(quantreg_bootstrap_rust(as.double(d$x), colnames(d$x), d$y, d$offset, d$weights,
                                         object@tau[[k]], as.double(n_boot), as.double(seed)),
-                s7_call())
+                s3_call(sys.call(), quote(vcov)))
   }
   matrix(v, length(nm), dimnames = list(nm, nm))
 }
@@ -3591,7 +3591,7 @@ S7::method(predict, quantreg_model) <- function(object, newdata, rearrange = FAL
                                                 offset = NULL, ...) {
   nd <- new_design(object, newdata, offset)
   out <- rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset,
-                                        isTRUE(rearrange)), s7_call())
+                                        isTRUE(rearrange)), s3_call(sys.call(), quote(predict)))
   taus <- object@tau
   if (length(taus) == 1) return(out)
   if (rearrange) taus <- sort(taus)
@@ -3603,7 +3603,7 @@ S7::method(predict_distribution, quantreg_model) <- function(object, newdata, n_
   nd <- new_design(object, newdata, offset)
   ptr <- rust_result(object@ptr$predict_distribution(
     as.double(k), as.double(nd$x), colnames(nd$x), nd$offset, as.double(n_sims), as.double(seed)
-  ), s7_call())
+  ), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 
@@ -3624,7 +3624,7 @@ expectreg_fit <- function(formula, data, tau = 0.5, weights = NULL, offset = NUL
   ptr <- rust_result(expectreg_fit_design(
     as.double(des$x), colnames(des$x), des$y, des$offset, des$weights, as.double(tau),
     if (is.null(lambda)) 0 else as.double(lambda), pen
-  ), s7_call())
+  ), sys.call())
   expectreg_model(ptr = ptr, terms = des$terms, xlevels = des$xlevels)
 }
 
@@ -3660,13 +3660,13 @@ S7::method(coef, expectreg_model) <- function(object, ...) object@coefficients
 S7::method(vcov, expectreg_model) <- function(object, ...) object@covariance
 S7::method(predict, expectreg_model) <- function(object, newdata, offset = NULL, ...) {
   nd <- new_design(object, newdata, offset)
-  rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset), s7_call())
+  rust_result(object@ptr$predict(as.double(nd$x), colnames(nd$x), nd$offset), s3_call(sys.call(), quote(predict)))
 }
 S7::method(predict_distribution, expectreg_model) <- function(object, newdata, n_sims, seed,
                                                              offset = NULL, ...) {
   nd <- new_design(object, newdata, offset)
   ptr <- rust_result(object@ptr$predict_distribution(
     as.double(nd$x), colnames(nd$x), nd$offset, as.double(n_sims), as.double(seed)
-  ), s7_call())
+  ), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }

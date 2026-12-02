@@ -8,7 +8,7 @@ License: MIT + file LICENSE | Apache License (== 2.0)
 Encoding: UTF-8
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.92 (Burn, for the neural networks)
 Depends: R (>= 4.2.0)
-Imports: S7, stats, utils
+Imports: S7 (>= 1.0.0), stats, utils
 Suggests: arrow, ggplot2, gt, lightgbm, MASS, posterior, svglite, xgboost
 Config/rextendr/version: 0.9.0
 Config/build/bootstrap: TRUE
@@ -53,3 +53,4 @@ Collate:
     'reserving_separation.R'
     'retro.R'
     'risk.R'
+    'zzz.R'

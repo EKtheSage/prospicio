@@ -291,7 +291,7 @@ distortion_weights <- function(d, n) rust_result(d@ptr$weights(as.double(n)))
 #' risk_measure(grid_distribution(1, c(0.5, 0.25, 0.25)), distortion("proportional_hazard", 0.5))
 risk_measure <- S7::new_generic("risk_measure", "x", function(x, distortion, ...) S7::S7_dispatch())
 
-measure_impl <- function(x, distortion, ...) rust_result(distortion@ptr$measure(x@ptr), s7_call())
+measure_impl <- function(x, distortion, ...) rust_result(distortion@ptr$measure(x@ptr), S7::S7_generic_call())
 S7::method(risk_measure, sampled) <- measure_impl
 S7::method(risk_measure, grid_distribution) <- measure_impl
 S7::method(risk_measure, predictive_distribution) <- measure_impl
@@ -321,7 +321,7 @@ allocate <- S7::new_generic("allocate", "x", function(x, distortion, ...) S7::S7
 
 S7::method(allocate, predictive_distribution) <- function(x, distortion, ...) {
   out <- x@keys
-  out$contribution <- rust_result(distortion@ptr$allocate(x@ptr), s7_call())
+  out$contribution <- rust_result(distortion@ptr$allocate(x@ptr), S7::S7_generic_call())
   out
 }
 
@@ -1204,8 +1204,8 @@ pot_tail <- S7::new_class(
   }
 )
 
-S7::method(VaR, pot_tail) <- function(dist, p, ...) rust_result(dist@ptr$var(as.double(p)), s7_call())
-S7::method(TVaR, pot_tail) <- function(dist, p, ...) rust_result(dist@ptr$tvar(as.double(p)), s7_call())
+S7::method(VaR, pot_tail) <- function(dist, p, ...) rust_result(dist@ptr$var(as.double(p)), S7::S7_generic_call())
+S7::method(TVaR, pot_tail) <- function(dist, p, ...) rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
 S7::method(print, pot_tail) <- function(x, ...) {
   cat(sprintf("<pot_tail> threshold %s (top %s), GPD xi = %s, beta = %s\n",
               format(x@threshold), format(x@p_exceed), format(x@xi), format(x@beta)))

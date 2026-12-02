@@ -731,7 +731,7 @@ aggregate_stop_loss <- function(name, limit, retention) {
 ceded <- S7::new_generic("ceded", "layer", function(layer, losses, ...) S7::S7_dispatch())
 
 S7::method(ceded, xol_layer) <- function(layer, losses, sums_insured = NULL, ...) {
-  if (is.null(sums_insured)) return(rust_result(layer@ptr$ceded(as.double(losses)), s7_call()))
+  if (is.null(sums_insured)) return(rust_result(layer@ptr$ceded(as.double(losses)), S7::S7_generic_call()))
   rust_result(layer@ptr$ceded_with_sums_insured(as.double(losses), as.double(sums_insured)))
 }
 
@@ -752,7 +752,7 @@ S7::method(ceded, xol_layer) <- function(layer, losses, sums_insured = NULL, ...
 ceded_by_event <- S7::new_generic("ceded_by_event", "layer", function(layer, losses, ...) S7::S7_dispatch())
 
 S7::method(ceded_by_event, xol_layer) <- function(layer, losses, ...) {
-  rust_result(layer@ptr$ceded_by_event(as.double(losses)), s7_call())
+  rust_result(layer@ptr$ceded_by_event(as.double(losses)), S7::S7_generic_call())
 }
 
 #' How often a layer is attached and used up in simulated years
@@ -999,14 +999,15 @@ tower_ceded <- function(tower, losses) {
 apply_tower <- S7::new_generic("apply_tower", "tower", function(tower, events, ...) S7::S7_dispatch())
 
 S7::method(apply_tower, reinsurance_tower) <- function(tower, events, ...) {
-  call <- s7_call()
+  # The call is a promise that rust_result() forces only on an error, so the
+  # method also runs when called directly, outside dispatch.
   ptr <- rust_result(if (S7::S7_inherits(events, predictive_distribution)) {
     tower@ptr$apply_aggregate(events@ptr)
   } else if (is.numeric(events)) {
     tower@ptr$apply_annual(as.double(events))
   } else {
     tower@ptr$apply(events@ptr)
-  }, call)
+  }, S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 #' Reinsurance tower over a contract term

@@ -96,15 +96,15 @@ for (cls in list(normal_distribution, ogive)) {
     call[[1]] <- quote(quantile)
     rust_result(x@ptr$quantile(as.double(probs)), call)
   }
-  S7::method(VaR, cls) <- function(dist, p, ...) rust_result(dist@ptr$quantile(as.double(p)), s7_call())
+  S7::method(VaR, cls) <- function(dist, p, ...) rust_result(dist@ptr$quantile(as.double(p)), S7::S7_generic_call())
   S7::method(draws, cls) <- function(dist, n, seed, stream = 0, ...) {
-    call <- sys.call(sys.parent())
-    rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), call)
+    rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)),
+                S7::S7_generic_call())
   }
 }
 
 S7::method(TVaR, normal_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$tvar(as.double(p)), s7_call())
+  rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
 }
 S7::method(print, normal_distribution) <- function(x, ...) {
   cat(sprintf("<normal_distribution> mu = %s, sigma = %s\n",
@@ -112,7 +112,7 @@ S7::method(print, normal_distribution) <- function(x, ...) {
   invisible(x)
 }
 
-S7::method(TVaR, ogive) <- function(dist, p, ...) severity_tvar(dist@ptr, p, s7_call())
+S7::method(TVaR, ogive) <- function(dist, p, ...) severity_tvar(dist@ptr, p, S7::S7_generic_call())
 S7::method(lev, ogive) <- function(dist, limit, ...) dist@ptr$lev(as.double(limit))
 S7::method(stop_loss, ogive) <- function(dist, retention, ...) dist@ptr$stop_loss(as.double(retention))
 S7::method(layer, ogive) <- function(dist, limit, attachment, ...) {
