@@ -23,3 +23,9 @@ stopifnot(
   "rmsep" %in% names(as.data.frame(pic))
 )
 expect_error_like(completed(fit, tri, "incurred"), "paid")
+inc <- completed(fit, tri, response = "incurred")
+stopifnot(
+  inc@column == "incurred",
+  near(unname(inc@values[-1, n]), unname(fit@ultimate[-1]), rel = 1e-12),
+  near(unname(inc@prediction_error[-1, n]), unname(fit@std_err[-1]), rel = 1e-10)
+)

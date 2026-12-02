@@ -116,3 +116,11 @@
   `disposal_fit` or `case_outstanding_fit`, which now keep their completed
   triangles (new properties `completed_paid`, `completed_counts`,
   `completed_incurred`). Frequency-severity projects ultimates only (#1249).
+- The paid-incurred chain also completes its incurred triangle:
+  `PicFit::completed_incurred(triangle, incurred)` (Python's
+  `fit.completed(triangle, response="incurred")`, R's
+  `completed(fit, triangle, response = "incurred")`), each future incurred
+  cell its posterior mean given the latest paid and incurred, with its
+  prediction error, each row ending at the fit's ultimate and `std_err`.
+  Python's `completed` now takes `column` (default the response's name) in
+  place of `paid` (#1249).

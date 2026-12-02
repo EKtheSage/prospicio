@@ -83,7 +83,8 @@ NULL
 #' completed triangle.
 #'
 #' A [paid_incurred_fit] ([paid_incurred_chain()]) completes the paid
-#' triangle: give the triangle and its paid column as `column`. Each future
+#' triangle, or with `response = "incurred"` the incurred one: give the
+#' triangle and the column (by default the response's name). Each future
 #' cell is its posterior mean given the origin's latest paid and latest
 #' incurred value, the last the fit's `ultimate`, with the square root of
 #' its mean squared error of prediction (`prediction_error`), the last
@@ -112,7 +113,8 @@ NULL
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
-#'   For a [munich_fit], `response` (`"paid"` or `"incurred"`). For a
+#'   For a [munich_fit] or [paid_incurred_fit], `response` (`"paid"` or
+#'   `"incurred"`). For a
 #'   disposal or case outstanding fit, `response`. For a
 #'   compartmental fit, `response`, and over segments the segment's
 #'   key values (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit],
@@ -234,7 +236,13 @@ completed_bootstrap <- function(rust) {
 
 S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
 S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
-S7::method(completed, paid_incurred_fit) <- completed_point(completed_paid_incurred_rust)
+S7::method(completed, paid_incurred_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                                     response = "paid", ...) {
+  response <- match.arg(response, c("paid", "incurred"))
+  if (is.null(column)) column <- response
+  completed_triangle(ptr = reserving_result(
+    completed_paid_incurred_rust(fit@ptr, triangle@ptr, as.character(column), response)))
+}
 S7::method(completed, clark_fit) <- completed_point(completed_clark_rust)
 
 S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,

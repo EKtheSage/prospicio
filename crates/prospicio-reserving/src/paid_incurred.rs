@@ -640,6 +640,46 @@ impl PicFit {
         (mean, (own + quad).exp_m1().sqrt() * mean)
     }
 
+    /// The posterior mean and the square root of the mean squared error of
+    /// prediction of origin `o`'s incurred at period `j`, after its latest
+    /// period `k = J - o`, given both its latest paid and latest incurred.
+    ///
+    /// Given the parameters, `log I[o,j] = log P[o,J] - sum_{n>=j} (Psi_n +
+    /// eta_n)`, so `X = log(I[o,j] / P[o,k])` has mean `sum_{m>k} Phi_m -
+    /// sum_{n>=j} Psi_n` and variance `S + T_j` (`S = sum_{m>k}
+    /// sigma_m^2`, `T_j = sum_{n>=j} tau_n^2`), and its covariance with
+    /// `y = log(I[o,k] / P[o,k])` is also `S + T_j`. With
+    /// `beta = (S + T_j) / (S + T_k)`, `log I[o,j]` given `y` is normal
+    /// with mean `log P[o,k] + beta y + e . theta`, where `e` puts
+    /// `1 - beta` on `Phi_m` for `m > k`, `beta` on `Psi_n` for
+    /// `k <= n < j` and `beta - 1` on `Psi_n` for `n >= j`, and variance
+    /// `(S + T_j)(1 - beta)`. At `j = J` (`T_J = 0`) this is the paid
+    /// cell's, the fit's ultimate and `std_err`; at `j = k` it is the
+    /// latest incurred, with no error.
+    fn incurred_cell(&self, o: usize, j: usize) -> (f64, f64) {
+        let n = self.n();
+        let jj = n - 1;
+        let k = jj - o;
+        let dim = self.posterior_mean.len();
+        let s2: Vec<f64> = self.sigma.iter().map(|s| s * s).collect();
+        let t2: Vec<f64> = self.tau.iter().map(|t| t * t).collect();
+        let paid_var: f64 = s2[k + 1..].iter().sum();
+        let gap = paid_var + t2[k..].iter().sum::<f64>();
+        let to_cell = paid_var + t2[j.min(t2.len())..].iter().sum::<f64>();
+        let beta = to_cell / gap;
+        let mut e = vec![0.0; dim];
+        e[k + 1..n].fill(1.0 - beta);
+        e[n + k..n + j].fill(beta);
+        e[n + j..].fill(beta - 1.0);
+        let (latest_paid, latest_incurred) = (self.latest_paid[o], self.latest_incurred[o]);
+        let y = (latest_incurred / latest_paid).ln();
+        let mu: f64 = e.iter().zip(&self.posterior_mean).map(|(a, t)| a * t).sum();
+        let own = to_cell * (1.0 - beta);
+        let quad = quadratic(&self.posterior_covariance, &e, &e);
+        let mean = (latest_paid.ln() + beta * y + mu + own / 2.0 + quad / 2.0).exp();
+        (mean, (own + quad).exp_m1().sqrt() * mean)
+    }
+
     /// The completed paid triangle: the observed cumulative paid cells of
     /// `paid` of `triangle`, which the fit was made on, and after each
     /// origin's latest period its posterior mean paid given both its latest
@@ -648,19 +688,57 @@ impl PicFit {
     /// carries the square root of its mean squared error of prediction in
     /// [`CompletedTriangle::prediction_error`], the last cell's the origin's
     /// `std_err`. The oldest origin is settled at its last paid value. The
-    /// model has no tail, so the grid is the triangle's ages; incurred is
-    /// not completed, since the model develops incurred backwards from the
-    /// ultimate.
+    /// model has no tail, so the grid is the triangle's ages.
     ///
     /// Fails with [`Error::Completed`] when the triangle's column is not
     /// the paid column the fit was made on (other origins, ages or latest
     /// values), and as reading the column does.
     pub fn completed(&self, triangle: &Triangle, paid: &str) -> Result<CompletedTriangle> {
-        let segment = triangle.segment(paid)?;
+        self.complete(triangle, paid, &self.latest_paid, "paid", |o, j| {
+            self.cell(o, j)
+        })
+    }
+
+    /// The completed incurred triangle, as [`completed`](Self::completed):
+    /// after each origin's latest period its posterior mean incurred given
+    /// its latest paid and latest incurred value, which the model develops
+    /// backwards from the ultimate (`I[J] = P[J]`), so each row runs from
+    /// the latest incurred to the fit's `ultimate`, with each projected
+    /// cell's error in [`CompletedTriangle::prediction_error`], the last
+    /// cell's the origin's `std_err`. The oldest origin's row is observed
+    /// to its last incurred value, which can differ from its ultimate, the
+    /// last paid.
+    ///
+    /// Fails with [`Error::Completed`] when the triangle's column is not
+    /// the incurred column the fit was made on.
+    pub fn completed_incurred(
+        &self,
+        triangle: &Triangle,
+        incurred: &str,
+    ) -> Result<CompletedTriangle> {
+        self.complete(
+            triangle,
+            incurred,
+            &self.latest_incurred,
+            "incurred",
+            |o, j| self.incurred_cell(o, j),
+        )
+    }
+
+    /// The completed triangle of `column`, whose latest values are
+    /// `latest`, with each projected cell from `cell`.
+    fn complete(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        latest: &[f64],
+        what: &str,
+        cell: impl Fn(usize, usize) -> (f64, f64),
+    ) -> Result<CompletedTriangle> {
+        let segment = triangle.segment(column)?;
         if segment.origins != self.origins || segment.ages != self.ages {
             return Err(err(format!(
-                "the triangle's column {paid:?} has {} origins and ages {:?}, the fit {} origins \
-                 and ages {:?}: give the triangle and paid column the fit was made on",
+                "the triangle's column {column:?} has {} origins and ages {:?}, the fit {}                  origins and ages {:?}: give the triangle and {what} column the fit was made on",
                 segment.origins.len(),
                 segment.ages,
                 self.origins.len(),
@@ -670,10 +748,10 @@ impl PicFit {
         let n = self.n();
         let latest_position: Vec<usize> = (0..n).map(|o| n - 1 - o).collect();
         for (o, origin) in self.origins.iter().enumerate() {
-            if segment.latest(o)? != (latest_position[o], self.latest_paid[o]) {
+            if segment.latest(o)? != (latest_position[o], latest[o]) {
                 return Err(err(format!(
-                    "origin {origin}'s latest value in column {paid:?} is not the fit's latest \
-                     paid: give the triangle and paid column the fit was made on"
+                    "origin {origin}'s latest value in column {column:?} is not the fit's latest \
+                     {what}: give the triangle and {what} column the fit was made on"
                 )));
             }
         }
@@ -681,7 +759,7 @@ impl PicFit {
         let mut prediction_error = vec![None; values.len()];
         for (o, &k) in latest_position.iter().enumerate() {
             for j in k + 1..n {
-                let (mean, se) = self.cell(o, j);
+                let (mean, se) = cell(o, j);
                 let at = o * n + j;
                 values[at] = Some(if j == n - 1 { self.ultimate[o] } else { mean });
                 status[at] = CellStatus::Projected;
@@ -689,7 +767,7 @@ impl PicFit {
             }
         }
         Ok(CompletedTriangle {
-            column: paid.to_string(),
+            column: column.to_string(),
             origins: self.origins.clone(),
             development: self.ages.clone(),
             has_tail_age: false,

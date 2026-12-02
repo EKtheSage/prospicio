@@ -6144,16 +6144,28 @@ fit's own ultimate.
     latest incurred bears on the ultimate more than on the paid cells
     before it (`S_j (1 - beta)` is largest midway), and on Dahms' 2003
     origin the ultimate's error is below the cell before. The oldest origin
-    is settled at its last paid value. The model has no tail, so the grid is the triangle's ages; the
-    incurred triangle is not completed, since the model develops incurred
-    backwards from the ultimate. R's `PaidIncurredChain` gives only
+    is settled at its last paid value. The model has no tail, so the grid
+    is the triangle's ages. Shrinking errors toward a row's end were
+    accepted by the user on 2026-12-02, who asked for the incurred triangle
+    too: `PicFit::completed_incurred(&triangle, incurred)` completes it by
+    the same conditioning. Given the parameters, `log I[i,j] = log P[i,J] -
+    sum_{n>=j} (Psi_n + eta_n)`, so `X = log(I[i,j] / P[i,k])` has variance
+    `S + T_j` (`S` the paid variance after `k`, `T_j = sum_{n>=j} tau_n^2`)
+    and the same covariance with `y`; with `beta = (S + T_j) / (S + T_k)`
+    the cell is again log-normal, 1 at `j = k` (the latest incurred, no
+    error) and `b_k` at `j = J` (the ultimate and `std_err`). The oldest
+    origin's incurred row is observed to its last incurred value. R's
+    `PaidIncurredChain` gives only
     ultimates, so the cells are checked against a Monte Carlo run of the
     model that conditions on the latest incurred by weighting each draw
     with the incurred side's density (USAA, three origins, 400,000 draws,
     to 3e-3), and each row's end against the fit
     (`validation/tests/reserving_completed_pic.rs`, both conventions on
-    USAA and Dahms). Python's `fit.completed(triangle, paid)` and R's
-    `completed(fit, triangle, "paid")`.
+    USAA and Dahms; the incurred cells by the same Monte Carlo run with
+    the incurred noise from `j` on drawn given its sum from `k` on).
+    Python's `fit.completed(triangle, column=None, *, response="paid")`
+    and R's `completed(fit, triangle, response = "paid")`, `"incurred"` for
+    the incurred triangle, the column the response's name by default.
 
 19. **The methods on claim counts** (#1249). The disposal rate method and
     case outstanding development project cells, and each always has a step
