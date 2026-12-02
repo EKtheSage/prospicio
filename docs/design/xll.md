@@ -2017,13 +2017,23 @@ real Excel.
         `recovered:<layer>`, `Net after default`, or for `by_reinsurer`
         `credit_loss:<reinsurer>`, `exposure:<reinsurer>`,
         `default:<reinsurer>`) and one row per simulated year (`1..=n`).
-        The `kind:name` prefix makes the header round-trip losslessly even
-        if a layer is named `"Gross"` or `"Net"`, while keeping a single
-        header row so the spilled range feeds `PRO.CAP.PANEL.APPLY`,
-        `PRO.CAP.PANEL.REINSURERS`, `PRO.CAP.ALLOCATE`,
-        `PRO.CAP.DISTORTION.PRICE` and Excel charts directly (e.g.
-        `=PRO.CAP.PANEL.APPLY(A14#, ...)`). Capped at 100,000 rows and
-        2,000,000 cells (as `PRO.RES.ODP.SIMS`, decision 14).
+        The `kind:name` prefix makes the header round-trip losslessly (preserving
+        the exact layer name after the first colon, including colons or trailing
+        spaces from JSON, and avoiding collisions if a layer is named `"Gross"`
+        or `"Net"`), while keeping a single header row so the full spilled range
+        (e.g. `=PRO.CAP.PANEL.APPLY(A14#, ...)`) feeds `PRO.CAP.PANEL.APPLY` and
+        `PRO.CAP.PANEL.REINSURERS` directly. For downstream functions that sum
+        or price numeric columns without understanding tower metadata, pass the
+        relevant slice: a non-overlapping set of columns with its header row for
+        `PRO.CAP.ALLOCATE` (such as the ceded layers and `Net` in `C14:F18`,
+        omitting `Year` and `Gross` so nothing is double-counted), and a numeric
+        column slice without the header row for `PRO.CAP.DISTORTION.PRICE` (such
+        as `Gross` in `B15:B18`). Capped at 100,000 rows and 2,000,000 cells
+        (as `PRO.RES.ODP.SIMS`, decision 14); actual spill dimensions (including
+        the header row, leading `Year` column, annual-term and deal columns, and
+        post-panel or per-reinsurer report widths) are checked with checked
+        arithmetic before expanding sparse YLT years or allocating dense core
+        results, and again as a final guard when formatting.
       - `"summary"`: one row per component (`Kind`, `Layer` or
         `Reinsurer`, `Mean`, `SD`, `CV`, `Min`, `Max`, then `VaR <p>` and
         `TVaR <p>` at `probabilities`, defaulting to 0.99, 0.995, 0.999,
@@ -2032,14 +2042,15 @@ real Excel.
         `QuantileMethod::quantile` and `TvarMethod::tvar`.
     - **Explicit `seed` handling.** Every function that draws random
       numbers takes an explicit optional `seed` (whole number in
-      `[0, 2^53)`, default `0`, non-volatile, repeatable across
-      recalculations and platforms via `StreamRng`, decision 14):
-      `PRO.CAP.TOWER.SIM` passes `seed` to `simulate_events`;
-      `PRO.CAP.PANEL.APPLY` and `PRO.CAP.PANEL.REINSURERS` pass `seed` to
-      `Panel::apply` and `Panel::by_reinsurer` (sharing identical streams
-      `3 << 62 + i`, so layer and reinsurer credit losses reconcile in
-      every year). `PRO.CAP.TOWER.APPLY` is deterministic and takes no
-      `seed`.
+      `[0, 2^53)`, default `0`, non-volatile, deterministic under
+      same-build replay using fixed `StreamRng` streams, with same-build
+      bit-for-bit agreement against `prospicio-aggregate`, decision 14):
+      `PRO.CAP.TOWER.SIM` passes `seed` to `simulate_events`
+      (`StreamRng::new(seed, i)`); `PRO.CAP.PANEL.APPLY` and
+      `PRO.CAP.PANEL.REINSURERS` pass `seed` to `Panel::apply` and
+      `Panel::by_reinsurer` (sharing identical streams `3 << 62 + i`, so
+      layer and reinsurer credit losses reconcile in every year).
+      `PRO.CAP.TOWER.APPLY` is deterministic and takes no `seed`.
     - **Functions.**
       - `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times],
         [hours], [output], [probabilities], [quantile])` (synchronous):

@@ -36,6 +36,144 @@ const MAX_SIMS: usize = 1_000_000;
 const MAX_SPILL_ROWS: usize = 100_000;
 const MAX_SPILL_CELLS: usize = 2_000_000;
 
+/// Checks that a year-by-year spill table (`n_sims` data rows plus one header
+/// row, `n_components` component columns plus the leading `Year` column) fits
+/// within [`MAX_SPILL_ROWS`] and [`MAX_SPILL_CELLS`] using checked arithmetic.
+/// Called both as an early guard (before sparse expansion or dense core
+/// allocation) and as the final guard in [`format_predictive`].
+fn check_years_spill(n_sims: usize, n_components: usize) -> Result<()> {
+    if n_sims > MAX_SPILL_ROWS {
+        return Err(format!(
+            "output \"years\" has {n_sims} rows (at most {MAX_SPILL_ROWS}); use \"summary\" instead"
+        ));
+    }
+    let total_cells = n_sims
+        .checked_add(1)
+        .zip(n_components.checked_add(1))
+        .and_then(|(r, c)| r.checked_mul(c));
+    match total_cells {
+        Some(cells) if cells <= MAX_SPILL_CELLS => Ok(()),
+        Some(cells) => Err(format!(
+            "output \"years\" has {cells} cells (at most {MAX_SPILL_CELLS}); use \"summary\" instead"
+        )),
+        None => Err(format!(
+            "output \"years\" exceeds the {MAX_SPILL_CELLS}-cell limit; use \"summary\" instead"
+        )),
+    }
+}
+
+/// Exact number of components a `Tower` produces for a one-year result
+/// (mirroring `prospicio_aggregate::reinsurance::Columns::len`), summed with
+/// checked arithmetic so early spill checks account for all annual-term and
+/// deal components before allocating dense core results.
+fn tower_component_count(tower: &Tower) -> Result<usize> {
+    let add = |acc: usize, n: usize| -> Result<usize> {
+        acc.checked_add(n)
+            .ok_or_else(|| format!("output \"years\" exceeds the {MAX_SPILL_CELLS}-cell limit"))
+    };
+    let mut n = add(tower.layers.len(), 2)?; // gross + ceded per layer + net
+    for l in &tower.layers {
+        let extra = usize::from(!l.reinstatement_rates.is_empty())
+            + usize::from(l.swing.is_some())
+            + usize::from(l.commission.is_some())
+            + usize::from(l.profit_commission.is_some())
+            + usize::from(l.no_claims_bonus.is_some())
+            + usize::from(l.brokerage.is_some())
+            + usize::from(l.scales_before_annual_terms);
+        n = add(n, extra)?;
+        n = add(n, l.deductions.len())?;
+    }
+    for d in &tower.deals {
+        let keyed = d.sections.iter().any(|name| {
+            tower
+                .layers
+                .iter()
+                .any(|l| l.name == *name && l.scales_before_annual_terms)
+        });
+        let extra = usize::from(d.commission.is_some())
+            + usize::from(d.brokerage.is_some())
+            + usize::from(keyed);
+        n = add(n, extra)?;
+    }
+    Ok(n)
+}
+
+/// Exact number of components `Panel::apply` produces on a tower result whose
+/// components are `components`: all input components plus `credit_loss` and
+/// `recovered` for each distinct ceded layer plus `net_after_default`.
+fn panel_apply_component_count(components: &[Vec<KeyValue>]) -> Result<usize> {
+    let mut ceded_layers = HashSet::new();
+    for key in components {
+        if matches!(key.first(), Some(KeyValue::Text(k)) if k == "ceded")
+            && let Some(layer) = key.get(1)
+        {
+            ceded_layers.insert(layer.to_string());
+        }
+    }
+    ceded_layers
+        .len()
+        .checked_mul(2)
+        .and_then(|two_l| components.len().checked_add(two_l))
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| format!("output \"years\" exceeds the {MAX_SPILL_CELLS}-cell limit"))
+}
+
+/// Exact number of components `Panel::by_reinsurer` produces: `credit_loss`,
+/// `exposure` and `default` for each reinsurer on the panel.
+fn panel_reinsurers_component_count(panel: &Panel) -> Result<usize> {
+    panel
+        .reinsurers()
+        .len()
+        .checked_mul(3)
+        .ok_or_else(|| format!("output \"years\" exceeds the {MAX_SPILL_CELLS}-cell limit"))
+}
+
+/// Cheaply determines the expanded simulated-year count of a sparse YLT
+/// (`years`, optional `n_years`) before `YearLossTable::events` expands it.
+/// Returns `Ok(None)` if an argument is malformed or `n_years < max(years)`
+/// so `cat::years` / `YearLossTable` can report its standard validation error
+/// before expansion.
+fn ylt_year_count_estimate(years: &Grid, n_years: &Grid) -> Option<usize> {
+    if years.rows != 1 && years.columns != 1 {
+        return None;
+    }
+    let mut max_year = 0usize;
+    for v in &years.cells {
+        match v {
+            Value::Number(y)
+                if y.is_finite()
+                    && *y >= 1.0
+                    && y.fract() == 0.0
+                    && *y < 2f64.powi(53)
+                    && (*y as u64) <= usize::MAX as u64 =>
+            {
+                max_year = max_year.max(*y as usize);
+            }
+            v if v.is_blank() => {}
+            _ => return None,
+        }
+    }
+    if max_year == 0 {
+        return None;
+    }
+    if n_years.is_blank() {
+        return Some(max_year);
+    }
+    match n_years.as_scalar() {
+        Some(Value::Number(n))
+            if n.is_finite()
+                && *n >= 1.0
+                && n.fract() == 0.0
+                && *n < 2f64.powi(53)
+                && (*n as u64) <= usize::MAX as u64 =>
+        {
+            let explicit = *n as usize;
+            (explicit >= max_year).then_some(explicit)
+        }
+        _ => None,
+    }
+}
+
 /// Output view for simulated-year tower and panel functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Output {
@@ -575,24 +713,26 @@ fn component_header(key: &[KeyValue]) -> String {
 }
 
 /// Parses a spilled simulated-year tower column header back into its
-/// `["kind", "layer"]` key.
+/// `["kind", "layer"]` key. Exact layer names after the first colon (including
+/// leading or trailing spaces, e.g. from JSON) are preserved verbatim.
 fn parse_component_header(raw: &str, col: usize) -> Result<Vec<KeyValue>> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("gross") {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("gross") {
         return Ok(vec![KeyValue::from("gross"), KeyValue::from("ground_up")]);
     }
-    if s.eq_ignore_ascii_case("net") {
+    if trimmed.eq_ignore_ascii_case("net") {
         return Ok(vec![KeyValue::from("net"), KeyValue::from("retained")]);
     }
-    if s.eq_ignore_ascii_case("net after default") || s.eq_ignore_ascii_case("net_after_default") {
+    if trimmed.eq_ignore_ascii_case("net after default")
+        || trimmed.eq_ignore_ascii_case("net_after_default")
+    {
         return Ok(vec![
             KeyValue::from("net_after_default"),
             KeyValue::from("retained"),
         ]);
     }
-    if let Some((kind, layer)) = s.split_once(':') {
+    if let Some((kind, layer)) = raw.split_once(':') {
         let kind = kind.trim();
-        let layer = layer.trim();
         if !kind.is_empty() && !layer.is_empty() {
             return Ok(vec![KeyValue::from(kind), KeyValue::from(layer)]);
         }
@@ -603,10 +743,25 @@ fn parse_component_header(raw: &str, col: usize) -> Result<Vec<KeyValue>> {
     ))
 }
 
+/// Early `"years"` spill-width check applied inside [`parse_tower_result_with_guard`]
+/// before allocating the dense draw buffer.
+#[derive(Clone, Copy)]
+enum YearsSpillGuard {
+    None,
+    PanelApply,
+    Fixed(usize),
+}
+
 /// Reads a spilled simulated-year tower table back into a
 /// `PredictiveDistribution` with dims `["kind", "layer"]`, checking header
 /// labels, optional leading `Year` index (`1..=n`), and numeric data cells.
-fn parse_tower_result(grid: &Grid) -> Result<PredictiveDistribution> {
+/// When `spill_guard` is not [`YearsSpillGuard::None`], validates the resulting
+/// `output = "years"` spill dimensions with [`check_years_spill`] before
+/// allocating the dense draw buffer.
+fn parse_tower_result_with_guard(
+    grid: &Grid,
+    spill_guard: YearsSpillGuard,
+) -> Result<PredictiveDistribution> {
     if grid.is_blank() {
         return Err("tower_result is required: a simulated-year table from PRO.CAP.TOWER.APPLY or PRO.CAP.TOWER.SIM".into());
     }
@@ -655,8 +810,20 @@ fn parse_tower_result(grid: &Grid) -> Result<PredictiveDistribution> {
         .ok_or("tower_result has a header row and no simulated years")?;
 
     let n_years = last_non_blank;
+    match spill_guard {
+        YearsSpillGuard::None => {}
+        YearsSpillGuard::PanelApply => {
+            check_years_spill(n_years, panel_apply_component_count(&components)?)?;
+        }
+        YearsSpillGuard::Fixed(n_components) => {
+            check_years_spill(n_years, n_components)?;
+        }
+    }
     let n_comp = components.len();
-    let mut draws = Vec::with_capacity(n_years * n_comp);
+    let total_draws = n_years
+        .checked_mul(n_comp)
+        .ok_or("tower_result is too large")?;
+    let mut draws = Vec::with_capacity(total_draws);
     for r in 1..=last_non_blank {
         if has_year_col {
             match grid.get(r, 0) {
@@ -714,17 +881,7 @@ fn format_predictive(
         Output::Years => {
             let n_sims = pd.n_sims();
             let n_comp = pd.n_components();
-            if n_sims > MAX_SPILL_ROWS {
-                return Err(format!(
-                    "output \"years\" has {n_sims} rows (at most {MAX_SPILL_ROWS}); use \"summary\" instead"
-                ));
-            }
-            let total_cells = (n_sims + 1).saturating_mul(n_comp + 1);
-            if total_cells > MAX_SPILL_CELLS {
-                return Err(format!(
-                    "output \"years\" has {total_cells} cells (at most {MAX_SPILL_CELLS}); use \"summary\" instead"
-                ));
-            }
+            check_years_spill(n_sims, n_comp)?;
             let mut header = Vec::with_capacity(n_comp + 1);
             header.push(Value::from("Year"));
             header.extend(
@@ -809,6 +966,7 @@ pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
     let out = output_option(&args[6], Output::Years)?;
     let probs = probabilities(&args[7])?;
     let (q, t) = methods(&args[8])?;
+    let n_comp = tower_component_count(&tower)?;
 
     let pd = if args[2].is_blank() {
         if !args[3].is_blank() || !args[4].is_blank() || !args[5].is_blank() {
@@ -818,8 +976,16 @@ pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
             );
         }
         let annual = series(&args[0], "losses")?;
+        if out == Output::Years {
+            check_years_spill(annual.len(), n_comp)?;
+        }
         tower.apply_annual(&annual).map_err(err)?
     } else {
+        if out == Output::Years
+            && let Some(n_years_est) = ylt_year_count_estimate(&args[2], &args[3])
+        {
+            check_years_spill(n_years_est, n_comp)?;
+        }
         let (events, _) = ylt_years(
             &args[2],
             &args[0],
@@ -828,6 +994,9 @@ pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
             &args[5],
             &Grid::missing(),
         )?;
+        if out == Output::Years {
+            check_years_spill(events.n_sims(), n_comp)?;
+        }
         tower.apply(&events).map_err(err)?
     };
     format_predictive(&pd, out, "Layer", &probs, q, t)
@@ -839,9 +1008,9 @@ pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
 /// p2, [p3], layers, [sims], [seed], [output], [probabilities], [quantile])`.
 ///
 /// Runs asynchronously (decision 48). `sims` defaults to 10,000 (at most
-/// 1,000,000 for `"summary"` and 100,000 for `"years"`), `seed` to 0, and
-/// `output` to `"summary"`. Pass `output = "years"` to spill the simulated
-/// year table for `PRO.CAP.PANEL.APPLY`.
+/// 1,000,000 for `"summary"` and 100,000 for `"years"`, also subject to the
+/// 2,000,000-cell spill cap), `seed` to 0, and `output` to `"summary"`. Pass
+/// `output = "years"` to spill the simulated year table for `PRO.CAP.PANEL.*`.
 pub fn tower_sim(args: &[Grid]) -> Result<Grid> {
     let d = if args[1].is_blank() {
         1.0
@@ -857,10 +1026,8 @@ pub fn tower_sim(args: &[Grid]) -> Result<Grid> {
     let probs = probabilities(&args[10])?;
     let (q, t) = methods(&args[11])?;
 
-    if out == Output::Years && sims > MAX_SPILL_ROWS {
-        return Err(format!(
-            "output \"years\" allows at most {MAX_SPILL_ROWS} sims, got {sims}; use \"summary\" instead"
-        ));
+    if out == Output::Years {
+        check_years_spill(sims, tower_component_count(&tower)?)?;
     }
 
     let events = match n {
@@ -883,12 +1050,17 @@ pub fn tower_sim(args: &[Grid]) -> Result<Grid> {
 /// Net, Credit loss, Recovered and Net after default); `"years"` spills every
 /// simulated year bit for bit with `Panel::apply`.
 pub fn panel_apply(args: &[Grid]) -> Result<Grid> {
-    let tower_pd = parse_tower_result(&args[0])?;
-    let panel = parse_panel(&args[1], &args[2], &args[7], &args[8], &args[9])?;
-    let seed = seed(&args[3])?;
     let out = output_option(&args[4], Output::Summary)?;
+    let seed = seed(&args[3])?;
     let probs = probabilities(&args[5])?;
     let (q, t) = methods(&args[6])?;
+    let spill_guard = if out == Output::Years {
+        YearsSpillGuard::PanelApply
+    } else {
+        YearsSpillGuard::None
+    };
+    let tower_pd = parse_tower_result_with_guard(&args[0], spill_guard)?;
+    let panel = parse_panel(&args[1], &args[2], &args[7], &args[8], &args[9])?;
 
     let after = panel.apply(&tower_pd, seed).map_err(err)?;
     format_predictive(&after, out, "Layer", &probs, q, t)
@@ -903,13 +1075,131 @@ pub fn panel_apply(args: &[Grid]) -> Result<Grid> {
 /// `seed`, so layer credit losses and reinsurer credit losses reconcile in
 /// every simulated year.
 pub fn panel_reinsurers(args: &[Grid]) -> Result<Grid> {
-    let tower_pd = parse_tower_result(&args[0])?;
-    let panel = parse_panel(&args[1], &args[2], &args[7], &args[8], &args[9])?;
-    let seed = seed(&args[3])?;
+    if args[0].is_blank() {
+        return Err("tower_result is required: a simulated-year table from PRO.CAP.TOWER.APPLY or PRO.CAP.TOWER.SIM".into());
+    }
     let out = output_option(&args[4], Output::Summary)?;
+    let seed = seed(&args[3])?;
     let probs = probabilities(&args[5])?;
     let (q, t) = methods(&args[6])?;
+    let panel = parse_panel(&args[1], &args[2], &args[7], &args[8], &args[9])?;
+    let spill_guard = if out == Output::Years {
+        YearsSpillGuard::Fixed(panel_reinsurers_component_count(&panel)?)
+    } else {
+        YearsSpillGuard::None
+    };
+    let tower_pd = parse_tower_result_with_guard(&args[0], spill_guard)?;
 
     let by_re = panel.by_reinsurer(&tower_pd, seed).map_err(err)?;
     format_predictive(&by_re, out, "Reinsurer", &probs, q, t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prospicio_aggregate::{DealScale, Deduction, LossSensitivePremium};
+
+    #[test]
+    fn checked_spill_guard_handles_bounds_and_overflow() {
+        assert!(check_years_spill(0, 1).is_ok());
+        assert!(check_years_spill(MAX_SPILL_ROWS, 18).is_ok());
+        // (100_000 + 1) * (19 + 1) = 2_000_020 > 2_000_000
+        let over_cells = check_years_spill(MAX_SPILL_ROWS, 19).unwrap_err();
+        assert!(over_cells.contains("2000020 cells"), "{over_cells}");
+        let over_rows = check_years_spill(MAX_SPILL_ROWS + 1, 1).unwrap_err();
+        assert!(over_rows.contains("100001 rows"), "{over_rows}");
+        let overflow_cols = check_years_spill(10, usize::MAX).unwrap_err();
+        assert!(
+            overflow_cols.contains("2000000-cell limit"),
+            "{overflow_cols}"
+        );
+        let overflow_mul = check_years_spill(MAX_SPILL_ROWS, usize::MAX / 2).unwrap_err();
+        assert!(
+            overflow_mul.contains("2000000-cell limit"),
+            "{overflow_mul}"
+        );
+    }
+
+    #[test]
+    fn component_counts_match_core_including_terms_and_deals() {
+        // Tower with paid reinstatements, annual terms, and custom deductions.
+        let l1 = Layer::xol("L1", 10.0, 5.0)
+            .unwrap()
+            .paid_reinstatements(2.0, vec![1.0])
+            .unwrap()
+            .ceding_commission(0.1)
+            .unwrap()
+            .brokerage(0.05)
+            .unwrap()
+            .deduction(Deduction::premium("tax", 0.02).unwrap())
+            .unwrap();
+        let l2 = Layer::xol("L2", 10.0, 15.0)
+            .unwrap()
+            .deposit_premium(3.0)
+            .unwrap()
+            .profit_commission(0.2, 0.1)
+            .unwrap()
+            .scales_before_annual_terms();
+        let terms_tower = Tower::new(vec![l1, l2]).unwrap();
+        let terms_pd = terms_tower.apply_annual(&[10.0, 30.0]).unwrap();
+        assert_eq!(
+            tower_component_count(&terms_tower).unwrap(),
+            terms_pd.n_components()
+        );
+
+        // Tower with a DealScale and a swing-rated layer (core forbids combining
+        // DealScale with paid reinstatements).
+        let d1 = Layer::xol("L1", 10.0, 5.0)
+            .unwrap()
+            .deposit_premium(2.0)
+            .unwrap()
+            .no_claims_bonus(0.1, 1, 0.0)
+            .unwrap();
+        let d2 = Layer::xol("L2", 10.0, 15.0)
+            .unwrap()
+            .deposit_premium(3.0)
+            .unwrap();
+        let swing = LossSensitivePremium::new(0.0, 1.25, Some(1.0), Some(5.0)).unwrap();
+        let d3 = Layer::xol("L3", 10.0, 25.0)
+            .unwrap()
+            .swing_rated(swing)
+            .unwrap();
+        let deal = DealScale::new("D", ["L1", "L2"])
+            .unwrap()
+            .sliding_scale(vec![(0.3, 0.5), (0.1, 0.9)])
+            .unwrap()
+            .brokerage(0.05)
+            .unwrap();
+        let deal_tower = Tower::new(vec![d1, d2, d3])
+            .unwrap()
+            .deal_scale(deal)
+            .unwrap();
+        let deal_pd = deal_tower.apply_annual(&[10.0, 30.0]).unwrap();
+        assert_eq!(
+            tower_component_count(&deal_tower).unwrap(),
+            deal_pd.n_components()
+        );
+
+        let panel = Panel::new(vec![
+            Reinsurer::new("Re A", 0.1, 0.4).unwrap(),
+            Reinsurer::new("Re B", 0.2, 0.5).unwrap(),
+        ])
+        .unwrap()
+        .line("Re A", "L1", 0.5)
+        .unwrap()
+        .line("Re B", "L1", 0.5)
+        .unwrap();
+        for pd in [&terms_pd, &deal_pd] {
+            let after = panel.apply(pd, 7).unwrap();
+            assert_eq!(
+                panel_apply_component_count(pd.components()).unwrap(),
+                after.n_components()
+            );
+            let by_re = panel.by_reinsurer(pd, 7).unwrap();
+            assert_eq!(
+                panel_reinsurers_component_count(&panel).unwrap(),
+                by_re.n_components()
+            );
+        }
+    }
 }

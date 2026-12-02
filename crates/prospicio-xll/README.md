@@ -471,9 +471,14 @@ labelled in `companies`, with their premiums; chain its summary into
 - **Spilled year-by-year table (`output = "years"`):** header `Year`, `Gross`,
   `ceded:<layer>`, ..., `Net` (plus any annual term columns such as
   `reinstatement_premium:<layer>`), then one row per simulated year
-  (`1..=n`). Pass that spilled range (for example `A14#` in Excel 365)
+  (`1..=n`). Pass the full spilled range (for example `A14#` in Excel 365)
   directly as `tower_result` to `PRO.CAP.PANEL.APPLY` and
-  `PRO.CAP.PANEL.REINSURERS`. Capped at 100,000 rows and 2,000,000 cells.
+  `PRO.CAP.PANEL.REINSURERS`. For `PRO.CAP.ALLOCATE`, pass a
+  non-overlapping set of columns with its header row (such as the ceded
+  layers and `Net` in `C14:F18`, omitting `Year` and `Gross`); for
+  `PRO.CAP.DISTORTION.PRICE`, pass a numeric column slice without the
+  header row (such as `Gross` in `B15:B18`). Capped at 100,000 rows and
+  2,000,000 cells (including header and `Year` column).
 - **Tables or JSON:** `layers` is a header-row table (`name`, `kind`
   `"xol"`/`"stop_loss"`/`"quota_share"`, `stage`, `limit`, `attachment`,
   `share`, `agg_deductible`, `agg_limit`, `premium`, `reinstatements`,
@@ -482,25 +487,35 @@ labelled in `companies`, with their premiums; chain its summary into
   (`name`, `probability`, `recovery`, `collateral`, `correlation`) paired
   with `lines` (`reinsurer`, `layer`, `line` summing to 1 per named layer),
   or a single-cell `Panel` or `Tower`-with-`Panel` JSON string (leave
-  `lines` blank).
+  `lines` blank). Exact layer names after the first colon (including
+  colons or trailing spaces from JSON) are preserved verbatim.
 - **Explicit `seed`:** `PRO.CAP.TOWER.SIM`, `PRO.CAP.PANEL.APPLY` and
   `PRO.CAP.PANEL.REINSURERS` take a whole-number `seed >= 0` (default `0`).
   Using the same `seed` in `PRO.CAP.PANEL.APPLY` and
-  `PRO.CAP.PANEL.REINSURERS` uses identical default draws so layer and
-  reinsurer credit losses reconcile in every year.
-- **Sheet example** (also on the `"Tower & Panel"` sheet of the test
-  workbook): with annual gross losses `{8; 22; 45; 60}` in `A5:A8`, layers
-  `Primary` (`15 xs 10`) and `Excess` (`25 xs 25`, 80% share) in `C5:F7`,
-  reinsurers `Re A` (PD `1`, recovery `0.4`, collateral `5`) and `Re B`
-  (PD `0`, recovery `0.5`, collateral `0`) in `H5:K7`, and lines
+  `PRO.CAP.PANEL.REINSURERS` uses identical `StreamRng` default streams so
+  layer and reinsurer credit losses reconcile in every year, and same-build
+  replays match the Rust core bit for bit.
+- **Sheet example:** with annual gross losses `{8; 22; 45; 60}` in `A5:A8`,
+  two layers `Primary` (`15 xs 10`) and `Excess` (`25 xs 25`, 80% share) in
+  `C5:F7`, reinsurers `Re A` (PD `1`, recovery `0.4`, collateral `5`) and
+  `Re B` (PD `0`, recovery `0.5`, collateral `0`) in `H5:K7`, and lines
   (`Re A`/`Re B` 60%/40% on `Primary`, 50%/50% on `Excess`) in `M5:O9`:
   - `=PRO.CAP.TOWER.APPLY(A5:A8, C5:F7)` spills 4 simulated years (year 3:
-    Gross `45`, `ceded:Primary` `15`, `ceded:Excess` `16`, Net `14`).
+    Gross `45`, `ceded:Primary` `15`, `ceded:Excess` `16`, Net `14`; year 4:
+    Gross `60`, `ceded:Primary` `15`, `ceded:Excess` `20`, Net `25`).
   - `=PRO.CAP.PANEL.APPLY(A14#, H5:K7, M5:O9, 7, "years")` spills credit
-    losses (`7.2 * 9/17` on Primary, `7.2 * 8/17` on Excess in year 3),
-    net recoveries (`ceded - credit_loss`) and `Net after default` (`21.2`).
+    losses (`7.2 * 9/17` on Primary, `7.2 * 8/17` on Excess in year 3;
+    `8.4` total in year 4), net recoveries (`ceded - credit_loss`) and
+    `Net after default` (`21.2` in year 3, `33.4` in year 4).
   - `=PRO.CAP.PANEL.REINSURERS(A14#, H5:K7, M5:O9, 7, "years")` shows
-    `Re A` credit loss `7.2`, exposure after collateral `12` and default `1`.
+    `Re A` credit loss `7.2` (exposure `12`, default `1`) in year 3 and
+    `8.4` (exposure `14`) in year 4.
+  - The `"Tower & Panel"` sheet in the test workbook adds a third unnamed
+    `Captive` layer (`10 xs 50`, so year 4 Net is `15` and `Net after
+    default` is `23.4`, with credit loss still `8.4`), drives
+    `PRO.CAP.TOWER.SIM` from `B10`, and demonstrates
+    `=PRO.CAP.ALLOCATE(C14:F18,"ph",1)` and
+    `=PRO.CAP.DISTORTION.PRICE(B15:B18,,"ph",1)` (both `33.75`).
 
 ### Laws from their characteristic function
 

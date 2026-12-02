@@ -1116,3 +1116,364 @@ fn hand_built_table_and_invalid_inputs() {
     assert!(is_error(&e_cap));
     assert!(text(&e_cap).contains("100000"));
 }
+
+/// Review regression (#1281 finding 3): exact layer names after the first
+/// colon (including colons and trailing spaces from JSON) survive the
+/// `PRO.CAP.TOWER.APPLY` -> `PRO.CAP.PANEL.APPLY` spill round-trip.
+#[test]
+fn layer_name_with_colon_and_trailing_space_round_trips() {
+    let tower = Tower::new(vec![Layer::xol("Fac: A ", 20.0, 5.0).unwrap()]).unwrap();
+    let panel = Panel::new(vec![Reinsurer::new("Re A", 1.0, 0.0).unwrap()])
+        .unwrap()
+        .line("Re A", "Fac: A ", 1.0)
+        .unwrap();
+    let tower_json = tower.to_json();
+    let panel_json = panel.to_json();
+
+    let tower_spill = call(
+        "pro_cap_tower_apply",
+        vec![Grid::column(&[25.0]), t(&tower_json)],
+    );
+    assert_eq!(tower_spill.get(0, 2), &s("ceded:Fac: A "));
+    assert_eq!(num(tower_spill.get(1, 2)), 20.0);
+
+    let after = call(
+        "pro_cap_panel_apply",
+        vec![tower_spill, t(&panel_json), none(), n(7.0), t("years")],
+    );
+    let core_pd = tower.apply_annual(&[25.0]).unwrap();
+    let core_after = panel.apply(&core_pd, 7).unwrap();
+    assert_years_match_pd(
+        &after,
+        &core_after,
+        &[
+            "Gross",
+            "ceded:Fac: A ",
+            "Net",
+            "credit_loss:Fac: A ",
+            "recovered:Fac: A ",
+            "Net after default",
+        ],
+    );
+    assert_eq!(num(after.get(1, 2)), 20.0); // ceded
+    assert_eq!(num(after.get(1, 4)), 20.0); // credit_loss
+    assert_eq!(num(after.get(1, 5)), 0.0); // recovered
+    assert_eq!(num(after.get(1, 6)), 25.0); // net_after_default
+}
+
+/// Review regression (#1281 findings 1, 4 & 5): demonstrates non-overlapping
+/// `PRO.CAP.ALLOCATE` (ceded layers + Net, `C14:F18`) and numeric-only
+/// `PRO.CAP.DISTORTION.PRICE` (`Gross`, `B15:B18`) slices matching 33.75
+/// under identity distortion `ph(1)`, distinguishes year-4 net after default
+/// between the 3-layer workbook fixture (23.4) and 2-layer README/fake-host
+/// fixture (33.4), and checks `PRO.CAP.TOWER.SIM` repeat/change at seed 7 vs 8.
+#[test]
+fn allocate_distortion_slices_fixtures_and_seed_repeat_change() {
+    let annual = [8.0, 22.0, 45.0, 60.0];
+    let three_layers = rows(vec![
+        vec![s("name"), s("limit"), s("attachment"), s("share")],
+        vec![s("Primary"), v(15.0), v(10.0), v(1.0)],
+        vec![s("Excess"), v(25.0), v(25.0), v(0.8)],
+        vec![s("Captive"), v(10.0), v(50.0), v(1.0)],
+    ]);
+    let two_layers = rows(vec![
+        vec![s("name"), s("limit"), s("attachment"), s("share")],
+        vec![s("Primary"), v(15.0), v(10.0), v(1.0)],
+        vec![s("Excess"), v(25.0), v(25.0), v(0.8)],
+    ]);
+    let re = rows(vec![
+        vec![s("name"), s("probability"), s("recovery"), s("collateral")],
+        vec![s("Re A"), v(1.0), v(0.4), v(5.0)],
+        vec![s("Re B"), v(0.0), v(0.5), v(0.0)],
+    ]);
+    let lines = rows(vec![
+        vec![s("reinsurer"), s("layer"), s("line")],
+        vec![s("Re A"), s("Primary"), v(0.6)],
+        vec![s("Re B"), s("Primary"), v(0.4)],
+        vec![s("Re A"), s("Excess"), v(0.5)],
+        vec![s("Re B"), s("Excess"), v(0.5)],
+    ]);
+
+    let spill3 = call(
+        "pro_cap_tower_apply",
+        vec![Grid::column(&annual), three_layers.clone()],
+    );
+    // Slice C14:F18 (cols 2..6, all 5 rows including header): non-overlapping
+    // ceded layers + Net sum to Gross in every year (mean = 33.75).
+    let alloc_slice = Grid::from_rows(
+        (0..spill3.rows)
+            .map(|r| (2..6).map(|c| spill3.get(r, c).clone()).collect())
+            .collect(),
+    );
+    let alloc = call("pro_cap_allocate", vec![alloc_slice, t("ph"), n(1.0)]);
+    assert_eq!(alloc.rows, 7);
+    assert_eq!(alloc.columns, 5);
+    assert!((num(alloc.get(5, 2)) - 33.75).abs() < 1e-12); // Total Allocated
+    assert!((num(alloc.get(6, 2)) - 33.75).abs() < 1e-12); // Portfolio
+
+    // Slice B15:B18 (col 1, rows 1..5, numeric only): Gross mean & identity price = 33.75.
+    let gross_slice = Grid::from_rows(
+        (1..spill3.rows)
+            .map(|r| vec![spill3.get(r, 1).clone()])
+            .collect(),
+    );
+    let price = call(
+        "pro_cap_distortion_price",
+        vec![gross_slice, none(), t("ph"), n(1.0)],
+    );
+    assert_eq!(price.rows, 4);
+    assert!((num(price.get(0, 1)) - 33.75).abs() < 1e-12); // Mean
+    assert!((num(price.get(1, 1)) - 33.75).abs() < 1e-12); // Price
+    assert!(num(price.get(2, 1)).abs() < 1e-12); // Margin
+
+    // Compare Year 4 across 3-layer (workbook, with Captive) vs 2-layer (README/fake-host):
+    // credit loss is 8.4 in both, net is 15 vs 25, net after default is 23.4 vs 33.4.
+    let panel3 = call(
+        "pro_cap_panel_apply",
+        vec![spill3, re.clone(), lines.clone(), n(7.0), t("years")],
+    );
+    assert!((num(panel3.get(4, 5)) - 15.0).abs() < 1e-12);
+    assert!((num(panel3.get(4, 12)) - 23.4).abs() < 1e-12);
+
+    let spill2 = call("pro_cap_tower_apply", vec![Grid::column(&annual), two_layers]);
+    let panel2 = call(
+        "pro_cap_panel_apply",
+        vec![spill2, re, lines, n(7.0), t("years")],
+    );
+    assert!((num(panel2.get(4, 4)) - 25.0).abs() < 1e-12);
+    assert!((num(panel2.get(4, 9)) - 33.4).abs() < 1e-12);
+
+    // Workbook A63 simulation driven by seed B10 = 7: repeats at 7, changes at 8.
+    let sim7_a = call(
+        "pro_cap_tower_sim",
+        vec![
+            n(2.5),
+            none(),
+            t("lognormal_cv"),
+            n(4.0),
+            n(1.2),
+            none(),
+            three_layers.clone(),
+            n(200.0),
+            n(7.0),
+            t("summary"),
+        ],
+    );
+    let sim7_b = call(
+        "pro_cap_tower_sim",
+        vec![
+            n(2.5),
+            none(),
+            t("lognormal_cv"),
+            n(4.0),
+            n(1.2),
+            none(),
+            three_layers.clone(),
+            n(200.0),
+            n(7.0),
+            t("summary"),
+        ],
+    );
+    let sim8 = call(
+        "pro_cap_tower_sim",
+        vec![
+            n(2.5),
+            none(),
+            t("lognormal_cv"),
+            n(4.0),
+            n(1.2),
+            none(),
+            three_layers,
+            n(200.0),
+            n(8.0),
+            t("summary"),
+        ],
+    );
+    assert_eq!(sim7_a, sim7_b);
+    assert_ne!(num(sim7_a.get(1, 2)), num(sim8.get(1, 2)));
+}
+
+/// Review regression (#1281 finding 2): bounded early spill-dimension guards
+/// reject oversized `output = "years"` tables (including sparse YLTs,
+/// annual-term widths, and post-panel widths) before expanding sparse years or
+/// allocating dense core results, while keeping `"summary"` behavior intact.
+#[test]
+fn early_spill_guards_reject_oversized_years_before_dense_allocation() {
+    let one_layer = rows(vec![
+        vec![s("name"), s("limit"), s("attachment")],
+        vec![s("L1"), v(10.0), v(5.0)],
+    ]);
+
+    // 1. Sparse YLT with huge n_years (4,000,000) rejected immediately before expansion.
+    let sparse_n = call(
+        "pro_cap_tower_apply",
+        vec![
+            Grid::column(&[10.0]),
+            one_layer.clone(),
+            Grid::column(&[1.0]),
+            n(4_000_000.0),
+        ],
+    );
+    assert!(is_error(&sparse_n));
+    assert!(text(&sparse_n).contains("4000000 rows"));
+
+    // 2. Sparse YLT with max year > 100,000 (omitted n_years) rejected before expansion.
+    let sparse_max = call(
+        "pro_cap_tower_apply",
+        vec![
+            Grid::column(&[10.0]),
+            one_layer.clone(),
+            Grid::column(&[100_001.0]),
+        ],
+    );
+    assert!(is_error(&sparse_max));
+    assert!(text(&sparse_max).contains("100001 rows"));
+
+    // 3. Summary on a >100,000-year sparse YLT still succeeds (documented summary behavior).
+    let summary_ok = call(
+        "pro_cap_tower_apply",
+        vec![
+            Grid::column(&[15.0]),
+            one_layer,
+            Grid::column(&[1.0]),
+            n(100_001.0),
+            none(),
+            none(),
+            t("summary"),
+        ],
+    );
+    assert!(!is_error(&summary_ok), "{summary_ok:?}");
+    assert_eq!(summary_ok.rows, 4); // header + gross + ceded:L1 + net
+
+    // 4. 15-layer tower with paid reinstatements + commission -> 2 + 15*3 = 47 components
+    //    (48 columns with Year). At 42,000 years: 42,001 * 48 = 2,016,048 > 2,000,000 cells!
+    let mut wide_rows = vec![vec![
+        s("name"),
+        s("limit"),
+        s("attachment"),
+        s("premium"),
+        s("reinstatements"),
+        s("commission"),
+    ]];
+    for i in 1..=15 {
+        wide_rows.push(vec![
+            s(&format!("L{i}")),
+            v(10.0),
+            v(5.0 * i as f64),
+            v(2.0),
+            v(1.0),
+            v(0.1),
+        ]);
+    }
+    let wide_layers = rows(wide_rows);
+
+    let wide_ylt = call(
+        "pro_cap_tower_apply",
+        vec![
+            Grid::column(&[10.0]),
+            wide_layers.clone(),
+            Grid::column(&[1.0]),
+            n(42_000.0),
+        ],
+    );
+    assert!(is_error(&wide_ylt));
+    assert!(text(&wide_ylt).contains("2016048 cells"));
+
+    // Same width guard triggers on PRO.CAP.TOWER.SIM before simulating 42,000 years.
+    let wide_sim = call(
+        "pro_cap_tower_sim",
+        vec![
+            n(1.0),
+            none(),
+            t("exponential"),
+            n(10.0),
+            none(),
+            none(),
+            wide_layers,
+            n(42_000.0),
+            n(0.0),
+            t("years"),
+        ],
+    );
+    assert!(is_error(&wide_sim));
+    assert!(text(&wide_sim).contains("2016048 cells"));
+
+    // 5. PRO.CAP.PANEL.APPLY early guard on post-panel width:
+    //    45,000 rows x 15 ceded layers (17 input components -> 18 cols = 810,018 input cells),
+    //    post-panel has 17 + 30 + 1 = 48 components -> 45,001 * 49 = 2,205,049 > 2,000,000 cells.
+    let n_rows_apply = 45_000usize;
+    let n_layers = 15usize;
+    let mut header = vec![s("Year"), s("Gross")];
+    for i in 1..=n_layers {
+        header.push(s(&format!("ceded:L{i}")));
+    }
+    header.push(s("Net"));
+    let mut cells = Vec::with_capacity((n_rows_apply + 1) * (n_layers + 3));
+    cells.extend(header);
+    for y in 1..=n_rows_apply {
+        cells.push(v(y as f64));
+        cells.push(v(10.0));
+        for _ in 0..n_layers {
+            cells.push(v(0.0));
+        }
+        cells.push(v(10.0));
+    }
+    let big_tower_grid = Grid {
+        rows: n_rows_apply + 1,
+        columns: n_layers + 3,
+        cells,
+    };
+    let one_re = rows(vec![
+        vec![s("name"), s("probability"), s("recovery")],
+        vec![s("Re A"), v(0.1), v(0.4)],
+    ]);
+    let one_line = rows(vec![
+        vec![s("reinsurer"), s("layer"), s("line")],
+        vec![s("Re A"), s("L1"), v(1.0)],
+    ]);
+    let panel_over = call(
+        "pro_cap_panel_apply",
+        vec![
+            big_tower_grid,
+            one_re,
+            one_line,
+            n(7.0),
+            t("years"),
+        ],
+    );
+    assert!(is_error(&panel_over));
+    assert!(text(&panel_over).contains("2205049 cells"));
+
+    // 6. PRO.CAP.PANEL.REINSURERS early guard on 3 * n_reinsurers width:
+    //    80,000 rows x 1 layer (4 cols = 320,004 input cells), 9 reinsurers ->
+    //    27 components -> 80,001 * 28 = 2,240,028 > 2,000,000 cells.
+    let n_rows_re = 80_000usize;
+    let mut re_cells = Vec::with_capacity((n_rows_re + 1) * 4);
+    re_cells.extend([s("Year"), s("Gross"), s("ceded:L1"), s("Net")]);
+    for y in 1..=n_rows_re {
+        re_cells.extend([v(y as f64), v(10.0), v(5.0), v(5.0)]);
+    }
+    let small_tower_grid = Grid {
+        rows: n_rows_re + 1,
+        columns: 4,
+        cells: re_cells,
+    };
+    let mut nine_re = vec![vec![s("name"), s("probability"), s("recovery")]];
+    let mut nine_lines = vec![vec![s("reinsurer"), s("layer"), s("line")]];
+    for i in 1..=9 {
+        nine_re.push(vec![s(&format!("R{i}")), v(0.1), v(0.4)]);
+        nine_lines.push(vec![s(&format!("R{i}")), s("L1"), v(1.0 / 9.0)]);
+    }
+    let by_re_over = call(
+        "pro_cap_panel_reinsurers",
+        vec![
+            small_tower_grid,
+            rows(nine_re),
+            rows(nine_lines),
+            n(7.0),
+            t("years"),
+        ],
+    );
+    assert!(is_error(&by_re_over));
+    assert!(text(&by_re_over).contains("2240028 cells"));
+}

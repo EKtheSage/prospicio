@@ -2000,8 +2000,8 @@ tp["H15"] = "=AND(C17=15,ABS(D17-16)<1E-12,E17=0,ABS(F17-14)<1E-12)"
 # 2. Counterparty Panel applied directly to spilled tower result (with defaults)
 tp["A20"] = "2. After counterparty Panel (with defaults): PRO.CAP.PANEL.APPLY (years)"; tp["A20"].font = bold
 tp["A21"] = ArrayFormula("A21:M25", '=PRO.CAP.PANEL.APPLY(A14:F18,H5:K7,M5:O9,B10,"years")')
-tp["A27"] = "Year 3: total credit loss 7.2 (Primary 7.2*9/17, Excess 7.2*8/17, Captive 0), Net after default 21.2"
-tp["A28"] = "=AND(ABS(G24-7.2*9/17)<1E-12,ABS(H24-7.2*8/17)<1E-12,I24=0,ABS(M24-21.2)<1E-12)"
+tp["A27"] = "Year 3: credit loss 7.2 (Primary 7.2*9/17, Excess 7.2*8/17, Captive 0), Net after default 21.2; Year 4: Net 15, credit loss 8.4, Net after default 23.4"
+tp["A28"] = "=AND(ABS(G24-7.2*9/17)<1E-12,ABS(H24-7.2*8/17)<1E-12,I24=0,ABS(M24-21.2)<1E-12,ABS(F25-15)<1E-12,ABS(M25-23.4)<1E-12)"
 
 # 3. Same Panel without defaults (PD = 0)
 tp["A30"] = "3. Same tower without defaults (PD = 0): zero credit loss, recovered = ceded, net after default = net"; tp["A30"].font = bold
@@ -2012,17 +2012,29 @@ tp["A38"] = "=AND(SUM(G32:I35)=0,ABS(SUM(J32:L35)-SUM(C32:E35))<1E-12,ABS(SUM(M3
 # 4. Per-reinsurer breakdown (same seed -> reconciles with layer credit losses)
 tp["A40"] = "4. By reinsurer: PRO.CAP.PANEL.REINSURERS (years, same seed)"; tp["A40"].font = bold
 tp["A41"] = ArrayFormula("A41:G45", '=PRO.CAP.PANEL.REINSURERS(A14:F18,H5:K7,M5:O9,B10,"years")')
-tp["I41"] = "Year 3 Re A credit loss 7.2, exposure 12, default 1; reconciles with layer total"
-tp["I42"] = "=AND(ABS(B44-7.2)<1E-12,C44=0,ABS(D44-12)<1E-12,F44=1,G44=0,ABS(SUM(B42:C45)-SUM(G22:I25))<1E-12)"
+tp["I41"] = "Year 3 Re A credit loss 7.2, exposure 12, default 1; Year 4 Re A credit loss 8.4; reconciles with layer total"
+tp["I42"] = "=AND(ABS(B44-7.2)<1E-12,C44=0,ABS(D44-12)<1E-12,F44=1,G44=0,ABS(B45-8.4)<1E-12,ABS(SUM(B42:C45)-SUM(G22:I25))<1E-12)"
 
 # 5. Summary exhibits and frequency-severity simulation (async PRO.CAP.TOWER.SIM)
 tp["A47"] = "5. Panel summary (default output): Mean, SD, CV, Min, Max, VaR, TVaR"; tp["A47"].font = bold
 tp["A48"] = ArrayFormula("A48:M60", "=PRO.CAP.PANEL.APPLY(A14:F18,H5:K7,M5:O9,B10)")
 
-tp["A62"] = "6. Simulated frequency-severity tower: PRO.CAP.TOWER.SIM (200 years, Poisson 2.5, Lognormal CV 1.2, seed 42)"; tp["A62"].font = bold
-tp["A63"] = ArrayFormula("A63:M68", '=PRO.CAP.TOWER.SIM(2.5,,"lognormal_cv",4,1.2,,C5:F8,200,42,"summary")')
+tp["A62"] = "6. Simulated frequency-severity tower: PRO.CAP.TOWER.SIM (200 years, Poisson 2.5, Lognormal CV 1.2, seed from B10)"; tp["A62"].font = bold
+tp["A63"] = ArrayFormula("A63:M68", '=PRO.CAP.TOWER.SIM(2.5,,"lognormal_cv",4,1.2,,C5:F8,200,B10,"summary")')
 tp["A70"] = "Gross = Ceded + Net in expectation"
 tp["A71"] = "=ABS(C64-(SUM(C65:C67)+C68))<1E-9"
+
+tp["A73"] = "Repeatability & seed sensitivity: same seed (B10) repeats identically; seed B10+1 changes the simulated Gross mean"; tp["A73"].font = bold
+tp["A74"] = ArrayFormula("A74:M79", '=PRO.CAP.TOWER.SIM(2.5,,"lognormal_cv",4,1.2,,C5:F8,200,B10,"summary")')
+tp["A81"] = ArrayFormula("A81:M86", '=PRO.CAP.TOWER.SIM(2.5,,"lognormal_cv",4,1.2,,C5:F8,200,B10+1,"summary")')
+tp["A88"] = "Same seed matches exactly; B10+1 differs"
+tp["A89"] = "=AND(C64=C75,D64=D75,C64<>C82)"
+
+tp["A91"] = "7. Downstream slices: non-overlapping C14:F18 into PRO.CAP.ALLOCATE, numeric Gross B15:B18 into PRO.CAP.DISTORTION.PRICE (identity ph=1 -> 33.75)"; tp["A91"].font = bold
+tp["A92"] = ArrayFormula("A92:E98", '=PRO.CAP.ALLOCATE(C14:F18,"ph",1)')
+tp["G92"] = ArrayFormula("G92:H95", '=PRO.CAP.DISTORTION.PRICE(B15:B18,,"ph",1)')
+tp["J92"] = "Allocated total & Gross identity price both equal 33.75"
+tp["J93"] = "=AND(ABS(C97-33.75)<1E-12,ABS(C98-33.75)<1E-12,ABS(H92-33.75)<1E-12,ABS(H93-33.75)<1E-12)"
 
 wb.save(out)
 
