@@ -1,7 +1,7 @@
 ### Excel
 
 - Simulated-year reinsurance towers and counterparty `Panel` default on
-  the sheet (#1223): `PRO.CAP.TOWER.APPLY` (annual gross losses or a YLT
+  the sheet (#1223, #1281): `PRO.CAP.TOWER.APPLY` (annual gross losses or a YLT
   through `Tower::apply_annual` / `Tower::apply`), `PRO.CAP.TOWER.SIM`
   (asynchronous `simulate_events` + `Tower::apply` with explicit `seed`),
   `PRO.CAP.PANEL.APPLY` (`Panel::apply`: credit loss, net recovery and net
