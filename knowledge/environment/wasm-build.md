@@ -46,7 +46,8 @@ it.
 - `cargo xtask wasm` builds the release module (fat LTO, one codegen unit:
   1.53 MB, 0.51 MB gzipped on 2026-11-20), writes the `bundler`, `node` and
   `web` glue into `target/wasm/pkg` with a `package.json`, and runs
-  `crates/prospicio-wasm/js/package.test.mjs` with `node --test`. The
+  `crates/prospicio-wasm/js/package.test.mjs` and `completed.test.mjs`
+  (#1274; it also runs `completed.example.mjs`) with `node --test`. The
   release build takes under a minute on 16 cores.
 - `cargo clippy -p prospicio-wasm --target wasm32-unknown-unknown
   --all-targets -- -D warnings`. `-D warnings` reaches the workspace crates
@@ -63,6 +64,12 @@ it.
   with a note when Node, the pinned `wasm-bindgen` or the target is missing.
 
 ## Quirks
+
+- Assigning a property named `__proto__` to a plain object (`Reflect.set`, as
+  `convert::Obj::set` does) sets the object's prototype instead of adding
+  a property, so a caller's key column of that name vanished from a result.
+  `Obj::own` defines an own data property (`Object.defineProperty`), which
+  `convert::table` uses for every key and value column (#1274).
 
 - **`serde-wasm-bindgen` ignores unknown fields.** Reading a JavaScript
   object into a struct, it looks up the fields the struct declares and

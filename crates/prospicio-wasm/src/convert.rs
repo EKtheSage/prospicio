@@ -117,6 +117,25 @@ impl Obj {
         self
     }
 
+    /// `value` under a name the caller chose (a key or measure column):
+    /// defined as an own, enumerable data property, so that a name such as
+    /// `"__proto__"` is a property like any other and does not set the
+    /// object's prototype, as assigning it would.
+    pub(crate) fn own(self, key: &str, value: impl Into<JsValue>) -> Self {
+        let descriptor = Object::new();
+        for (field, setting) in [
+            ("value", value.into()),
+            ("writable", JsValue::TRUE),
+            ("enumerable", JsValue::TRUE),
+            ("configurable", JsValue::TRUE),
+        ] {
+            // Setting a property of a plain object does not fail.
+            let _ = Reflect::set(&descriptor, &JsValue::from_str(field), &setting);
+        }
+        Object::define_property(&self.0, &JsValue::from_str(key), &descriptor);
+        self
+    }
+
     /// A numeric column or vector, as a `Float64Array`.
     pub(crate) fn numbers(self, key: &str, values: &[f64]) -> Self {
         self.set(key, Float64Array::from(values))
@@ -146,11 +165,12 @@ pub(crate) fn strings<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Arr
 
 /// A fit's long table as an object of columns: the key columns and
 /// `origin` as strings, `age` in months, and each value column as a
-/// `Float64Array`, under the core's column names.
+/// `Float64Array`, under the core's column names. The key and value
+/// columns are own data properties ([`Obj::own`]), whatever their names.
 pub(crate) fn table(t: &FitTable) -> JsValue {
     let mut o = Obj::new();
     for (name, values) in &t.keys {
-        o = o.strings(name, values);
+        o = o.own(name, strings(values));
     }
     if let Some(origin) = &t.origin {
         o = o.strings("origin", origin.iter().map(ToString::to_string));
@@ -160,7 +180,7 @@ pub(crate) fn table(t: &FitTable) -> JsValue {
         o = o.numbers("age", &months);
     }
     for (name, values) in &t.values {
-        o = o.numbers(name, values);
+        o = o.own(name, Float64Array::from(values.as_slice()));
     }
     o.done()
 }

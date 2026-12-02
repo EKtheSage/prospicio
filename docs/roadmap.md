@@ -768,7 +768,7 @@ what it is aiming for by v1.0.
 
 - **Now:** `crates/prospicio-wasm` (`wasm-bindgen`, `docs/design/wasm.md`,
   #576): triangles, the chain ladder, Mack, Bornhuetter-Ferguson and the ODP
-  bootstrap; distributions and towers from their JSON documents; the FFT
+  bootstrap, and their completed triangles (#1274); distributions and towers from their JSON documents; the FFT
   aggregate, simulated events and the occurrence PML; distortions and the
   price of a cover. `cargo xtask wasm` builds the npm package for bundlers,
   Node and a plain browser page and tests it under Node; CI's `wasm` job
