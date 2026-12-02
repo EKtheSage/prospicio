@@ -34,6 +34,9 @@ Terms:
   one year later. Positive is favourable, negative is adverse.
 - **NUTS** samples a Bayesian posterior. **R-hat** is its convergence check (a
   value near 1 is good).
+- The **completed triangle** holds the observed cells and, after each origin's
+  latest age, the cells that a method projects, each row ending at the
+  method's ultimate.
 
 ## Start here
 
@@ -57,6 +60,7 @@ Terms:
 | An origin with no paid amount yet | Expected loss | `ExpectedLoss(apriori)` | The prior alone, ignores the data |
 | Few ages, you need a smooth pattern to compare with the chain ladder | Clark growth curve | `ClarkLdf(curve, max_age)`, `ClarkCapeCod` | One curve for all cells. Set `max_age` where development stops |
 | Development continues after the oldest age | Tail factor | `tail=` on `ChainLadder`, `Mack`, the expected-loss methods and the two bootstraps | A constant, or a curve fitted to the factors |
+| You need the projected cells, not only the ultimate | Completed triangle | `fit.completed(tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
 | A distribution of the reserve, ODP assumptions | ODP bootstrap | `OdpBootstrap().fit` | Resamples residuals, draws gamma process error |
 | A distribution that agrees with the standard error of Mack | Mack bootstrap | `MackBootstrap().fit` | Same variance structure as Mack, simulated |
 | A posterior with a prior on the development or origin effects | Bayesian ODP | `BayesOdp().fit` | Posterior predictive reserve by NUTS |
@@ -340,6 +344,72 @@ TailLogLinear()     1.0161  1,634.5
 unless the third-last and second-last factors multiply to more than 1.0001, and
 it resets a tail above 2 to 1, as R does. A tail adds 94 to 117, about 6% to 8%
 of the reserve, so a tail is always an important assumption.
+
+### The completed triangle
+
+The table above gives one number for each origin: its ultimate. A payment
+pattern, a cash flow projection or an actual-against-expected check needs the
+cells between the latest age and the ultimate as well. `fit.completed(tri,
+"paid")` gives the **completed triangle**: the observed cells of the column,
+then the cells that the fit projects after each origin's latest age, each row
+ending at the fit's ultimate. For the chain ladder, a projected cell is
+`latest x cdf(latest age) / cdf(age)`.
+
+```python
+full = cl.completed(tri, "paid")
+print(full)
+```
+
+```text
+Completed triangle: paid (cumulative, projected after each origin's latest age)
+          12      24      36      48      60        72        84
+2018  203.00  374.00  508.00  583.00  644.00    656.00    667.00
+2019  232.00  432.00  555.00  659.00  711.00    754.00    766.64
+2020  219.00  407.00  550.00  664.00  720.00    749.23    761.79
+2021  246.00  434.00  601.00  678.00  738.12    768.08    780.96
+2022  267.00  470.00  632.00  737.62  803.02    835.62    849.63
+2023  305.00  539.00  724.61  845.70  920.69    958.06    974.13
+2024  323.00  582.80  783.50  914.43  995.51  1,035.92  1,053.29
+```
+
+The grid does not mark which cells are projected; `status` does, cell by cell
+(`"observed"`, `"projected"` or `"missing"`). The long table
+(`full.to_frame()`) has one row per cell, with its incremental value and
+`projected` (1 for a projected cell). For accident year 2022, observed to 36
+months:
+
+```python
+cells = full.to_frame()
+row_2022 = cells[cells["origin"] == "2022"][["development", "value", "incremental", "projected"]].copy()
+row_2022["status"] = full.status[full.origins.index("2022")]
+print("last column equals the ultimates:",
+      all(abs(row[-1] - u) < 1e-9 for row, u in zip(full.values, cl.ultimate)))
+(GT(row_2022)
+ .tab_header("Accident year 2022 in the completed triangle", "Thousands of a synthetic currency")
+ .cols_label(development="age")
+ .fmt_number(["value", "incremental"], decimals=1)
+ .fmt_integer("projected"))
+```
+
+```text
+last column equals the ultimates: True
+age  value  incremental  projected     status
+ 12  267.0        267.0          0   observed
+ 24  470.0        203.0          0   observed
+ 36  632.0        162.0          0   observed
+ 48  737.6        105.6          1  projected
+ 60  803.0         65.4          1  projected
+ 72  835.6         32.6          1  projected
+ 84  849.6         14.0          1  projected
+```
+
+The projected increments shrink with age, as the factors do, and add up to the
+reserve of 218. With a tail (`tail=`), the grid has one more age, one period
+past the oldest, which holds the ultimate (`full.has_tail_age`). The
+expected-loss methods of section 4 complete the triangle in the same way: their
+reserve emerges by the same pattern. A Mack fit adds each projected cell's
+standard error (`prediction_error`), and a bootstrap adds each cell's range
+(section 6).
 
 ## 3. Mack: the chain ladder with a standard error
 
@@ -805,6 +875,48 @@ sometimes exactly 1. The ODP bootstrap with `TailLogLinear` is therefore less
 stable than a constant with a standard error (the finding
 [`bootstrap-tail-parameter-error.md`](../../knowledge/findings/bootstrap-tail-parameter-error.md)).
 
+### Each cell's range: the completed triangle of a bootstrap
+
+The completed triangle of section 2 has one value in each projected cell. From
+a bootstrap, each projected cell is the mean of its simulated cumulative
+values, and it has their standard deviation (`std_dev`) and percentiles
+(`percentiles`). The fit keeps them at 5%, 50% and 95% (`cell_levels`) without
+keeping the simulations, so `completed` needs no refit. Accident year 2024,
+observed at 12 months only, in the Mack bootstrap:
+
+```python
+boot_full = mb.completed(tri, "paid")
+print("levels", " ".join(f"{p:g}" for p in boot_full.levels), "| simulations", boot_full.n_sims)
+boot_cells = boot_full.to_frame()
+row_2024 = boot_cells[boot_cells["origin"] == "2024"][
+    ["development", "value", "std_dev", "q05", "q50", "q95", "projected"]]
+(GT(row_2024)
+ .tab_header("Accident year 2024 in the completed triangle of the Mack bootstrap",
+             "Cumulative paid, thousands of a synthetic currency")
+ .cols_label(development="age", value="mean", std_dev="std dev")
+ .fmt_number(["value", "std_dev", "q05", "q50", "q95"], decimals=0)
+ .fmt_integer("projected")
+ .sub_missing(missing_text=""))
+```
+
+```text
+levels 0.05 0.5 0.95 | simulations 10000
+age   mean  std dev  q05    q50    q95  projected
+ 12    323                                      0
+ 24    583       16  557    583    608          1
+ 36    783       29  736    782    832          1
+ 48    913       44  843    913    989          1
+ 60    995       50  914    994  1,080          1
+ 72  1,035       61  939  1,035  1,139          1
+ 84  1,053       68  944  1,051  1,168          1
+```
+
+The 12-month cell is observed, so it has no spread. The 90% range of each
+projected cell widens with age, to the range of the origin's ultimate at 84
+months. A cell's percentiles are those of that cell alone: the 95% of a row's
+last cell is not the 95% of the total reserve. Another level needs the
+simulations: fit with `cells=True`, or set `cell_levels` before the fit.
+
 ### Bayesian models
 
 **`BayesOdp`** puts normal priors on the log-scale origin and development
@@ -871,7 +983,9 @@ ultimates are very uncertain, and the sampler can warn that its diagnostics
 fail. Use it on triangles like those of Meyers (10 by 10 with premium), and read
 the diagnostics before the reserve. The knowledge note
 [`meyers-crc-csr-parity.md`](../../knowledge/findings/meyers-crc-csr-parity.md)
-gives the parity checks.
+gives the parity checks. The Bayesian models complete the triangle as the
+bootstraps do; [`reserving-meyers.md`](reserving-meyers.md) shows Meyers'
+completed triangle against the cells that came in later.
 
 ## 7. Lifetime or one-year?
 

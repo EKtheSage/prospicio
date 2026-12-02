@@ -633,6 +633,84 @@ Every year agrees. The paid total is 2 less than the book's 554,471, which is
 itself 2 more than the sum of the book's eleven paid rows (unrounded values, as
 in section 2).
 
+### The completed triangle: each method's path to its ultimate
+
+An ultimate is one number for each year. The **completed triangle**
+(`xdev_p.completed(xyz, "paid")`) also gives the paid claims that a method
+expects at each age until then: the observed cells, then after each year's
+latest age the projected cells, each row ending at the method's ultimate. The development technique
+projects `latest x CDF(latest age) / CDF(age)`. Bornhuetter-Ferguson lets its
+expected unpaid claims emerge by the same CDFs:
+`latest + expected claims x (1 / CDF(age) - 1 / CDF(latest age))`. XYZ's paid
+CDF of 1.010 at 132 months is a tail, so the grid has one more age, 144
+months, which holds the ultimate. The two oldest rows start at 36 and 24
+months: their earlier cells are missing and stay blank, as in section 1.
+
+```python
+xdev_full = xdev_p.completed(xyz, "paid")
+xbf_full = xbf["paid"].completed(xyz, "paid")
+print(xdev_full)
+```
+
+```text
+Completed triangle: paid (cumulative, projected after each origin's latest age, the last age the tail's)
+         12      24      36      48      60      72      84      96     108     120     132     144
+1998                  6,309   8,521  10,082  11,620  13,242  14,419  15,311  15,764  15,822  15,980
+1999          4,666   9,861  13,971  18,127  22,032  23,511  24,146  24,592  24,817  24,915  25,164
+2000  1,302   6,513  12,139  17,828  24,030  28,853  33,222  35,902  36,782  37,399  37,547  37,922
+2001  1,539   5,952  12,319  18,609  24,387  31,090  37,070  38,519  39,378  40,038  40,197  40,599
+2002  2,318   7,932  13,822  22,095  31,945  40,629  44,437  47,051  48,101  48,907  49,101  49,592
+2003  1,743   6,240  12,683  22,892  34,505  39,320  44,675  47,303  48,359  49,169  49,364  49,858
+2004  2,221   9,898  25,950  43,439  52,811  63,515  72,166  76,411  78,115  79,425  79,739  80,537
+2005  3,043  12,219  27,073  40,026  52,677  63,353  71,982  76,216  77,917  79,223  79,537  80,332
+2006  3,531  11,778  22,819  35,928  47,284  56,868  64,613  68,414  69,940  71,112  71,394  72,108
+2007  3,529  11,865  24,665  38,835  51,109  61,468  69,840  73,948  75,598  76,865  77,169  77,941
+2008  3,409  11,416  23,732  37,367  49,177  59,144  67,199  71,152  72,740  73,959  74,252  74,995
+```
+
+`status` marks each cell `observed`, `projected` or `missing`. Accident year
+2008, with one observed cell, beside 1998:
+
+```python
+paths = pd.DataFrame({
+    "age": xdev_full.development,
+    "1998": xdev_full.status[0],
+    "2008": xdev_full.status[-1],
+    "development": xdev_full.values[-1],
+    "bf": xbf_full.values[-1],
+})
+(GT(paths, rowname_col="age")
+ .tab_header("XYZ Insurer: the completed paid triangle",
+             "Status of the 1998 and 2008 cells; 2008's paid by method, thousands of dollars")
+ .tab_spanner("status", ["1998", "2008"])
+ .tab_spanner("2008 paid", ["development", "bf"])
+ .cols_label(bf="Bornhuetter-Ferguson")
+ .fmt_integer(["development", "bf"]))
+```
+
+```text
+          1998       2008  development  Bornhuetter-Ferguson
+12     missing   observed        3,409                 3,409
+24     missing  projected       11,416                 7,619
+36    observed  projected       23,732                14,095
+48    observed  projected       37,367                21,264
+60    observed  projected       49,177                27,474
+72    observed  projected       59,144                32,715
+84    observed  projected       67,199                36,950
+96    observed  projected       71,152                39,029
+108   observed  projected       72,740                39,863
+120   observed  projected       73,959                40,505
+132   observed  projected       74,252                40,659
+144  projected  projected       74,995                41,049
+```
+
+The methods part at the first projected cell. For 2008 the development
+technique expects 11,416 paid at 24 months and Bornhuetter-Ferguson 7,619,
+because their ultimates differ (74,995 against 41,049) and both reach them by
+the same CDFs. A year later the observed 24-month cell is a check of the two:
+an actual-against-expected comparison needs these projected cells, not only
+the ultimates.
+
 ## 5. The Benktander technique (chapter 9)
 
 Benktander's method applies BF twice: the first BF ultimate becomes the
