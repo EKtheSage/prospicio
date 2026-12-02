@@ -14,3 +14,4 @@ Finished items are in [done/reserving.md](done/reserving.md), which agents read 
 - #1250 completed triangles over segments and for latest-diagonal fits (decision 38; 0.5.0)
 - #1253 the completed triangle in Python and R (decision 38; 0.5.0)
 - [bayes-completed-rest] #1247 the completed triangle from `BayesBf`, `BayesBfNormalised`, `HierarchicalBf`, Meyers' CRC, CSR and CAY, and `Compartmental` (paid and the second response; its cell tables stay), one PR per model, as `BayesOdp` does (decision 38 item 13; 0.5.0)
+- [completed-1249-rest] #1249 a completed triangle from Clark, Munich (paid and incurred), the paid-incurred chain and the count methods, one PR each, after Mack's per-cell standard error (decision 38; 0.5.0)

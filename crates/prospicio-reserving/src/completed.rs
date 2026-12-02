@@ -1020,10 +1020,33 @@ fn glm_cell(
 
 impl MackFit {
     /// The completed triangle of the chain ladder under Mack's model
-    /// ([`ChainLadderFit::completed`]): the expected values, without a
-    /// standard error per cell.
+    /// ([`ChainLadderFit::completed`]), with each projected cell's Mack
+    /// standard error ([`CompletedTriangle::prediction_error`]): the
+    /// recursions of [`standard_error`](MackFit::standard_error) stopped at
+    /// the cell's age, `sqrt(process + parameter variance)` of its
+    /// cumulative value, so each row's last cell (the tail's, with a tail)
+    /// carries the origin's standard error. No percentiles: Mack's model
+    /// gives only the first two moments; [`MackBootstrapFit::completed`]
+    /// gives percentiles.
+    ///
+    /// Errors as [`ChainLadderFit::completed`].
     pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
-        self.chain_ladder.completed(triangle, column)
+        let mut completed = self.chain_ladder.completed(triangle, column)?;
+        let nd = completed.development.len();
+        let mut prediction_error = vec![None; completed.values.len()];
+        for (o, row) in self.cell_standard_errors().into_iter().enumerate() {
+            let start = completed.latest_position[o];
+            // Step `j` ends at age `start + j + 1`; without a tail age the
+            // last step (a tail of 1) ends past the grid.
+            for (j, se) in row.into_iter().enumerate() {
+                let d = start + j + 1;
+                if d < nd && completed.status[o * nd + d] == CellStatus::Projected {
+                    prediction_error[o * nd + d] = Some(se);
+                }
+            }
+        }
+        completed.prediction_error = Some(prediction_error);
+        Ok(completed)
     }
 }
 

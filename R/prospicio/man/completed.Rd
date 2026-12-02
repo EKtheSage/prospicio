@@ -40,10 +40,10 @@ missing), \code{status} (a character matrix: \code{"observed"}, \code{"projected
 \code{"missing"}), \code{ultimate}, \code{reserves}, and from a bootstrap \code{levels},
 \code{n_sims}, \code{std_dev} (a matrix, \code{NA} off the projected cells) and
 \code{percentiles} (an origin x development x level array), \code{NULL} from a
-point estimate, and from an ODP or APC GLM \code{prediction_error} (a
+point estimate, and from Mack or an ODP or APC GLM \code{prediction_error} (a
 matrix, \code{NA} off the projected cells), \code{NULL} from the others.
 \code{as.data.frame()} gives one row per cell with a value: \code{origin},
-\code{development}, \code{value}, \code{incremental}, \code{projected} (1 or 0), from a GLM
+\code{development}, \code{value}, \code{incremental}, \code{projected} (1 or 0), from Mack or a GLM
 \code{rmsep}, and from a bootstrap \code{std_dev} and one column per level
 (\code{q05}, \code{q50}, \code{q95}), \code{NA} on observed rows.
 }
@@ -63,7 +63,11 @@ Bornhuetter-Ferguson cell is
 with no development left keeps its latest value. With a tail the grid
 has one more age, one development period past the oldest, where every
 row is at its ultimate. A cell the triangle does not observe at or
-before an origin's latest age stays missing.
+before an origin's latest age stays missing. A \link{mack_fit} also gives each
+projected cell its Mack standard error (\code{prediction_error}): the
+recursions of its \code{standard_error} stopped at the cell's age, so each
+row's last cell carries the origin's standard error; it has no
+percentiles (\code{\link[=mack_bootstrap]{mack_bootstrap()}} gives those).
 
 From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
 \code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}},
@@ -78,7 +82,7 @@ simulations at or below it. The fit keeps them at its \code{cell_levels} (5\%,
 
 The fit must have one segment: choose one with \code{segment()} and give that
 segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments
-and the other methods come later (issues #1248 to #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
+and the other methods come later (issues #1249 and #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
 give that program's triangle, or the fit's own (a triangle or a named
 list, as \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} takes) with \code{program} its label. Its
 rows run to the fit's last age, past a thin program's own ages. Meyers'

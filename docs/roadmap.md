@@ -255,8 +255,9 @@ what it is aiming for by v1.0.
     Bayesian model (#1247): `BayesOdp`, `BayesBf`, `BayesBfNormalised`,
     `HierarchicalBf` per program, Meyers' CRC, CSR and CAY, and
     `Compartmental` (paid and its second response), and from the ODP and
-    APC GLMs with each cell's analytic prediction error (#1248). The other
-    methods and the segments are #1249 and #1250 (0.5.0).
+    APC GLMs with each cell's analytic prediction error (#1248), and
+    Mack's standard error per cell, matching R's `Mack.S.E` (#1249). The
+    other methods and the segments are #1249 and #1250 (0.5.0).
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,

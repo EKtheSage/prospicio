@@ -5888,7 +5888,7 @@ fit's own ultimate.
 2. **The chain ladder and Mack.** A projected cell is
    `latest x cdf(latest age) / cdf(age)`, and the last cell of a row is the
    fit's `ultimate` to the bit. Mack's completed triangle is its chain
-   ladder's; a standard error per cell is #1249.
+   ladder's, with each projected cell's standard error (item 15).
 
 3. **The expected-loss methods** (expected loss, Bornhuetter-Ferguson,
    Benktander, Cape Cod). The method's reserve emerges by the pattern:
@@ -6070,3 +6070,18 @@ fit's own ultimate.
     `CellSpread` without simulations, since an analytic error has no
     percentiles and no simulation count; Mack's standard error per cell
     (#1249) fills the same field.
+
+15. **Mack's standard error per cell** (#1249). `MackFit::completed` is
+    its chain ladder's completed triangle with each projected cell's Mack
+    standard error in `prediction_error`: the recursions of the origin's
+    standard error (process and parameter variance, the tail one more
+    step) stopped at the cell's age, so a row's last cell carries
+    `standard_error[o]`, the tail age's with a tail. The recursions now
+    live in one function that both the fit and the completed triangle
+    call. No percentiles: Mack's model gives the first two moments, and
+    `MackBootstrap` gives percentiles. Every projected cell matches R
+    ChainLadder 0.2.21's `Mack.S.E` to 1e-9 on RAA, GenIns and ABC, with
+    alpha 0, 1 and 2, Mack's sigma rule and a log-linear tail (756 cells,
+    `reference/reserving_completed_mack_r.csv`,
+    `validation/tests/reserving_completed_mack.rs`). Python and R read it
+    as the GLMs' `prediction_error`.
