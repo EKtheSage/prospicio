@@ -39,7 +39,8 @@ Ctrl+Alt+F9 to recalculate.
 - **Simulations** take `sims` (default 10,000, at most 1,000,000) and
   `seed` (default 0). The same seed gives the same table.
 - **Long runs don't block Excel:** the bootstraps, the Bayesian fits,
-  `PRO.CAP.COPULA.SIM` and `PRO.CAP.NESTED.SIM` run in the background. Their cell shows
+  `PRO.CAP.COPULA.SIM`, `PRO.CAP.NESTED.SIM`, `PRO.CAP.TOWER.SIM` and
+  `PRO.SEV.FIT.KS` run in the background. Their cell shows
   `#GETTING_DATA` until the result arrives, and you can keep working.
   Cells with the same inputs share one run, and a recalculation that
   changes none of a function's inputs answers at once from the result
@@ -457,6 +458,49 @@ labelled in `companies`, with their premiums; chain its summary into
 - `count_mean` is claims a year. `dispersion` is Var N / E N (default 1,
   Poisson). A mixing CV c gives `1 + c² × count_mean`. The grid is sized
   automatically unless you give `step` and `points`.
+
+### Simulated towers and counterparty default
+
+| Function | Returns |
+|---|---|
+| `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times], [hours], [output], [probabilities], [quantile])` | Reinsurance tower applied to annual gross losses or a YLT: spilled year-by-year table (`"years"`, default) or summary (`"summary"`) |
+| `PRO.CAP.TOWER.SIM(count_mean, [dispersion], family, p1, p2, [p3], layers, [sims], [seed], [output], [probabilities], [quantile])` | Simulated years from a Panjer count and severity with explicit `seed`, run through a tower (`"summary"` default, or `"years"`; async) |
+| `PRO.CAP.PANEL.APPLY(tower_result, reinsurers, [lines], [seed], [output], [probabilities], [quantile], [driver], [factor], [factor_param])` | Counterparty reinsurer panel applied to a spilled tower table: gross, ceded, net, credit loss, recovered and net after default (`"summary"` default, or `"years"`) |
+| `PRO.CAP.PANEL.REINSURERS(tower_result, reinsurers, [lines], [seed], [output], [probabilities], [quantile], [driver], [factor], [factor_param])` | Per-reinsurer credit loss, exposure after collateral and default indicator from the same `seed` (`"summary"` default, or `"years"`) |
+
+- **Spilled year-by-year table (`output = "years"`):** header `Year`, `Gross`,
+  `ceded:<layer>`, ..., `Net` (plus any annual term columns such as
+  `reinstatement_premium:<layer>`), then one row per simulated year
+  (`1..=n`). Pass that spilled range (for example `A14#` in Excel 365)
+  directly as `tower_result` to `PRO.CAP.PANEL.APPLY` and
+  `PRO.CAP.PANEL.REINSURERS`. Capped at 100,000 rows and 2,000,000 cells.
+- **Tables or JSON:** `layers` is a header-row table (`name`, `kind`
+  `"xol"`/`"stop_loss"`/`"quota_share"`, `stage`, `limit`, `attachment`,
+  `share`, `agg_deductible`, `agg_limit`, `premium`, `reinstatements`,
+  `commission`, `profit_share`, `profit_allowance`, `brokerage`) or a
+  single-cell `Tower` JSON string. `reinsurers` is a header-row table
+  (`name`, `probability`, `recovery`, `collateral`, `correlation`) paired
+  with `lines` (`reinsurer`, `layer`, `line` summing to 1 per named layer),
+  or a single-cell `Panel` or `Tower`-with-`Panel` JSON string (leave
+  `lines` blank).
+- **Explicit `seed`:** `PRO.CAP.TOWER.SIM`, `PRO.CAP.PANEL.APPLY` and
+  `PRO.CAP.PANEL.REINSURERS` take a whole-number `seed >= 0` (default `0`).
+  Using the same `seed` in `PRO.CAP.PANEL.APPLY` and
+  `PRO.CAP.PANEL.REINSURERS` uses identical default draws so layer and
+  reinsurer credit losses reconcile in every year.
+- **Sheet example** (also on the `"Tower & Panel"` sheet of the test
+  workbook): with annual gross losses `{8; 22; 45; 60}` in `A5:A8`, layers
+  `Primary` (`15 xs 10`) and `Excess` (`25 xs 25`, 80% share) in `C5:F7`,
+  reinsurers `Re A` (PD `1`, recovery `0.4`, collateral `5`) and `Re B`
+  (PD `0`, recovery `0.5`, collateral `0`) in `H5:K7`, and lines
+  (`Re A`/`Re B` 60%/40% on `Primary`, 50%/50% on `Excess`) in `M5:O9`:
+  - `=PRO.CAP.TOWER.APPLY(A5:A8, C5:F7)` spills 4 simulated years (year 3:
+    Gross `45`, `ceded:Primary` `15`, `ceded:Excess` `16`, Net `14`).
+  - `=PRO.CAP.PANEL.APPLY(A14#, H5:K7, M5:O9, 7, "years")` spills credit
+    losses (`7.2 * 9/17` on Primary, `7.2 * 8/17` on Excess in year 3),
+    net recoveries (`ceded - credit_loss`) and `Net after default` (`21.2`).
+  - `=PRO.CAP.PANEL.REINSURERS(A14#, H5:K7, M5:O9, 7, "years")` shows
+    `Re A` credit loss `7.2`, exposure after collateral `12` and default `1`.
 
 ### Laws from their characteristic function
 

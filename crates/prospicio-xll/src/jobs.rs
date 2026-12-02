@@ -76,6 +76,7 @@ pub const ASYNC: &[&str] = &[
     "pro_res_bayes_bf_completed",
     "pro_cap_copula_sim",
     "pro_cap_nested_sim",
+    "pro_cap_tower_sim",
     "pro_sev_fit_ks",
 ];
 

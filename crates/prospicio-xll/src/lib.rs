@@ -48,6 +48,7 @@ pub mod regression;
 pub mod reserving;
 pub mod sheet;
 pub mod terms;
+pub mod tower_panel;
 pub mod triangles;
 #[cfg(windows)]
 mod xll;
@@ -4394,6 +4395,190 @@ pub static FUNCTIONS: &[Function] = &[
             },
         ],
         run: allocation::allocate_total,
+    },
+    Function {
+        symbol: "pro_cap_tower_apply",
+        name: "PRO.CAP.TOWER.APPLY",
+        help: "Apply a reinsurance tower to simulated years (annual gross losses or a YLT): year-by-year spill table or summary.",
+        args: &[
+            Arg {
+                name: "losses",
+                help: "Annual gross losses (one per year), or event losses beside years for a year loss table",
+            },
+            Arg {
+                name: "layers",
+                help: "Layer table with header (name, kind, stage, limit, attachment, share, agg_deductible, agg_limit, premium, reinstatements, commission, profit_share, profit_allowance, brokerage), or Tower JSON",
+            },
+            Arg {
+                name: "years",
+                help: "Event years from 1 for a year loss table; omit for plain annual gross losses",
+            },
+            Arg {
+                name: "n_years",
+                help: "Total simulated years for a YLT when trailing years have no loss; largest year if omitted",
+            },
+            Arg {
+                name: "times",
+                help: "Event times as year fractions for a YLT (needed for hours clause or pro-rata-time reinstatements)",
+            },
+            Arg {
+                name: "hours",
+                help: "Hours clause window for a YLT (needs times)",
+            },
+            Arg {
+                name: "output",
+                help: "\"years\" (default: spilled year-by-year table for PRO.CAP.PANEL.*) or \"summary\" (moments, VaR, TVaR)",
+            },
+            Arg {
+                name: "probabilities",
+                help: "Probabilities in (0, 1) for VaR and TVaR in \"summary\"; 0.99, 0.995, 0.999 if omitted",
+            },
+            Arg {
+                name: "quantile",
+                help: "\"inverted_cdf\" (default, R type 1), \"linear\" (R type 7) or \"kth_largest\"",
+            },
+        ],
+        run: tower_panel::tower_apply,
+    },
+    Function {
+        symbol: "pro_cap_tower_sim",
+        name: "PRO.CAP.TOWER.SIM",
+        help: "Simulate years from a Panjer count and parametric severity with explicit seed and apply a reinsurance tower.",
+        args: &[
+            Arg {
+                name: "count_mean",
+                help: "Expected number of claims a year",
+            },
+            Arg {
+                name: "dispersion",
+                help: "Var N / E N: 1 Poisson (default), above 1 negative binomial, below 1 binomial",
+            },
+            FAMILY,
+            P1,
+            P2,
+            P3,
+            Arg {
+                name: "layers",
+                help: "Layer table with header (name, kind, stage, limit, attachment, share, agg_deductible, agg_limit, premium, reinstatements, commission, profit_share, profit_allowance, brokerage), or Tower JSON",
+            },
+            Arg {
+                name: "sims",
+                help: "Simulated years: 10,000 if omitted (up to 1,000,000 for \"summary\", 100,000 for \"years\")",
+            },
+            Arg {
+                name: "seed",
+                help: "Random seed, whole number from 0 (0 if omitted); same seed gives the same draws",
+            },
+            Arg {
+                name: "output",
+                help: "\"summary\" (default: moments, VaR, TVaR) or \"years\" (spilled year table for PRO.CAP.PANEL.*)",
+            },
+            Arg {
+                name: "probabilities",
+                help: "Probabilities in (0, 1) for VaR and TVaR in \"summary\"; 0.99, 0.995, 0.999 if omitted",
+            },
+            Arg {
+                name: "quantile",
+                help: "\"inverted_cdf\" (default, R type 1), \"linear\" (R type 7) or \"kth_largest\"",
+            },
+        ],
+        run: tower_panel::tower_sim,
+    },
+    Function {
+        symbol: "pro_cap_panel_apply",
+        name: "PRO.CAP.PANEL.APPLY",
+        help: "Apply a counterparty reinsurer panel to a simulated-year tower table: credit loss, net recovery and net loss after default.",
+        args: &[
+            Arg {
+                name: "tower_result",
+                help: "Spilled year-by-year table from PRO.CAP.TOWER.APPLY or PRO.CAP.TOWER.SIM",
+            },
+            Arg {
+                name: "reinsurers",
+                help: "Reinsurer table (name, probability, recovery, collateral, correlation), or Panel / Tower-with-Panel JSON",
+            },
+            Arg {
+                name: "lines",
+                help: "Signed lines table (reinsurer, layer, line) summing to 1 per named layer; omit with JSON",
+            },
+            Arg {
+                name: "seed",
+                help: "Random seed for default draws, whole number from 0 (0 if omitted)",
+            },
+            Arg {
+                name: "output",
+                help: "\"summary\" (default: moments, VaR, TVaR) or \"years\" (spilled year-by-year table)",
+            },
+            Arg {
+                name: "probabilities",
+                help: "Probabilities in (0, 1) for VaR and TVaR in \"summary\"; 0.99, 0.995, 0.999 if omitted",
+            },
+            Arg {
+                name: "quantile",
+                help: "\"inverted_cdf\" (default, R type 1), \"linear\" (R type 7) or \"kth_largest\"",
+            },
+            Arg {
+                name: "driver",
+                help: "Optional wrong-way risk driver, one finite value per simulated year; gross loss if omitted",
+            },
+            Arg {
+                name: "factor",
+                help: "Systematic default factor: \"gaussian\" (default), \"student_t\" or \"clayton\"",
+            },
+            Arg {
+                name: "factor_param",
+                help: "Degrees of freedom (>= 0.25) for \"student_t\", or theta (> 0) for \"clayton\"; omit for \"gaussian\"",
+            },
+        ],
+        run: tower_panel::panel_apply,
+    },
+    Function {
+        symbol: "pro_cap_panel_reinsurers",
+        name: "PRO.CAP.PANEL.REINSURERS",
+        help: "Per-reinsurer credit loss, exposure after collateral and default indicator on a simulated-year tower table.",
+        args: &[
+            Arg {
+                name: "tower_result",
+                help: "Spilled year-by-year table from PRO.CAP.TOWER.APPLY or PRO.CAP.TOWER.SIM",
+            },
+            Arg {
+                name: "reinsurers",
+                help: "Reinsurer table (name, probability, recovery, collateral, correlation), or Panel / Tower-with-Panel JSON",
+            },
+            Arg {
+                name: "lines",
+                help: "Signed lines table (reinsurer, layer, line) summing to 1 per named layer; omit with JSON",
+            },
+            Arg {
+                name: "seed",
+                help: "Random seed for default draws, whole number from 0 (0 if omitted); matches PRO.CAP.PANEL.APPLY",
+            },
+            Arg {
+                name: "output",
+                help: "\"summary\" (default: moments, VaR, TVaR) or \"years\" (spilled year-by-year table)",
+            },
+            Arg {
+                name: "probabilities",
+                help: "Probabilities in (0, 1) for VaR and TVaR in \"summary\"; 0.99, 0.995, 0.999 if omitted",
+            },
+            Arg {
+                name: "quantile",
+                help: "\"inverted_cdf\" (default, R type 1), \"linear\" (R type 7) or \"kth_largest\"",
+            },
+            Arg {
+                name: "driver",
+                help: "Optional wrong-way risk driver, one finite value per simulated year; gross loss if omitted",
+            },
+            Arg {
+                name: "factor",
+                help: "Systematic default factor: \"gaussian\" (default), \"student_t\" or \"clayton\"",
+            },
+            Arg {
+                name: "factor_param",
+                help: "Degrees of freedom (>= 0.25) for \"student_t\", or theta (> 0) for \"clayton\"; omit for \"gaussian\"",
+            },
+        ],
+        run: tower_panel::panel_reinsurers,
     },
 ];
 

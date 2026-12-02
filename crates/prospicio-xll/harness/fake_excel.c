@@ -83,6 +83,7 @@ typedef void (*AFn7)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *,
 typedef void (*AFn8)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *);
 typedef void (*AFn9)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *);
 typedef void (*AFn10)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *);
+typedef void (*AFn12)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *);
 typedef void (*AFn17)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *);
 typedef void (*AFn14)(XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *, XLOPER12 *);
 
@@ -278,8 +279,8 @@ int main(int argc, char **argv) {
     int (*open)(void) = (int (*)(void))GetProcAddress(xll, "xlAutoOpen");
     Free12 free12 = (Free12)GetProcAddress(xll, "xlAutoFree12");
     check("xlAutoOpen returns 1", open && open() == 1);
-    check("one hundred and sixty-three functions registered", registered == 163);
-    check("fifteen of them asynchronous (xll.md, decision 48)", async_registered == 15);
+    check("one hundred and sixty-seven functions registered", registered == 167);
+    check("sixteen of them asynchronous (xll.md, decision 48)", async_registered == 16);
     check("no old name is exported (xll.md, decision 47)", GetProcAddress(xll, "pro_mack") == NULL);
 
     /* RAA as a Q argument: a 10 x 10 multi with Nil below the diagonal. */
@@ -1438,6 +1439,136 @@ int main(int argc, char **argv) {
                                                            al_run->val.array.rows == 5 &&
                                                            al_run->val.array.lparray[1 * 5 + 2].val.num == 2.5);
     free12(al_run);
+
+    /* Simulated-year tower and counterparty Panel (#1223, decision 69):
+     * 4 annual gross losses {8, 22, 45, 60} through Primary (15 xs 10) and
+     * Excess (25 xs 25, 80% share), chained straight into PRO.CAP.PANEL.APPLY
+     * and PRO.CAP.PANEL.REINSURERS with Re A (PD=1, rec=0.4, coll=5) and
+     * Re B (PD=0, rec=0.5). In year 3 (gross 45), Primary cedes 15 and Excess
+     * cedes 16; Re A exposure is 0.6*15 + 0.5*16 = 17, 12 after collateral,
+     * credit loss 7.2, net after default 14 + 7.2 = 21.2. */
+    check("tower and panel exports present",
+          GetProcAddress(xll, "pro_cap_tower_apply") != NULL &&
+              GetProcAddress(xll, "pro_cap_tower_sim") != NULL &&
+              GetProcAddress(xll, "pro_cap_panel_apply") != NULL &&
+              GetProcAddress(xll, "pro_cap_panel_reinsurers") != NULL);
+    static wchar_t tp_name[] = L"\x04" L"name", tp_share[] = L"\x05" L"share",
+                   tp_primary[] = L"\x07" L"Primary", tp_excess[] = L"\x06" L"Excess",
+                   tp_prob[] = L"\x0B" L"probability", tp_rec[] = L"\x08" L"recovery",
+                   tp_coll[] = L"\x0A" L"collateral", tp_rea[] = L"\x04" L"Re A", tp_reb[] = L"\x04" L"Re B",
+                   tp_reinsurer[] = L"\x09" L"reinsurer", tp_layer[] = L"\x05" L"layer", tp_line[] = L"\x04" L"line",
+                   tp_years[] = L"\x05" L"years", tp_exp[] = L"\x0B" L"exponential";
+    XLOPER12 tp_lc[4], tp_losses, tp_layc[12], tp_layers;
+    static const double tp_lv[4] = {8, 22, 45, 60};
+    for (int k = 0; k < 4; k++) {
+        tp_lc[k].xltype = xltypeNum;
+        tp_lc[k].val.num = tp_lv[k];
+    }
+    tp_losses.xltype = xltypeMulti;
+    tp_losses.val.array.lparray = tp_lc;
+    tp_losses.val.array.rows = 4;
+    tp_losses.val.array.columns = 1;
+    wchar_t *tp_lh[4] = {tp_name, s_limit, s_att, tp_share};
+    for (int c = 0; c < 4; c++) {
+        tp_layc[c].xltype = xltypeStr;
+        tp_layc[c].val.str = tp_lh[c];
+    }
+    tp_layc[4].xltype = xltypeStr; tp_layc[4].val.str = tp_primary;
+    tp_layc[5].xltype = xltypeNum; tp_layc[5].val.num = 15;
+    tp_layc[6].xltype = xltypeNum; tp_layc[6].val.num = 10;
+    tp_layc[7].xltype = xltypeNum; tp_layc[7].val.num = 1.0;
+    tp_layc[8].xltype = xltypeStr; tp_layc[8].val.str = tp_excess;
+    tp_layc[9].xltype = xltypeNum; tp_layc[9].val.num = 25;
+    tp_layc[10].xltype = xltypeNum; tp_layc[10].val.num = 25;
+    tp_layc[11].xltype = xltypeNum; tp_layc[11].val.num = 0.8;
+    tp_layers.xltype = xltypeMulti;
+    tp_layers.val.array.lparray = tp_layc;
+    tp_layers.val.array.rows = 3;
+    tp_layers.val.array.columns = 4;
+
+    XLOPER12 *tp_tower = ((Fn9)GetProcAddress(xll, "pro_cap_tower_apply"))(
+        &tp_losses, &tp_layers, &missing, &missing, &missing, &missing, &missing, &missing, &missing);
+    print_result("PRO.CAP.TOWER.APPLY({8;22;45;60}, layers)", tp_tower);
+    check("PRO.CAP.TOWER.APPLY 5x5 and year 3 net 14",
+          (tp_tower->xltype & 0xFFF) == xltypeMulti && tp_tower->val.array.rows == 5 &&
+              tp_tower->val.array.columns == 5 && fabs(tp_tower->val.array.lparray[3 * 5 + 4].val.num - 14.0) < 1e-12);
+
+    XLOPER12 tp_recells[12], tp_re, tp_linecells[15], tp_lines, tp_seed, tp_out;
+    wchar_t *tp_rh[4] = {tp_name, tp_prob, tp_rec, tp_coll};
+    for (int c = 0; c < 4; c++) {
+        tp_recells[c].xltype = xltypeStr;
+        tp_recells[c].val.str = tp_rh[c];
+    }
+    tp_recells[4].xltype = xltypeStr; tp_recells[4].val.str = tp_rea;
+    tp_recells[5].xltype = xltypeNum; tp_recells[5].val.num = 1.0;
+    tp_recells[6].xltype = xltypeNum; tp_recells[6].val.num = 0.4;
+    tp_recells[7].xltype = xltypeNum; tp_recells[7].val.num = 5.0;
+    tp_recells[8].xltype = xltypeStr; tp_recells[8].val.str = tp_reb;
+    tp_recells[9].xltype = xltypeNum; tp_recells[9].val.num = 0.0;
+    tp_recells[10].xltype = xltypeNum; tp_recells[10].val.num = 0.5;
+    tp_recells[11].xltype = xltypeNum; tp_recells[11].val.num = 0.0;
+    tp_re.xltype = xltypeMulti;
+    tp_re.val.array.lparray = tp_recells;
+    tp_re.val.array.rows = 3;
+    tp_re.val.array.columns = 4;
+
+    wchar_t *tp_linh[3] = {tp_reinsurer, tp_layer, tp_line};
+    for (int c = 0; c < 3; c++) {
+        tp_linecells[c].xltype = xltypeStr;
+        tp_linecells[c].val.str = tp_linh[c];
+    }
+    wchar_t *tp_lr[4] = {tp_rea, tp_reb, tp_rea, tp_reb};
+    wchar_t *tp_ll[4] = {tp_primary, tp_primary, tp_excess, tp_excess};
+    static const double tp_ls[4] = {0.6, 0.4, 0.5, 0.5};
+    for (int k = 0; k < 4; k++) {
+        tp_linecells[(k + 1) * 3 + 0].xltype = xltypeStr; tp_linecells[(k + 1) * 3 + 0].val.str = tp_lr[k];
+        tp_linecells[(k + 1) * 3 + 1].xltype = xltypeStr; tp_linecells[(k + 1) * 3 + 1].val.str = tp_ll[k];
+        tp_linecells[(k + 1) * 3 + 2].xltype = xltypeNum; tp_linecells[(k + 1) * 3 + 2].val.num = tp_ls[k];
+    }
+    tp_lines.xltype = xltypeMulti;
+    tp_lines.val.array.lparray = tp_linecells;
+    tp_lines.val.array.rows = 5;
+    tp_lines.val.array.columns = 3;
+    tp_seed.xltype = xltypeNum; tp_seed.val.num = 7.0;
+    tp_out.xltype = xltypeStr; tp_out.val.str = tp_years;
+
+    XLOPER12 *tp_panel = ((Fn10)GetProcAddress(xll, "pro_cap_panel_apply"))(
+        tp_tower, &tp_re, &tp_lines, &tp_seed, &tp_out, &missing, &missing, &missing, &missing, &missing);
+    print_result("PRO.CAP.PANEL.APPLY(tower, reinsurers, lines, 7, \"years\")", tp_panel);
+    check("PRO.CAP.PANEL.APPLY year 3 net after default 21.2",
+          (tp_panel->xltype & 0xFFF) == xltypeMulti && tp_panel->val.array.rows == 5 &&
+              tp_panel->val.array.columns == 10 &&
+              fabs(tp_panel->val.array.lparray[3 * 10 + 9].val.num - 21.2) < 1e-12);
+    free12(tp_panel);
+
+    XLOPER12 *tp_byre = ((Fn10)GetProcAddress(xll, "pro_cap_panel_reinsurers"))(
+        tp_tower, &tp_re, &tp_lines, &tp_seed, &tp_out, &missing, &missing, &missing, &missing, &missing);
+    print_result("PRO.CAP.PANEL.REINSURERS(tower, reinsurers, lines, 7, \"years\")", tp_byre);
+    check("PRO.CAP.PANEL.REINSURERS year 3 Re A credit loss 7.2 and exposure 12",
+          (tp_byre->xltype & 0xFFF) == xltypeMulti && tp_byre->val.array.rows == 5 &&
+              tp_byre->val.array.columns == 7 &&
+              fabs(tp_byre->val.array.lparray[3 * 7 + 1].val.num - 7.2) < 1e-12 &&
+              fabs(tp_byre->val.array.lparray[3 * 7 + 3].val.num - 12.0) < 1e-12 &&
+              tp_byre->val.array.lparray[3 * 7 + 5].val.num == 1.0);
+    free12(tp_byre);
+    free12(tp_tower);
+
+    /* PRO.CAP.TOWER.SIM asynchronously through xlAsyncReturn: 25 years of
+     * Poisson(2) + Exponential(12) on the same two-layer tower, seed 42. */
+    XLOPER12 ts_cm, ts_fam, ts_p1, ts_sims, ts_seed;
+    ts_cm.xltype = xltypeNum; ts_cm.val.num = 2.0;
+    ts_fam.xltype = xltypeStr; ts_fam.val.str = tp_exp;
+    ts_p1.xltype = xltypeNum; ts_p1.val.num = 12.0;
+    ts_sims.xltype = xltypeNum; ts_sims.val.num = 25.0;
+    ts_seed.xltype = xltypeNum; ts_seed.val.num = 42.0;
+    ((AFn12)GetProcAddress(xll, "pro_cap_tower_sim"))(
+        &ts_cm, &missing, &ts_fam, &ts_p1, &missing, &missing, &tp_layers, &ts_sims, &ts_seed, &tp_out, &missing,
+        &missing, new_handle());
+    XLOPER12 *ts_res = await_async();
+    check("PRO.CAP.TOWER.SIM async 26x5 spill table",
+          ts_res && ts_res->xltype == xltypeMulti && ts_res->val.array.rows == 26 &&
+              ts_res->val.array.columns == 5);
+    if (ts_res) free_copy(ts_res);
 
     printf(failures ? "\n%d FAILED\n" : "\nall checks passed\n", failures);
     return failures ? 1 : 0;

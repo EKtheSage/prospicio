@@ -1935,6 +1935,95 @@ cf["F16"] = "S(1.5, 0.4, 2, 1): tail constants and P(X > location) as aggregate'
 cf["F17"] = ArrayFormula("F17:G25", '=PRO.CAP.STABLE(1.5,0.4,2,1,"S1")')
 cf["I17"] = "=AND(ABS(G21-0.2)<1E-12,ABS(G23-0.7898654169668589)<1E-12,ABS(G24-0.3385137501286538)<1E-12,ABS(G25-0.4192540389394377)<1E-12)"
 
+# --- Tower & Panel sheet: simulated-year tower and counterparty default (#1223) ---
+tp = wb.create_sheet("Tower & Panel")
+tp["A1"] = "prospicio XLL test: simulated-year tower and counterparty Panel (PRO.CAP.TOWER.APPLY, .TOWER.SIM, .PANEL.APPLY, .PANEL.REINSURERS)"
+tp["A1"].font = Font(bold=True, size=13)
+tp["A2"] = "Change the yellow cells (losses, layers, panel, lines or seed); every table recalculates reproducibly."
+tp["A2"].font = note
+
+tp["A4"] = "Annual gross losses"; tp["A4"].font = bold
+for r, loss in enumerate([8, 22, 45, 60], start=5):
+    tp.cell(row=r, column=1, value=loss).fill = inp
+
+tp["C4"] = "Tower layers (3 layers, 1 stage)"; tp["C4"].font = bold
+for c, h in enumerate(["name", "limit", "attachment", "share"], start=3):
+    tp.cell(row=5, column=c, value=h).font = bold
+for r, row_vals in enumerate([
+    ["Primary", 15, 10, 1.0],
+    ["Excess", 25, 25, 0.8],
+    ["Captive", 10, 50, 1.0],
+], start=6):
+    for c, val in enumerate(row_vals, start=3):
+        tp.cell(row=r, column=c, value=val).fill = inp
+
+tp["H4"] = "Panel: Re A certain default (collateral 5), Re B solvent"; tp["H4"].font = bold
+for c, h in enumerate(["name", "probability", "recovery", "collateral"], start=8):
+    tp.cell(row=5, column=c, value=h).font = bold
+for r, row_vals in enumerate([
+    ["Re A", 1.0, 0.4, 5.0],
+    ["Re B", 0.0, 0.5, 0.0],
+], start=6):
+    for c, val in enumerate(row_vals, start=8):
+        tp.cell(row=r, column=c, value=val).fill = inp
+
+tp["M4"] = "Signed lines (Captive unnamed -> zero credit risk)"; tp["M4"].font = bold
+for c, h in enumerate(["reinsurer", "layer", "line"], start=13):
+    tp.cell(row=5, column=c, value=h).font = bold
+for r, row_vals in enumerate([
+    ["Re A", "Primary", 0.6],
+    ["Re B", "Primary", 0.4],
+    ["Re A", "Excess", 0.5],
+    ["Re B", "Excess", 0.5],
+], start=6):
+    for c, val in enumerate(row_vals, start=13):
+        tp.cell(row=r, column=c, value=val).fill = inp
+
+tp["H9"] = "No-default panel (PD = 0)"; tp["H9"].font = bold
+for c, h in enumerate(["name", "probability", "recovery", "collateral"], start=8):
+    tp.cell(row=10, column=c, value=h).font = bold
+for r, row_vals in enumerate([
+    ["Re A", 0.0, 0.4, 5.0],
+    ["Re B", 0.0, 0.5, 0.0],
+], start=11):
+    for c, val in enumerate(row_vals, start=8):
+        tp.cell(row=r, column=c, value=val).fill = inp
+
+tp["A10"] = "Seed"; tp["A10"].font = bold; tp["B10"] = 7; tp["B10"].fill = inp
+
+# 1. Spilled simulated-year tower result
+tp["A13"] = "1. Simulated-year tower result: PRO.CAP.TOWER.APPLY"; tp["A13"].font = bold
+tp["A14"] = ArrayFormula("A14:F18", "=PRO.CAP.TOWER.APPLY(A5:A8,C5:F8)")
+tp["H14"] = "Year 3: Primary 15, Excess 16, Captive 0, Net 14"
+tp["H15"] = "=AND(C17=15,ABS(D17-16)<1E-12,E17=0,ABS(F17-14)<1E-12)"
+
+# 2. Counterparty Panel applied directly to spilled tower result (with defaults)
+tp["A20"] = "2. After counterparty Panel (with defaults): PRO.CAP.PANEL.APPLY (years)"; tp["A20"].font = bold
+tp["A21"] = ArrayFormula("A21:M25", '=PRO.CAP.PANEL.APPLY(A14:F18,H5:K7,M5:O9,B10,"years")')
+tp["A27"] = "Year 3: total credit loss 7.2 (Primary 7.2*9/17, Excess 7.2*8/17, Captive 0), Net after default 21.2"
+tp["A28"] = "=AND(ABS(G24-7.2*9/17)<1E-12,ABS(H24-7.2*8/17)<1E-12,I24=0,ABS(M24-21.2)<1E-12)"
+
+# 3. Same Panel without defaults (PD = 0)
+tp["A30"] = "3. Same tower without defaults (PD = 0): zero credit loss, recovered = ceded, net after default = net"; tp["A30"].font = bold
+tp["A31"] = ArrayFormula("A31:M35", '=PRO.CAP.PANEL.APPLY(A14:F18,H10:K12,M5:O9,B10,"years")')
+tp["A37"] = "Zero credit loss and full recovery across all 4 years"
+tp["A38"] = "=AND(SUM(G32:I35)=0,ABS(SUM(J32:L35)-SUM(C32:E35))<1E-12,ABS(SUM(M32:M35)-SUM(F32:F35))<1E-12)"
+
+# 4. Per-reinsurer breakdown (same seed -> reconciles with layer credit losses)
+tp["A40"] = "4. By reinsurer: PRO.CAP.PANEL.REINSURERS (years, same seed)"; tp["A40"].font = bold
+tp["A41"] = ArrayFormula("A41:G45", '=PRO.CAP.PANEL.REINSURERS(A14:F18,H5:K7,M5:O9,B10,"years")')
+tp["I41"] = "Year 3 Re A credit loss 7.2, exposure 12, default 1; reconciles with layer total"
+tp["I42"] = "=AND(ABS(B44-7.2)<1E-12,C44=0,ABS(D44-12)<1E-12,F44=1,G44=0,ABS(SUM(B42:C45)-SUM(G22:I25))<1E-12)"
+
+# 5. Summary exhibits and frequency-severity simulation (async PRO.CAP.TOWER.SIM)
+tp["A47"] = "5. Panel summary (default output): Mean, SD, CV, Min, Max, VaR, TVaR"; tp["A47"].font = bold
+tp["A48"] = ArrayFormula("A48:M60", "=PRO.CAP.PANEL.APPLY(A14:F18,H5:K7,M5:O9,B10)")
+
+tp["A62"] = "6. Simulated frequency-severity tower: PRO.CAP.TOWER.SIM (200 years, Poisson 2.5, Lognormal CV 1.2, seed 42)"; tp["A62"].font = bold
+tp["A63"] = ArrayFormula("A63:M68", '=PRO.CAP.TOWER.SIM(2.5,,"lognormal_cv",4,1.2,,C5:F8,200,42,"summary")')
+tp["A70"] = "Gross = Ceded + Net in expectation"
+tp["A71"] = "=ABS(C64-(SUM(C65:C67)+C68))<1E-9"
+
 wb.save(out)
 
 METADATA = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

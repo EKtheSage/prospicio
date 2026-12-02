@@ -96,7 +96,7 @@ fn table(columns: &[(&Grid, &str)]) -> Result<Vec<Vec<f64>>> {
 /// The year loss table's simulated years, one per year of the table, with
 /// the hours clause applied when `hours` is given:
 /// `years, losses, [n_years], [times], [hours], [negative]`.
-fn years(
+pub(crate) fn years(
     years: &Grid,
     losses: &Grid,
     n_years: &Grid,
@@ -151,7 +151,7 @@ fn years(
 }
 
 /// The `quantile` argument and the TVaR that goes with it.
-fn methods(g: &Grid) -> Result<(QuantileMethod, TvarMethod)> {
+pub(crate) fn methods(g: &Grid) -> Result<(QuantileMethod, TvarMethod)> {
     let quantile = match text_option(g, "quantile")?.as_deref() {
         None => QuantileMethod::default(),
         Some(name) => QuantileMethod::from_name(name)

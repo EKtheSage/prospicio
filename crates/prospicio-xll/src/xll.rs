@@ -657,4 +657,8 @@ mod exports {
     udf!(pro_cap_stable_pareto, frequency, alpha, theta, sev_mean);
     udf!(pro_cap_allocate, draws, family, parameter, method, r0);
     udf!(pro_cap_allocate_total, draws, total, method, measure, level);
+    udf!(pro_cap_tower_apply, losses, layers, years, n_years, times, hours, output, probabilities, quantile);
+    udf_async!(pro_cap_tower_sim, count_mean, dispersion, family, p1, p2, p3, layers, sims, seed, output, probabilities, quantile);
+    udf!(pro_cap_panel_apply, tower_result, reinsurers, lines, seed, output, probabilities, quantile, driver, factor, factor_param);
+    udf!(pro_cap_panel_reinsurers, tower_result, reinsurers, lines, seed, output, probabilities, quantile, driver, factor, factor_param);
 }
