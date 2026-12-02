@@ -618,6 +618,42 @@ class ApcGlmFit:
         """
         The canonical coefficients, in the order of ``names``.
         """
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None, *, n_sims: int |None = None, seed: int = 0) -> CompletedTriangle:
+        """
+        The completed triangle, as ``OdpGlmFit.completed``, on the triangle and column the fit was made
+        on: the observed cells and, after each origin's latest age, its
+        latest plus the fitted future increments (with the extrapolated period effects), ending at the latest plus
+        the reserve, with each projected cell's analytic prediction error
+        (``prediction_error``: the delta method's parameter error and the
+        process error of the cumulative value, the last cell's the
+        reserve's). With ``levels`` or ``n_sims``, each projected cell is
+        the mean of ``n_sims`` simulations of ``predict_distribution``
+        (mean-preserving parameter draws) with ``seed``, with its standard
+        deviation and percentiles; the draws are not kept, and
+        ``predict_distribution(n_sims, seed)`` gives the same ones.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        levels : list of float or None
+            Percentile levels in ``[0, 1]``; 5%, 50% and 95% when only
+            ``n_sims`` is given.
+        n_sims : int or None
+            Simulations for the spread; 10,000 when only ``levels`` is given.
+        seed : int
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the triangle's column is not the one the fit was made on, or
+            a level is outside ``[0, 1]``.
+        """
     @property
     def covariance(self, /) -> list[list[float]]:
         """
@@ -11008,6 +11044,13 @@ class CompletedTriangle:
         in the order of ``levels``, ``nan`` for any other cell; ``None``
         from a point estimate. A percentile is the smallest simulated value
         with at least that share of the simulations at or below it.
+        """
+    @property
+    def prediction_error(self, /) -> list[list[float]] |None:
+        """
+        Analytic root mean squared error of prediction of each projected
+        cell ``[origin][development]``, ``nan`` for any other cell; ``None``
+        from a model without one (only the ODP and APC GLMs have one).
         """
     @property
     def reserves(self, /) -> list[float]:
@@ -30120,6 +30163,42 @@ class OdpGlmFit:
     the reserves and their prediction error.
     """
     def __repr__(self, /) -> str: ...
+    def completed(self, /, triangle: Triangle, column: str, levels: Sequence[float] |None = None, *, n_sims: int |None = None, seed: int = 0) -> CompletedTriangle:
+        """
+        The completed triangle on the triangle and column the fit was made
+        on: the observed cells and, after each origin's latest age, its
+        latest plus the fitted future increments, ending at the latest plus
+        the reserve, with each projected cell's analytic prediction error
+        (``prediction_error``: the delta method's parameter error and the
+        process error of the cumulative value, the last cell's the
+        reserve's). With ``levels`` or ``n_sims``, each projected cell is
+        the mean of ``n_sims`` simulations of ``predict_distribution``
+        (mean-preserving parameter draws) with ``seed``, with its standard
+        deviation and percentiles; the draws are not kept, and
+        ``predict_distribution(n_sims, seed)`` gives the same ones.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str
+        levels : list of float or None
+            Percentile levels in ``[0, 1]``; 5%, 50% and 95% when only
+            ``n_sims`` is given.
+        n_sims : int or None
+            Simulations for the spread; 10,000 when only ``levels`` is given.
+        seed : int
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            If the triangle's column is not the one the fit was made on, or
+            a level is outside ``[0, 1]``.
+        """
     @property
     def dispersion(self, /) -> float:
         """

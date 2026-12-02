@@ -14,7 +14,8 @@ completed_triangle(ptr)
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
 \link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
 \link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit},
-\link{meyers_fits}, \link{compartmental_fit} or \link{compartmental_fits}.}
+\link{meyers_fits}, \link{odp_glm_fit}, \link{apc_glm_fit}, \link{compartmental_fit} or
+\link{compartmental_fits}.}
 
 \item{triangle}{The \link{triangle} the fit was made on; not needed for a
 compartmental fit.}
@@ -28,7 +29,8 @@ without them).}
 
 \item{...}{For a \link{hierarchical_bf_fit}, \code{program}: the program's label.
 For a compartmental fit, \code{response}, and over segments the segment's
-key values (\code{lob = "A"}). Otherwise unused.}
+key values (\code{lob = "A"}). For an \link{odp_glm_fit} or \link{apc_glm_fit},
+\code{n_sims} and \code{seed}. Otherwise unused.}
 }
 \value{
 A \code{completed_triangle} with the properties \code{column}, \code{origins},
@@ -38,9 +40,11 @@ missing), \code{status} (a character matrix: \code{"observed"}, \code{"projected
 \code{"missing"}), \code{ultimate}, \code{reserves}, and from a bootstrap \code{levels},
 \code{n_sims}, \code{std_dev} (a matrix, \code{NA} off the projected cells) and
 \code{percentiles} (an origin x development x level array), \code{NULL} from a
-point estimate. \code{as.data.frame()} gives one row per cell with a
-value: \code{origin}, \code{development}, \code{value}, \code{incremental}, \code{projected}
-(1 or 0) and from a bootstrap \code{std_dev} and one column per level
+point estimate, and from an ODP or APC GLM \code{prediction_error} (a
+matrix, \code{NA} off the projected cells), \code{NULL} from the others.
+\code{as.data.frame()} gives one row per cell with a value: \code{origin},
+\code{development}, \code{value}, \code{incremental}, \code{projected} (1 or 0), from a GLM
+\code{rmsep}, and from a bootstrap \code{std_dev} and one column per level
 (\code{q05}, \code{q50}, \code{q95}), \code{NA} on observed rows.
 }
 \description{
@@ -80,6 +84,15 @@ list, as \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} takes) wi
 rows run to the fit's last age, past a thin program's own ages. Meyers'
 models draw only each origin's ultimate, so a simulation's cells spread
 its reserve along the pattern of its posterior draw.
+
+An \link{odp_glm_fit} or \link{apc_glm_fit} fills each projected cell with its
+latest value plus the fitted future increments and gives each projected
+cell its analytic prediction error (\code{prediction_error}: the delta
+method's parameter error and the process error of the cumulative value,
+the last cell's the reserve's). With \code{levels} or \code{n_sims} (in \code{...}; 10,000
+when only \code{levels} is given), each projected cell is the mean of that
+many simulations of \code{\link[=predict_distribution]{predict_distribution()}} with \code{seed}, with its
+standard deviation and percentiles; the draws are not kept.
 
 A \link{compartmental_fit} (and \link{compartmental_fits}) keeps its observed cells
 and every posterior predictive draw, so it needs no triangle and reads

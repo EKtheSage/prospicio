@@ -5929,7 +5929,7 @@ fit's own ultimate.
    after the fit while the draws are kept. The draws stay where they are,
    in the fit's `cells`: the completed triangle holds only the summaries.
    A plain `fit` keeps the summaries without the draws (item 12); the
-   Bayesian models are #1247 (item 13) and the GLMs #1248.
+   Bayesian models are #1247 (item 13) and the GLMs #1248 (item 14).
 
 8. **Parity** (`validation/tests/reserving_completed.rs`, 275 rows of
    `reference/reserving_completed_python.csv`). Every projected cell of
@@ -6042,3 +6042,31 @@ fit's own ultimate.
     first age, with `latest_position` 0 and its reserve its last value
     (`CompletedTriangle::reserves`); over segments, one segment by its keys.
     Every Bayesian model now gives a completed triangle.
+
+14. **The ODP and APC GLMs** (#1248). `OdpGlmFit::completed(&triangle,
+    column)` fills each projected cell with the origin's latest value plus
+    its fitted future increments (`future_means`), so each row ends at the
+    latest plus the reserve and the ODP GLM's cells are the chain ladder's,
+    and gives each projected cell its analytic prediction error in the new
+    `CompletedTriangle::prediction_error` (`rmsep(origin, dev)`, the long
+    table's `rmsep` column): the delta method's parameter error and the
+    process error of the sum of the origin's future increments up to the
+    cell, so a row's last cell carries its reserve's
+    (`prediction_error().by_origin`). `completed_simulated(&triangle,
+    column, &levels, n_sims, seed)` adds each cell's `CellSpread` from
+    `predict_distribution(n_sims, seed)` (mean-preserving parameter draws)
+    without keeping the draws, which the same call to
+    `predict_distribution` gives again; each projected value is then the
+    simulations' mean, and the analytic errors stay beside the simulated
+    standard deviations (on GenIns the simulated ones are 1.00 to 1.15
+    times the delta method's, the parameter draws being lognormal on the
+    cell's scale). `ApcGlmFit` delegates to its `fit`, its future cells
+    carrying the extrapolated period effects. Python's
+    `fit.completed(triangle, column, levels=None, *, n_sims=None, seed=0)`
+    and R's `completed(fit, triangle, levels = NULL, n_sims = NULL, seed =
+    0)` give the point estimate, or the simulated spread when `levels` or
+    `n_sims` is given (10,000 simulations by default); `prediction_error`
+    is a property of both completed triangles. A separate field, not a
+    `CellSpread` without simulations, since an analytic error has no
+    percentiles and no simulation count; Mack's standard error per cell
+    (#1249) fills the same field.
