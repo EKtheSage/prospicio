@@ -85,3 +85,10 @@
   origin's standard error stopped at the cell's age, each row's last cell
   the origin's `standard_error`; it matches R ChainLadder's `Mack.S.E`
   (#1249).
+- Clark's LDF and Cape Cod methods give a completed triangle:
+  `completed(triangle, column)` on `ClarkFit` (Python's
+  `fit.completed(triangle, column)`, R's `completed(fit, triangle)`), each
+  reserve emerging by the fitted growth curve, an age past the oldest for
+  the ultimate unless `max_age` is the last age, and each projected cell's
+  standard error in `prediction_error`, the last cell's the origin's
+  (#1249).

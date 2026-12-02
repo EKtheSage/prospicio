@@ -5944,8 +5944,9 @@ fit's own ultimate.
    `to_html` print the grid as a triangle's view does.
 
 10. **Not built here.** A fit of a latest diagonal or with a pattern off the
-    triangle's ages, and fits over segments (#1250); Clark, Munich, the
-    paid-incurred chain and the count methods (#1249); the Excel functions
+    triangle's ages, and fits over segments (#1250); Munich, the
+    paid-incurred chain and the count methods (#1249; Mack and Clark are
+    items 15 and 16); the Excel functions
     (#1251) and the guides (#1252). The library has no machine-learning
     reserving model; one added later returns the same type.
 
@@ -6085,3 +6086,20 @@ fit's own ultimate.
     `reference/reserving_completed_mack_r.csv`,
     `validation/tests/reserving_completed_mack.rs`). Python and R read it
     as the GLMs' `prediction_error`.
+
+16. **Clark's LDF and Cape Cod methods** (#1249). `ClarkFit::completed`
+    lets each origin's reserve emerge by the fitted growth curve from its
+    latest age `l` to `max_age` (infinity by default): a projected cell is
+    `latest + reserve x (G(age) - G(l)) / (G(max) - G(l))` at the curve
+    ages, which is `latest x G(age) / G(l)` for the LDF method and `latest
+    + ELR x exposure x (G(age) - G(l))` for Cape Cod. Unless `max_age` is
+    the triangle's last age, the grid has the tail age, one development
+    period past the oldest, holding each origin's ultimate (development to
+    `max_age`), as a chain ladder tail does. Each projected cell carries its
+    standard error in `prediction_error`, as the fit's for the reserve: the
+    process variance `scale` times the expected emergence up to the cell
+    and the delta method's parameter variance on it from the fit's
+    covariance, so the last cell's is the origin's `standard_error`, R's
+    reading of the curve at the unshifted `max_age` in the LDF process
+    risk included. Python's `fit.completed(triangle, column)` and R's
+    `completed(fit, triangle)`.

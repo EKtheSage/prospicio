@@ -1261,6 +1261,45 @@ impl PyClarkFit {
         })
     }
 
+    /// The completed triangle (``CompletedTriangle``) by the growth curve:
+    /// the observed cumulative cells of ``column`` of ``triangle``, which
+    /// the fit was made on, and after each origin's latest age ``l`` its
+    /// reserve emerging as ``latest + reserve * (G(age) - G(l)) / (G(max)
+    /// - G(l))``, with ``G`` the fitted curve at the curve ages and ``max``
+    /// the fit's ``max_age`` (infinity by default). Unless ``max_age`` is
+    /// the triangle's last age, the grid has one more age, one development
+    /// period past the oldest, holding the ultimate. Each projected cell
+    /// carries its standard error (``prediction_error``): process and
+    /// delta-method parameter error of the emergence up to the cell, the
+    /// last cell's the origin's ``standard_error``. Needs a single-segment
+    /// fit: choose one with ``segment(...)`` and give that segment's
+    /// triangle.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the fit has several segments, or the triangle's column is not
+    ///     the one the fit was made on.
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        completed_point(py, &self.inner, |f| f.completed(tri, column))
+    }
+
     fn __repr__(&self) -> String {
         let method = if self.inner.fits[0].elr.is_some() {
             "cape_cod"
