@@ -490,9 +490,8 @@ age `d` and `l` the origin's latest age. When `s_l` is below 1, a cell at age
 not, the cells before the last age keep the latest value and the last age
 (120 months here) takes the whole reserve. Either way the last age holds what
 is left, so each draw's row ends at its simulated ultimate. No further random
-draw is made. A draw's cumulative cells between the latest age and 120 months
-need not rise: a share `s_d` above 1 puts a cell above the ultimate, so the
-row can fall before its last age.
+draw is made. Projected cumulative values can fall from one age to the next,
+as the 1997 means below show.
 
 The database holds the lower triangle, so every projected cell has an outcome.
 The checks below leave room for the platform's NUTS path, as in section 4; the
