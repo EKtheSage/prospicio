@@ -1,4 +1,4 @@
-#' @include reserving.R odp_glm.R reserving_apc.R
+#' @include reserving.R odp_glm.R reserving_apc.R reserving_counts.R
 NULL
 
 #' The completed triangle of a fit
@@ -62,6 +62,18 @@ NULL
 #' many simulations of [predict_distribution()] with `seed`, with its
 #' standard deviation and percentiles; the draws are not kept.
 #'
+#' A [disposal_fit] ([disposal_method()]) and a [case_outstanding_fit]
+#' ([case_outstanding()]) keep the completed triangles of the triangle they
+#' were fitted on, so they need no triangle: `response` is `"paid"` (the
+#' default), and `"counts"` for the disposal method's closed counts or
+#' `"incurred"` for case outstanding development's incurred claims (the
+#' projected paid plus the projected case outstanding). Each projected cell
+#' is the method's own cumulative projection, and the method's step to
+#' ultimate is one more age, one development period past the oldest,
+#' holding the ultimate (the ultimate count for counts). They have no
+#' standard error. Frequency-severity projects ultimates only and has no
+#' completed triangle.
+#'
 #' A [compartmental_fit] (and [compartmental_fits]) keeps its observed cells
 #' and every posterior predictive draw, so it needs no triangle and reads
 #' any `levels`: `response` is `"paid"` (the default) or the second response
@@ -75,17 +87,18 @@ NULL
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
-#'   [meyers_fits], [odp_glm_fit], [apc_glm_fit], [compartmental_fit] or
-#'   [compartmental_fits].
+#'   [meyers_fits], [odp_glm_fit], [apc_glm_fit], [compartmental_fit],
+#'   [compartmental_fits], [disposal_fit] or [case_outstanding_fit].
 #' @param triangle The [triangle] the fit was made on; not needed for a
-#'   compartmental fit.
+#'   compartmental, disposal or case outstanding fit.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
 #' @param levels For a bootstrap or a Bayesian model: percentile levels, each in `[0, 1]`; by
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
-#'   For a compartmental fit, `response`, and over segments the segment's
+#'   For a disposal or case outstanding fit, `response`. For a
+#'   compartmental fit, `response`, and over segments the segment's
 #'   key values (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit],
 #'   `n_sims` and `seed`. Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
@@ -247,6 +260,18 @@ S7::method(completed, odp_glm_fit) <- function(fit, triangle, column = NULL, lev
 S7::method(completed, apc_glm_fit) <- function(fit, triangle, column = NULL, levels = NULL,
                                                n_sims = NULL, seed = 0, ...) {
   completed_glm(fit@odp_fit, triangle, column, levels, n_sims, seed)
+}
+
+S7::method(completed, disposal_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                                response = "paid", ...) {
+  response <- match.arg(response, c("paid", "counts"))
+  completed_triangle(ptr = if (response == "paid") fit@completed_paid else fit@completed_counts)
+}
+
+S7::method(completed, case_outstanding_fit) <- function(fit, triangle, column = NULL,
+                                                        levels = NULL, response = "paid", ...) {
+  response <- match.arg(response, c("paid", "incurred"))
+  completed_triangle(ptr = if (response == "paid") fit@completed_paid else fit@completed_incurred)
 }
 
 S7::method(completed, compartmental_fit) <- function(fit, triangle, column = NULL, levels = NULL,

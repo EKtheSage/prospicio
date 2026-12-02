@@ -246,12 +246,16 @@ disposal_method <- function(triangle, closed_counts, paid, ultimate_counts, disp
                projected_severities = cell_matrix(out$projected_severities, o, a),
                incremental_paid = cell_matrix(out$incremental_paid, o, a),
                latest = origin_named(out$latest, o), ultimate = origin_named(out$ultimate, o),
-               reserve = origin_named(out$reserve, o))
+               reserve = origin_named(out$reserve, o),
+               completed_paid = attr(out, "completed_paid"),
+               completed_counts = attr(out, "completed_counts"))
 }
 
 #' @rdname disposal_method
 #' @param origins,ages,selected_rates,selected_severities,trended_severities,incremental_counts,projected_severities,incremental_paid,latest,ultimate,reserve
 #'   The fit's values.
+#' @param completed_paid,completed_counts The fit's completed triangles, which
+#'   [completed()] reads.
 #' @export
 disposal_fit <- S7::new_class(
   "disposal_fit",
@@ -271,6 +275,8 @@ disposal_fit <- S7::new_class(
     latest = S7::class_double,
     ultimate = S7::class_double,
     reserve = S7::class_double,
+    completed_paid = S7::class_any,
+    completed_counts = S7::class_any,
     total_ultimate = S7::new_property(S7::class_double, getter = function(self) sum(self@ultimate)),
     total_reserve = S7::new_property(S7::class_double, getter = function(self) sum(self@reserve))
   )
@@ -329,12 +335,16 @@ case_outstanding <- function(triangle, paid, incurred, paid_to_ultimate, paid_on
                        latest_paid = origin_named(out$latest_paid, o),
                        latest_incurred = origin_named(out$latest_incurred, o),
                        ultimate = origin_named(out$ultimate, o),
-                       ibnr = origin_named(out$ibnr, o), reserve = origin_named(out$reserve, o))
+                       ibnr = origin_named(out$ibnr, o), reserve = origin_named(out$reserve, o),
+                       completed_paid = attr(out, "completed_paid"),
+                       completed_incurred = attr(out, "completed_incurred"))
 }
 
 #' @rdname case_outstanding
 #' @param origins,ages,selected_paid_on_case,selected_case_on_case,case_outstanding,incremental_paid,latest_paid,latest_incurred,ultimate,ibnr,reserve
 #'   The fit's values.
+#' @param completed_paid,completed_incurred The fit's completed triangles,
+#'   which [completed()] reads.
 #' @export
 case_outstanding_fit <- S7::new_class(
   "case_outstanding_fit",
@@ -353,6 +363,8 @@ case_outstanding_fit <- S7::new_class(
     ultimate = S7::class_double,
     ibnr = S7::class_double,
     reserve = S7::class_double,
+    completed_paid = S7::class_any,
+    completed_incurred = S7::class_any,
     total_ultimate = S7::new_property(S7::class_double, getter = function(self) sum(self@ultimate)),
     total_reserve = S7::new_property(S7::class_double, getter = function(self) sum(self@reserve))
   )

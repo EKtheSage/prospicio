@@ -18,7 +18,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList, PyString, PyTuple};
 
-use crate::reserving::{PyChainLadder, PyTriangle, age_values, err, py_repr};
+use crate::reserving::{PyChainLadder, PyCompletedTriangle, PyTriangle, age_values, err, py_repr};
 
 type Rows = Vec<Vec<Option<f64>>>;
 
@@ -616,6 +616,66 @@ impl PyDisposalFit {
     fn total_reserve(&self) -> f64 {
         self.inner.total_reserve()
     }
+    /// The completed triangle of paid claims (``CompletedTriangle``): the
+    /// observed cumulative cells of ``column`` (the paid column the fit was
+    /// made on) of ``triangle``, then the latest paid plus the projected
+    /// incremental payments, with one more age, one development period past
+    /// the oldest, for the step to ultimate, which holds the ultimate.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle's origins, ages or latest values are not the
+    ///     fit's.
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let inner = py
+            .detach(|| self.inner.completed(tri, column))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
+    /// The completed triangle of closed claim counts (``CompletedTriangle``),
+    /// as ``completed`` for ``column`` the closed counts the fit was made
+    /// on: the latest count plus the projected closings, each row ending at
+    /// its ultimate count.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    fn completed_counts(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let inner = py
+            .detach(|| self.inner.completed_counts(tri, column))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "DisposalFit(total_ultimate={:?}, total_reserve={:?})",
@@ -785,6 +845,66 @@ impl PyCaseOutstandingFit {
     fn total_reserve(&self) -> f64 {
         self.inner.total_reserve()
     }
+    /// The completed triangle of paid claims (``CompletedTriangle``): the
+    /// observed cumulative cells of ``column`` (the paid column the fit was
+    /// made on) of ``triangle``, then the latest paid plus the projected
+    /// incremental payments, with one more age, one development period past
+    /// the oldest, for the step to ultimate, which holds the ultimate.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle's origins, ages or latest values are not the
+    ///     fit's.
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let inner = py
+            .detach(|| self.inner.completed(tri, column))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
+    /// The completed triangle of incurred claims (``CompletedTriangle``), as
+    /// ``completed`` for ``column`` the incurred column the fit was made
+    /// on: each projected cell the projected cumulative paid plus the
+    /// projected case outstanding, the step to ultimate the ultimate.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    fn completed_incurred(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let inner = py
+            .detach(|| self.inner.completed_incurred(tri, column))
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "CaseOutstandingFit(total_ultimate={:?}, total_reserve={:?})",
