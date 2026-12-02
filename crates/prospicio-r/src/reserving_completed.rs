@@ -157,7 +157,9 @@ impl CompletedTriangle {
     }
 }
 
-fn wrap(inner: prospicio_reserving::Result<CompletedInner>) -> Result<CompletedTriangle> {
+pub(crate) fn wrap(
+    inner: prospicio_reserving::Result<CompletedInner>,
+) -> Result<CompletedTriangle> {
     Ok(CompletedTriangle {
         inner: inner.map_err(to_r)?,
     })

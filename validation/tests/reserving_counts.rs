@@ -58,7 +58,7 @@ fn rows(name: &str) -> Vec<BTreeMap<String, f64>> {
 
 /// A cumulative annual triangle of `columns` from `data/<name>.csv`, with
 /// only the origins from `first` to `last` and the ages up to `max_age`.
-fn load(name: &str, columns: &[&str], first: i32, last: i32, max_age: Lag) -> Triangle {
+pub(crate) fn load(name: &str, columns: &[&str], first: i32, last: i32, max_age: Lag) -> Triangle {
     let rows: Vec<_> = rows(name)
         .into_iter()
         .filter(|r| {
@@ -88,7 +88,7 @@ fn load(name: &str, columns: &[&str], first: i32, last: i32, max_age: Lag) -> Tr
     .unwrap()
 }
 
-const XYZ: &[&str] = &[
+pub(crate) const XYZ: &[&str] = &[
     "reported",
     "paid",
     "reported_counts",

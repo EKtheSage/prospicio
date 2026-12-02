@@ -13,7 +13,9 @@
 //! counts and amounts sit side by side as its measure columns.
 
 use crate::chain_ladder::{ChainLadder, ChainLadderFit};
+use crate::completed::{CellStatus, CompletedTriangle, err};
 use crate::error::{Error, Result};
+use crate::pattern_draws::pattern_ages;
 use crate::triangle::Triangle;
 use prospicio_core::{Lag, Period};
 use prospicio_math::linalg::line_fit;
@@ -1157,6 +1159,234 @@ impl CaseOutstanding {
             latest_incurred,
             ultimate,
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Completed triangles (`reserving-v02.md` decision 38 item 19)
+// ---------------------------------------------------------------------------
+
+/// The observed rows of `column` of `tri` and each origin's latest
+/// position, checked against the fit's origins, ages and latest values:
+/// the triangle must be the one the fit was made on.
+fn fitted_rows(
+    tri: &Triangle,
+    column: &str,
+    origins: &[Period],
+    ages: &[Lag],
+    latest: &[f64],
+) -> Result<(Rows, Vec<usize>)> {
+    if tri.origins() != origins || tri.development() != ages {
+        return Err(err(format!(
+            "the triangle has {} origins and ages {:?}, the fit {} origins and ages {:?}: \
+             give the triangle the fit was made on",
+            tri.origins().len(),
+            tri.development(),
+            origins.len(),
+            ages
+        )));
+    }
+    let rows = tri.cells(column)?;
+    let mut positions = Vec::with_capacity(rows.len());
+    for (o, row) in rows.iter().enumerate() {
+        match last_observed(row) {
+            Some(d) if row[d] == Some(latest[o]) => positions.push(d),
+            _ => {
+                return Err(err(format!(
+                    "origin {}'s latest value in column {column:?} is not the fit's: give the \
+                     triangle and column the fit was made on",
+                    origins[o]
+                )));
+            }
+        }
+    }
+    Ok((rows, positions))
+}
+
+/// A completed triangle on the triangle's ages and one more for the
+/// method's step to ultimate: the observed cells of `rows` up to each
+/// origin's latest position, then the cell `projected(o, d)` at each later
+/// age `d` (cumulative), the step to ultimate holding `ultimate[o]`.
+fn with_step_to_ultimate(
+    column: &str,
+    origins: &[Period],
+    ages: &[Lag],
+    (rows, positions): (Rows, Vec<usize>),
+    ultimate: &[f64],
+    projected: impl Fn(usize, usize) -> f64,
+) -> CompletedTriangle {
+    let development = pattern_ages(ages, true);
+    let nd = development.len();
+    let mut values = vec![None; origins.len() * nd];
+    let mut status = vec![CellStatus::Missing; values.len()];
+    for (o, &l) in positions.iter().enumerate() {
+        for d in 0..=l {
+            if let Some(v) = rows[o][d] {
+                values[o * nd + d] = Some(v);
+                status[o * nd + d] = CellStatus::Observed;
+            }
+        }
+        for d in l + 1..nd {
+            values[o * nd + d] = Some(if d == nd - 1 {
+                ultimate[o]
+            } else {
+                projected(o, d)
+            });
+            status[o * nd + d] = CellStatus::Projected;
+        }
+    }
+    CompletedTriangle {
+        column: column.to_string(),
+        origins: origins.to_vec(),
+        development,
+        has_tail_age: true,
+        latest_position: positions,
+        values,
+        status,
+        ultimate: ultimate.to_vec(),
+        spread: None,
+        prediction_error: None,
+    }
+}
+
+/// Each origin's running sum of `increments` from `start[o]` (its latest
+/// cumulative value at `latest[o]`'s position): the cumulative value at
+/// position `d` after the origin's latest.
+fn accumulated(increments: &Rows, latest: &[f64], positions: &[usize], o: usize, d: usize) -> f64 {
+    (positions[o] + 1..=d).fold(latest[o], |c, k| c + increments[o][k].unwrap_or(0.0))
+}
+
+impl DisposalFit {
+    /// The completed triangle of paid claims: the observed cumulative
+    /// cells of `column` (the paid column the fit was made on) of
+    /// `triangle`, and after each origin's latest age the latest paid plus
+    /// the projected incremental payments
+    /// ([`incremental_paid`](Self::incremental_paid), closed counts times
+    /// severities). The method always has a step to ultimate, so the grid
+    /// has one more age, one development period past the oldest, holding
+    /// the ultimate. No standard error: the method has none.
+    ///
+    /// Fails with [`Error::Completed`] when the triangle's origins, ages or
+    /// latest paid are not the fit's, and as reading the column does.
+    pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        let rows = fitted_rows(triangle, column, &self.origins, &self.ages, &self.latest)?;
+        let positions = rows.1.clone();
+        Ok(with_step_to_ultimate(
+            column,
+            &self.origins,
+            &self.ages,
+            rows,
+            &self.ultimate,
+            |o, d| accumulated(&self.incremental_paid, &self.latest, &positions, o, d),
+        ))
+    }
+
+    /// The completed triangle of closed claim counts, as
+    /// [`completed`](Self::completed) for `column` the closed counts the
+    /// fit was made on: the latest closed count plus the projected
+    /// incremental ones ([`incremental_counts`](Self::incremental_counts)),
+    /// each row ending at its ultimate count.
+    pub fn completed_counts(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        let latest: Vec<f64> = triangle
+            .cells(column)?
+            .iter()
+            .map(|r| last_observed(r).and_then(|d| r[d]).unwrap_or(f64::NAN))
+            .collect();
+        let rows = fitted_rows(triangle, column, &self.origins, &self.ages, &latest)?;
+        let positions = rows.1.clone();
+        // The fit closes each origin's open claims, its ultimate count less
+        // its latest closed count: on the closed counts the fit was made on
+        // the latest count plus the projected ones is the ultimate count.
+        let nd = self.ages.len();
+        for o in 0..self.origins.len() {
+            let total = accumulated(&self.incremental_counts, &latest, &positions, o, nd);
+            let u = self.ultimate_counts[o];
+            // With nothing left to close (a disposal rate of 1 or more) the
+            // fit closes nothing, whatever the ultimate count.
+            let closes = 1.0 - self.selected_rates[positions[o]] > 0.0;
+            if closes && (total - u).abs() > 1e-9 * u.abs().max(1.0) {
+                return Err(err(format!(
+                    "column {column:?} is not the closed counts the fit was made on: origin {}'s \
+                     latest count and its projected closings make {total}, not its ultimate \
+                     count {u}",
+                    self.origins[o]
+                )));
+            }
+        }
+        Ok(with_step_to_ultimate(
+            column,
+            &self.origins,
+            &self.ages,
+            rows,
+            &self.ultimate_counts,
+            |o, d| accumulated(&self.incremental_counts, &latest, &positions, o, d),
+        ))
+    }
+}
+
+impl CaseOutstandingFit {
+    /// The completed triangle of paid claims: the observed cumulative
+    /// cells of `column` (the paid column the fit was made on) of
+    /// `triangle`, and after each origin's latest age the latest paid plus
+    /// the projected incremental payments
+    /// ([`incremental_paid`](Self::incremental_paid), the case outstanding
+    /// at the age before times the selected paid-on-case ratio). The step
+    /// to ultimate (`paid_to_ultimate` times the case outstanding left at
+    /// the oldest age) is one more age, one development period past the
+    /// oldest, holding the ultimate. No standard error: the method has
+    /// none.
+    ///
+    /// Fails with [`Error::Completed`] when the triangle's origins, ages or
+    /// latest paid are not the fit's, and as reading the column does.
+    pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        let rows = fitted_rows(
+            triangle,
+            column,
+            &self.origins,
+            &self.ages,
+            &self.latest_paid,
+        )?;
+        let positions = rows.1.clone();
+        Ok(with_step_to_ultimate(
+            column,
+            &self.origins,
+            &self.ages,
+            rows,
+            &self.ultimate,
+            |o, d| accumulated(&self.incremental_paid, &self.latest_paid, &positions, o, d),
+        ))
+    }
+
+    /// The completed triangle of incurred (reported) claims, as
+    /// [`completed`](Self::completed) for `column` the incurred column the
+    /// fit was made on: each projected cell the projected cumulative paid
+    /// plus the projected case outstanding
+    /// ([`case_outstanding`](Self::case_outstanding)), and the step to
+    /// ultimate, where no case outstanding is left, the ultimate.
+    pub fn completed_incurred(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+    ) -> Result<CompletedTriangle> {
+        let rows = fitted_rows(
+            triangle,
+            column,
+            &self.origins,
+            &self.ages,
+            &self.latest_incurred,
+        )?;
+        let positions = rows.1.clone();
+        Ok(with_step_to_ultimate(
+            column,
+            &self.origins,
+            &self.ages,
+            rows,
+            &self.ultimate,
+            |o, d| {
+                accumulated(&self.incremental_paid, &self.latest_paid, &positions, o, d)
+                    + self.case_outstanding[o][d].unwrap_or(f64::NAN)
+            },
+        ))
     }
 }
 
