@@ -80,3 +80,8 @@
   and R's `levels` or `n_sims`) each cell's standard deviation and
   percentiles from `predict_distribution`, the draws not kept. New public
   field `CompletedTriangle::prediction_error` (#1248).
+- Mack's completed triangle gives each projected cell its Mack standard
+  error in `prediction_error` (Rust, Python and R), the recursions of the
+  origin's standard error stopped at the cell's age, each row's last cell
+  the origin's `standard_error`; it matches R ChainLadder's `Mack.S.E`
+  (#1249).

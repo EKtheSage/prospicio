@@ -17,7 +17,11 @@ NULL
 #' with no development left keeps its latest value. With a tail the grid
 #' has one more age, one development period past the oldest, where every
 #' row is at its ultimate. A cell the triangle does not observe at or
-#' before an origin's latest age stays missing.
+#' before an origin's latest age stays missing. A [mack_fit] also gives each
+#' projected cell its Mack standard error (`prediction_error`): the
+#' recursions of its `standard_error` stopped at the cell's age, so each
+#' row's last cell carries the origin's standard error; it has no
+#' percentiles ([mack_bootstrap()] gives those).
 #'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
 #' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()],
@@ -32,7 +36,7 @@ NULL
 #'
 #' The fit must have one segment: choose one with `segment()` and give that
 #' segment's triangle ([subset()][subset.triangle]). Fits over segments
-#' and the other methods come later (issues #1248 to #1250). A [hierarchical_bf_fit] gives one program's triangle:
+#' and the other methods come later (issues #1249 and #1250). A [hierarchical_bf_fit] gives one program's triangle:
 #' give that program's triangle, or the fit's own (a triangle or a named
 #' list, as [bayes_hierarchical_bf()] takes) with `program` its label. Its
 #' rows run to the fit's last age, past a thin program's own ages. Meyers'
@@ -81,10 +85,10 @@ NULL
 #'   `"missing"`), `ultimate`, `reserves`, and from a bootstrap `levels`,
 #'   `n_sims`, `std_dev` (a matrix, `NA` off the projected cells) and
 #'   `percentiles` (an origin x development x level array), `NULL` from a
-#'   point estimate, and from an ODP or APC GLM `prediction_error` (a
+#'   point estimate, and from Mack or an ODP or APC GLM `prediction_error` (a
 #'   matrix, `NA` off the projected cells), `NULL` from the others.
 #'   `as.data.frame()` gives one row per cell with a value: `origin`,
-#'   `development`, `value`, `incremental`, `projected` (1 or 0), from a GLM
+#'   `development`, `value`, `incremental`, `projected` (1 or 0), from Mack or a GLM
 #'   `rmsep`, and from a bootstrap `std_dev` and one column per level
 #'   (`q05`, `q50`, `q95`), `NA` on observed rows.
 #' @examples

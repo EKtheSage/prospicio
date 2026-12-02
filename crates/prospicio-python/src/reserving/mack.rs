@@ -811,8 +811,13 @@ impl PyMackFit {
     /// The completed triangle (``CompletedTriangle``): the observed
     /// cumulative cells of ``column`` of ``triangle``, which the fit was
     /// made on, and after each origin's latest age the cells the fit
-    /// projects, ``latest * cdf(latest age) / cdf(age)`` (the chain ladder's; a standard error per cell is #1249), ending at the fit's ultimate (with a tail at one
-    /// more age). Needs a single-segment fit: choose one with
+    /// projects, ``latest * cdf(latest age) / cdf(age)`` (the chain
+    /// ladder's), ending at the fit's ultimate (with a tail at one more
+    /// age), and each projected cell's Mack standard error
+    /// (``prediction_error``): the recursions of ``standard_error`` stopped
+    /// at the cell's age, so each row's last cell carries the origin's
+    /// standard error. No percentiles: ``MackBootstrap`` gives those.
+    /// Needs a single-segment fit: choose one with
     /// ``segment(...)`` and give that segment's triangle
     /// (``Triangle.select``).
     ///

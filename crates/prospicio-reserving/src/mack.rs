@@ -164,51 +164,10 @@ impl Mack {
             }
         }
         let links = LinkRatios::of(segment, Some(&self.development))?;
-        let tail = &chain_ladder.tail;
-        let dev = &chain_ladder.development;
-        let alpha = dev.alpha;
-        // The selected factors, then the tail as one more step to ultimate.
-        let ldf: Vec<f64> = chain_ladder
-            .ldf()
-            .iter()
-            .copied()
-            .chain([tail.factor])
-            .collect();
-        let sigma: Vec<f64> = dev.sigma.iter().copied().chain([tail.sigma]).collect();
-        // A selected factor carries no estimation error and a blended one
-        // the estimate's share, `(1 - w) std_err` (decision 12); the process
-        // error is the triangle's sigma, unchanged.
-        let std_err: Vec<f64> = dev
-            .blended_std_err()
-            .into_iter()
-            .chain([tail.std_err])
-            .collect();
-        let n_origins = chain_ladder.origins.len();
-
-        // Per-origin recursions over the projected ages, and the total
-        // parameter variance, which chains the sum of the projected values of
-        // every origin still developing at each age. With no tail (factor 1,
-        // sigma and standard error 0) the last step changes nothing.
-        let mut process_var = vec![0.0; n_origins];
-        let mut parameter_var = vec![0.0; n_origins];
-        let mut total_parameter_var = 0.0;
-        let projections: Vec<Vec<f64>> =
-            (0..n_origins).map(|o| chain_ladder.projection(o)).collect();
-        for k in 0..ldf.len() {
-            let f2 = ldf[k] * ldf[k];
-            let mut developing = 0.0;
-            for o in 0..n_origins {
-                let start = chain_ladder.latest_position[o];
-                if k < start {
-                    continue;
-                }
-                let c = projections[o][k - start];
-                process_var[o] = process_var[o] * f2 + sigma[k].powi(2) * c.powf(2.0 - alpha);
-                parameter_var[o] = parameter_var[o] * f2 + (c * std_err[k]).powi(2);
-                developing += c;
-            }
-            total_parameter_var = total_parameter_var * f2 + (developing * std_err[k]).powi(2);
-        }
+        let (cells, total_parameter_var) = recursions(&chain_ladder);
+        let last = |o: usize| cells[o].last().copied().unwrap_or((0.0, 0.0));
+        let process_var: Vec<f64> = (0..cells.len()).map(|o| last(o).0).collect();
+        let parameter_var: Vec<f64> = (0..cells.len()).map(|o| last(o).1).collect();
 
         let total_process_var: f64 = process_var.iter().sum();
         Ok(MackFit {
@@ -229,8 +188,72 @@ impl Mack {
     }
 }
 
+/// Mack's recursions over each origin's projected ages: for each origin,
+/// the process and parameter variances of its cumulative value after each
+/// development step from its latest age on (the last step the tail's, to
+/// ultimate), and the total parameter variance, which chains the sum of
+/// the projected values of every origin still developing at each age. With
+/// no tail (factor 1, sigma and standard error 0) the last step changes
+/// nothing.
+fn recursions(chain_ladder: &ChainLadderFit) -> (Vec<Vec<(f64, f64)>>, f64) {
+    let tail = &chain_ladder.tail;
+    let dev = &chain_ladder.development;
+    let alpha = dev.alpha;
+    // The selected factors, then the tail as one more step to ultimate.
+    let ldf: Vec<f64> = chain_ladder
+        .ldf()
+        .iter()
+        .copied()
+        .chain([tail.factor])
+        .collect();
+    let sigma: Vec<f64> = dev.sigma.iter().copied().chain([tail.sigma]).collect();
+    // A selected factor carries no estimation error and a blended one the
+    // estimate's share, `(1 - w) std_err` (decision 12); the process error
+    // is the triangle's sigma, unchanged.
+    let std_err: Vec<f64> = dev
+        .blended_std_err()
+        .into_iter()
+        .chain([tail.std_err])
+        .collect();
+    let n_origins = chain_ladder.origins.len();
+    let mut cells = vec![Vec::new(); n_origins];
+    let mut total_parameter_var = 0.0;
+    let projections: Vec<Vec<f64>> = (0..n_origins).map(|o| chain_ladder.projection(o)).collect();
+    for k in 0..ldf.len() {
+        let f2 = ldf[k] * ldf[k];
+        let mut developing = 0.0;
+        for o in 0..n_origins {
+            let start = chain_ladder.latest_position[o];
+            if k < start {
+                continue;
+            }
+            let c = projections[o][k - start];
+            let (process, parameter) = cells[o].last().copied().unwrap_or((0.0, 0.0));
+            cells[o].push((
+                process * f2 + sigma[k].powi(2) * c.powf(2.0 - alpha),
+                parameter * f2 + (c * std_err[k]).powi(2),
+            ));
+            developing += c;
+        }
+        total_parameter_var = total_parameter_var * f2 + (developing * std_err[k]).powi(2);
+    }
+    (cells, total_parameter_var)
+}
+
 impl MackFit {
     /// Coefficient of variation of the total reserve.
+    /// Mack's standard error of each origin's cumulative value after each
+    /// development step from its latest age on, `sqrt(process + parameter
+    /// variance)` by the same recursions as [`standard_error`](Self::standard_error),
+    /// whose value is each row's last; the last step is the tail's.
+    pub(crate) fn cell_standard_errors(&self) -> Vec<Vec<f64>> {
+        recursions(&self.chain_ladder)
+            .0
+            .into_iter()
+            .map(|row| row.into_iter().map(|(p, q)| (p + q).sqrt()).collect())
+            .collect()
+    }
+
     pub fn total_cv(&self) -> f64 {
         self.total_standard_error / self.chain_ladder.total_reserve()
     }
