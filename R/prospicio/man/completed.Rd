@@ -10,7 +10,7 @@ completed(fit, triangle, column = NULL, levels = NULL, ...)
 completed_triangle(ptr)
 }
 \arguments{
-\item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{expected_loss_fit},
+\item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{clark_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
 \link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
 \link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit},
@@ -40,10 +40,10 @@ missing), \code{status} (a character matrix: \code{"observed"}, \code{"projected
 \code{"missing"}), \code{ultimate}, \code{reserves}, and from a bootstrap \code{levels},
 \code{n_sims}, \code{std_dev} (a matrix, \code{NA} off the projected cells) and
 \code{percentiles} (an origin x development x level array), \code{NULL} from a
-point estimate, and from Mack or an ODP or APC GLM \code{prediction_error} (a
+point estimate, and from Mack, Clark or an ODP or APC GLM \code{prediction_error} (a
 matrix, \code{NA} off the projected cells), \code{NULL} from the others.
 \code{as.data.frame()} gives one row per cell with a value: \code{origin},
-\code{development}, \code{value}, \code{incremental}, \code{projected} (1 or 0), from Mack or a GLM
+\code{development}, \code{value}, \code{incremental}, \code{projected} (1 or 0), from Mack, Clark or a GLM
 \code{rmsep}, and from a bootstrap \code{std_dev} and one column per level
 (\code{q05}, \code{q50}, \code{q95}), \code{NA} on observed rows.
 }
@@ -68,6 +68,15 @@ projected cell its Mack standard error (\code{prediction_error}): the
 recursions of its \code{standard_error} stopped at the cell's age, so each
 row's last cell carries the origin's standard error; it has no
 percentiles (\code{\link[=mack_bootstrap]{mack_bootstrap()}} gives those).
+
+A \link{clark_fit} (\code{\link[=clark_ldf]{clark_ldf()}}, \code{\link[=clark_cape_cod]{clark_cape_cod()}}) lets each reserve
+emerge by its growth curve, \code{latest + reserve * (G(age) - G(l)) / (G(max) - G(l))} from the latest age \code{l} to its \code{max_age} (infinity by
+default), so a Clark LDF cell is \code{latest * G(age) / G(l)}; unless
+\code{max_age} is the triangle's last age the grid has one more age, one
+development period past the oldest, holding the ultimate. Each projected
+cell carries its standard error (\code{prediction_error}), the process and
+delta-method parameter error of the emergence up to it, the last cell's
+the origin's \code{standard_error}.
 
 From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
 \code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}},

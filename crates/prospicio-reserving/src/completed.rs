@@ -40,6 +40,7 @@ use prospicio_prob::{KeyValue, PredictiveDistribution};
 use crate::apc::ApcGlmFit;
 use crate::bootstrap::{OdpBootstrapFit, OdpBootstrapFits};
 use crate::chain_ladder::ChainLadderFit;
+use crate::clark::ClarkFit;
 use crate::error::{Error, Result};
 use crate::expected_loss::{CapeCodFit, ExpectedLossFit};
 use crate::mack::MackFit;
@@ -1047,6 +1048,127 @@ impl MackFit {
         }
         completed.prediction_error = Some(prediction_error);
         Ok(completed)
+    }
+}
+
+impl ClarkFit {
+    /// The completed triangle by the growth curve: the observed cumulative
+    /// cells of `column` of `triangle`, which the fit was made on, and
+    /// after each origin's latest age `l` its reserve emerging by the
+    /// curve,
+    ///
+    /// ```text
+    /// latest + reserve × (G(age) − G(l)) / (G(max) − G(l))
+    /// ```
+    ///
+    /// with `G` at the curve ages ([`growth`](Self::growth)) and `max` the
+    /// fit's `max_age` (infinity by default), so a Clark LDF cell is
+    /// `latest × G(age) / G(l)` and a Cape Cod cell `latest + ELR ×
+    /// exposure × (G(age) − G(l))`. Unless `max_age` is the triangle's last
+    /// age, the grid has one more age, one development period past the
+    /// oldest, holding each origin's ultimate (development to `max_age`).
+    ///
+    /// Each projected cell carries its standard error in
+    /// [`CompletedTriangle::prediction_error`], as the fit's
+    /// [`standard_error`](Self::standard_error) for the reserve: the
+    /// process variance `scale` times the expected emergence from the
+    /// latest age to the cell, and the delta method's parameter variance on
+    /// it from [`covariance`](Self::covariance) (a negative one set to 0,
+    /// NaN when the covariance is). The last cell's is the origin's
+    /// standard error, R's process risk of a Clark LDF fit with `max_age`
+    /// included.
+    ///
+    /// Errors as [`ChainLadderFit::completed`].
+    pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        let cl = &self.chain_ladder;
+        let segment = history(cl, triangle, column)?;
+        let ages = &cl.development.development;
+        let last_age = f64::from(*ages.last().expect("a fit has ages"));
+        let max_age = self.max_age.unwrap_or(f64::INFINITY);
+        let has_tail_age = max_age > last_age;
+        let development = pattern_ages(ages, has_tail_age);
+        let nd = development.len();
+        let (mut values, mut status) = observed(&segment, &cl.latest_position, nd);
+        let mut prediction_error = vec![None; values.len()];
+        let (curve, omega, theta) = (self.curve, self.omega, self.theta);
+        let n_par = self.covariance.len();
+        let n_groups = n_par - 2;
+        let cape_cod = self.exposure.is_some();
+        // The development age of grid position `k`: `max_age` at the tail.
+        let age_at = |k: usize| {
+            if k < ages.len() {
+                f64::from(ages[k])
+            } else {
+                max_age
+            }
+        };
+        let reserves = self.reserves();
+        for (o, &l) in cl.latest_position.iter().enumerate() {
+            let x_l = self.curve_age(age_at(l));
+            let (g_l, dg_l) = (
+                curve.value(x_l, omega, theta),
+                curve.gradient(x_l, omega, theta),
+            );
+            let g_max = self.growth(max_age);
+            let u = self.expected_ultimate[o];
+            for k in l + 1..nd {
+                let x = self.curve_age(age_at(k));
+                let (g, dg) = (
+                    curve.value(x, omega, theta),
+                    curve.gradient(x, omega, theta),
+                );
+                let value = if k == nd - 1 {
+                    self.ultimate[o]
+                } else {
+                    cl.latest[o] + reserves[o] * (g - g_l) / (g_max - g_l)
+                };
+                values[o * nd + k] = Some(value);
+                status[o * nd + k] = CellStatus::Projected;
+                // The expected emergence from the latest age to the cell
+                // and its gradient in (ultimates or ELR, omega, theta).
+                let mut gradient = vec![0.0; n_par];
+                let (group, emerged) = if cape_cod {
+                    let e = self.exposure.as_ref().expect("Cape Cod has exposure")[o];
+                    (0, e * (g - g_l))
+                } else {
+                    (o, g - g_l)
+                };
+                gradient[group] = emerged;
+                gradient[n_groups] = u * (dg[0] - dg_l[0]);
+                gradient[n_groups + 1] = u * (dg[1] - dg_l[1]);
+                // R's Clark LDF process risk to `max_age` reads the curve
+                // at `max_age` itself, not at its curve age.
+                let g_process = if !cape_cod && k == nd - 1 && self.max_age.is_some() {
+                    curve.value(max_age, omega, theta)
+                } else {
+                    g
+                };
+                let process = self.scale * u * (g_process - g_l);
+                let parameter: f64 = (0..n_par)
+                    .map(|r| {
+                        gradient[r]
+                            * (0..n_par)
+                                .map(|s| self.covariance[r][s] * gradient[s])
+                                .sum::<f64>()
+                    })
+                    .sum();
+                // `f64::max` would turn a NaN covariance's variance into 0.
+                let parameter = if parameter < 0.0 { 0.0 } else { parameter };
+                prediction_error[o * nd + k] = Some((process + parameter).sqrt());
+            }
+        }
+        Ok(CompletedTriangle {
+            column: column.to_string(),
+            origins: cl.origins.clone(),
+            development,
+            has_tail_age,
+            latest_position: cl.latest_position.clone(),
+            values,
+            status,
+            ultimate: self.ultimate.clone(),
+            spread: None,
+            prediction_error: Some(prediction_error),
+        })
     }
 }
 

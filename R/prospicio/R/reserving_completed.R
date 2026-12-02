@@ -23,6 +23,16 @@ NULL
 #' row's last cell carries the origin's standard error; it has no
 #' percentiles ([mack_bootstrap()] gives those).
 #'
+#' A [clark_fit] ([clark_ldf()], [clark_cape_cod()]) lets each reserve
+#' emerge by its growth curve, `latest + reserve * (G(age) - G(l)) /
+#' (G(max) - G(l))` from the latest age `l` to its `max_age` (infinity by
+#' default), so a Clark LDF cell is `latest * G(age) / G(l)`; unless
+#' `max_age` is the triangle's last age the grid has one more age, one
+#' development period past the oldest, holding the ultimate. Each projected
+#' cell carries its standard error (`prediction_error`), the process and
+#' delta-method parameter error of the emergence up to it, the last cell's
+#' the origin's `standard_error`.
+#'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
 #' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()],
 #' [bayes_hierarchical_bf()] or [meyers()] (and [meyers_segments()]), a
@@ -61,7 +71,7 @@ NULL
 #' its last value). Over segments, name the segment by key in `...`, as in
 #' `segment()`.
 #'
-#' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
+#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
@@ -85,10 +95,10 @@ NULL
 #'   `"missing"`), `ultimate`, `reserves`, and from a bootstrap `levels`,
 #'   `n_sims`, `std_dev` (a matrix, `NA` off the projected cells) and
 #'   `percentiles` (an origin x development x level array), `NULL` from a
-#'   point estimate, and from Mack or an ODP or APC GLM `prediction_error` (a
+#'   point estimate, and from Mack, Clark or an ODP or APC GLM `prediction_error` (a
 #'   matrix, `NA` off the projected cells), `NULL` from the others.
 #'   `as.data.frame()` gives one row per cell with a value: `origin`,
-#'   `development`, `value`, `incremental`, `projected` (1 or 0), from Mack or a GLM
+#'   `development`, `value`, `incremental`, `projected` (1 or 0), from Mack, Clark or a GLM
 #'   `rmsep`, and from a bootstrap `std_dev` and one column per level
 #'   (`q05`, `q50`, `q95`), `NA` on observed rows.
 #' @examples
@@ -195,6 +205,7 @@ completed_bootstrap <- function(rust) {
 
 S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
 S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
+S7::method(completed, clark_fit) <- completed_point(completed_clark_rust)
 S7::method(completed, expected_loss_fit) <- completed_point(completed_expected_loss_rust)
 S7::method(completed, cape_cod_fit) <- completed_point(completed_cape_cod_rust)
 S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bootstrap_rust)

@@ -12,8 +12,9 @@ use prospicio_reserving::bayes::CompartmentalResponse;
 use crate::odp_glm::OdpGlmFit;
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
-    CompartmentalFit, CompartmentalFits, ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit,
-    MackFit, MeyersFit, MeyersFits, OdpBootstrapFit, Triangle, choice, fit_table, to_r,
+    ClarkFit, CompartmentalFit, CompartmentalFits, ExpectedLossFit, HierarchicalBfFit,
+    MackBootstrapFit, MackFit, MeyersFit, MeyersFits, OdpBootstrapFit, Triangle, choice, fit_table,
+    to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -187,6 +188,15 @@ fn completed_chain_ladder_rust(
 #[extendr]
 fn completed_mack_rust(
     fit: &MackFit,
+    triangle: &Triangle,
+    column: &str,
+) -> Result<CompletedTriangle> {
+    wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+}
+
+#[extendr]
+fn completed_clark_rust(
+    fit: &ClarkFit,
     triangle: &Triangle,
     column: &str,
 ) -> Result<CompletedTriangle> {
@@ -404,6 +414,7 @@ extendr_module! {
     impl CompletedTriangle;
     fn completed_chain_ladder_rust;
     fn completed_mack_rust;
+    fn completed_clark_rust;
     fn completed_expected_loss_rust;
     fn completed_cape_cod_rust;
     fn completed_odp_bootstrap_rust;
