@@ -7,4 +7,4 @@
   `calibration_slope`, `score_predictions`, `signal_check`), bound in Python
   (`prospicio.credibility`) and R (`experience_panel()`,
   `experience_panel_new()`, `ewma_experience()`, `weighted_mse()`,
-  `calibration_slope()`, `score_predictions()`, `signal_check()`) (#1233).
+  `calibration_slope()`, `score_predictions()`, `signal_check()`) (#1233, #1282).
