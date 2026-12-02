@@ -14,6 +14,10 @@ under "Unreleased" until then.
 - Reserving (Rust): `prospicio_reserving::Error` has a new variant,
   `Completed`, for the completed triangle (breaking for an exhaustive
   match) (#1245, #1254).
+- Reserving (Rust): `BayesOdp`, `BayesBf` and `Meyers` have a new public
+  field, `cell_levels`, the percentile levels each projected cell keeps
+  for its completed triangle, so a struct literal of one needs it (or
+  `..Default::default()`) (#1247).
 - `prospicio_pricing::earned::Date::plus_days` returns `Result<Date>` and
   fails when the date would fall outside 0001-01-01 to 9999-12-31, the
   years `Date::new` accepts; it used to wrap through `i32` and make dates
