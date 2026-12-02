@@ -1,7 +1,7 @@
 ### Breaking changes
 
 - R: the package requires S7 1.0.0 or later (`Imports: S7 (>= 1.0.0)`);
-  update S7 before installing it (#1261, #PR).
+  update S7 before installing it (#1261, #1280).
 
 ### Bindings
 
@@ -10,7 +10,7 @@
   `pkgload::load_all()` unload it cleanly and its namespace no longer
   holds copies of `print`, `predict` and the other generics it adds
   methods to. Rust errors raised in methods of S7 generics take their
-  call from `S7::S7_generic_call()` (#1261, #PR).
+  call from `S7::S7_generic_call()` (#1261, #1280).
 
 ### Fixes
 
@@ -18,4 +18,4 @@
   `rstandard()`, `cooks.distance()` or `vcov()` on a fitted model, or in
   `vuong_test()`, `count_log_likelihoods()`, `quantreg_fit()` or
   `expectreg_fit()`, names the call the user made; it used to name
-  `s7_call()`, or the function the call was made from (#1261, #PR).
+  `s7_call()`, or the function the call was made from (#1261, #1280).
