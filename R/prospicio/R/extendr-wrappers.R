@@ -121,6 +121,10 @@ completed_cape_cod_rust <- function(fit, triangle, column) rust_native_result(.C
 
 completed_chain_ladder_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_chain_ladder_rust, fit, triangle, column))
 
+completed_compartmental_rust <- function(fit, response, levels) rust_native_result(.Call(wrap__completed_compartmental_rust, fit, response, levels))
+
+completed_compartmental_segments_rust <- function(fit, keys, values, response, levels) rust_native_result(.Call(wrap__completed_compartmental_segments_rust, fit, keys, values, response, levels))
+
 completed_expected_loss_rust <- function(fit, triangle, column) rust_native_result(.Call(wrap__completed_expected_loss_rust, fit, triangle, column))
 
 completed_hierarchical_bf_rust <- function(fit, triangle, column, program, levels) rust_native_result(.Call(wrap__completed_hierarchical_bf_rust, fit, triangle, column, program, levels))

@@ -9776,6 +9776,39 @@ class CompartmentalFit:
         """
         Number of chains.
         """
+    def completed(self, /, response: str = "paid", levels: Sequence[float] |None = None) -> CompletedTriangle:
+        """
+        The completed triangle of one response, on the square's ages: the
+        observed cells the fit was made on (amounts) and each future cell
+        the mean of the posterior predictive cells, with its standard
+        deviation and percentiles. The fit keeps every draw, so any levels
+        read, and no triangle is needed.
+        
+        Each row runs to the square's last age. An origin with no observed
+        cell is projected from its first age (``latest_position`` 0, its
+        reserve its last value). The paid triangle's last means are each
+        origin's latest paid plus its mean reserve.
+        
+        Parameters
+        ----------
+        response : str
+            ``"paid"`` (the default), or the second response as fitted:
+            ``"outstanding"``, or ``"incurred"`` under
+            ``fitted="paid_and_incurred"`` or ``"incurred_only"``
+            (``"second"`` names either).
+        levels : list of float or None
+            Percentile levels in ``[0, 1]``; the default is 5%, 50% and 95%.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            For another response, for the second response under
+            ``fitted="paid_only"``, or for a level outside ``[0, 1]``.
+        """
     @property
     def diagnostics(self, /) -> dict:
         """
@@ -10065,6 +10098,42 @@ class CompartmentalFits:
     def chains(self, /) -> int:
         """
         Number of chains of a single-segment fit.
+        """
+    def completed(self, /, response: str = "paid", levels: Sequence[float] |None = None, **keys) -> CompletedTriangle:
+        """
+        The completed triangle of one segment, chosen by key values as
+        ``segment``, and one response, on the square's ages: the
+        observed cells the segment's fit was made on (amounts) and each future cell
+        the mean of the segment's part of the joint posterior predictive cells, with its standard
+        deviation and percentiles. The fit keeps every draw, so any levels
+        read, and no triangle is needed.
+        
+        Each row runs to the square's last age. An origin with no observed
+        cell is projected from its first age (``latest_position`` 0, its
+        reserve its last value). The paid triangle's last means are each
+        origin's latest paid plus its mean reserve.
+        
+        Parameters
+        ----------
+        response : str
+            ``"paid"`` (the default), or the second response as fitted:
+            ``"outstanding"``, or ``"incurred"`` under
+            ``fitted="paid_and_incurred"`` or ``"incurred_only"``
+            (``"second"`` names either).
+        levels : list of float or None
+            Percentile levels in ``[0, 1]``; the default is 5%, 50% and 95%.
+        **keys
+            The segment's key values, as ``segment``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        ValueError
+            As ``CompartmentalFit.completed``, or for key values that choose
+            no one segment.
         """
     @property
     def diagnostics(self, /) -> dict:

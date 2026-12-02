@@ -31,28 +31,38 @@ NULL
 #' (`cells = TRUE`), and a fit with neither has nothing to read them from.
 #'
 #' The fit must have one segment: choose one with `segment()` and give that
-#' segment's triangle ([subset()][subset.triangle]). Fits over segments,
-#' the other methods and the other Bayesian models come later (issues
-#' #1247 to #1250). A [hierarchical_bf_fit] gives one program's triangle:
+#' segment's triangle ([subset()][subset.triangle]). Fits over segments
+#' and the other methods come later (issues #1248 to #1250). A [hierarchical_bf_fit] gives one program's triangle:
 #' give that program's triangle, or the fit's own (a triangle or a named
 #' list, as [bayes_hierarchical_bf()] takes) with `program` its label. Its
 #' rows run to the fit's last age, past a thin program's own ages. Meyers'
 #' models draw only each origin's ultimate, so a simulation's cells spread
 #' its reserve along the pattern of its posterior draw.
 #'
+#' A [compartmental_fit] (and [compartmental_fits]) keeps its observed cells
+#' and every posterior predictive draw, so it needs no triangle and reads
+#' any `levels`: `response` is `"paid"` (the default) or the second response
+#' as fitted (`"outstanding"`, or `"incurred"`; `"second"` names either),
+#' its rows run to the square's last age, and an origin with no observed
+#' cell is projected from its first age (`latest_position` 1, its reserve
+#' its last value). Over segments, name the segment by key in `...`, as in
+#' `segment()`.
+#'
 #' @param fit A [chain_ladder_fit], [mack_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
-#'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit] or
-#'   [meyers_fits].
-#' @param triangle The [triangle] the fit was made on.
+#'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
+#'   [meyers_fits], [compartmental_fit] or [compartmental_fits].
+#' @param triangle The [triangle] the fit was made on; not needed for a
+#'   compartmental fit.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
 #' @param levels For a bootstrap or a Bayesian model: percentile levels, each in `[0, 1]`; by
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
-#'   Otherwise unused.
+#'   For a compartmental fit, `response`, and over segments the segment's
+#'   key values (`lob = "A"`). Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
 #'   `development` (months), `has_tail_age`, `latest_position` (from 1),
 #'   `values` and `incremental` (origin x development matrices, `NA` where
@@ -186,6 +196,26 @@ S7::method(completed, hierarchical_bf_fit) <- function(fit, triangle, column = N
   program <- if (is.null(program)) NULL else as.character(program)
   completed_triangle(ptr = reserving_result(
     completed_hierarchical_bf_rust(fit@ptr, triangle@ptr, column, program, levels)))
+}
+
+S7::method(completed, compartmental_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                                     response = "paid", ...) {
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  completed_triangle(ptr = reserving_result(
+    completed_compartmental_rust(fit@ptr, as.character(response), levels)))
+}
+
+S7::method(completed, compartmental_fits) <- function(fit, triangle, column = NULL, levels = NULL,
+                                                      response = "paid", ...) {
+  conditions <- list(...)
+  keys <- names(conditions)
+  if (length(conditions) && (is.null(keys) || any(keys == ""))) {
+    stop("the segment's conditions must be named by key, as in lob = \"auto\"", call. = FALSE)
+  }
+  values <- vapply(conditions, as.character, "", USE.NAMES = FALSE)
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  completed_triangle(ptr = reserving_result(completed_compartmental_segments_rust(
+    fit@ptr, as.character(keys), values, as.character(response), levels)))
 }
 
 S7::method(as.data.frame, completed_triangle) <- function(x, ...) {

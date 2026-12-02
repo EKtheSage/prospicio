@@ -700,6 +700,52 @@ impl PyCompartmentalFit {
         table_frame(py, self.inner.outstanding_table().map_err(err)?)
     }
 
+    /// The completed triangle of one response, on the square's ages: the
+    /// observed cells the fit was made on (amounts) and each future cell
+    /// the mean of the posterior predictive cells, with its standard
+    /// deviation and percentiles. The fit keeps every draw, so any levels
+    /// read, and no triangle is needed.
+    ///
+    /// Each row runs to the square's last age. An origin with no observed
+    /// cell is projected from its first age (``latest_position`` 0, its
+    /// reserve its last value). The paid triangle's last means are each
+    /// origin's latest paid plus its mean reserve.
+    ///
+    /// Parameters
+    /// ----------
+    /// response : str
+    ///     ``"paid"`` (the default), or the second response as fitted:
+    ///     ``"outstanding"``, or ``"incurred"`` under
+    ///     ``fitted="paid_and_incurred"`` or ``"incurred_only"``
+    ///     (``"second"`` names either).
+    /// levels : list of float or None
+    ///     Percentile levels in ``[0, 1]``; the default is 5%, 50% and 95%.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For another response, for the second response under
+    ///     ``fitted="paid_only"``, or for a level outside ``[0, 1]``.
+    #[pyo3(signature = (response = "paid", levels = None))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        response: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let which = compartmental_response(response)?;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| self.inner.completed(which, &levels))
+            .map_err(err)?;
+        check_second_name(response, &inner.column)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "CompartmentalFit(origins={}, draws={}, n_sims={}, rate_swaps={}, warnings={})",
@@ -1092,6 +1138,58 @@ impl PyCompartmentalFits {
         table_frame(py, self.inner.outstanding_table().map_err(err)?)
     }
 
+    /// The completed triangle of one segment, chosen by key values as
+    /// ``segment``, and one response, on the square's ages: the
+    /// observed cells the segment's fit was made on (amounts) and each future cell
+    /// the mean of the segment's part of the joint posterior predictive cells, with its standard
+    /// deviation and percentiles. The fit keeps every draw, so any levels
+    /// read, and no triangle is needed.
+    ///
+    /// Each row runs to the square's last age. An origin with no observed
+    /// cell is projected from its first age (``latest_position`` 0, its
+    /// reserve its last value). The paid triangle's last means are each
+    /// origin's latest paid plus its mean reserve.
+    ///
+    /// Parameters
+    /// ----------
+    /// response : str
+    ///     ``"paid"`` (the default), or the second response as fitted:
+    ///     ``"outstanding"``, or ``"incurred"`` under
+    ///     ``fitted="paid_and_incurred"`` or ``"incurred_only"``
+    ///     (``"second"`` names either).
+    /// levels : list of float or None
+    ///     Percentile levels in ``[0, 1]``; the default is 5%, 50% and 95%.
+    /// **keys
+    ///     The segment's key values, as ``segment``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As ``CompartmentalFit.completed``, or for key values that choose
+    ///     no one segment.
+    #[pyo3(signature = (response = "paid", levels = None, **keys))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        response: &str,
+        levels: Option<Vec<f64>>,
+        keys: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyCompletedTriangle> {
+        let which = compartmental_response(response)?;
+        let levels = levels_or_default(levels);
+        let keys = segment_keys(keys)?;
+        let keys: Vec<(&str, &str)> = keys.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let inner = py
+            .detach(|| self.inner.completed(&keys, which, &levels))
+            .map_err(err)?;
+        check_second_name(response, &inner.column)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     /// The fit of one segment, chosen by key values as
     /// ``ChainLadderFit.segment``, with its part of the joint
     /// distributions (same dimensions).
@@ -1406,5 +1504,27 @@ impl PyCompartmentalOneYearFits {
             self.origins().len(),
             self.inner.cdr.n_sims(),
         )
+    }
+}
+
+/// The response a compartmental completed triangle is asked for by name.
+fn compartmental_response(name: &str) -> PyResult<CompartmentalResponse> {
+    match name {
+        "paid" => Ok(CompartmentalResponse::Paid),
+        "outstanding" | "incurred" | "second" => Ok(CompartmentalResponse::Second),
+        _ => Err(PyValueError::new_err(format!(
+            "response {name:?} is none of \"paid\", \"outstanding\", \"incurred\" and \"second\""
+        ))),
+    }
+}
+
+/// An error when the second response was asked for by a name that is not
+/// the one the fit has.
+fn check_second_name(asked: &str, column: &str) -> PyResult<()> {
+    match asked {
+        "outstanding" | "incurred" if asked != column => Err(PyValueError::new_err(format!(
+            "this fit's second response is {column}, not {asked}"
+        ))),
+        _ => Ok(()),
     }
 }

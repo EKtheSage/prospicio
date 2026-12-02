@@ -13,10 +13,11 @@ completed_triangle(ptr)
 \item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
 \link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
-\link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit} or
-\link{meyers_fits}.}
+\link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit},
+\link{meyers_fits}, \link{compartmental_fit} or \link{compartmental_fits}.}
 
-\item{triangle}{The \link{triangle} the fit was made on.}
+\item{triangle}{The \link{triangle} the fit was made on; not needed for a
+compartmental fit.}
 
 \item{column}{The column the fit was made on; by default the triangle's
 only column.}
@@ -26,7 +27,8 @@ default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
 without them).}
 
 \item{...}{For a \link{hierarchical_bf_fit}, \code{program}: the program's label.
-Otherwise unused.}
+For a compartmental fit, \code{response}, and over segments the segment's
+key values (\code{lob = "A"}). Otherwise unused.}
 }
 \value{
 A \code{completed_triangle} with the properties \code{column}, \code{origins},
@@ -71,14 +73,22 @@ simulations at or below it. The fit keeps them at its \code{cell_levels} (5\%,
 (\code{cells = TRUE}), and a fit with neither has nothing to read them from.
 
 The fit must have one segment: choose one with \code{segment()} and give that
-segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments,
-the other methods and the other Bayesian models come later (issues
-#1247 to #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
+segment's triangle (\link[=subset.triangle]{subset()}). Fits over segments
+and the other methods come later (issues #1248 to #1250). A \link{hierarchical_bf_fit} gives one program's triangle:
 give that program's triangle, or the fit's own (a triangle or a named
 list, as \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} takes) with \code{program} its label. Its
 rows run to the fit's last age, past a thin program's own ages. Meyers'
 models draw only each origin's ultimate, so a simulation's cells spread
 its reserve along the pattern of its posterior draw.
+
+A \link{compartmental_fit} (and \link{compartmental_fits}) keeps its observed cells
+and every posterior predictive draw, so it needs no triangle and reads
+any \code{levels}: \code{response} is \code{"paid"} (the default) or the second response
+as fitted (\code{"outstanding"}, or \code{"incurred"}; \code{"second"} names either),
+its rows run to the square's last age, and an origin with no observed
+cell is projected from its first age (\code{latest_position} 1, its reserve
+its last value). Over segments, name the segment by key in \code{...}, as in
+\code{segment()}.
 }
 \examples{
 tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),

@@ -3437,7 +3437,7 @@ fn a_refit_budget_refits_the_first_and_lists_the_rest() {
 
 /// The first five origins of the training triangle, ages 1 to 5 up to
 /// the diagonal, once for each of `names` (a key `lob` when `keyed`).
-fn lines(names: &[&str], keyed: bool) -> Triangle {
+pub(super) fn lines(names: &[&str], keyed: bool) -> Triangle {
     let (mut lob, mut origin, mut ages) = (vec![], vec![], vec![]);
     let (mut paid, mut inc, mut prem) = (vec![], vec![], vec![]);
     for name in names {
@@ -3465,7 +3465,7 @@ fn lines(names: &[&str], keyed: bool) -> Triangle {
     .unwrap()
 }
 
-fn segments_of(m: &Compartmental, tri: &Triangle) -> CompartmentalFits {
+pub(super) fn segments_of(m: &Compartmental, tri: &Triangle) -> CompartmentalFits {
     m.fit_segments(tri, "paid", incurred(), "premium").unwrap()
 }
 

@@ -63,3 +63,13 @@
   `meyers(cells = TRUE, cell_levels = ...)` and `meyers_segments()`. New
   public fields `cell_levels`, `cells`, `cell_summary` and
   `cell_summaries` (#1247).
+- The compartmental model gives a completed triangle of paid and of its
+  second response (the outstanding, or the incurred as fitted) from its
+  observed cells and the posterior predictive cells it always keeps, on
+  the square's ages, at any percentile levels: `completed(response,
+  levels)` on `CompartmentalFit` and `CompartmentalFits` (one segment by
+  its keys); Python's `fit.completed("paid")` and
+  `fits.completed("outstanding", lob="a")`; R's
+  `completed(fit, response = "paid")`. An origin with no observed cell is
+  projected from its first age. New public type `CompartmentalResponse`
+  (#1247).

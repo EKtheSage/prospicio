@@ -124,7 +124,9 @@ pub struct CompletedTriangle {
     /// the triangle's oldest age, where every projected row is at its
     /// ultimate.
     pub has_tail_age: bool,
-    /// Development position of each origin's latest observed value.
+    /// Development position of each origin's latest observed value (0 for
+    /// an origin with no observed cell, as a compartmental model's
+    /// population origins, whose reserve is then its last value).
     pub latest_position: Vec<usize>,
     /// Cumulative values, row-major over origin × age; `None` where
     /// [`CellStatus::Missing`]. A projected cell of a method with a
@@ -194,7 +196,12 @@ impl CompletedTriangle {
         let last = self.development.len() - 1;
         (0..self.origins.len())
             .map(|o| {
-                let latest = self.get(o, self.latest_position[o]).unwrap_or(f64::NAN);
+                let latest = match self.status(o, self.latest_position[o]) {
+                    CellStatus::Observed => self.get(o, self.latest_position[o]),
+                    // An origin with no observed cell starts from nothing.
+                    _ => Some(0.0),
+                }
+                .unwrap_or(f64::NAN);
                 self.get(o, last).map_or(0.0, |v| v - latest)
             })
             .collect()
@@ -498,6 +505,34 @@ impl CellSummary {
         value: impl Fn(usize, usize) -> f64,
         levels: &[f64],
     ) -> Result<Self> {
+        Self::summarise(origins, Some(latest), keys, n_sims, value, levels)
+    }
+
+    /// The summary of one segment's cumulative cells `keys` (origin and
+    /// age), `value(i, j)` the cumulative value of simulation `i` at cell
+    /// `j`: the draws of a model that simulates the cumulative values
+    /// themselves.
+    #[cfg(feature = "bayes")]
+    pub(crate) fn of_cumulative(
+        origins: &[Period],
+        keys: &[(Period, Lag)],
+        n_sims: usize,
+        value: impl Fn(usize, usize) -> f64,
+        levels: &[f64],
+    ) -> Result<Self> {
+        Self::summarise(origins, None, keys, n_sims, value, levels)
+    }
+
+    /// [`of_draws`](Self::of_draws) with `latest`, each draw an increment;
+    /// [`of_cumulative`](Self::of_cumulative) without, each draw the value.
+    fn summarise(
+        origins: &[Period],
+        latest: Option<&[f64]>,
+        keys: &[(Period, Lag)],
+        n_sims: usize,
+        value: impl Fn(usize, usize) -> f64,
+        levels: &[f64],
+    ) -> Result<Self> {
         check_levels(levels)?;
         let at =
             keys.iter()
@@ -510,10 +545,13 @@ impl CellSummary {
         let mut summary = Self::empty(levels, n_sims);
         let mut sorted = vec![0.0; n_sims];
         for (o, origin) in origins.iter().enumerate() {
-            let mut running = vec![latest[o]; n_sims];
+            let mut running = vec![latest.map_or(0.0, |l| l[o]); n_sims];
             for (j, &(_, age)) in keys.iter().enumerate().filter(|&(j, _)| at[j] == o) {
                 for (i, total) in running.iter_mut().enumerate() {
-                    *total += value(i, j);
+                    match latest {
+                        Some(_) => *total += value(i, j),
+                        None => *total = value(i, j),
+                    }
                 }
                 if running.iter().any(|x| !x.is_finite()) {
                     return Err(err(format!(
@@ -613,6 +651,22 @@ pub(crate) fn fill(
     levels: &[f64],
     column: &str,
 ) -> Result<CompletedTriangle> {
+    let (values, status) = observed(segment, rows.latest_position, rows.development.len());
+    let starts: Vec<usize> = rows.latest_position.iter().map(|l| l + 1).collect();
+    fill_grid((values, status), &starts, rows, summary, levels, column)
+}
+
+/// [`fill`] on an observed grid already laid out over `rows`' ages: each
+/// origin's projected cells from position `starts[o]` on (0 for an origin
+/// with no observed cell).
+pub(crate) fn fill_grid(
+    observed: (Vec<Option<f64>>, Vec<CellStatus>),
+    starts: &[usize],
+    rows: Rows<'_>,
+    summary: &CellSummary,
+    levels: &[f64],
+    column: &str,
+) -> Result<CompletedTriangle> {
     let levels = if levels.is_empty() {
         &summary.levels[..]
     } else {
@@ -628,14 +682,14 @@ pub(crate) fn fill(
         has_tail_age,
     } = rows;
     let nd = development.len();
-    let (mut values, mut status) = observed(segment, latest_position, nd);
+    let (mut values, mut status) = observed;
     let nl = summary.levels.len();
     let mut std_dev = vec![None; values.len()];
     let mut percentiles = vec![None; values.len() * levels.len()];
     let mut ultimate = latest.to_vec();
     let mut next_cell = 0;
-    for (o, &l) in latest_position.iter().enumerate() {
-        let mut next = l + 1;
+    for (o, &start) in starts.iter().enumerate() {
+        let mut next = start;
         while let Some(&(origin, age)) = summary.cells.get(next_cell) {
             if origin != origins[o] {
                 break;
@@ -665,8 +719,8 @@ pub(crate) fn fill(
                 "origin {} has {} cells after its latest age, not {}: give the cells of the fit \
                  the triangle was fitted with",
                 origins[o],
-                next - l - 1,
-                nd - l - 1
+                next - start,
+                nd - start
             )));
         }
     }
@@ -1134,7 +1188,8 @@ impl crate::bayes::HierarchicalBfFit {
     ) -> Result<CompletedTriangle> {
         let [label] = triangle.index() else {
             return Err(err(format!(
-                "HierarchicalBfFit::completed needs the triangle of one program, and this one                  has {}: choose one with select()",
+                "HierarchicalBfFit::completed needs the triangle of one program, and this one \
+                 has {}: choose one with select()",
                 triangle.index().len()
             )));
         };
@@ -1151,7 +1206,8 @@ impl crate::bayes::HierarchicalBfFit {
         let segment = triangle.segment(column)?;
         if segment.origins != program.origins || !self.ages.starts_with(&segment.ages) {
             return Err(err(format!(
-                "the triangle's column {column:?} has origins {:?} and ages {:?}, the program                  origins {:?} on ages {:?}: give the triangle and column the fit was made on",
+                "the triangle's column {column:?} has origins {:?} and ages {:?}, the program \
+                 origins {:?} on ages {:?}: give the triangle and column the fit was made on",
                 segment.origins, segment.ages, program.origins, self.ages
             )));
         }
@@ -1160,7 +1216,8 @@ impl crate::bayes::HierarchicalBfFit {
             let (position, value) = segment.latest(o)?;
             if value != program.latest[o] {
                 return Err(err(format!(
-                    "origin {origin}'s latest value in column {column:?} is not the fit's: give                      the triangle and column the fit was made on"
+                    "origin {origin}'s latest value in column {column:?} is not the fit's: give \
+                     the triangle and column the fit was made on"
                 )));
             }
             latest_position.push(position);
