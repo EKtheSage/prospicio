@@ -1751,7 +1751,10 @@ S7::method(print, reinsurer) <- function(x, ...) {
 #' @param ptr Internal: an existing panel to wrap.
 #' @returns `reinsurer_panel()`, `panel_line()` and `panel_driver()`: a
 #'   `reinsurer_panel`, whose `reinsurers` property lists its [reinsurer]
-#'   objects and `reinsurer_names` property their names, in panel order.
+#'   objects and `reinsurer_names` property their names, in panel order,
+#'   whose `setoff` property is its [panel_setoff] (`NULL` without one) and
+#'   whose `factor` property is its [panel_factor] (the Gaussian unless
+#'   [panel_with_factor()] set another).
 #'   `apply_panel()`: a [predictive_distribution]
 #'   with the result's components, copied bit for bit, then
 #'   `("credit_loss", <layer>)` for every layer of the result (zero on a
@@ -1806,6 +1809,13 @@ reinsurer_panel <- S7::new_class(
     reinsurers = S7::new_property(
       S7::class_list,
       getter = function(self) lapply(self@ptr$reinsurers(), function(p) reinsurer(ptr = p))
+    ),
+    setoff = S7::new_property(S7::class_any, getter = function(self) {
+      p <- self@ptr$setoff_model()
+      if (is.null(p)) NULL else panel_setoff(ptr = p)
+    }),
+    factor = S7::new_property(
+      S7::class_any, getter = function(self) panel_factor(ptr = self@ptr$factor_model())
     )
   ),
   constructor = function(reinsurers, ptr = NULL) {
@@ -2118,12 +2128,15 @@ re_numbers <- function(x, arg) {
   as.double(x)
 }
 
-# A single TRUE or FALSE: 1, "TRUE", NA or a vector is an error.
+# A single TRUE or FALSE, its names dropped: 1, "TRUE", NA or a vector is
+# an error.
 re_flag <- function(x, arg) {
   if (!is.logical(x) || !is.null(dim(x)) || length(x) != 1L || is.na(x)) {
     stop(sprintf("%s must be TRUE or FALSE", arg), call. = FALSE)
   }
-  x
+  # Without its names: c(kind = re_flag(c(selected = TRUE))) would
+  # otherwise name the flag "kind.selected".
+  unname(x)
 }
 
 # A single name, not NA.
@@ -2408,4 +2421,246 @@ structural_panel_by_reinsurer_term <- function(panel, result, n_years, industry_
   predictive_distribution(ptr = rust_result(panel@ptr$by_reinsurer_term(
     result@ptr, re_number(n_years, "n_years"), re_numbers(industry_loss, "industry_loss")
   )))
+}
+
+# Layer names and amounts of a named numeric vector: NULL is none.
+named_amounts <- function(x, arg) {
+  if (is.null(x)) return(list(layers = character(), amounts = double()))
+  amounts <- re_numbers(x, arg)
+  layers <- names(x)
+  if (length(x) && (is.null(layers) || anyNA(layers))) {
+    stop(sprintf("%s must be a numeric vector named by layer", arg), call. = FALSE)
+  }
+  list(layers = if (is.null(layers)) character() else layers, amounts = amounts)
+}
+
+#' Set-off of what a defaulted reinsurer is owed
+#'
+#' A set-off nets what the cedant owes a reinsurer that defaults against
+#' what the reinsurer owes it (`docs/design/reinsurer-default.md`, decision
+#' (c)). `panel_setoff()` builds one and `panel_with_setoff()` gives it to
+#' a [reinsurer_panel]: every function that applies the panel then sets
+#' off, and [panel_to_json()] saves it. A panel's set-off is its `setoff`
+#' property (`NULL` without one).
+#'
+#' On layer `l` in a year the cedant owes the layer's reinsurers
+#' `P_l = (U_l + RP_l + (W_l - D_l)^+ - K_l)^+` for the placed share, of
+#' which reinsurer `r` is owed `s_rl P_l`: `U_l` is the premium still unpaid
+#' (`unpaid_premiums`), `RP_l` the year's `("reinstatement_premium", l)`
+#' (`reinstatement_premiums = TRUE`), `W_l` the year's `("swing_premium", l)`
+#' (`swing_premiums = TRUE`) less `D_l` already paid (`swing_paid`), and
+#' `K_l` the year's counted `("ceding_commission", l)`, `("brokerage", l)`,
+#' `("profit_commission", l)` and `("no_claims_bonus", l)`. Each kind is
+#' counted only when asked for; a component the result does not have counts
+#' as 0, and a set-off never raises a credit loss. With
+#' `scope = "per_layer"` each layer's debt is set off against that layer's
+#' recovery alone; with `scope = "counterparty"` all of a reinsurer's debts
+#' are set off against all its recoveries.
+#'
+#' Each flag must be `TRUE` or `FALSE`, `scope` one string, and
+#' `unpaid_premiums` and `swing_paid` numeric vectors named by layer,
+#' without NA, NaN or a `dim` attribute; anything else is refused rather
+#' than coerced.
+#'
+#' @param scope `"per_layer"` or `"counterparty"`.
+#' @param reinstatement_premiums,swing_premiums Whether to count each
+#'   layer's reinstatement premium and swing premium as owed to the
+#'   reinsurers.
+#' @param ceding_commissions,brokerage,profit_commissions,no_claims_bonuses
+#'   Whether to deduct each layer's ceding commission, brokerage, profit
+#'   commission and no-claims bonus from what is owed.
+#' @param unpaid_premiums `NULL`, or each layer's premium for its placed
+#'   share still unpaid when a reinsurer defaults: a numeric vector named by
+#'   layer, finite and non-negative, each layer once. Over a term it is owed
+#'   in every year.
+#' @param swing_paid `NULL`, or each swing-rated layer's premium already
+#'   paid, named by layer as `unpaid_premiums`.
+#' @param panel A [reinsurer_panel].
+#' @param setoff A `panel_setoff`.
+#' @param ptr Internal.
+#' @returns `panel_setoff()`: a `panel_setoff`, with properties `scope`,
+#'   `counts` (the kinds counted, in the fixed order
+#'   `reinstatement_premium`, `swing_premium`, `ceding_commission`,
+#'   `brokerage`, `profit_commission`, `no_claims_bonus`),
+#'   `unpaid_premiums` and `swing_paid` (named numeric vectors, in the order
+#'   given). `panel_with_setoff()`: the [reinsurer_panel] with the set-off.
+#' @seealso [reinsurer_panel()], [panel_factor()].
+#' @export
+#' @examples
+#' # A reinstatement at 100% of a premium of 4: a loss of 5 owes 2.
+#' years <- apply_tower(reinsurance_tower(list(
+#'   xol_layer("10x10", 10, 10, premium = 4, reinstatement_rates = 1)
+#' )), 15)
+#' panel <- panel_line(reinsurer_panel(list(reinsurer("Re A", 1, 0))), "Re A", "10x10", 1)
+#' setoff <- panel_setoff(reinstatement_premiums = TRUE)
+#' after <- apply_panel(panel_with_setoff(panel, setoff), years, seed = 7)
+#' marginal(after, list("credit_loss", "10x10"))@draws
+#' panel_setoff("counterparty", brokerage = TRUE, unpaid_premiums = c("10x10" = 2))
+panel_setoff <- S7::new_class(
+  "panel_setoff",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("PanelSetoff"),
+    scope = S7::new_property(S7::class_character, getter = function(self) self@ptr$scope()),
+    counts = S7::new_property(S7::class_character, getter = function(self) self@ptr$counts()),
+    unpaid_premiums = S7::new_property(
+      S7::class_double,
+      getter = function(self) stats::setNames(self@ptr$unpaid_amounts(), self@ptr$unpaid_layers())
+    ),
+    swing_paid = S7::new_property(
+      S7::class_double,
+      getter = function(self) stats::setNames(self@ptr$swing_amounts(), self@ptr$swing_layers())
+    )
+  ),
+  constructor = function(scope = "per_layer", reinstatement_premiums = FALSE,
+                         swing_premiums = FALSE, ceding_commissions = FALSE, brokerage = FALSE,
+                         profit_commissions = FALSE, no_claims_bonuses = FALSE,
+                         unpaid_premiums = NULL, swing_paid = NULL, ptr = NULL) {
+    if (is.null(ptr)) {
+      flags <- c(
+        reinstatement_premium = re_flag(reinstatement_premiums, "reinstatement_premiums"),
+        swing_premium = re_flag(swing_premiums, "swing_premiums"),
+        ceding_commission = re_flag(ceding_commissions, "ceding_commissions"),
+        brokerage = re_flag(brokerage, "brokerage"),
+        profit_commission = re_flag(profit_commissions, "profit_commissions"),
+        no_claims_bonus = re_flag(no_claims_bonuses, "no_claims_bonuses")
+      )
+      unpaid <- named_amounts(unpaid_premiums, "unpaid_premiums")
+      swing <- named_amounts(swing_paid, "swing_paid")
+      ptr <- rust_result(PanelSetoff$new(
+        re_name(scope, "scope"), names(flags)[flags],
+        unpaid$layers, unpaid$amounts, swing$layers, swing$amounts
+      ))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
+S7::method(print, panel_setoff) <- function(x, ...) {
+  counts <- x@counts
+  cat(sprintf("<panel_setoff> %s, counting %s\n", x@scope,
+              if (length(counts)) paste(counts, collapse = ", ") else "nothing"))
+  for (what in c("unpaid_premiums", "swing_paid")) {
+    v <- S7::prop(x, what)
+    if (length(v)) {
+      cat(sprintf("  %s: %s\n", what, paste(names(v), format(v), sep = " = ", collapse = ", ")))
+    }
+  }
+  invisible(x)
+}
+
+#' @rdname panel_setoff
+#' @export
+panel_with_setoff <- function(panel, setoff) {
+  check_panel(panel)
+  if (!S7::S7_inherits(setoff, panel_setoff)) {
+    stop("setoff must be a panel_setoff", call. = FALSE)
+  }
+  reinsurer_panel(ptr = rust_result(panel@ptr$setoff(setoff@ptr)))
+}
+
+#' The systematic factor of reinsurer default
+#'
+#' The factor behind a [reinsurer_panel]'s defaults
+#' (`docs/design/reinsurer-default.md`, decisions (g) and (n)).
+#' `panel_factor()` builds one and `panel_with_factor()` gives it to a
+#' panel: every function that applies the panel then uses it, and
+#' [panel_to_json()] saves a Student t or Clayton factor. A panel's factor
+#' is its `factor` property, the Gaussian unless set.
+#'
+#' - `"gaussian"`: Vasicek's one-factor Gaussian model, without tail
+#'   dependence; a panel with it draws exactly as one without a factor.
+#' - `"student_t"`: the same model with the factor and the reinsurers' own
+#'   terms divided by one chi-square mixing variable a year, a Student t
+#'   copula with `df` degrees of freedom between the year's rank and each
+#'   reinsurer with a correlation above 0. A small `df` (3 to 10) gives
+#'   strong tail dependence.
+#' - `"clayton"`: a Clayton copula with parameter `theta` between the
+#'   year's rank and every reinsurer, so that defaults cluster in the worst
+#'   years (upper tail dependence `2^(-1/theta)`); the reinsurers'
+#'   correlations are not used.
+#'
+#' `kind` must be one string, and `df` or `theta` a single number given for
+#' the kind that takes it and for no other; a factor, text, a logical
+#' value, a matrix, NA and NaN are refused rather than coerced.
+#'
+#' @param kind `"gaussian"`, `"student_t"` or `"clayton"`.
+#' @param df The Student t factor's degrees of freedom, finite and at least
+#'   0.25.
+#' @param theta The Clayton parameter, finite and at least
+#'   `.Machine$double.xmin` (about 2.2e-308).
+#' @param panel A [reinsurer_panel].
+#' @param factor A `panel_factor`.
+#' @param ptr Internal.
+#' @returns `panel_factor()`: a `panel_factor`, with properties `kind`,
+#'   `df` and `theta` (`NA` when the kind has none). `panel_with_factor()`:
+#'   the [reinsurer_panel] with the factor.
+#' @seealso [reinsurer_panel()], [panel_setoff()].
+#' @export
+#' @examples
+#' f <- panel_factor("student_t", df = 4)
+#' f@df
+#' panel <- reinsurer_panel(list(reinsurer("Re A", 0.02, 0.4, correlation = 0.3)))
+#' panel_with_factor(panel, panel_factor("clayton", theta = 2))@factor
+panel_factor <- S7::new_class(
+  "panel_factor",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("PanelFactor"),
+    kind = S7::new_property(S7::class_character, getter = function(self) self@ptr$kind()),
+    df = S7::new_property(S7::class_double, getter = function(self) {
+      x <- self@ptr$df()
+      if (is.nan(x)) NA_real_ else x
+    }),
+    theta = S7::new_property(S7::class_double, getter = function(self) {
+      x <- self@ptr$theta()
+      if (is.nan(x)) NA_real_ else x
+    })
+  ),
+  constructor = function(kind = "gaussian", df = NULL, theta = NULL, ptr = NULL) {
+    if (is.null(ptr)) {
+      kind <- re_name(kind, "kind")
+      parameter <- switch(kind,
+        gaussian = {
+          if (!is.null(df) || !is.null(theta)) {
+            stop("a gaussian factor takes neither df nor theta", call. = FALSE)
+          }
+          0
+        },
+        student_t = {
+          if (!is.null(theta)) stop("a student_t factor takes df, not theta", call. = FALSE)
+          if (is.null(df)) stop("a student_t factor needs df", call. = FALSE)
+          re_number(df, "df")
+        },
+        clayton = {
+          if (!is.null(df)) stop("a clayton factor takes theta, not df", call. = FALSE)
+          if (is.null(theta)) stop("a clayton factor needs theta", call. = FALSE)
+          re_number(theta, "theta")
+        },
+        stop(sprintf("kind must be \"gaussian\", \"student_t\" or \"clayton\", not \"%s\"", kind),
+             call. = FALSE)
+      )
+      ptr <- rust_result(PanelFactor$new(kind, parameter))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
+S7::method(print, panel_factor) <- function(x, ...) {
+  cat(switch(x@kind,
+    student_t = sprintf("<panel_factor> student_t, df %s\n", format(x@df)),
+    clayton = sprintf("<panel_factor> clayton, theta %s\n", format(x@theta)),
+    "<panel_factor> gaussian\n"
+  ))
+  invisible(x)
+}
+
+#' @rdname panel_factor
+#' @export
+panel_with_factor <- function(panel, factor) {
+  check_panel(panel)
+  if (!S7::S7_inherits(factor, panel_factor)) {
+    stop("factor must be a panel_factor", call. = FALSE)
+  }
+  reinsurer_panel(ptr = rust_result(panel@ptr$factor(factor@ptr)))
 }

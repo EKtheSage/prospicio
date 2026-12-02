@@ -573,3 +573,99 @@ def test_masked_losses_are_refused_before_their_values_are_read():
     # Unmasked, the same values are read as an ordinary array.
     assert draws(panel.apply(years, np.asarray(nothing_masked)), "credit_loss", "10x10") == [0.0, 10.0]
     assert draws(panel.apply(years, hidden_low.filled(1.0)), "credit_loss", "10x10") == [0.0, 10.0]
+
+
+def test_a_mapping_set_or_iterator_is_refused_whatever_else_it_claims():
+    import collections
+    from collections.abc import Iterator, Mapping, Sequence, Set
+
+    class IndexedMapping(dict, Sequence):
+        pass
+
+    class Cursor(collections.UserList, Iterator):
+        def __init__(self, values):
+            super().__init__(values)
+            self.cursor = iter(values)
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self.cursor)
+
+    class OrderedSet(collections.UserList, Set):
+        pass
+
+    years = one_layer([25.0, 25.0])
+    term = two_path_term()
+    panel = strict_panel()
+    # Read by its keys, {0: 1, 1: 0} would give [0, 10], reversing [10, 0].
+    indexed = IndexedMapping({0: 1.0, 1: 0.0})
+    assert isinstance(indexed, Mapping) and isinstance(indexed, Sequence)
+    cursor = Cursor([0.0, 1.0])
+    assert isinstance(cursor, Sequence) and iter(cursor) is cursor
+    ordered_set = OrderedSet([0.0, 1.0])
+    assert isinstance(ordered_set, Sequence) and isinstance(ordered_set, Set)
+    for bad, name in ((indexed, "IndexedMapping"), (cursor, "Cursor"), (ordered_set, "OrderedSet")):
+        for call in (
+            lambda: panel.apply(years, bad),
+            lambda: panel.by_reinsurer(years, bad),
+            lambda: panel.apply_term(term, 2, bad),
+            lambda: panel.by_reinsurer_term(term, 2, bad),
+        ):
+            with pytest.raises(TypeError, match=f"expected an ordered sequence.*not {name}"):
+                call()
+    # Nothing was read from the cursor.
+    assert list(cursor) == [0.0, 1.0]
+    # The plain sequences of the same values are still taken.
+    assert draws(panel.apply(years, list(indexed.values())), "credit_loss", "10x10") == [10.0, 0.0]
+    assert draws(panel.apply(years, collections.UserList([0.0, 1.0])), "credit_loss", "10x10") == [0.0, 10.0]
+
+
+def test_an_array_that_is_also_a_mapping_set_or_iterator_is_refused():
+    np = pytest.importorskip("numpy")
+    from collections.abc import Iterator, Mapping, Sequence, Set
+
+    class ArrayCursor(np.ndarray, Sequence, Iterator):
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self.cursor)
+
+    class ArrayMapping(np.ndarray, Mapping, Sequence):
+        def __iter__(self):
+            return iter(range(len(self)))
+
+    class ArraySet(np.ndarray, Set, Sequence):
+        pass
+
+    years = one_layer([25.0, 25.0])
+    term = two_path_term()
+    panel = strict_panel()
+    for values, term_values in (([0.0, 1.0], [0.0, 0.0, 0.0, 1.0]),):
+        # Stored order gives [0, 10]; iterating the cursor would give [10, 0].
+        cursor = np.array(values).view(ArrayCursor)
+        cursor.cursor = iter(values[::-1])
+        term_cursor = np.array(term_values).view(ArrayCursor)
+        term_cursor.cursor = iter(term_values[::-1])
+        cases = [
+            (cursor, term_cursor, "ArrayCursor"),
+            (np.array(values).view(ArrayMapping), np.array(term_values).view(ArrayMapping), "ArrayMapping"),
+            (np.array(values).view(ArraySet), np.array(term_values).view(ArraySet), "ArraySet"),
+        ]
+        for bad, bad_term, name in cases:
+            for call in (
+                lambda: panel.apply(years, bad),
+                lambda: panel.by_reinsurer(years, bad),
+                lambda: panel.apply_term(term, 2, bad_term),
+                lambda: panel.by_reinsurer_term(term, 2, bad_term),
+            ):
+                with pytest.raises(TypeError, match=f"not {name}, which is a mapping, a set or an iterator"):
+                    call()
+        # Neither cursor was advanced.
+        assert list(cursor) == values[::-1]
+        assert list(term_cursor) == term_values[::-1]
+    # A plain 1-D array and a list are still read in stored order.
+    assert draws(panel.apply(years, np.array([0.0, 1.0])), "credit_loss", "10x10") == [0.0, 10.0]
+    assert draws(panel.apply(years, [0.0, 1.0]), "credit_loss", "10x10") == [0.0, 10.0]

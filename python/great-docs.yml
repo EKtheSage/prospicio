@@ -177,11 +177,13 @@ reference:
       - reinsurance.aggregate_layer_statistics
       - reinsurance.AggregateLayerStatistics
   - title: Reinsurer default
-    desc: Reinsurers' default on a tower's recoveries, one Gaussian factor ranked on the gross loss, or a structural model in which a reinsurer fails when its share of an industry loss exceeds its capital.
+    desc: Reinsurers' default on a tower's recoveries, from a factor ranked on the gross loss (Gaussian, Student t or Clayton) with an optional set-off of what the cedant owes, or a structural model in which a reinsurer fails when its share of an industry loss exceeds its capital.
     contents:
+      - reinsurance.DefaultFactor
       - reinsurance.Panel
       - reinsurance.Payout
       - reinsurance.Reinsurer
+      - reinsurance.Setoff
       - reinsurance.StructuralPanel
       - reinsurance.StructuralReinsurer
   - title: Solvency II counterparty default

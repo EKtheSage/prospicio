@@ -52,7 +52,10 @@ streams are apart from the events' even with the events' seed.}
 \value{
 \code{reinsurer_panel()}, \code{panel_line()} and \code{panel_driver()}: a
 \code{reinsurer_panel}, whose \code{reinsurers} property lists its \link{reinsurer}
-objects and \code{reinsurer_names} property their names, in panel order.
+objects and \code{reinsurer_names} property their names, in panel order,
+whose \code{setoff} property is its \link{panel_setoff} (\code{NULL} without one) and
+whose \code{factor} property is its \link{panel_factor} (the Gaussian unless
+\code{\link[=panel_with_factor]{panel_with_factor()}} set another).
 \code{apply_panel()}: a \link{predictive_distribution}
 with the result's components, copied bit for bit, then
 \verb{("credit_loss", <layer>)} for every layer of the result (zero on a

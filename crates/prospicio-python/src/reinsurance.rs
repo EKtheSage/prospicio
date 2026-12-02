@@ -3,14 +3,16 @@
 
 use numpy::{PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray, PyUntypedArrayMethods};
 use prospicio_aggregate::{
-    AnnualGrids, Commission, DealScale, Deduction, EventSet, Layer, LayerStatistics,
-    LimitAllocation, LossSensitivePremium, Panel, Payout, Reinsurer, StructuralPanel,
+    AnnualGrids, Commission, DealScale, Deduction, DefaultFactor, EventSet, Layer, LayerStatistics,
+    LimitAllocation, LossSensitivePremium, Panel, Payout, Reinsurer, Setoff, StructuralPanel,
     StructuralReinsurer, Tower, TowerGrids, TowerPrice, ViewPrice,
 };
 use prospicio_prob::PredictiveDistribution;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyString};
+use pyo3::types::{
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyMemoryView, PyString, PyTuple,
+};
 use std::collections::HashMap;
 
 use crate::aggregate::{
@@ -3642,6 +3644,476 @@ impl PyPayout {
     }
 }
 
+/// A set-off's parts, for pickling: whether it is a counterparty set-off,
+/// the kinds it counts, the unpaid premiums and the swing premiums paid.
+type SetoffParts = (bool, Vec<String>, Vec<(String, f64)>, Vec<(String, f64)>);
+
+/// `setoff` counting `kind`, one of the six kinds a set-off reads.
+fn setoff_count(setoff: Setoff, kind: &str) -> PyResult<Setoff> {
+    Ok(match kind {
+        "reinstatement_premium" => setoff.reinstatement_premiums(),
+        "swing_premium" => setoff.swing_premiums(),
+        "ceding_commission" => setoff.ceding_commissions(),
+        "brokerage" => setoff.brokerage(),
+        "profit_commission" => setoff.profit_commissions(),
+        "no_claims_bonus" => setoff.no_claims_bonuses(),
+        other => {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "a set-off counts reinstatement_premium, swing_premium, ceding_commission, \
+                 brokerage, profit_commission or no_claims_bonus, not {other:?}"
+            )));
+        }
+    })
+}
+
+/// What the cedant owes a reinsurer that defaults, set off against what
+/// the reinsurer owes it, for :meth:`Panel.with_setoff`
+/// (``docs/design/reinsurer-default.md``, decision (c)).
+///
+/// On layer ``l`` in a year the cedant owes the layer's reinsurers ``P_l =
+/// (U_l + RP_l + (W_l - D_l)^+ - K_l)^+`` for the placed share, of which
+/// reinsurer ``r`` is owed ``s_rl P_l``: ``U_l`` is the premium still
+/// unpaid (:meth:`with_unpaid_premium`), ``RP_l`` the year's
+/// ``("reinstatement_premium", l)`` (:meth:`with_reinstatement_premium`),
+/// ``W_l`` the year's ``("swing_premium", l)``
+/// (:meth:`with_swing_premium`) less ``D_l`` already paid
+/// (:meth:`with_swing_paid`), and ``K_l`` the year's counted
+/// ``("ceding_commission", l)``, ``("brokerage", l)``,
+/// ``("profit_commission", l)`` and ``("no_claims_bonus", l)``. Each kind
+/// is counted only when asked for; a component the result does not have
+/// counts as 0. A set-off never raises a credit loss.
+///
+/// :meth:`per_layer` sets each layer's debt off against that layer's
+/// recovery alone; :meth:`counterparty` sets all of a reinsurer's debts off
+/// against all its recoveries. Build one with either, then add what it
+/// counts; each method returns a new set-off.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.reinsurance import Layer, Panel, Reinsurer, Setoff, Tower
+/// >>> # A reinstatement at 100% of a premium of 4: a loss of 5 owes 2.
+/// >>> layer = Layer("10x10", 10.0, 10.0, premium=4.0, reinstatement_rates=[1.0])
+/// >>> years = Tower([layer]).apply_annual([15.0])
+/// >>> panel = (Panel([Reinsurer("Re A", 1.0, 0.0)]).with_line("Re A", "10x10", 1.0)
+/// ...          .with_setoff(Setoff.per_layer().with_reinstatement_premium()))
+/// >>> list(panel.apply(years, seed=7).marginal(["credit_loss", "10x10"]).draws)
+/// [3.0]
+#[pyclass(name = "Setoff", module = "prospicio.reinsurance", frozen)]
+pub(crate) struct PySetoff {
+    pub(crate) inner: Setoff,
+}
+
+impl PySetoff {
+    fn with(&self, f: impl FnOnce(Setoff) -> Setoff) -> Self {
+        Self {
+            inner: f(self.inner.clone()),
+        }
+    }
+}
+
+#[pymethods]
+impl PySetoff {
+    /// Each layer's debts set off against that layer's recoveries alone,
+    /// counting nothing yet.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    #[staticmethod]
+    fn per_layer() -> Self {
+        Self {
+            inner: Setoff::per_layer(),
+        }
+    }
+
+    /// A reinsurer's debts on all its layers set off against all its
+    /// recoveries, counting nothing yet.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    #[staticmethod]
+    fn counterparty() -> Self {
+        Self {
+            inner: Setoff::counterparty(),
+        }
+    }
+
+    /// The set-off counting each layer's ``("reinstatement_premium", l)``.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    fn with_reinstatement_premium(&self) -> Self {
+        self.with(Setoff::reinstatement_premiums)
+    }
+
+    /// The set-off counting each layer's ``("swing_premium", l)``, less
+    /// what :meth:`with_swing_paid` says is paid.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    fn with_swing_premium(&self) -> Self {
+        self.with(Setoff::swing_premiums)
+    }
+
+    /// The set-off deducting each layer's ``("ceding_commission", l)``.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    fn with_ceding_commissions(&self) -> Self {
+        self.with(Setoff::ceding_commissions)
+    }
+
+    /// The set-off deducting each layer's ``("brokerage", l)``.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    fn with_brokerage(&self) -> Self {
+        self.with(Setoff::brokerage)
+    }
+
+    /// The set-off deducting each layer's ``("profit_commission", l)``.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    fn with_profit_commissions(&self) -> Self {
+        self.with(Setoff::profit_commissions)
+    }
+
+    /// The set-off deducting each layer's ``("no_claims_bonus", l)``.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    fn with_no_claims_bonuses(&self) -> Self {
+        self.with(Setoff::no_claims_bonuses)
+    }
+
+    /// The set-off with layer ``layer``'s premium, for its placed share,
+    /// that the cedant has not paid when a reinsurer defaults. Over a term
+    /// it is owed in every year.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str
+    ///     A layer's name; whether it is in the tower is checked when the
+    ///     panel is applied.
+    /// amount : float
+    ///     Finite and non-negative.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For an empty layer name, an amount that is negative or not
+    ///     finite, or a layer given twice.
+    #[pyo3(signature = (layer, amount: "float"))]
+    fn with_unpaid_premium(
+        &self,
+        layer: &str,
+        #[pyo3(from_py_with = real)] amount: f64,
+    ) -> PyResult<Self> {
+        let inner = self
+            .inner
+            .clone()
+            .unpaid_premium(layer, amount)
+            .map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// The set-off with swing-rated layer ``layer``'s premium already paid
+    /// (a deposit), set against its ``("swing_premium", l)`` when
+    /// :meth:`with_swing_premium` counts it.
+    ///
+    /// Parameters
+    /// ----------
+    /// layer : str
+    /// amount : float
+    ///     Finite and non-negative.
+    ///
+    /// Returns
+    /// -------
+    /// Setoff
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As :meth:`with_unpaid_premium` does.
+    #[pyo3(signature = (layer, amount: "float"))]
+    fn with_swing_paid(
+        &self,
+        layer: &str,
+        #[pyo3(from_py_with = real)] amount: f64,
+    ) -> PyResult<Self> {
+        let inner = self
+            .inner
+            .clone()
+            .swing_paid(layer, amount)
+            .map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// ``"per_layer"`` or ``"counterparty"``.
+    #[getter]
+    fn scope(&self) -> &'static str {
+        if self.inner.is_counterparty() {
+            "counterparty"
+        } else {
+            "per_layer"
+        }
+    }
+
+    /// The kinds counted, in the fixed order ``reinstatement_premium``,
+    /// ``swing_premium``, ``ceding_commission``, ``brokerage``,
+    /// ``profit_commission``, ``no_claims_bonus``.
+    #[getter]
+    fn counts(&self) -> Vec<&'static str> {
+        self.inner.counted_kinds()
+    }
+
+    /// The unpaid premiums, by layer, in the order given.
+    #[getter]
+    fn unpaid_premiums<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let out = PyDict::new(py);
+        for (layer, amount) in self.inner.unpaid_premiums() {
+            out.set_item(layer, amount)?;
+        }
+        Ok(out)
+    }
+
+    /// The swing premiums already paid, by layer, in the order given.
+    #[getter]
+    fn swing_paid<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let out = PyDict::new(py);
+        for (layer, amount) in self.inner.paid_swing_premiums() {
+            out.set_item(layer, amount)?;
+        }
+        Ok(out)
+    }
+
+    /// The set-off rebuilt from its parts, for pickling.
+    #[staticmethod]
+    fn _from_parts(
+        counterparty: bool,
+        counts: Vec<String>,
+        unpaid: Vec<(String, f64)>,
+        swing_paid: Vec<(String, f64)>,
+    ) -> PyResult<Self> {
+        let mut inner = if counterparty {
+            Setoff::counterparty()
+        } else {
+            Setoff::per_layer()
+        };
+        for kind in &counts {
+            inner = setoff_count(inner, kind)?;
+        }
+        for (layer, amount) in &unpaid {
+            inner = inner.unpaid_premium(layer, *amount).map_err(to_py)?;
+        }
+        for (layer, amount) in &swing_paid {
+            inner = inner.swing_paid(layer, *amount).map_err(to_py)?;
+        }
+        Ok(Self { inner })
+    }
+
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, SetoffParts)> {
+        let rebuild = slf.get_type().getattr("_from_parts")?;
+        let s = &slf.get().inner;
+        Ok((
+            rebuild,
+            (
+                s.is_counterparty(),
+                s.counted_kinds().iter().map(|k| k.to_string()).collect(),
+                s.unpaid_premiums().to_vec(),
+                s.paid_swing_premiums().to_vec(),
+            ),
+        ))
+    }
+
+    /// Whether ``other`` is a set-off with the same scope, counts and
+    /// amounts.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, PySetoff>>()
+            .is_ok_and(|o| o.inner == self.inner)
+    }
+
+    fn __repr__(&self) -> String {
+        let s = &self.inner;
+        let mut out = format!("Setoff.{}()", self.scope());
+        for kind in s.counted_kinds() {
+            out.push_str(match kind {
+                "reinstatement_premium" => ".with_reinstatement_premium()",
+                "swing_premium" => ".with_swing_premium()",
+                "ceding_commission" => ".with_ceding_commissions()",
+                "brokerage" => ".with_brokerage()",
+                "profit_commission" => ".with_profit_commissions()",
+                _ => ".with_no_claims_bonuses()",
+            });
+        }
+        for (layer, amount) in s.unpaid_premiums() {
+            out.push_str(&format!(".with_unpaid_premium({layer:?}, {amount:?})"));
+        }
+        for (layer, amount) in s.paid_swing_premiums() {
+            out.push_str(&format!(".with_swing_paid({layer:?}, {amount:?})"));
+        }
+        out
+    }
+}
+
+/// The systematic factor behind a panel's defaults, for
+/// :meth:`Panel.with_factor` (``docs/design/reinsurer-default.md``,
+/// decisions (g) and (n)).
+///
+/// - :meth:`gaussian`: Vasicek's one-factor Gaussian model, without tail
+///   dependence, the default.
+/// - :meth:`student_t`: the same model with the factor and the
+///   reinsurers' own terms divided by one chi-square mixing variable a
+///   year, a Student t copula with ``df`` degrees of freedom between the
+///   year's rank and each reinsurer with a correlation above 0. A small
+///   ``df`` (3 to 10) gives strong tail dependence.
+/// - :meth:`clayton`: a Clayton copula with parameter ``theta`` between the
+///   year's rank and every reinsurer, so that defaults cluster in the worst
+///   years (upper tail dependence ``2**(-1/theta)``); the reinsurers'
+///   correlations are not used.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.reinsurance import DefaultFactor
+/// >>> t = DefaultFactor.student_t(4.0)
+/// >>> t.kind, t.df, t.theta
+/// ('student_t', 4.0, None)
+/// >>> DefaultFactor.gaussian() == DefaultFactor.gaussian()
+/// True
+#[pyclass(name = "DefaultFactor", module = "prospicio.reinsurance", frozen)]
+pub(crate) struct PyDefaultFactor {
+    pub(crate) inner: DefaultFactor,
+}
+
+#[pymethods]
+impl PyDefaultFactor {
+    /// Vasicek's one-factor Gaussian model, which a panel uses unless given
+    /// another factor.
+    ///
+    /// Returns
+    /// -------
+    /// DefaultFactor
+    #[staticmethod]
+    fn gaussian() -> Self {
+        Self {
+            inner: DefaultFactor::Gaussian,
+        }
+    }
+
+    /// A Student t factor with ``df`` degrees of freedom.
+    ///
+    /// Parameters
+    /// ----------
+    /// df : float
+    ///     Finite and at least 0.25.
+    ///
+    /// Returns
+    /// -------
+    /// DefaultFactor
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For ``df`` below 0.25 or not finite.
+    #[staticmethod]
+    #[pyo3(signature = (df: "float"))]
+    fn student_t(#[pyo3(from_py_with = real)] df: f64) -> PyResult<Self> {
+        let inner = DefaultFactor::student_t(df).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// A Clayton factor with parameter ``theta`` across the whole panel.
+    ///
+    /// Parameters
+    /// ----------
+    /// theta : float
+    ///     Finite and at least the smallest positive normal float
+    ///     (about 2.2e-308).
+    ///
+    /// Returns
+    /// -------
+    /// DefaultFactor
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For ``theta`` out of range.
+    #[staticmethod]
+    #[pyo3(signature = (theta: "float"))]
+    fn clayton(#[pyo3(from_py_with = real)] theta: f64) -> PyResult<Self> {
+        let inner = DefaultFactor::clayton(theta).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// ``"gaussian"``, ``"student_t"`` or ``"clayton"``.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            DefaultFactor::StudentT { .. } => "student_t",
+            DefaultFactor::Clayton { .. } => "clayton",
+            _ => "gaussian",
+        }
+    }
+
+    /// The Student t factor's degrees of freedom, or ``None``.
+    #[getter]
+    fn df(&self) -> Option<f64> {
+        match self.inner {
+            DefaultFactor::StudentT { df, .. } => Some(df),
+            _ => None,
+        }
+    }
+
+    /// The Clayton factor's parameter, or ``None``.
+    #[getter]
+    fn theta(&self) -> Option<f64> {
+        match self.inner {
+            DefaultFactor::Clayton { theta, .. } => Some(theta),
+            _ => None,
+        }
+    }
+
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        let me = slf.get();
+        let (name, args) = match (me.df(), me.theta()) {
+            (Some(df), _) => ("student_t", vec![df]),
+            (_, Some(theta)) => ("clayton", vec![theta]),
+            _ => ("gaussian", vec![]),
+        };
+        Ok((slf.get_type().getattr(name)?, PyTuple::new(slf.py(), args)?))
+    }
+
+    /// Whether ``other`` is the same factor with the same parameter.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, PyDefaultFactor>>()
+            .is_ok_and(|o| o.inner == self.inner)
+    }
+
+    fn __repr__(&self) -> String {
+        match (self.df(), self.theta()) {
+            (Some(df), _) => format!("DefaultFactor.student_t({df:?})"),
+            (_, Some(theta)) => format!("DefaultFactor.clayton({theta:?})"),
+            _ => "DefaultFactor.gaussian()".to_string(),
+        }
+    }
+}
+
 /// The reinsurers on a tower and their signed lines, applied to a tower's
 /// simulated years to draw which reinsurers default
 /// (``docs/design/reinsurer-default.md``).
@@ -3755,6 +4227,68 @@ impl PyPanel {
     fn with_driver(&self, by_year: Vec<f64>) -> PyResult<Self> {
         let inner = self.inner.clone().driver(by_year).map_err(to_py)?;
         Ok(Self { inner })
+    }
+
+    /// The panel with what the cedant owes a reinsurer that defaults set
+    /// off against what the reinsurer owes it
+    /// (``docs/design/reinsurer-default.md``, decision (c)).
+    ///
+    /// Every method that applies the panel sets off; without a set-off the
+    /// exposure is the ceded loss alone. Whether the set-off's layers are in
+    /// the tower is checked when the panel is applied. ``to_json`` saves it
+    /// (format version 2, or 3 with a factor).
+    ///
+    /// Parameters
+    /// ----------
+    /// setoff : Setoff
+    ///
+    /// Returns
+    /// -------
+    /// Panel
+    fn with_setoff(&self, setoff: PyRef<'_, PySetoff>) -> Self {
+        Self {
+            inner: self.inner.clone().setoff(setoff.inner.clone()),
+        }
+    }
+
+    /// The panel's set-off, or ``None``.
+    #[getter]
+    fn setoff(&self) -> Option<PySetoff> {
+        self.inner
+            .setoff_model()
+            .map(|s| PySetoff { inner: s.clone() })
+    }
+
+    /// The panel with ``factor`` as the systematic factor behind its
+    /// defaults (``docs/design/reinsurer-default.md``, decisions (g) and
+    /// (n)): ``DefaultFactor.gaussian()`` draws exactly as a panel without a
+    /// factor. Every method that applies the panel uses it. ``to_json``
+    /// saves a Student t or Clayton factor (format version 3).
+    ///
+    /// Parameters
+    /// ----------
+    /// factor : DefaultFactor
+    ///
+    /// Returns
+    /// -------
+    /// Panel
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For a factor whose parameter is out of range.
+    fn with_factor(&self, factor: PyRef<'_, PyDefaultFactor>) -> PyResult<Self> {
+        let inner = self.inner.clone().factor(factor.inner).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// The panel's systematic factor: ``DefaultFactor.gaussian()`` unless
+    /// :meth:`with_factor` set another.
+    #[getter]
+    fn factor_model(&self) -> PyDefaultFactor {
+        PyDefaultFactor {
+            inner: self.inner.factor_model(),
+        }
     }
 
     /// The panel as a versioned JSON document: its reinsurers in panel
@@ -4186,16 +4720,25 @@ struct NumberTypes<'py> {
     generic: Bound<'py, PyAny>,
     masked: Bound<'py, PyAny>,
     sequence: Bound<'py, PyAny>,
+    /// `collections.abc`'s `Mapping`, `Set` and `Iterator`, which an
+    /// ordered sequence must not also be.
+    unordered: [Bound<'py, PyAny>; 3],
     array: Bound<'py, PyAny>,
 }
 
 impl<'py> NumberTypes<'py> {
     fn get(py: Python<'py>) -> PyResult<Self> {
         let np = py.import("numpy")?;
+        let abc = py.import("collections.abc")?;
         Ok(Self {
             generic: np.getattr("generic")?,
             masked: np.getattr("ma")?.getattr("MaskedArray")?,
-            sequence: py.import("collections.abc")?.getattr("Sequence")?,
+            sequence: abc.getattr("Sequence")?,
+            unordered: [
+                abc.getattr("Mapping")?,
+                abc.getattr("Set")?,
+                abc.getattr("Iterator")?,
+            ],
             array: py.import("array")?.getattr("array")?,
         })
     }
@@ -4241,13 +4784,33 @@ impl<'py> NumberTypes<'py> {
     /// once: a `collections.abc.Sequence` (a list, a tuple, a `range`, a
     /// `collections.deque`, a `collections.UserList`) or an `array.array`,
     /// which Python 3.9 does not register as a `Sequence`; but not text or
-    /// a byte buffer, which are sequences of characters or bytes.
+    /// a byte buffer, which are sequences of characters or bytes, and not a
+    /// mapping, a set or an iterator, whatever else it claims to be: the
+    /// forbidden protocols take precedence, so a class that is both a
+    /// `dict` and a `Sequence` is not read by its keys, and one that is its
+    /// own iterator is not used up.
+    /// Whether `obj` is a mapping, a set or an iterator: read in iteration
+    /// order it would give a mapping's keys, a set's arbitrary order or
+    /// what is left of an iterator, so the structural panel refuses it
+    /// whatever else it is, a `Sequence` or a NumPy array included.
+    fn is_unordered(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
+        for unordered in &self.unordered {
+            if obj.is_instance(unordered)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn is_sequence(&self, obj: &Bound<'py, PyAny>) -> PyResult<bool> {
         if obj.is_instance_of::<PyString>()
             || obj.is_instance_of::<PyBytes>()
             || obj.is_instance_of::<PyByteArray>()
             || obj.is_instance_of::<PyMemoryView>()
         {
+            return Ok(false);
+        }
+        if self.is_unordered(obj)? {
             return Ok(false);
         }
         Ok(obj.is_instance(&self.sequence)? || obj.is_instance(&self.array)?)
@@ -4274,7 +4837,9 @@ fn real(obj: &Bound<'_, PyAny>) -> PyResult<f64> {
     obj.extract::<f64>()
 }
 
-/// Real numbers in order: an ordered sequence ([`NumberTypes::is_sequence`])
+/// Real numbers in order: neither a mapping, a set nor an iterator
+/// ([`NumberTypes::is_unordered`], checked first), and then an ordered
+/// sequence ([`NumberTypes::is_sequence`])
 /// of real numbers ([`NumberTypes::is_real`]), or a 1-D NumPy array of
 /// integer or floating dtype that is not a masked array. Anything else (a
 /// mapping, a set, an iterator or generator, text, bytes, a masked array,
@@ -4289,6 +4854,15 @@ fn reals(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
         return Err(PyTypeError::new_err(
             "expected numbers, not a masked array: pass np.asarray(x) or x.filled(value)",
         ));
+    }
+    // One precedence rule for arrays and sequences alike: a mapping, a set
+    // or an iterator is refused before anything is read, even when it is
+    // also an ndarray or claims to be a `Sequence`.
+    if types.is_unordered(obj)? {
+        return Err(PyTypeError::new_err(format!(
+            "expected an ordered sequence (a list, a tuple, a range) or a 1-D NumPy array of numbers, not {}, which is a mapping, a set or an iterator",
+            type_name(obj)
+        )));
     }
     if let Ok(array) = obj.cast::<PyUntypedArray>() {
         let dtype = array.dtype();
@@ -4580,6 +5154,7 @@ impl PyStructuralPanel {
     ///     ``array.array``, of ``int`` and ``float`` values (NumPy integer
     ///     and float scalars too), or a 1-D NumPy array of integers or
     ///     floats. Anything else (a dict, a set, an iterator or generator,
+    ///     even one that also claims to be a ``Sequence``,
     ///     text, ``bytes``, a masked array even with nothing masked, a
     ///     boolean, complex or ``timedelta64`` array) and an element that is
     ///     not such a number (a ``bool``, a complex number, a

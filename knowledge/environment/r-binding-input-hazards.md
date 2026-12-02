@@ -33,6 +33,11 @@ sources:
   `c(.25, .75)` (PR #1239's review). The payout validator now refuses any
   value with a `dim` attribute; a wrapper that takes a vector checks
   `is.null(dim(x))` as well as `is.numeric()`.
+- **`c()` joins names.** `c(brokerage = x)` with `x <- c(selected = TRUE)`
+  is named `brokerage.selected`, so a validator that returned its named
+  argument made `panel_setoff(brokerage = c(selected = TRUE))` pass the
+  kind `"brokerage.selected"` to Rust (PR #1243's review); `re_flag` now
+  returns `unname(x)`.
 - **Integer storage is not real storage.** extendr 0.9's
   `Robj::as_real_vector()` returns `None` for an integer vector such as
   `c(0L, 1L)`; `unwrap_or_default()` on it turned a short-rate table into
@@ -66,7 +71,11 @@ sources:
   `isinstance` check read `np.timedelta64(50, "ns")` as 50); an ordered
   sequence of those (a `collections.abc.Sequence` such as a list, tuple,
   `range`, `deque` or `UserList`, or an `array.array`, which Python 3.9
-  does not register as a `Sequence`; not text or a byte buffer), or a
+  does not register as a `Sequence`; not text or a byte buffer, and not
+  a `Mapping`, `Set` or `Iterator` even when it also claims `Sequence`,
+  since a `dict` subclass registered as a `Sequence` iterates its keys
+  and a self-iterating `UserList` is used up; checked before the NumPy
+  path too, since an `ndarray` subclass can also be an `Iterator`), or a
   1-D NumPy array of those kinds that is not a masked array (a masked
   array's `astype` and iteration read the hidden values under the mask,
   so two arrays showing `[0.0 --]` gave different defaults), and nothing

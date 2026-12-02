@@ -12270,6 +12270,105 @@ class DeductibleQuote:
         """
 
 @final
+class DefaultFactor:
+    """
+    The systematic factor behind a panel's defaults, for
+    :meth:`Panel.with_factor` (``docs/design/reinsurer-default.md``,
+    decisions (g) and (n)).
+    
+    - :meth:`gaussian`: Vasicek's one-factor Gaussian model, without tail
+      dependence, the default.
+    - :meth:`student_t`: the same model with the factor and the
+      reinsurers' own terms divided by one chi-square mixing variable a
+      year, a Student t copula with ``df`` degrees of freedom between the
+      year's rank and each reinsurer with a correlation above 0. A small
+      ``df`` (3 to 10) gives strong tail dependence.
+    - :meth:`clayton`: a Clayton copula with parameter ``theta`` between the
+      year's rank and every reinsurer, so that defaults cluster in the worst
+      years (upper tail dependence ``2**(-1/theta)``); the reinsurers'
+      correlations are not used.
+    
+    Examples
+    --------
+    >>> from prospicio.reinsurance import DefaultFactor
+    >>> t = DefaultFactor.student_t(4.0)
+    >>> t.kind, t.df, t.theta
+    ('student_t', 4.0, None)
+    >>> DefaultFactor.gaussian() == DefaultFactor.gaussian()
+    True
+    """
+    def __eq__(self, other: object, /) -> bool:
+        """
+        Whether ``other`` is the same factor with the same parameter.
+        """
+    def __reduce__(self, /) -> tuple[Any, tuple]: ...
+    def __repr__(self, /) -> str: ...
+    @staticmethod
+    def clayton(theta: "float") -> DefaultFactor:
+        """
+        A Clayton factor with parameter ``theta`` across the whole panel.
+        
+        Parameters
+        ----------
+        theta : float
+            Finite and at least the smallest positive normal float
+            (about 2.2e-308).
+        
+        Returns
+        -------
+        DefaultFactor
+        
+        Raises
+        ------
+        ValueError
+            For ``theta`` out of range.
+        """
+    @property
+    def df(self, /) -> float |None:
+        """
+        The Student t factor's degrees of freedom, or ``None``.
+        """
+    @staticmethod
+    def gaussian() -> DefaultFactor:
+        """
+        Vasicek's one-factor Gaussian model, which a panel uses unless given
+        another factor.
+        
+        Returns
+        -------
+        DefaultFactor
+        """
+    @property
+    def kind(self, /) -> str:
+        """
+        ``"gaussian"``, ``"student_t"`` or ``"clayton"``.
+        """
+    @staticmethod
+    def student_t(df: "float") -> DefaultFactor:
+        """
+        A Student t factor with ``df`` degrees of freedom.
+        
+        Parameters
+        ----------
+        df : float
+            Finite and at least 0.25.
+        
+        Returns
+        -------
+        DefaultFactor
+        
+        Raises
+        ------
+        ValueError
+            For ``df`` below 0.25 or not finite.
+        """
+    @property
+    def theta(self, /) -> float |None:
+        """
+        The Clayton factor's parameter, or ``None``.
+        """
+
+@final
 class Design:
     """
     A design matrix with an offset and prior weights.
@@ -31509,6 +31608,12 @@ class Panel:
         >>> [list(by.marginal(["exposure", "Re A", t]).draws) for t in (1, 2)]
         [[0.0], [7.0]]
         """
+    @property
+    def factor_model(self, /) -> DefaultFactor:
+        """
+        The panel's systematic factor: ``DefaultFactor.gaussian()`` unless
+        :meth:`with_factor` set another.
+        """
     @staticmethod
     def from_json(text: str) -> Panel:
         """
@@ -31533,6 +31638,11 @@ class Panel:
     def reinsurers(self, /) -> list[Reinsurer]:
         """
         The panel's reinsurers, in panel order (the order they draw in).
+        """
+    @property
+    def setoff(self, /) -> Setoff |None:
+        """
+        The panel's set-off, or ``None``.
         """
     def to_json(self, /) -> str:
         """
@@ -31575,6 +31685,27 @@ class Panel:
         ValueError
             For no values or a value that is not finite.
         """
+    def with_factor(self, /, factor: DefaultFactor) -> Panel:
+        """
+        The panel with ``factor`` as the systematic factor behind its
+        defaults (``docs/design/reinsurer-default.md``, decisions (g) and
+        (n)): ``DefaultFactor.gaussian()`` draws exactly as a panel without a
+        factor. Every method that applies the panel uses it. ``to_json``
+        saves a Student t or Clayton factor (format version 3).
+        
+        Parameters
+        ----------
+        factor : DefaultFactor
+        
+        Returns
+        -------
+        Panel
+        
+        Raises
+        ------
+        ValueError
+            For a factor whose parameter is out of range.
+        """
     def with_line(self, /, reinsurer: str, layer: str, line: float) -> Panel:
         """
         The panel with reinsurer ``reinsurer`` writing ``line`` of layer
@@ -31602,6 +31733,25 @@ class Panel:
         ValueError
             For a reinsurer not on the panel, an empty layer name, a line out
             of range or a line given twice.
+        """
+    def with_setoff(self, /, setoff: Setoff) -> Panel:
+        """
+        The panel with what the cedant owes a reinsurer that defaults set
+        off against what the reinsurer owes it
+        (``docs/design/reinsurer-default.md``, decision (c)).
+        
+        Every method that applies the panel sets off; without a set-off the
+        exposure is the ceded loss alone. Whether the set-off's layers are in
+        the tower is checked when the panel is applied. ``to_json`` saves it
+        (format version 2, or 3 with a factor).
+        
+        Parameters
+        ----------
+        setoff : Setoff
+        
+        Returns
+        -------
+        Panel
         """
 
 @final
@@ -36977,6 +37127,191 @@ class SeparationFit:
         """
 
 @final
+class Setoff:
+    """
+    What the cedant owes a reinsurer that defaults, set off against what
+    the reinsurer owes it, for :meth:`Panel.with_setoff`
+    (``docs/design/reinsurer-default.md``, decision (c)).
+    
+    On layer ``l`` in a year the cedant owes the layer's reinsurers ``P_l =
+    (U_l + RP_l + (W_l - D_l)^+ - K_l)^+`` for the placed share, of which
+    reinsurer ``r`` is owed ``s_rl P_l``: ``U_l`` is the premium still
+    unpaid (:meth:`with_unpaid_premium`), ``RP_l`` the year's
+    ``("reinstatement_premium", l)`` (:meth:`with_reinstatement_premium`),
+    ``W_l`` the year's ``("swing_premium", l)``
+    (:meth:`with_swing_premium`) less ``D_l`` already paid
+    (:meth:`with_swing_paid`), and ``K_l`` the year's counted
+    ``("ceding_commission", l)``, ``("brokerage", l)``,
+    ``("profit_commission", l)`` and ``("no_claims_bonus", l)``. Each kind
+    is counted only when asked for; a component the result does not have
+    counts as 0. A set-off never raises a credit loss.
+    
+    :meth:`per_layer` sets each layer's debt off against that layer's
+    recovery alone; :meth:`counterparty` sets all of a reinsurer's debts off
+    against all its recoveries. Build one with either, then add what it
+    counts; each method returns a new set-off.
+    
+    Examples
+    --------
+    >>> from prospicio.reinsurance import Layer, Panel, Reinsurer, Setoff, Tower
+    >>> # A reinstatement at 100% of a premium of 4: a loss of 5 owes 2.
+    >>> layer = Layer("10x10", 10.0, 10.0, premium=4.0, reinstatement_rates=[1.0])
+    >>> years = Tower([layer]).apply_annual([15.0])
+    >>> panel = (Panel([Reinsurer("Re A", 1.0, 0.0)]).with_line("Re A", "10x10", 1.0)
+    ...          .with_setoff(Setoff.per_layer().with_reinstatement_premium()))
+    >>> list(panel.apply(years, seed=7).marginal(["credit_loss", "10x10"]).draws)
+    [3.0]
+    """
+    def __eq__(self, other: object, /) -> bool:
+        """
+        Whether ``other`` is a set-off with the same scope, counts and
+        amounts.
+        """
+    def __reduce__(self, /) -> tuple[Any, tuple[bool, list[str], list[tuple[str, float]], list[tuple[str, float]]]]: ...
+    def __repr__(self, /) -> str: ...
+    @staticmethod
+    def _from_parts(counterparty: bool, counts: Sequence[str], unpaid: Sequence[tuple[str, float]], swing_paid: Sequence[tuple[str, float]]) -> Setoff:
+        """
+        The set-off rebuilt from its parts, for pickling.
+        """
+    @staticmethod
+    def counterparty() -> Setoff:
+        """
+        A reinsurer's debts on all its layers set off against all its
+        recoveries, counting nothing yet.
+        
+        Returns
+        -------
+        Setoff
+        """
+    @property
+    def counts(self, /) -> list[str]:
+        """
+        The kinds counted, in the fixed order ``reinstatement_premium``,
+        ``swing_premium``, ``ceding_commission``, ``brokerage``,
+        ``profit_commission``, ``no_claims_bonus``.
+        """
+    @staticmethod
+    def per_layer() -> Setoff:
+        """
+        Each layer's debts set off against that layer's recoveries alone,
+        counting nothing yet.
+        
+        Returns
+        -------
+        Setoff
+        """
+    @property
+    def scope(self, /) -> str:
+        """
+        ``"per_layer"`` or ``"counterparty"``.
+        """
+    @property
+    def swing_paid(self, /) -> dict:
+        """
+        The swing premiums already paid, by layer, in the order given.
+        """
+    @property
+    def unpaid_premiums(self, /) -> dict:
+        """
+        The unpaid premiums, by layer, in the order given.
+        """
+    def with_brokerage(self, /) -> Setoff:
+        """
+        The set-off deducting each layer's ``("brokerage", l)``.
+        
+        Returns
+        -------
+        Setoff
+        """
+    def with_ceding_commissions(self, /) -> Setoff:
+        """
+        The set-off deducting each layer's ``("ceding_commission", l)``.
+        
+        Returns
+        -------
+        Setoff
+        """
+    def with_no_claims_bonuses(self, /) -> Setoff:
+        """
+        The set-off deducting each layer's ``("no_claims_bonus", l)``.
+        
+        Returns
+        -------
+        Setoff
+        """
+    def with_profit_commissions(self, /) -> Setoff:
+        """
+        The set-off deducting each layer's ``("profit_commission", l)``.
+        
+        Returns
+        -------
+        Setoff
+        """
+    def with_reinstatement_premium(self, /) -> Setoff:
+        """
+        The set-off counting each layer's ``("reinstatement_premium", l)``.
+        
+        Returns
+        -------
+        Setoff
+        """
+    def with_swing_paid(self, /, layer: str, amount: "float") -> Setoff:
+        """
+        The set-off with swing-rated layer ``layer``'s premium already paid
+        (a deposit), set against its ``("swing_premium", l)`` when
+        :meth:`with_swing_premium` counts it.
+        
+        Parameters
+        ----------
+        layer : str
+        amount : float
+            Finite and non-negative.
+        
+        Returns
+        -------
+        Setoff
+        
+        Raises
+        ------
+        ValueError
+            As :meth:`with_unpaid_premium` does.
+        """
+    def with_swing_premium(self, /) -> Setoff:
+        """
+        The set-off counting each layer's ``("swing_premium", l)``, less
+        what :meth:`with_swing_paid` says is paid.
+        
+        Returns
+        -------
+        Setoff
+        """
+    def with_unpaid_premium(self, /, layer: str, amount: "float") -> Setoff:
+        """
+        The set-off with layer ``layer``'s premium, for its placed share,
+        that the cedant has not paid when a reinsurer defaults. Over a term
+        it is owed in every year.
+        
+        Parameters
+        ----------
+        layer : str
+            A layer's name; whether it is in the tower is checked when the
+            panel is applied.
+        amount : float
+            Finite and non-negative.
+        
+        Returns
+        -------
+        Setoff
+        
+        Raises
+        ------
+        ValueError
+            For an empty layer name, an amount that is negative or not
+            finite, or a layer given twice.
+        """
+
+@final
 class SeverityFit:
     """
     A severity fitted by maximum likelihood to large losses, from
@@ -37762,6 +38097,7 @@ class StructuralPanel:
             ``array.array``, of ``int`` and ``float`` values (NumPy integer
             and float scalars too), or a 1-D NumPy array of integers or
             floats. Anything else (a dict, a set, an iterator or generator,
+            even one that also claims to be a ``Sequence``,
             text, ``bytes``, a masked array even with nothing masked, a
             boolean, complex or ``timedelta64`` array) and an element that is
             not such a number (a ``bool``, a complex number, a
