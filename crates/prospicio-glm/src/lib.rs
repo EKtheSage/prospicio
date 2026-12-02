@@ -15,6 +15,7 @@ pub mod diagnostics;
 pub mod gam;
 pub mod glmm;
 mod gram;
+pub mod logistic_credibility;
 pub mod mars;
 pub mod negbin;
 pub mod nested;

@@ -35,6 +35,7 @@ Collate:
     'excess.R'
     'extendr-wrappers.R'
     'hawkes.R'
+    'logistic_credibility.R'
     'multivariate.R'
     'nn.R'
     'odp_glm.R'

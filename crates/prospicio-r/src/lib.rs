@@ -25,6 +25,7 @@ mod earned;
 mod emod;
 mod esg;
 mod excess;
+mod logistic_credibility;
 mod models;
 mod multivariate;
 #[cfg(feature = "nn")]
@@ -111,6 +112,7 @@ extendr_module! {
     use emod;
     use esg;
     use excess;
+    use logistic_credibility;
     use models;
     use multivariate;
     use nn;

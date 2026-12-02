@@ -1,0 +1,2421 @@
+//! Experience panel, held-out scoring, account-level bootstrap intervals and
+//! historical signal diagnostics for logistic credibility with temporal decay
+//! (Morris, 2026, *Logistic Credibility with Temporal Decay: Extending
+//! Bühlmann–Straub for Commercial Lines*, arXiv:2606.08692).
+//!
+//! This module provides the data and evaluation foundation shared by the
+//! maximum-likelihood / MAP fits (#1234), count and Tweedie extensions (#1235)
+//! and Bayesian NUTS fits (#1236):
+//!
+//! - [`ExperiencePanel`] constructs time-aligned lookback lags (`t - k` for
+//!   `k = 1..=max_lags`) from a long account-period table, keeping ratio,
+//!   loss-amount and claim-count inputs distinct, distinguishing missing
+//!   periods from explicit zero-loss years, retaining one-lag observations and
+//!   zero-exposure rows, fitting feature standardisations and exposure-band
+//!   breaks on explicit training rows only, and storing [`PanelStandardization`]
+//!   so new accounts and future periods can be scored without leakage.
+//! - [`weighted_mse`] computes exposure-weighted MSE on either the ratio scale
+//!   or the log-ratio scale (`MseScale::Ratio` / `MseScale::Log`).
+//! - [`calibration_slope`] computes the exposure-weighted OLS regression of
+//!   actual on predicted ratios overall and by band.
+//! - [`score_predictions`] evaluates held-out predictions on `wMSE`,
+//!   `log-wMSE`, normalised Gini (via [`prospicio_models::metrics::normalized_gini`]
+//!   on total losses with exposure weights), calibration slope and optional
+//!   relative `wMSE` change against a comparator, overall and by band, with
+//!   seeded account-level pairs bootstrap percentile intervals.
+//! - [`signal_check`] runs the pre-modelling diagnostic of Morris (2026,
+//!   Section 3.2): exposure-weighted OLS slope and `R²` of next-period ratio
+//!   on the flat (`λ = 1`) exposure-weighted past average, overall and by
+//!   exposure band.
+
+use std::collections::{BTreeMap, HashMap};
+
+use prospicio_core::{Error, Result, StreamRng};
+use prospicio_models::metrics::normalized_gini;
+
+/// Semantic kind of the observed response values passed to [`ExperiencePanel`].
+///
+/// Ratio, loss-amount and claim-count inputs are kept separate so downstream
+/// likelihoods know whether the panel holds continuous loss ratios, continuous
+/// loss amounts or discrete claim counts `(claims, exposure)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExperienceInput {
+    /// Observed loss ratio `r_it = loss / exposure` (non-negative finite).
+    /// Total loss is `r_it * E_it`.
+    Ratio,
+    /// Observed loss amount `C_it` (non-negative finite). The implied ratio is
+    /// `C_it / E_it` where `E_it > 0`; a zero-exposure row must have `C_it = 0`.
+    Amount,
+    /// Observed claim count `N_it` (non-negative whole number). The implied
+    /// rate is `N_it / E_it` where `E_it > 0`, and raw counts are retained for
+    /// Poisson and negative-binomial likelihoods. A zero-exposure row must have
+    /// `N_it = 0`.
+    Count,
+}
+
+impl ExperienceInput {
+    /// Canonical string names used by the bindings.
+    pub const NAMES: &[(&str, Self)] = &[
+        ("ratio", Self::Ratio),
+        ("amount", Self::Amount),
+        ("count", Self::Count),
+    ];
+
+    /// Canonical lowercase name of this input kind.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ratio => "ratio",
+            Self::Amount => "amount",
+            Self::Count => "count",
+        }
+    }
+}
+
+/// Scale on which [`weighted_mse`] measures squared prediction error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MseScale {
+    /// Exposure-weighted MSE on the loss-ratio / rate scale:
+    /// `Σ E_i (pred_i - actual_i)² / Σ E_i`.
+    Ratio,
+    /// Exposure-weighted MSE on the log ratio / log rate scale:
+    /// `Σ E_i (ln(pred_i) - ln(actual_i))² / Σ E_i`.
+    Log,
+}
+
+impl MseScale {
+    /// Canonical string names used by the bindings.
+    pub const NAMES: &[(&str, Self)] = &[("ratio", Self::Ratio), ("log", Self::Log)];
+
+    /// Canonical lowercase name of this scale.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ratio => "ratio",
+            Self::Log => "log",
+        }
+    }
+}
+
+/// Training-set location and sample standard deviation (`ddof = 1`) for one
+/// panel feature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FeatureScale {
+    /// Arithmetic mean over qualifying training rows (`NaN` if none).
+    pub mean: f64,
+    /// Sample standard deviation (`ddof = 1`, matching R `sd()` and NumPy
+    /// `std(ddof=1)`) over qualifying training rows (`NaN` if fewer than 2).
+    pub sd: f64,
+}
+
+impl FeatureScale {
+    /// Standardises `value` as `(value - mean) / sd`, returning `NaN` when
+    /// `value` is not finite or `sd` is not strictly positive.
+    pub fn standardize(&self, value: f64) -> f64 {
+        if value.is_finite() && self.mean.is_finite() && self.sd.is_finite() && self.sd > 0.0 {
+            (value - self.mean) / self.sd
+        } else {
+            f64::NAN
+        }
+    }
+}
+
+/// Training-only standardisation constants, exposure-band boundaries and
+/// per-account training mean exposures stored on an [`ExperiencePanel`].
+///
+/// Storing these separately allows a fitted model to transform held-out rows
+/// and unseen accounts on the exact training scale without data leakage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelStandardization {
+    /// `ln(E_it)` over training rows with `E_it > 0`.
+    pub log_exposure: FeatureScale,
+    /// `ln(Ẽ_it)` over training rows with positive lookback exposure `Ẽ_it > 0`.
+    pub log_lookback_exposure: FeatureScale,
+    /// Number of positive-exposure lags in `1..=max_lags` (`W_i`) over training rows.
+    pub lag_count: FeatureScale,
+    /// Total count of prior positive-exposure observations of the account
+    /// before `period` (`n_years_hist`) over training rows.
+    pub prior_periods: FeatureScale,
+    /// Rolling sample CV of raw lag ratios over training rows with finite CV.
+    pub cv: FeatureScale,
+    /// `period as f64` over training rows.
+    pub period: FeatureScale,
+    /// Mean exposure `mean(E_it)` over all training rows, used for mean-1
+    /// exposure case weights `E_it / mean(E)`.
+    pub exposure_mean: f64,
+    /// `ln(mean_train_exposure_i)` across unique training accounts with
+    /// positive mean training exposure.
+    pub log_account_mean_exposure: FeatureScale,
+    /// Quantile boundaries (`n_bands - 1` breaks, Type 7 linear interpolation,
+    /// matching R `quantile()` and NumPy `np.quantile()`) on unique training
+    /// accounts' mean training exposures.
+    pub exposure_band_breaks: Vec<f64>,
+    /// Ordered exposure-band labels (`["Small", "Mid", "Large"]` for 3 bands;
+    /// `["Band 1", ..., "Band k"]` otherwise).
+    pub exposure_band_names: Vec<String>,
+    /// Mean training exposure per account seen in training rows. When scoring
+    /// new rows for an account not present in this map, [`ExperiencePanel`]
+    /// falls back to the mean of that account's positive exposures in the new
+    /// table (which equals current exposure for a single renewal row).
+    pub account_mean_exposures: BTreeMap<String, f64>,
+}
+
+impl PanelStandardization {
+    /// Band index (`0..exposure_band_names.len()`) for an account mean exposure
+    /// using right-closed intervals `(-∞, b_0], (b_0, b_1], ..., (b_{k-2}, ∞)`.
+    /// Returns `None` when `account_mean_exposure` is not finite or `<= 0`.
+    pub fn exposure_band_index(&self, account_mean_exposure: f64) -> Option<usize> {
+        if !account_mean_exposure.is_finite() || account_mean_exposure <= 0.0 {
+            return None;
+        }
+        if self.exposure_band_names.is_empty() {
+            return None;
+        }
+        for (i, &brk) in self.exposure_band_breaks.iter().enumerate() {
+            if account_mean_exposure <= brk {
+                return Some(i);
+            }
+        }
+        Some(self.exposure_band_names.len() - 1)
+    }
+
+    /// Band label for an account mean exposure, or `None` when undefined.
+    pub fn exposure_band_name(&self, account_mean_exposure: f64) -> Option<&str> {
+        self.exposure_band_index(account_mean_exposure)
+            .map(|i| self.exposure_band_names[i].as_str())
+    }
+}
+
+/// Options controlling [`ExperiencePanel`] construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExperiencePanelOptions {
+    /// Maximum lookback lag `W` in integer period steps (default `7`, as in
+    /// Morris 2026).
+    pub max_lags: usize,
+    /// When `true`, divide each period's ratio and each lag's ratio by the
+    /// exposure-weighted portfolio mean `μ_t` of its period `t` (Morris 2026,
+    /// Section 3.1, "Option B"). Default `false`: use when no rate-change /
+    /// on-levelling history is available. Note that normalising held-out
+    /// periods by their own realised `μ_t` uses hindsight on the market cycle;
+    /// pass frozen / forecast `period_means` to [`ExperiencePanel::from_standardization`]
+    /// for strictly deployable scoring.
+    pub calendar_normalization: bool,
+    /// Number of equal-count account-size exposure bands computed from unique
+    /// training accounts' mean training exposures (default `3`, terciles
+    /// `Small` / `Mid` / `Large`).
+    pub exposure_bands: usize,
+}
+
+impl Default for ExperiencePanelOptions {
+    fn default() -> Self {
+        Self {
+            max_lags: 7,
+            calendar_normalization: false,
+            exposure_bands: 3,
+        }
+    }
+}
+
+impl ExperiencePanelOptions {
+    /// Default options: `max_lags = 7`, `calendar_normalization = false`,
+    /// `exposure_bands = 3`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the lookback window `W` (must be at least 1).
+    pub fn max_lags(mut self, max_lags: usize) -> Self {
+        self.max_lags = max_lags;
+        self
+    }
+
+    /// Enable or disable calendar-period portfolio-mean normalisation.
+    pub fn calendar_normalization(mut self, enabled: bool) -> Self {
+        self.calendar_normalization = enabled;
+        self
+    }
+
+    /// Set the number of account exposure bands (default `3`).
+    pub fn exposure_bands(mut self, bands: usize) -> Self {
+        self.exposure_bands = bands;
+        self
+    }
+}
+
+/// An account-period experience panel with time-aligned lags, training-only
+/// standardisation constants and exposure-band assignments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperiencePanel {
+    input: ExperienceInput,
+    options: ExperiencePanelOptions,
+    accounts: Vec<String>,
+    periods: Vec<i64>,
+    exposure: Vec<f64>,
+    raw_values: Vec<f64>,
+    raw_losses: Vec<f64>,
+    raw_ratios: Vec<f64>,
+    response: Vec<f64>,
+    is_train: Vec<bool>,
+    period_means: BTreeMap<i64, f64>,
+    row_period_means: Vec<f64>,
+    // Flat row-major lag matrices of shape `n_rows x max_lags`.
+    lag_present: Vec<bool>,
+    lag_exposures: Vec<f64>,
+    lag_losses: Vec<f64>,
+    lag_ratios: Vec<f64>,
+    lag_responses: Vec<f64>,
+    // Per-row lookback and standardised features.
+    lookback_exposure: Vec<f64>,
+    lag_count: Vec<usize>,
+    prior_periods: Vec<usize>,
+    past_average: Vec<f64>,
+    past_raw_average: Vec<f64>,
+    cv: Vec<f64>,
+    exposure_weight: Vec<f64>,
+    log_exposure_std: Vec<f64>,
+    log_lookback_exposure_std: Vec<f64>,
+    lag_count_std: Vec<f64>,
+    prior_periods_std: Vec<f64>,
+    cv_std: Vec<f64>,
+    period_std: Vec<f64>,
+    account_mean_exposure: Vec<f64>,
+    log_account_mean_exposure_std: Vec<f64>,
+    exposure_band_indices: Vec<Option<usize>>,
+    exposure_band_labels: Vec<String>,
+    standardization: PanelStandardization,
+}
+
+impl ExperiencePanel {
+    /// Builds an [`ExperiencePanel`] from a long table of `(account, period,
+    /// exposure, values)` with explicit `is_train` markers.
+    ///
+    /// - Input rows are retained in their original order (no rows are silently
+    ///   dropped: accounts with zero or one lag, explicit zero-loss years and
+    ///   zero-exposure rows all remain aligned with the caller's table).
+    /// - Lags are strictly time-aligned: for row `(account, t)`, lag `k`
+    ///   (`k = 1..=max_lags`) looks up `(account, t - k)`. Absent periods have
+    ///   `lag_present = false` and `lag_exposure = 0.0`, while an observed
+    ///   zero-loss year (`loss == 0`, `exposure > 0`) has `lag_present = true`,
+    ///   `lag_exposure > 0` and `lag_ratio = 0.0`.
+    /// - Standardisation constants, account mean exposures and exposure-band
+    ///   breaks are computed on rows where `is_train[i]` is `true` only.
+    pub fn new(
+        accounts: &[String],
+        periods: &[i64],
+        exposure: &[f64],
+        values: &[f64],
+        input: ExperienceInput,
+        is_train: &[bool],
+        options: ExperiencePanelOptions,
+    ) -> Result<Self> {
+        validate_options(options)?;
+        let n = accounts.len();
+        validate_table_inputs(accounts, periods, exposure, values, input)?;
+        same_length(n, is_train.len(), "is_train")?;
+        let has_positive_train = is_train.iter().zip(exposure).any(|(&tr, &e)| tr && e > 0.0);
+        if !has_positive_train {
+            return Err(Error::Data(
+                "ExperiencePanel needs at least one training row with positive exposure".into(),
+            ));
+        }
+
+        let (raw_losses, raw_ratios) = derive_losses_and_ratios(exposure, values, input);
+        let period_means = if options.calendar_normalization {
+            compute_period_means(periods, exposure, &raw_losses)?
+        } else {
+            BTreeMap::new()
+        };
+        let (row_period_means, response) = apply_period_means(
+            periods,
+            &raw_ratios,
+            &period_means,
+            options.calendar_normalization,
+        )?;
+
+        let lags = build_lags(
+            accounts,
+            periods,
+            exposure,
+            &raw_losses,
+            &raw_ratios,
+            &response,
+            options.max_lags,
+        );
+
+        let standardization = compute_standardization(
+            accounts,
+            periods,
+            exposure,
+            is_train,
+            &lags,
+            options.exposure_bands,
+        )?;
+
+        Ok(assemble_panel(
+            input,
+            options,
+            accounts.to_vec(),
+            periods.to_vec(),
+            exposure.to_vec(),
+            values.to_vec(),
+            raw_losses,
+            raw_ratios,
+            response,
+            is_train.to_vec(),
+            period_means,
+            row_period_means,
+            lags,
+            standardization,
+        ))
+    }
+
+    /// Builds a panel for new observations (including unseen accounts) using
+    /// previously fitted [`PanelStandardization`] constants.
+    ///
+    /// Every row in the returned panel has `is_train == false`. Accounts seen
+    /// during training reuse their stored training mean exposure (and hence
+    /// their training exposure band and `log_account_mean_exposure_std`). An
+    /// account not present in `standardization.account_mean_exposures` uses the
+    /// mean of its positive exposures in the supplied table (which equals its
+    /// current exposure when scoring a single renewal row).
+    ///
+    /// When `options.calendar_normalization` is `true`:
+    /// - If `period_means` is `Some(map)`, each row and lag looks up its
+    ///   period's normaliser `μ_t` from `map` (failing if a period is absent or
+    ///   non-positive).
+    /// - If `period_means` is `None`, period means are computed from the
+    ///   supplied rows' exposure-weighted loss ratios.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_standardization(
+        accounts: &[String],
+        periods: &[i64],
+        exposure: &[f64],
+        values: &[f64],
+        input: ExperienceInput,
+        options: ExperiencePanelOptions,
+        standardization: PanelStandardization,
+        period_means: Option<&BTreeMap<i64, f64>>,
+    ) -> Result<Self> {
+        validate_options(options)?;
+        validate_table_inputs(accounts, periods, exposure, values, input)?;
+        if !(standardization.exposure_mean.is_finite() && standardization.exposure_mean > 0.0) {
+            return Err(Error::InvalidParameter {
+                name: "exposure_mean",
+                value: standardization.exposure_mean,
+                reason: "must be finite and positive",
+            });
+        }
+
+        let (raw_losses, raw_ratios) = derive_losses_and_ratios(exposure, values, input);
+        let period_means_map = if options.calendar_normalization {
+            match period_means {
+                Some(map) => {
+                    for (&p, &m) in map {
+                        if !m.is_finite() || m <= 0.0 {
+                            return Err(Error::Data(format!(
+                                "period mean for period {p} must be finite and positive, got {m}"
+                            )));
+                        }
+                    }
+                    map.clone()
+                }
+                None => compute_period_means(periods, exposure, &raw_losses)?,
+            }
+        } else {
+            BTreeMap::new()
+        };
+        let (row_period_means, response) = apply_period_means(
+            periods,
+            &raw_ratios,
+            &period_means_map,
+            options.calendar_normalization,
+        )?;
+
+        let lags = build_lags(
+            accounts,
+            periods,
+            exposure,
+            &raw_losses,
+            &raw_ratios,
+            &response,
+            options.max_lags,
+        );
+
+        let n = accounts.len();
+        Ok(assemble_panel(
+            input,
+            options,
+            accounts.to_vec(),
+            periods.to_vec(),
+            exposure.to_vec(),
+            values.to_vec(),
+            raw_losses,
+            raw_ratios,
+            response,
+            vec![false; n],
+            period_means_map,
+            row_period_means,
+            lags,
+            standardization,
+        ))
+    }
+
+    /// Number of rows in the panel.
+    pub fn n_rows(&self) -> usize {
+        self.accounts.len()
+    }
+
+    /// Lookback window `W`.
+    pub fn max_lags(&self) -> usize {
+        self.options.max_lags
+    }
+
+    /// Input semantic kind (`Ratio`, `Amount` or `Count`).
+    pub fn input(&self) -> ExperienceInput {
+        self.input
+    }
+
+    /// Panel options.
+    pub fn options(&self) -> ExperiencePanelOptions {
+        self.options
+    }
+
+    /// Whether calendar-period portfolio-mean normalisation is active.
+    pub fn calendar_normalization(&self) -> bool {
+        self.options.calendar_normalization
+    }
+
+    /// Account identifiers, one per row.
+    pub fn accounts(&self) -> &[String] {
+        &self.accounts
+    }
+
+    /// Integer periods, one per row.
+    pub fn periods(&self) -> &[i64] {
+        &self.periods
+    }
+
+    /// Exposure `E_it`, one per row.
+    pub fn exposure(&self) -> &[f64] {
+        &self.exposure
+    }
+
+    /// Training-row mask supplied at construction.
+    pub fn is_train(&self) -> &[bool] {
+        &self.is_train
+    }
+
+    /// Original input values as passed in (ratios, loss amounts or claim counts).
+    pub fn raw_values(&self) -> &[f64] {
+        &self.raw_values
+    }
+
+    /// Raw loss amounts or claim totals `C_it` (`r_it * E_it` for ratio inputs;
+    /// `0.0` where `E_it == 0`).
+    pub fn raw_losses(&self) -> &[f64] {
+        &self.raw_losses
+    }
+
+    /// Unnormalised loss ratios or claim rates `r_it` (`NaN` for zero-exposure
+    /// amount/count rows).
+    pub fn raw_ratios(&self) -> &[f64] {
+        &self.raw_ratios
+    }
+
+    /// Raw claim counts when constructed with [`ExperienceInput::Count`], or
+    /// `None` for ratio and amount panels.
+    pub fn counts(&self) -> Option<&[f64]> {
+        matches!(self.input, ExperienceInput::Count).then_some(self.raw_values.as_slice())
+    }
+
+    /// Target ratio on the modelling scale: `r_it / μ_t` when
+    /// `calendar_normalization` is `true`, otherwise `r_it`.
+    pub fn response(&self) -> &[f64] {
+        &self.response
+    }
+
+    /// Exposure-weighted portfolio mean `μ_t` by period (empty when
+    /// `calendar_normalization` is `false`).
+    pub fn period_means(&self) -> &BTreeMap<i64, f64> {
+        &self.period_means
+    }
+
+    /// Per-row period normaliser `μ_t` (all `1.0` when
+    /// `calendar_normalization` is `false`).
+    pub fn row_period_means(&self) -> &[f64] {
+        &self.row_period_means
+    }
+
+    /// Whether `(account, period - k)` was present in the panel for row `row`,
+    /// indexed by `k - 1` in `0..max_lags`.
+    pub fn lag_present(&self, row: usize) -> &[bool] {
+        let w = self.options.max_lags;
+        &self.lag_present[row * w..(row + 1) * w]
+    }
+
+    /// Time-aligned lag exposures `E_{i, t-k}` for row `row` (`0.0` for missing
+    /// periods), indexed by `k - 1`.
+    pub fn lag_exposures(&self, row: usize) -> &[f64] {
+        let w = self.options.max_lags;
+        &self.lag_exposures[row * w..(row + 1) * w]
+    }
+
+    /// Time-aligned lag losses/counts `C_{i, t-k}` for row `row` (`0.0` for
+    /// missing periods or zero-loss years), indexed by `k - 1`.
+    pub fn lag_losses(&self, row: usize) -> &[f64] {
+        let w = self.options.max_lags;
+        &self.lag_losses[row * w..(row + 1) * w]
+    }
+
+    /// Time-aligned unnormalised lag ratios `r_{i, t-k}` for row `row` (`NaN`
+    /// for missing periods or zero-exposure amount/count lags; `0.0` for
+    /// explicit zero-loss years), indexed by `k - 1`.
+    pub fn lag_ratios(&self, row: usize) -> &[f64] {
+        let w = self.options.max_lags;
+        &self.lag_ratios[row * w..(row + 1) * w]
+    }
+
+    /// Time-aligned lag ratios on the modelling scale (`r_{i, t-k} / μ_{t-k}`
+    /// when normalised, else `r_{i, t-k}`) for row `row`, indexed by `k - 1`.
+    pub fn lag_responses(&self, row: usize) -> &[f64] {
+        let w = self.options.max_lags;
+        &self.lag_responses[row * w..(row + 1) * w]
+    }
+
+    /// Flat row-major `n_rows x max_lags` lag presence slice.
+    pub fn lag_present_matrix(&self) -> &[bool] {
+        &self.lag_present
+    }
+
+    /// Flat row-major `n_rows x max_lags` lag exposure slice.
+    pub fn lag_exposures_matrix(&self) -> &[f64] {
+        &self.lag_exposures
+    }
+
+    /// Flat row-major `n_rows x max_lags` lag loss slice.
+    pub fn lag_losses_matrix(&self) -> &[f64] {
+        &self.lag_losses
+    }
+
+    /// Flat row-major `n_rows x max_lags` raw lag ratio slice.
+    pub fn lag_ratios_matrix(&self) -> &[f64] {
+        &self.lag_ratios
+    }
+
+    /// Flat row-major `n_rows x max_lags` modelling-scale lag ratio slice.
+    pub fn lag_responses_matrix(&self) -> &[f64] {
+        &self.lag_responses
+    }
+
+    /// Total lookback exposure `Ẽ_it = Σ_{k=1..W} E_{i, t-k}` (`0.0` when no
+    /// positive-exposure lags exist).
+    pub fn lookback_exposure(&self) -> &[f64] {
+        &self.lookback_exposure
+    }
+
+    /// Effective lookback history count `W_i`: number of lags in `1..=max_lags`
+    /// with strictly positive exposure.
+    pub fn lag_count(&self) -> &[usize] {
+        &self.lag_count
+    }
+
+    /// Total number of prior positive-exposure periods of the account before
+    /// `period` (`n_years_hist`).
+    pub fn prior_periods(&self) -> &[usize] {
+        &self.prior_periods
+    }
+
+    /// Flat (`λ = 1`) exposure-weighted average of lag responses over
+    /// `1..=max_lags` (`NaN` when `lookback_exposure == 0`).
+    pub fn past_average(&self) -> &[f64] {
+        &self.past_average
+    }
+
+    /// Flat (`λ = 1`) exposure-weighted average of raw unnormalised lag ratios
+    /// over `1..=max_lags` (`NaN` when `lookback_exposure == 0`).
+    pub fn past_raw_average(&self) -> &[f64] {
+        &self.past_raw_average
+    }
+
+    /// Rolling sample coefficient of variation (`sd / mean`, `ddof = 1`) of raw
+    /// lag ratios across positive-exposure lags in `1..=max_lags` (`NaN` when
+    /// fewer than 2 such lags exist or their mean is not positive).
+    pub fn cv(&self) -> &[f64] {
+        &self.cv
+    }
+
+    /// Mean-1 exposure case weights `E_it / mean_train(E)` (Morris 2026,
+    /// Section 2.1, at `ω = 1`).
+    pub fn exposure_weight(&self) -> &[f64] {
+        &self.exposure_weight
+    }
+
+    /// Training-standardised `ln(E_it)` (`NaN` where `E_it == 0`).
+    pub fn log_exposure_std(&self) -> &[f64] {
+        &self.log_exposure_std
+    }
+
+    /// Training-standardised `ln(Ẽ_it)` (`NaN` where `Ẽ_it == 0`, branched
+    /// explicitly without taking `ln(0)`).
+    pub fn log_lookback_exposure_std(&self) -> &[f64] {
+        &self.log_lookback_exposure_std
+    }
+
+    /// Training-standardised `lag_count` (`W_i`).
+    pub fn lag_count_std(&self) -> &[f64] {
+        &self.lag_count_std
+    }
+
+    /// Training-standardised `prior_periods` (`n_years_hist`).
+    pub fn prior_periods_std(&self) -> &[f64] {
+        &self.prior_periods_std
+    }
+
+    /// Training-standardised `cv` (`NaN` where `cv` is `NaN`).
+    pub fn cv_std(&self) -> &[f64] {
+        &self.cv_std
+    }
+
+    /// Training-standardised `period`.
+    pub fn period_std(&self) -> &[f64] {
+        &self.period_std
+    }
+
+    /// Account-level mean training exposure (or own mean positive exposure in
+    /// the panel for accounts unseen during training; `NaN` if none).
+    pub fn account_mean_exposure(&self) -> &[f64] {
+        &self.account_mean_exposure
+    }
+
+    /// Training-standardised `ln(account_mean_exposure)`.
+    pub fn log_account_mean_exposure_std(&self) -> &[f64] {
+        &self.log_account_mean_exposure_std
+    }
+
+    /// Exposure band index (`0..exposure_bands`) per row (`None` if account
+    /// mean exposure is undefined).
+    pub fn exposure_band_indices(&self) -> &[Option<usize>] {
+        &self.exposure_band_indices
+    }
+
+    /// Exposure band label per row (`""` when band is `None`).
+    pub fn exposure_band_labels(&self) -> &[String] {
+        &self.exposure_band_labels
+    }
+
+    /// Stored training-only standardisation constants.
+    pub fn standardization(&self) -> &PanelStandardization {
+        &self.standardization
+    }
+
+    /// Computes the arithmetic exposure-weighted EWMA experience
+    /// `f̂_i(λ) = Σ_{k=1..W} λ^(k-1) E_{i,t-k} r^*_{i,t-k} / Σ_{k=1..W} λ^(k-1) E_{i,t-k}`
+    /// on the modelling scale for a scalar decay `lambda` in `[0, 1]`.
+    ///
+    /// Missing periods contribute `0` to both numerator and denominator while
+    /// preserving the true lag exponent `k - 1`; explicit zero-loss years
+    /// contribute `0` to the numerator and `λ^(k-1) E_{i,t-k}` to the
+    /// denominator. Rows with zero effective denominator return `NaN`.
+    pub fn ewma_experience(&self, lambda: f64) -> Result<Vec<f64>> {
+        if !lambda.is_finite() || !(0.0..=1.0).contains(&lambda) {
+            return Err(Error::InvalidParameter {
+                name: "lambda",
+                value: lambda,
+                reason: "must be finite and in [0, 1]",
+            });
+        }
+        let n = self.n_rows();
+        let w = self.options.max_lags;
+        let mut weights = Vec::with_capacity(w);
+        let mut p = 1.0;
+        for _ in 0..w {
+            weights.push(p);
+            p *= lambda;
+        }
+        let mut out = Vec::with_capacity(n);
+        for row in 0..n {
+            let ex = self.lag_exposures(row);
+            let lr = self.lag_responses(row);
+            let mut num = 0.0;
+            let mut den = 0.0;
+            for k in 0..w {
+                if ex[k] > 0.0 {
+                    let wt = weights[k] * ex[k];
+                    num += wt * lr[k];
+                    den += wt;
+                }
+            }
+            out.push(if den > 0.0 { num / den } else { f64::NAN });
+        }
+        Ok(out)
+    }
+}
+
+/// Exposure-weighted MSE on the ratio (`MseScale::Ratio`) or log-ratio
+/// (`MseScale::Log`) scale:
+///
+/// - `MseScale::Ratio`: `Σ E_i (pred_i - actual_i)² / Σ E_i`
+/// - `MseScale::Log`: `Σ E_i (ln(pred_i) - ln(actual_i))² / Σ E_i`
+///
+/// Fails when slices differ in length or are empty, any exposure is negative
+/// or non-finite, total exposure is not positive, any value is non-finite, or
+/// (on `MseScale::Log`) any `actual` or `predicted` value is not strictly
+/// positive.
+pub fn weighted_mse(
+    actual: &[f64],
+    predicted: &[f64],
+    exposure: &[f64],
+    scale: MseScale,
+) -> Result<f64> {
+    validate_scoring_inputs(actual, predicted, exposure)?;
+    if matches!(scale, MseScale::Log) {
+        if let Some(&bad) = actual.iter().find(|&&v| v <= 0.0) {
+            return Err(Error::InvalidParameter {
+                name: "actual",
+                value: bad,
+                reason: "must be strictly positive for log-scale weighted MSE",
+            });
+        }
+        if let Some(&bad) = predicted.iter().find(|&&v| v <= 0.0) {
+            return Err(Error::InvalidParameter {
+                name: "predicted",
+                value: bad,
+                reason: "must be strictly positive for log-scale weighted MSE",
+            });
+        }
+    }
+    let mut num = 0.0;
+    let mut den = 0.0;
+    for i in 0..actual.len() {
+        let w = exposure[i];
+        if w > 0.0 {
+            let diff = match scale {
+                MseScale::Ratio => predicted[i] - actual[i],
+                MseScale::Log => predicted[i].ln() - actual[i].ln(),
+            };
+            num += w * diff * diff;
+            den += w;
+        }
+    }
+    Ok(num / den)
+}
+
+/// Exposure-weighted linear regression summary for one band (or overall).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandCalibrationSlope {
+    /// Band name (`"overall"` for the pooled regression).
+    pub band: String,
+    /// WLS slope of `actual` on `predicted` (ideal `1.0`; `< 1` indicates
+    /// over-crediting, `> 1` indicates under-crediting; `NaN` if predictor
+    /// variance is zero).
+    pub slope: f64,
+    /// WLS intercept (`NaN` if predictor variance is zero).
+    pub intercept: f64,
+    /// Exposure-weighted `R²` (`NaN` if predictor or response variance is zero).
+    pub r_squared: f64,
+    /// Number of observations in the band.
+    pub n_obs: usize,
+    /// Total exposure in the band.
+    pub total_exposure: f64,
+}
+
+/// Overall and per-band calibration slopes from [`calibration_slope`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibrationReport {
+    /// Overall exposure-weighted calibration regression.
+    pub overall: BandCalibrationSlope,
+    /// Per-band exposure-weighted calibration regressions, in order of first
+    /// appearance of non-empty band labels.
+    pub by_band: Vec<BandCalibrationSlope>,
+}
+
+/// Exposure-weighted calibration slope (WLS regression of `actual` on
+/// `predicted` with weights `exposure`), overall and optionally by band.
+///
+/// Fails on length mismatch, empty inputs, non-finite values, negative
+/// exposures or non-positive total exposure. When a band (or the full sample)
+/// has zero weighted variance in `predicted`, `slope`, `intercept` and
+/// `r_squared` are returned as `NaN` rather than failing.
+pub fn calibration_slope(
+    actual: &[f64],
+    predicted: &[f64],
+    exposure: &[f64],
+    bands: Option<&[&str]>,
+) -> Result<CalibrationReport> {
+    validate_scoring_inputs(actual, predicted, exposure)?;
+    let n = actual.len();
+    if let Some(b) = bands {
+        same_length(n, b.len(), "bands")?;
+    }
+    let all_idx: Vec<usize> = (0..n).collect();
+    let overall = weighted_ols_band("overall", &all_idx, predicted, actual, exposure);
+    let by_band = match bands {
+        None => Vec::new(),
+        Some(b) => {
+            let groups = group_band_indices(b);
+            groups
+                .into_iter()
+                .map(|(name, idx)| weighted_ols_band(&name, &idx, predicted, actual, exposure))
+                .collect()
+        }
+    };
+    Ok(CalibrationReport { overall, by_band })
+}
+
+/// Point estimate and percentile bootstrap confidence interval for one metric.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BootstrapInterval {
+    /// Point estimate on the observed sample.
+    pub estimate: f64,
+    /// Lower percentile endpoint (`NaN` when `valid_draws == 0`).
+    pub lower: f64,
+    /// Upper percentile endpoint (`NaN` when `valid_draws == 0`).
+    pub upper: f64,
+    /// Number of finite bootstrap draws contributing to `[lower, upper]`.
+    pub valid_draws: usize,
+}
+
+/// Held-out scoring metrics and account-level bootstrap intervals for one band
+/// (or overall).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandScore {
+    /// Band name (`"overall"` for the pooled score).
+    pub band: String,
+    /// Exposure-weighted MSE on the ratio scale.
+    pub wmse: BootstrapInterval,
+    /// Exposure-weighted MSE on the log-ratio scale (`NaN` if any positive-
+    /// exposure row has non-positive `actual` or `predicted`).
+    pub log_wmse: BootstrapInterval,
+    /// Normalised Gini (fraction in `[-1, 1]`, via
+    /// [`prospicio_models::metrics::normalized_gini`] on total losses
+    /// `actual * exposure` with `exposure` weights).
+    pub normalized_gini: BootstrapInterval,
+    /// Exposure-weighted calibration slope (WLS regression of `actual` on
+    /// `predicted`).
+    pub calibration_slope: BootstrapInterval,
+    /// Relative `wMSE` change `(wmse - ref_wmse) / ref_wmse` when a comparator
+    /// `reference` prediction vector is supplied (negative means improvement).
+    pub wmse_change_vs_reference: Option<BootstrapInterval>,
+    /// Number of observations in the band.
+    pub n_obs: usize,
+    /// Total exposure in the band.
+    pub total_exposure: f64,
+}
+
+/// Full held-out scoring report from [`score_predictions`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldOutScore {
+    /// Overall scores and bootstrap intervals.
+    pub overall: BandScore,
+    /// Per-band scores and bootstrap intervals, in order of first appearance
+    /// of non-empty band labels.
+    pub by_band: Vec<BandScore>,
+    /// Nominal bootstrap confidence level (e.g. `0.90` for a 90% interval).
+    pub level: f64,
+    /// Number of account-level bootstrap draws requested.
+    pub n_draws: usize,
+    /// Number of unique accounts resampled in each draw.
+    pub n_accounts: usize,
+    /// Seed passed to [`StreamRng`].
+    pub seed: u64,
+}
+
+/// Scores held-out predictions on `wMSE`, `log-wMSE`, normalised Gini,
+/// calibration slope and optional relative `wMSE` change against `reference`,
+/// overall and by band, with seeded account-level pairs bootstrap percentile
+/// intervals.
+///
+/// Resampling draws `n_accounts` unique accounts with replacement on each
+/// replication (using [`StreamRng::new(seed, 0)`] over sorted unique account
+/// labels so results are invariant to input row ordering) and keeps all rows
+/// belonging to each sampled account, preserving multi-period dependence within
+/// accounts (Morris 2026, Section 3.3). Passing `n_draws = 0` computes point
+/// estimates only (`lower = NaN`, `upper = NaN`, `valid_draws = 0`).
+#[allow(clippy::too_many_arguments)]
+pub fn score_predictions(
+    accounts: &[&str],
+    actual: &[f64],
+    predicted: &[f64],
+    exposure: &[f64],
+    bands: Option<&[&str]>,
+    reference: Option<&[f64]>,
+    n_draws: usize,
+    level: f64,
+    seed: u64,
+) -> Result<HeldOutScore> {
+    validate_scoring_inputs(actual, predicted, exposure)?;
+    let n = actual.len();
+    same_length(n, accounts.len(), "accounts")?;
+    if let Some(b) = bands {
+        same_length(n, b.len(), "bands")?;
+    }
+    if let Some(r) = reference {
+        same_length(n, r.len(), "reference")?;
+        if let Some(&bad) = r.iter().find(|&&v| !v.is_finite()) {
+            return Err(Error::InvalidParameter {
+                name: "reference",
+                value: bad,
+                reason: "must be finite",
+            });
+        }
+    }
+    if !level.is_finite() || !(level > 0.0 && level < 1.0) {
+        return Err(Error::InvalidParameter {
+            name: "level",
+            value: level,
+            reason: "must be in (0, 1)",
+        });
+    }
+
+    // Group row indices by unique account (sorted for order invariance).
+    let mut acct_map: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, &acct) in accounts.iter().enumerate() {
+        acct_map.entry(acct).or_default().push(i);
+    }
+    let account_rows: Vec<Vec<usize>> = acct_map.into_values().collect();
+    let n_accounts = account_rows.len();
+
+    // Map each row to an optional band index `0..n_bands`.
+    let (band_names, row_band_idx): (Vec<String>, Vec<Option<usize>>) = match bands {
+        None => (Vec::new(), vec![None; n]),
+        Some(b) => {
+            let mut names = Vec::new();
+            let mut lookup: HashMap<&str, usize> = HashMap::new();
+            let mut idx_per_row = Vec::with_capacity(n);
+            for &lbl in b {
+                if lbl.is_empty() {
+                    idx_per_row.push(None);
+                } else {
+                    let id = match lookup.get(lbl) {
+                        Some(&id) => id,
+                        None => {
+                            let id = names.len();
+                            names.push(lbl.to_string());
+                            lookup.insert(lbl, id);
+                            id
+                        }
+                    };
+                    idx_per_row.push(Some(id));
+                }
+            }
+            (names, idx_per_row)
+        }
+    };
+    let n_bands = band_names.len();
+
+    // Point estimates.
+    let all_idx: Vec<usize> = (0..n).collect();
+    let overall_pt = score_subset(&all_idx, actual, predicted, exposure, reference);
+    let mut band_pts = Vec::with_capacity(n_bands);
+    let mut band_counts = vec![0usize; n_bands];
+    let mut band_expos = vec![0.0f64; n_bands];
+    for b in 0..n_bands {
+        let idx: Vec<usize> = (0..n).filter(|&i| row_band_idx[i] == Some(b)).collect();
+        band_counts[b] = idx.len();
+        band_expos[b] = idx.iter().map(|&i| exposure[i]).sum();
+        band_pts.push(score_subset(&idx, actual, predicted, exposure, reference));
+    }
+
+    // Bootstrap storage: overall + per-band.
+    let mut overall_boot = BootDraws::with_capacity(n_draws, reference.is_some());
+    let mut band_boots: Vec<BootDraws> = (0..n_bands)
+        .map(|_| BootDraws::with_capacity(n_draws, reference.is_some()))
+        .collect();
+
+    if n_draws > 0 {
+        let mut rng = StreamRng::new(seed, 0);
+        let mut draw_idx = Vec::with_capacity(n);
+        let mut band_draw_idx: Vec<Vec<usize>> = (0..n_bands).map(|_| Vec::new()).collect();
+        for _ in 0..n_draws {
+            draw_idx.clear();
+            for v in &mut band_draw_idx {
+                v.clear();
+            }
+            for _ in 0..n_accounts {
+                let a = ((rng.next_open01() * n_accounts as f64) as usize).min(n_accounts - 1);
+                for &r in &account_rows[a] {
+                    draw_idx.push(r);
+                    if let Some(b) = row_band_idx[r] {
+                        band_draw_idx[b].push(r);
+                    }
+                }
+            }
+            overall_boot.push(score_subset(
+                &draw_idx, actual, predicted, exposure, reference,
+            ));
+            for b in 0..n_bands {
+                band_boots[b].push(score_subset(
+                    &band_draw_idx[b],
+                    actual,
+                    predicted,
+                    exposure,
+                    reference,
+                ));
+            }
+        }
+    }
+
+    let alpha = 1.0 - level;
+    let p_lo = alpha * 0.5;
+    let p_hi = 1.0 - p_lo;
+
+    let overall_expo: f64 = exposure.iter().sum();
+    let overall = overall_boot.finish("overall", overall_pt, n, overall_expo, p_lo, p_hi);
+    let by_band = band_names
+        .into_iter()
+        .enumerate()
+        .map(|(b, name)| {
+            band_boots[b].finish(
+                &name,
+                band_pts[b],
+                band_counts[b],
+                band_expos[b],
+                p_lo,
+                p_hi,
+            )
+        })
+        .collect();
+
+    Ok(HeldOutScore {
+        overall,
+        by_band,
+        level,
+        n_draws,
+        n_accounts,
+        seed,
+    })
+}
+
+/// Historical signal check summary for one exposure band (or overall), from
+/// [`signal_check`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalBand {
+    /// Band name (`"overall"` for the pooled regression).
+    pub band: String,
+    /// Exposure-weighted OLS slope of next-period ratio on flat (`λ = 1`)
+    /// exposure-weighted past average (`NaN` if predictor variance is zero).
+    pub slope: f64,
+    /// Exposure-weighted OLS intercept (`NaN` if predictor variance is zero).
+    pub intercept: f64,
+    /// Exposure-weighted `R²` (`NaN` if predictor or response variance is zero).
+    pub r_squared: f64,
+    /// Number of qualifying rows in the band.
+    pub n_obs: usize,
+    /// Total exposure of qualifying rows in the band.
+    pub total_exposure: f64,
+}
+
+/// Result of the pre-modelling historical signal check (Morris 2026, Section
+/// 3.2), returned by [`signal_check`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalCheck {
+    /// Overall exposure-weighted regression of next-period ratio on flat past
+    /// average.
+    pub overall: SignalBand,
+    /// Per-exposure-band regressions in the panel's exposure-band order.
+    pub by_band: Vec<SignalBand>,
+}
+
+/// Pre-modelling historical signal check (Morris 2026, Section 3.2):
+/// exposure-weighted OLS slope and `R²` of next-period ratio (`panel.response()`)
+/// on the flat (`λ = 1`) exposure-weighted past average (`panel.past_average()`),
+/// weighted by current-period exposure, overall and by exposure band.
+///
+/// When `training_only` is `true`, only training rows (`panel.is_train()`) are
+/// used. Rows with zero current exposure, zero lookback exposure, or non-finite
+/// response / past average are excluded. Fails when no qualifying rows remain.
+pub fn signal_check(panel: &ExperiencePanel, training_only: bool) -> Result<SignalCheck> {
+    let n = panel.n_rows();
+    let is_train = panel.is_train();
+    let exposure = panel.exposure();
+    let lookback = panel.lookback_exposure();
+    let response = panel.response();
+    let past = panel.past_average();
+    let band_indices = panel.exposure_band_indices();
+
+    let qualifying: Vec<usize> = (0..n)
+        .filter(|&i| {
+            (!training_only || is_train[i])
+                && exposure[i] > 0.0
+                && lookback[i] > 0.0
+                && response[i].is_finite()
+                && past[i].is_finite()
+        })
+        .collect();
+
+    if qualifying.is_empty() {
+        return Err(Error::Data(
+            "signal_check needs at least one qualifying row with positive exposure and lookback history"
+                .into(),
+        ));
+    }
+
+    let overall_cal = weighted_ols_band("overall", &qualifying, past, response, exposure);
+    let overall = SignalBand {
+        band: overall_cal.band,
+        slope: overall_cal.slope,
+        intercept: overall_cal.intercept,
+        r_squared: overall_cal.r_squared,
+        n_obs: overall_cal.n_obs,
+        total_exposure: overall_cal.total_exposure,
+    };
+
+    let by_band = panel
+        .standardization()
+        .exposure_band_names
+        .iter()
+        .enumerate()
+        .map(|(b, name)| {
+            let idx: Vec<usize> = qualifying
+                .iter()
+                .copied()
+                .filter(|&i| band_indices[i] == Some(b))
+                .collect();
+            let c = weighted_ols_band(name, &idx, past, response, exposure);
+            SignalBand {
+                band: c.band,
+                slope: c.slope,
+                intercept: c.intercept,
+                r_squared: c.r_squared,
+                n_obs: c.n_obs,
+                total_exposure: c.total_exposure,
+            }
+        })
+        .collect();
+
+    Ok(SignalCheck { overall, by_band })
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+struct LagArrays {
+    lag_present: Vec<bool>,
+    lag_exposures: Vec<f64>,
+    lag_losses: Vec<f64>,
+    lag_ratios: Vec<f64>,
+    lag_responses: Vec<f64>,
+    lookback_exposure: Vec<f64>,
+    lag_count: Vec<usize>,
+    prior_periods: Vec<usize>,
+    past_average: Vec<f64>,
+    past_raw_average: Vec<f64>,
+    cv: Vec<f64>,
+}
+
+fn validate_options(options: ExperiencePanelOptions) -> Result<()> {
+    if options.max_lags == 0 {
+        return Err(Error::InvalidParameter {
+            name: "max_lags",
+            value: 0.0,
+            reason: "must be at least 1",
+        });
+    }
+    if options.exposure_bands == 0 {
+        return Err(Error::InvalidParameter {
+            name: "exposure_bands",
+            value: 0.0,
+            reason: "must be at least 1",
+        });
+    }
+    Ok(())
+}
+
+fn same_length(expected: usize, actual: usize, name: &str) -> Result<()> {
+    if actual != expected {
+        return Err(Error::Data(format!(
+            "{name} has length {actual}, expected {expected}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_table_inputs(
+    accounts: &[String],
+    periods: &[i64],
+    exposure: &[f64],
+    values: &[f64],
+    input: ExperienceInput,
+) -> Result<()> {
+    let n = accounts.len();
+    if n == 0 {
+        return Err(Error::Data("ExperiencePanel needs at least one row".into()));
+    }
+    same_length(n, periods.len(), "periods")?;
+    same_length(n, exposure.len(), "exposure")?;
+    same_length(n, values.len(), "values")?;
+    let mut seen: HashMap<(&str, i64), usize> = HashMap::with_capacity(n);
+    for i in 0..n {
+        if !exposure[i].is_finite() || exposure[i] < 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "exposure",
+                value: exposure[i],
+                reason: "must be finite and non-negative",
+            });
+        }
+        if !values[i].is_finite() || values[i] < 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "values",
+                value: values[i],
+                reason: "must be finite and non-negative",
+            });
+        }
+        if matches!(input, ExperienceInput::Count) && values[i].fract() != 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "values",
+                value: values[i],
+                reason: "claim counts must be non-negative whole numbers",
+            });
+        }
+        if matches!(input, ExperienceInput::Amount | ExperienceInput::Count)
+            && exposure[i] == 0.0
+            && values[i] > 0.0
+        {
+            return Err(Error::Data(format!(
+                "row {i} (account {:?}, period {}) has positive {} ({}) with zero exposure",
+                accounts[i],
+                periods[i],
+                input.name(),
+                values[i]
+            )));
+        }
+        if let Some(prev) = seen.insert((accounts[i].as_str(), periods[i]), i) {
+            return Err(Error::Data(format!(
+                "duplicate (account, period) pair ({:?}, {}) at rows {prev} and {i}",
+                accounts[i], periods[i]
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn derive_losses_and_ratios(
+    exposure: &[f64],
+    values: &[f64],
+    input: ExperienceInput,
+) -> (Vec<f64>, Vec<f64>) {
+    let n = exposure.len();
+    let mut losses = Vec::with_capacity(n);
+    let mut ratios = Vec::with_capacity(n);
+    for i in 0..n {
+        let e = exposure[i];
+        let v = values[i];
+        match input {
+            ExperienceInput::Ratio => {
+                losses.push(if e > 0.0 { v * e } else { 0.0 });
+                ratios.push(v);
+            }
+            ExperienceInput::Amount | ExperienceInput::Count => {
+                losses.push(v);
+                ratios.push(if e > 0.0 { v / e } else { f64::NAN });
+            }
+        }
+    }
+    (losses, ratios)
+}
+
+fn compute_period_means(
+    periods: &[i64],
+    exposure: &[f64],
+    raw_losses: &[f64],
+) -> Result<BTreeMap<i64, f64>> {
+    let mut sums: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for i in 0..periods.len() {
+        let entry = sums.entry(periods[i]).or_insert((0.0, 0.0));
+        if exposure[i] > 0.0 {
+            entry.0 += raw_losses[i];
+            entry.1 += exposure[i];
+        }
+    }
+    let mut means = BTreeMap::new();
+    for (p, (loss_sum, expo_sum)) in sums {
+        if expo_sum <= 0.0 {
+            return Err(Error::Data(format!(
+                "calendar normalization requires positive total exposure in period {p}"
+            )));
+        }
+        let mu = loss_sum / expo_sum;
+        if !mu.is_finite() || mu <= 0.0 {
+            return Err(Error::Data(format!(
+                "calendar normalization requires a positive portfolio mean in period {p}, got {mu}"
+            )));
+        }
+        means.insert(p, mu);
+    }
+    Ok(means)
+}
+
+fn apply_period_means(
+    periods: &[i64],
+    raw_ratios: &[f64],
+    period_means: &BTreeMap<i64, f64>,
+    calendar_normalization: bool,
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    let n = periods.len();
+    let mut row_means = Vec::with_capacity(n);
+    let mut response = Vec::with_capacity(n);
+    for i in 0..n {
+        let mu = if calendar_normalization {
+            *period_means.get(&periods[i]).ok_or_else(|| {
+                Error::Data(format!(
+                    "missing period mean for period {} under calendar normalization",
+                    periods[i]
+                ))
+            })?
+        } else {
+            1.0
+        };
+        row_means.push(mu);
+        response.push(if raw_ratios[i].is_finite() {
+            raw_ratios[i] / mu
+        } else {
+            f64::NAN
+        });
+    }
+    Ok((row_means, response))
+}
+
+fn build_lags(
+    accounts: &[String],
+    periods: &[i64],
+    exposure: &[f64],
+    raw_losses: &[f64],
+    raw_ratios: &[f64],
+    response: &[f64],
+    max_lags: usize,
+) -> LagArrays {
+    let n = accounts.len();
+    let mut index: HashMap<(&str, i64), usize> = HashMap::with_capacity(n);
+    let mut by_account: HashMap<&str, Vec<i64>> = HashMap::new();
+    for i in 0..n {
+        index.insert((accounts[i].as_str(), periods[i]), i);
+        if exposure[i] > 0.0 {
+            by_account
+                .entry(accounts[i].as_str())
+                .or_default()
+                .push(periods[i]);
+        }
+    }
+    for ps in by_account.values_mut() {
+        ps.sort_unstable();
+    }
+
+    let total_cells = n * max_lags;
+    let mut lag_present = vec![false; total_cells];
+    let mut lag_exposures = vec![0.0; total_cells];
+    let mut lag_losses = vec![0.0; total_cells];
+    let mut lag_ratios = vec![f64::NAN; total_cells];
+    let mut lag_responses = vec![f64::NAN; total_cells];
+
+    let mut lookback_exposure = Vec::with_capacity(n);
+    let mut lag_count = Vec::with_capacity(n);
+    let mut prior_periods = Vec::with_capacity(n);
+    let mut past_average = Vec::with_capacity(n);
+    let mut past_raw_average = Vec::with_capacity(n);
+    let mut cv = Vec::with_capacity(n);
+
+    let mut hist_ratios = Vec::with_capacity(max_lags);
+    for i in 0..n {
+        let acct = accounts[i].as_str();
+        let t = periods[i];
+        let base = i * max_lags;
+
+        let mut expo_sum = 0.0;
+        let mut resp_num = 0.0;
+        let mut raw_num = 0.0;
+        let mut pos_lags = 0usize;
+        hist_ratios.clear();
+
+        for k in 1..=max_lags {
+            if let Some(prev_t) = t.checked_sub(k as i64)
+                && let Some(&j) = index.get(&(acct, prev_t))
+            {
+                let slot = base + (k - 1);
+                lag_present[slot] = true;
+                lag_exposures[slot] = exposure[j];
+                lag_losses[slot] = raw_losses[j];
+                lag_ratios[slot] = raw_ratios[j];
+                lag_responses[slot] = response[j];
+                if exposure[j] > 0.0 {
+                    expo_sum += exposure[j];
+                    resp_num += exposure[j] * response[j];
+                    raw_num += raw_losses[j];
+                    pos_lags += 1;
+                    if raw_ratios[j].is_finite() {
+                        hist_ratios.push(raw_ratios[j]);
+                    }
+                }
+            }
+        }
+
+        let prior = by_account
+            .get(acct)
+            .map_or(0, |ps| ps.partition_point(|&p| p < t));
+
+        lookback_exposure.push(expo_sum);
+        lag_count.push(pos_lags);
+        prior_periods.push(prior);
+        if expo_sum > 0.0 {
+            past_average.push(resp_num / expo_sum);
+            past_raw_average.push(raw_num / expo_sum);
+        } else {
+            past_average.push(f64::NAN);
+            past_raw_average.push(f64::NAN);
+        }
+        cv.push(sample_cv(&hist_ratios));
+    }
+
+    LagArrays {
+        lag_present,
+        lag_exposures,
+        lag_losses,
+        lag_ratios,
+        lag_responses,
+        lookback_exposure,
+        lag_count,
+        prior_periods,
+        past_average,
+        past_raw_average,
+        cv,
+    }
+}
+
+fn sample_cv(values: &[f64]) -> f64 {
+    if values.len() < 2 {
+        return f64::NAN;
+    }
+    let scale = sample_mean_sd(values.iter().copied());
+    if scale.mean > 0.0 && scale.sd.is_finite() {
+        scale.sd / scale.mean
+    } else {
+        f64::NAN
+    }
+}
+
+fn sample_mean_sd(iter: impl Iterator<Item = f64>) -> FeatureScale {
+    let vals: Vec<f64> = iter.filter(|v| v.is_finite()).collect();
+    let m = vals.len();
+    if m == 0 {
+        return FeatureScale {
+            mean: f64::NAN,
+            sd: f64::NAN,
+        };
+    }
+    let mean = vals.iter().sum::<f64>() / m as f64;
+    if m < 2 {
+        return FeatureScale { mean, sd: f64::NAN };
+    }
+    let ss: f64 = vals.iter().map(|&x| (x - mean) * (x - mean)).sum();
+    let sd = (ss / (m - 1) as f64).sqrt();
+    FeatureScale { mean, sd }
+}
+
+fn quantile_type7(sorted: &[f64], p: f64) -> f64 {
+    debug_assert!(!sorted.is_empty());
+    let m = sorted.len();
+    if m == 1 {
+        return sorted[0];
+    }
+    let h = p.clamp(0.0, 1.0) * (m - 1) as f64;
+    let lo = (h.floor() as usize).min(m - 1);
+    let hi = (h.ceil() as usize).min(m - 1);
+    let frac = h - lo as f64;
+    sorted[lo] + frac * (sorted[hi] - sorted[lo])
+}
+
+fn band_names_for(n_bands: usize) -> Vec<String> {
+    if n_bands == 3 {
+        vec!["Small".into(), "Mid".into(), "Large".into()]
+    } else {
+        (1..=n_bands).map(|k| format!("Band {k}")).collect()
+    }
+}
+
+fn compute_standardization(
+    accounts: &[String],
+    periods: &[i64],
+    exposure: &[f64],
+    is_train: &[bool],
+    lags: &LagArrays,
+    exposure_bands: usize,
+) -> Result<PanelStandardization> {
+    let n = accounts.len();
+    let log_exposure = sample_mean_sd(
+        (0..n)
+            .filter(|&i| is_train[i] && exposure[i] > 0.0)
+            .map(|i| exposure[i].ln()),
+    );
+    let log_lookback_exposure = sample_mean_sd(
+        (0..n)
+            .filter(|&i| is_train[i] && lags.lookback_exposure[i] > 0.0)
+            .map(|i| lags.lookback_exposure[i].ln()),
+    );
+    let lag_count = sample_mean_sd(
+        (0..n)
+            .filter(|&i| is_train[i])
+            .map(|i| lags.lag_count[i] as f64),
+    );
+    let prior_periods = sample_mean_sd(
+        (0..n)
+            .filter(|&i| is_train[i])
+            .map(|i| lags.prior_periods[i] as f64),
+    );
+    let cv = sample_mean_sd(
+        (0..n)
+            .filter(|&i| is_train[i] && lags.cv[i].is_finite())
+            .map(|i| lags.cv[i]),
+    );
+    let period = sample_mean_sd((0..n).filter(|&i| is_train[i]).map(|i| periods[i] as f64));
+
+    let train_count = is_train.iter().filter(|&&t| t).count();
+    let exposure_sum: f64 = (0..n).filter(|&i| is_train[i]).map(|i| exposure[i]).sum();
+    let exposure_mean = exposure_sum / train_count as f64;
+
+    // Mean training exposure per unique training account.
+    let mut acct_totals: BTreeMap<String, (f64, usize)> = BTreeMap::new();
+    for i in 0..n {
+        if is_train[i] {
+            let entry = acct_totals.entry(accounts[i].clone()).or_insert((0.0, 0));
+            entry.0 += exposure[i];
+            entry.1 += 1;
+        }
+    }
+    let mut account_mean_exposures = BTreeMap::new();
+    let mut positive_means = Vec::new();
+    for (acct, (sum, cnt)) in acct_totals {
+        let m = sum / cnt as f64;
+        account_mean_exposures.insert(acct, m);
+        if m > 0.0 {
+            positive_means.push(m);
+        }
+    }
+    positive_means.sort_by(f64::total_cmp);
+
+    let log_account_mean_exposure = sample_mean_sd(positive_means.iter().map(|&m| m.ln()));
+
+    let exposure_band_names = band_names_for(exposure_bands);
+    let mut exposure_band_breaks = Vec::with_capacity(exposure_bands.saturating_sub(1));
+    if !positive_means.is_empty() && exposure_bands > 1 {
+        for k in 1..exposure_bands {
+            let p = k as f64 / exposure_bands as f64;
+            exposure_band_breaks.push(quantile_type7(&positive_means, p));
+        }
+    }
+
+    Ok(PanelStandardization {
+        log_exposure,
+        log_lookback_exposure,
+        lag_count,
+        prior_periods,
+        cv,
+        period,
+        exposure_mean,
+        log_account_mean_exposure,
+        exposure_band_breaks,
+        exposure_band_names,
+        account_mean_exposures,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_panel(
+    input: ExperienceInput,
+    options: ExperiencePanelOptions,
+    accounts: Vec<String>,
+    periods: Vec<i64>,
+    exposure: Vec<f64>,
+    raw_values: Vec<f64>,
+    raw_losses: Vec<f64>,
+    raw_ratios: Vec<f64>,
+    response: Vec<f64>,
+    is_train: Vec<bool>,
+    period_means: BTreeMap<i64, f64>,
+    row_period_means: Vec<f64>,
+    lags: LagArrays,
+    standardization: PanelStandardization,
+) -> ExperiencePanel {
+    let n = accounts.len();
+
+    // Fallback mean positive exposure per account for accounts not present in training.
+    let mut fallback_totals: HashMap<&str, (f64, usize)> = HashMap::new();
+    for i in 0..n {
+        if !standardization
+            .account_mean_exposures
+            .contains_key(&accounts[i])
+            && exposure[i] > 0.0
+        {
+            let entry = fallback_totals
+                .entry(accounts[i].as_str())
+                .or_insert((0.0, 0));
+            entry.0 += exposure[i];
+            entry.1 += 1;
+        }
+    }
+
+    let mut exposure_weight = Vec::with_capacity(n);
+    let mut log_exposure_std = Vec::with_capacity(n);
+    let mut log_lookback_exposure_std = Vec::with_capacity(n);
+    let mut lag_count_std = Vec::with_capacity(n);
+    let mut prior_periods_std = Vec::with_capacity(n);
+    let mut cv_std = Vec::with_capacity(n);
+    let mut period_std = Vec::with_capacity(n);
+    let mut account_mean_exposure = Vec::with_capacity(n);
+    let mut log_account_mean_exposure_std = Vec::with_capacity(n);
+    let mut exposure_band_indices = Vec::with_capacity(n);
+    let mut exposure_band_labels = Vec::with_capacity(n);
+
+    for i in 0..n {
+        exposure_weight.push(exposure[i] / standardization.exposure_mean);
+        log_exposure_std.push(if exposure[i] > 0.0 {
+            standardization.log_exposure.standardize(exposure[i].ln())
+        } else {
+            f64::NAN
+        });
+        // Explicit branch on lookback_exposure > 0: never take ln(0).
+        log_lookback_exposure_std.push(if lags.lookback_exposure[i] > 0.0 {
+            standardization
+                .log_lookback_exposure
+                .standardize(lags.lookback_exposure[i].ln())
+        } else {
+            f64::NAN
+        });
+        lag_count_std.push(
+            standardization
+                .lag_count
+                .standardize(lags.lag_count[i] as f64),
+        );
+        prior_periods_std.push(
+            standardization
+                .prior_periods
+                .standardize(lags.prior_periods[i] as f64),
+        );
+        cv_std.push(standardization.cv.standardize(lags.cv[i]));
+        period_std.push(standardization.period.standardize(periods[i] as f64));
+
+        let ame = match standardization.account_mean_exposures.get(&accounts[i]) {
+            Some(&m) if m > 0.0 => m,
+            Some(_) => f64::NAN,
+            None => fallback_totals
+                .get(accounts[i].as_str())
+                .map_or(f64::NAN, |&(s, c)| s / c as f64),
+        };
+        account_mean_exposure.push(ame);
+        log_account_mean_exposure_std.push(if ame.is_finite() && ame > 0.0 {
+            standardization
+                .log_account_mean_exposure
+                .standardize(ame.ln())
+        } else {
+            f64::NAN
+        });
+        let b_idx = standardization.exposure_band_index(ame);
+        exposure_band_indices.push(b_idx);
+        exposure_band_labels.push(match b_idx {
+            Some(idx) => standardization.exposure_band_names[idx].clone(),
+            None => String::new(),
+        });
+    }
+
+    ExperiencePanel {
+        input,
+        options,
+        accounts,
+        periods,
+        exposure,
+        raw_values,
+        raw_losses,
+        raw_ratios,
+        response,
+        is_train,
+        period_means,
+        row_period_means,
+        lag_present: lags.lag_present,
+        lag_exposures: lags.lag_exposures,
+        lag_losses: lags.lag_losses,
+        lag_ratios: lags.lag_ratios,
+        lag_responses: lags.lag_responses,
+        lookback_exposure: lags.lookback_exposure,
+        lag_count: lags.lag_count,
+        prior_periods: lags.prior_periods,
+        past_average: lags.past_average,
+        past_raw_average: lags.past_raw_average,
+        cv: lags.cv,
+        exposure_weight,
+        log_exposure_std,
+        log_lookback_exposure_std,
+        lag_count_std,
+        prior_periods_std,
+        cv_std,
+        period_std,
+        account_mean_exposure,
+        log_account_mean_exposure_std,
+        exposure_band_indices,
+        exposure_band_labels,
+        standardization,
+    }
+}
+
+fn validate_scoring_inputs(actual: &[f64], predicted: &[f64], exposure: &[f64]) -> Result<()> {
+    let n = actual.len();
+    if n == 0 {
+        return Err(Error::Data("scoring requires at least one row".into()));
+    }
+    same_length(n, predicted.len(), "predicted")?;
+    same_length(n, exposure.len(), "exposure")?;
+    let mut total_w = 0.0;
+    for i in 0..n {
+        if !actual[i].is_finite() {
+            return Err(Error::InvalidParameter {
+                name: "actual",
+                value: actual[i],
+                reason: "must be finite",
+            });
+        }
+        if !predicted[i].is_finite() {
+            return Err(Error::InvalidParameter {
+                name: "predicted",
+                value: predicted[i],
+                reason: "must be finite",
+            });
+        }
+        if !exposure[i].is_finite() || exposure[i] < 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "exposure",
+                value: exposure[i],
+                reason: "must be finite and non-negative",
+            });
+        }
+        total_w += exposure[i];
+    }
+    if total_w <= 0.0 {
+        return Err(Error::InvalidParameter {
+            name: "exposure",
+            value: total_w,
+            reason: "total exposure must be positive",
+        });
+    }
+    Ok(())
+}
+
+fn group_band_indices(bands: &[&str]) -> Vec<(String, Vec<usize>)> {
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut lookup: HashMap<&str, usize> = HashMap::new();
+    for (i, &lbl) in bands.iter().enumerate() {
+        if lbl.is_empty() {
+            continue;
+        }
+        match lookup.get(lbl) {
+            Some(&pos) => groups[pos].1.push(i),
+            None => {
+                let pos = groups.len();
+                lookup.insert(lbl, pos);
+                groups.push((lbl.to_string(), vec![i]));
+            }
+        }
+    }
+    groups
+}
+
+fn weighted_ols_band(
+    band: &str,
+    indices: &[usize],
+    x: &[f64],
+    y: &[f64],
+    w: &[f64],
+) -> BandCalibrationSlope {
+    let n_obs = indices.len();
+    let mut sw = 0.0;
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    for &i in indices {
+        let wi = w[i];
+        if wi > 0.0 {
+            sw += wi;
+            sx += wi * x[i];
+            sy += wi * y[i];
+        }
+    }
+    if sw <= 0.0 {
+        return BandCalibrationSlope {
+            band: band.to_string(),
+            slope: f64::NAN,
+            intercept: f64::NAN,
+            r_squared: f64::NAN,
+            n_obs,
+            total_exposure: sw,
+        };
+    }
+    let mx = sx / sw;
+    let my = sy / sw;
+    let mut sxx = 0.0;
+    let mut syy = 0.0;
+    let mut sxy = 0.0;
+    for &i in indices {
+        let wi = w[i];
+        if wi > 0.0 {
+            let dx = x[i] - mx;
+            let dy = y[i] - my;
+            sxx += wi * dx * dx;
+            syy += wi * dy * dy;
+            sxy += wi * dx * dy;
+        }
+    }
+    if sxx <= 0.0 {
+        return BandCalibrationSlope {
+            band: band.to_string(),
+            slope: f64::NAN,
+            intercept: f64::NAN,
+            r_squared: f64::NAN,
+            n_obs,
+            total_exposure: sw,
+        };
+    }
+    let slope = sxy / sxx;
+    let intercept = my - slope * mx;
+    let r_squared = if syy > 0.0 {
+        let sse: f64 = indices
+            .iter()
+            .filter(|&&i| w[i] > 0.0)
+            .map(|&i| {
+                let err = y[i] - (intercept + slope * x[i]);
+                w[i] * err * err
+            })
+            .sum();
+        (1.0 - sse / syy).clamp(0.0, 1.0)
+    } else {
+        f64::NAN
+    };
+    BandCalibrationSlope {
+        band: band.to_string(),
+        slope,
+        intercept,
+        r_squared,
+        n_obs,
+        total_exposure: sw,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SubsetScores {
+    wmse: f64,
+    log_wmse: f64,
+    gini: f64,
+    slope: f64,
+    rel_change: Option<f64>,
+}
+
+fn score_subset(
+    indices: &[usize],
+    actual: &[f64],
+    predicted: &[f64],
+    exposure: &[f64],
+    reference: Option<&[f64]>,
+) -> SubsetScores {
+    let mut sw = 0.0;
+    let mut se = 0.0;
+    let mut log_se = 0.0;
+    let mut log_ok = true;
+    let mut ref_se = 0.0;
+
+    let mut pos_losses = Vec::with_capacity(indices.len());
+    let mut pos_preds = Vec::with_capacity(indices.len());
+    let mut pos_expos = Vec::with_capacity(indices.len());
+
+    for &i in indices {
+        let w = exposure[i];
+        if w > 0.0 {
+            let a = actual[i];
+            let p = predicted[i];
+            let d = p - a;
+            sw += w;
+            se += w * d * d;
+            if log_ok && a > 0.0 && p > 0.0 {
+                let ld = p.ln() - a.ln();
+                log_se += w * ld * ld;
+            } else {
+                log_ok = false;
+            }
+            if let Some(r) = reference {
+                let dr = r[i] - a;
+                ref_se += w * dr * dr;
+            }
+            pos_losses.push(a * w);
+            pos_preds.push(p);
+            pos_expos.push(w);
+        }
+    }
+
+    if sw <= 0.0 {
+        return SubsetScores {
+            wmse: f64::NAN,
+            log_wmse: f64::NAN,
+            gini: f64::NAN,
+            slope: f64::NAN,
+            rel_change: reference.map(|_| f64::NAN),
+        };
+    }
+
+    let wmse = se / sw;
+    let log_wmse = if log_ok { log_se / sw } else { f64::NAN };
+    let gini = normalized_gini(&pos_losses, &pos_preds, Some(&pos_expos)).unwrap_or(f64::NAN);
+    let slope = weighted_ols_band("", indices, predicted, actual, exposure).slope;
+    let rel_change = reference.map(|_| {
+        let ref_wmse = ref_se / sw;
+        if ref_wmse > 0.0 {
+            (wmse - ref_wmse) / ref_wmse
+        } else {
+            f64::NAN
+        }
+    });
+
+    SubsetScores {
+        wmse,
+        log_wmse,
+        gini,
+        slope,
+        rel_change,
+    }
+}
+
+struct BootDraws {
+    wmse: Vec<f64>,
+    log_wmse: Vec<f64>,
+    gini: Vec<f64>,
+    slope: Vec<f64>,
+    rel_change: Option<Vec<f64>>,
+}
+
+impl BootDraws {
+    fn with_capacity(n: usize, has_ref: bool) -> Self {
+        Self {
+            wmse: Vec::with_capacity(n),
+            log_wmse: Vec::with_capacity(n),
+            gini: Vec::with_capacity(n),
+            slope: Vec::with_capacity(n),
+            rel_change: has_ref.then(|| Vec::with_capacity(n)),
+        }
+    }
+
+    fn push(&mut self, s: SubsetScores) {
+        if s.wmse.is_finite() {
+            self.wmse.push(s.wmse);
+        }
+        if s.log_wmse.is_finite() {
+            self.log_wmse.push(s.log_wmse);
+        }
+        if s.gini.is_finite() {
+            self.gini.push(s.gini);
+        }
+        if s.slope.is_finite() {
+            self.slope.push(s.slope);
+        }
+        if let (Some(dst), Some(v)) = (&mut self.rel_change, s.rel_change)
+            && v.is_finite()
+        {
+            dst.push(v);
+        }
+    }
+
+    fn interval(estimate: f64, draws: &mut [f64], p_lo: f64, p_hi: f64) -> BootstrapInterval {
+        if draws.is_empty() {
+            return BootstrapInterval {
+                estimate,
+                lower: f64::NAN,
+                upper: f64::NAN,
+                valid_draws: 0,
+            };
+        }
+        draws.sort_by(f64::total_cmp);
+        BootstrapInterval {
+            estimate,
+            lower: quantile_type7(draws, p_lo),
+            upper: quantile_type7(draws, p_hi),
+            valid_draws: draws.len(),
+        }
+    }
+
+    fn finish(
+        &mut self,
+        band: &str,
+        pt: SubsetScores,
+        n_obs: usize,
+        total_exposure: f64,
+        p_lo: f64,
+        p_hi: f64,
+    ) -> BandScore {
+        let wmse_change_vs_reference = match (&mut self.rel_change, pt.rel_change) {
+            (Some(draws), Some(est)) => Some(Self::interval(est, draws, p_lo, p_hi)),
+            _ => None,
+        };
+        BandScore {
+            band: band.to_string(),
+            wmse: Self::interval(pt.wmse, &mut self.wmse, p_lo, p_hi),
+            log_wmse: Self::interval(pt.log_wmse, &mut self.log_wmse, p_lo, p_hi),
+            normalized_gini: Self::interval(pt.gini, &mut self.gini, p_lo, p_hi),
+            calibration_slope: Self::interval(pt.slope, &mut self.slope, p_lo, p_hi),
+            wmse_change_vs_reference,
+            n_obs,
+            total_exposure,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    #[test]
+    fn time_aligned_lags_distinguish_missing_periods_from_explicit_zeros() {
+        // Account A has periods 2000 (loss 100, E=100 -> r=1.0),
+        // 2001 (explicit zero loss: loss 0, E=100 -> r=0.0),
+        // 2002 is MISSING,
+        // 2003 (loss 50, E=100 -> r=0.5).
+        let accounts = s(&["A", "A", "A", "B", "B"]);
+        let periods = [2000, 2001, 2003, 2001, 2002];
+        let exposure = [100.0, 100.0, 100.0, 200.0, 200.0];
+        let amounts = [100.0, 0.0, 50.0, 120.0, 140.0];
+        let is_train = [false, true, true, false, true];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &amounts,
+            ExperienceInput::Amount,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(4),
+        )
+        .unwrap();
+
+        // Row 2 is (A, 2003):
+        // lag 1 (2002) is MISSING -> present=false, expo=0, ratio=NaN
+        // lag 2 (2001) is EXPLICIT ZERO -> present=true, expo=100, loss=0, ratio=0.0
+        // lag 3 (2000) is PRESENT -> present=true, expo=100, loss=100, ratio=1.0
+        // lag 4 (1999) is MISSING
+        assert_eq!(panel.lag_present(2), &[false, true, true, false]);
+        assert_eq!(panel.lag_exposures(2), &[0.0, 100.0, 100.0, 0.0]);
+        assert_eq!(panel.lag_losses(2), &[0.0, 0.0, 100.0, 0.0]);
+        assert!(panel.lag_ratios(2)[0].is_nan());
+        assert_eq!(panel.lag_ratios(2)[1], 0.0);
+        assert_eq!(panel.lag_ratios(2)[2], 1.0);
+        assert!(panel.lag_ratios(2)[3].is_nan());
+
+        // Lookback exposure includes explicit zero year (100 + 100 = 200).
+        assert_eq!(panel.lookback_exposure()[2], 200.0);
+        assert_eq!(panel.lag_count()[2], 2);
+        // Flat past average: (0*100 + 1*100) / (100 + 100) = 0.5 (zero year NOT dropped!).
+        assert!((panel.past_average()[2] - 0.5).abs() < 1e-15);
+
+        // With decay lambda = 0.5:
+        // lag 2 gets weight 0.5^1 * 100 = 50 (ratio 0.0)
+        // lag 3 gets weight 0.5^2 * 100 = 25 (ratio 1.0)
+        // EWMA = (0 + 25) / (50 + 25) = 1/3.
+        let ewma = panel.ewma_experience(0.5).unwrap();
+        assert!((ewma[2] - 1.0 / 3.0).abs() < 1e-15);
+
+        // One-lag observation: Row 1 is (A, 2001) with only lag 1 (2000), KEPT!
+        assert_eq!(panel.lag_count()[1], 1);
+        assert_eq!(panel.lookback_exposure()[1], 100.0);
+        assert!((panel.past_average()[1] - 1.0).abs() < 1e-15);
+        assert!(panel.cv()[1].is_nan()); // < 2 lags
+
+        // Row 4 is (B, 2002) with only lag 1 (2001), KEPT!
+        assert_eq!(panel.lag_count()[4], 1);
+        assert_eq!(panel.lookback_exposure()[4], 200.0);
+        assert!((panel.past_average()[4] - 0.6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn ratio_amount_and_count_inputs_keep_distinct_semantics() {
+        let accounts = s(&["A", "A", "B", "B"]);
+        let periods = [2020, 2021, 2020, 2021];
+        let exposure = [10.0, 20.0, 5.0, 10.0];
+        let counts = [2.0, 6.0, 0.0, 3.0];
+        let ratios = [0.2, 0.3, 0.0, 0.3];
+        let is_train = [false, true, false, true];
+
+        let p_count = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &counts,
+            ExperienceInput::Count,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap();
+        assert_eq!(p_count.input(), ExperienceInput::Count);
+        assert_eq!(p_count.counts(), Some(counts.as_slice()));
+        assert_eq!(p_count.raw_losses(), counts.as_slice());
+        assert!((p_count.raw_ratios()[0] - 0.2).abs() < 1e-15);
+        assert_eq!(p_count.raw_ratios()[2], 0.0);
+
+        let p_amount = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &counts,
+            ExperienceInput::Amount,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap();
+        assert_eq!(p_amount.input(), ExperienceInput::Amount);
+        assert_eq!(p_amount.counts(), None);
+
+        let p_ratio = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &ratios,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap();
+        assert_eq!(p_ratio.input(), ExperienceInput::Ratio);
+        assert_eq!(p_ratio.counts(), None);
+        assert!((p_ratio.raw_losses()[1] - 6.0).abs() < 1e-15);
+
+        // Fractional count is rejected for Count input.
+        let err = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &[1.5, 2.0, 0.0, 1.0],
+            ExperienceInput::Count,
+            &is_train,
+            ExperiencePanelOptions::new(),
+        );
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn zero_exposure_and_zero_lookback_branch_without_log_zero() {
+        // Account A has period 2000 with exposure=0, loss=0, and period 2001 with exposure=50, loss=25.
+        // Account B has periods 2000 (E=100, loss=60) and 2001 (E=100, loss=70).
+        let accounts = s(&["A", "A", "B", "B"]);
+        let periods = [2000, 2001, 2000, 2001];
+        let exposure = [0.0, 50.0, 100.0, 100.0];
+        let amounts = [0.0, 25.0, 60.0, 70.0];
+        let is_train = [false, true, false, true];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &amounts,
+            ExperienceInput::Amount,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap();
+
+        // Row 0 (A, 2000): exposure = 0 -> ratio NaN, log_exposure_std NaN, lookback = 0 -> log_lookback_exposure_std NaN.
+        assert!(panel.raw_ratios()[0].is_nan());
+        assert!(panel.log_exposure_std()[0].is_nan());
+        assert_eq!(panel.lookback_exposure()[0], 0.0);
+        assert!(panel.log_lookback_exposure_std()[0].is_nan());
+
+        // Row 1 (A, 2001): lag 1 (2000) was present with exposure = 0 -> lookback_exposure = 0, lag_count = 0, past_average = NaN.
+        assert!(panel.lag_present(1)[0]);
+        assert_eq!(panel.lag_exposures(1)[0], 0.0);
+        assert_eq!(panel.lookback_exposure()[1], 0.0);
+        assert_eq!(panel.lag_count()[1], 0);
+        assert!(panel.past_average()[1].is_nan());
+        assert!(panel.log_lookback_exposure_std()[1].is_nan());
+
+        // Positive loss with zero exposure must fail for Amount and Count.
+        assert!(
+            ExperiencePanel::new(
+                &accounts,
+                &periods,
+                &exposure,
+                &[1.0, 25.0, 60.0, 70.0],
+                ExperienceInput::Amount,
+                &is_train,
+                ExperiencePanelOptions::new(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn standardization_is_training_only_and_scores_unseen_accounts() {
+        let accounts = s(&["A", "A", "A", "B", "B", "B"]);
+        let periods = [2000, 2001, 2002, 2000, 2001, 2002];
+        let exposure = [100.0, 100.0, 10_000.0, 400.0, 400.0, 50_000.0];
+        let ratios = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+        let is_train = [false, true, false, false, true, false];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &ratios,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(2),
+        )
+        .unwrap();
+
+        // Only rows 1 (E=100) and 4 (E=400) are training rows!
+        let std = panel.standardization();
+        let expected_mean = (100f64.ln() + 400f64.ln()) / 2.0;
+        let expected_sd = ((100f64.ln() - expected_mean).powi(2) * 2.0).sqrt();
+        assert!((std.log_exposure.mean - expected_mean).abs() < 1e-12);
+        assert!((std.log_exposure.sd - expected_sd).abs() < 1e-12);
+        assert!((std.exposure_mean - 250.0).abs() < 1e-12);
+        // Huge 2002 test exposures did NOT leak into training stats.
+        assert_eq!(std.account_mean_exposures["A"], 100.0);
+        assert_eq!(std.account_mean_exposures["B"], 400.0);
+
+        // Score an unseen account C using the frozen training standardization.
+        let new_panel = ExperiencePanel::from_standardization(
+            &s(&["C", "C"]),
+            &[2001, 2002],
+            &[200.0, 200.0],
+            &[0.55, 0.65],
+            ExperienceInput::Ratio,
+            ExperiencePanelOptions::new().max_lags(2),
+            std.clone(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(new_panel.is_train(), &[false, false]);
+        assert!((new_panel.account_mean_exposure()[1] - 200.0).abs() < 1e-12);
+        assert!(
+            (new_panel.log_exposure_std()[1] - std.log_exposure.standardize(200f64.ln())).abs()
+                < 1e-12
+        );
+        assert_eq!(new_panel.lag_count()[1], 1);
+    }
+
+    #[test]
+    fn calendar_normalization_scales_response_and_lags_by_period_mean() {
+        let accounts = s(&["A", "A", "B", "B"]);
+        let periods = [2000, 2001, 2000, 2001];
+        let exposure = [100.0, 100.0, 300.0, 300.0];
+        // Period 2000: losses 50 + 300 = 350, expo = 400 -> mu_2000 = 0.875.
+        // Period 2001: losses 100 + 150 = 250, expo = 400 -> mu_2001 = 0.625.
+        let ratios = [0.5, 1.0, 1.0, 0.5];
+        let is_train = [false, true, false, true];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &ratios,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new()
+                .max_lags(2)
+                .calendar_normalization(true),
+        )
+        .unwrap();
+
+        assert!((panel.period_means()[&2000] - 0.875).abs() < 1e-15);
+        assert!((panel.period_means()[&2001] - 0.625).abs() < 1e-15);
+        assert!((panel.response()[1] - 1.0 / 0.625).abs() < 1e-15);
+        assert!((panel.lag_responses(1)[0] - 0.5 / 0.875).abs() < 1e-15);
+        assert!((panel.past_average()[1] - 0.5 / 0.875).abs() < 1e-15);
+        assert!((panel.past_raw_average()[1] - 0.5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn scoring_metrics_and_bootstrap_are_exact_and_reproducible() {
+        let accounts = ["A", "A", "B", "B", "C", "C"];
+        let actual = [0.4, 0.5, 0.8, 0.9, 1.2, 1.4];
+        let predicted = [0.45, 0.55, 0.75, 0.85, 1.15, 1.35];
+        let reference = [0.85; 6];
+        let exposure = [10.0, 10.0, 20.0, 20.0, 30.0, 30.0];
+        let bands = ["Small", "Small", "Mid", "Mid", "Large", "Large"];
+
+        // Constant error of ±0.05 -> wMSE = 0.0025 exactly.
+        let m = weighted_mse(&actual, &predicted, &exposure, MseScale::Ratio).unwrap();
+        assert!((m - 0.0025).abs() < 1e-15);
+
+        let lm = weighted_mse(&actual, &predicted, &exposure, MseScale::Log).unwrap();
+        let expected_lm: f64 = actual
+            .iter()
+            .zip(&predicted)
+            .zip(&exposure)
+            .map(|((&a, &p), &w)| w * (p.ln() - a.ln()).powi(2))
+            .sum::<f64>()
+            / exposure.iter().sum::<f64>();
+        assert!((lm - expected_lm).abs() < 1e-15);
+
+        // Log-scale rejects non-positive ratios.
+        assert!(weighted_mse(&[0.0, 0.5], &[0.5, 0.5], &[1.0, 1.0], MseScale::Log).is_err());
+
+        let cal = calibration_slope(&actual, &predicted, &exposure, Some(&bands)).unwrap();
+        assert_eq!(cal.by_band.len(), 3);
+        assert!((cal.by_band[0].slope - 1.0).abs() < 1e-12);
+
+        let s1 = score_predictions(
+            &accounts,
+            &actual,
+            &predicted,
+            &exposure,
+            Some(&bands),
+            Some(&reference),
+            200,
+            0.90,
+            42,
+        )
+        .unwrap();
+        let s2 = score_predictions(
+            &accounts,
+            &actual,
+            &predicted,
+            &exposure,
+            Some(&bands),
+            Some(&reference),
+            200,
+            0.90,
+            42,
+        )
+        .unwrap();
+        assert_eq!(s1, s2);
+        assert_eq!(s1.n_accounts, 3);
+        assert!((s1.overall.wmse.estimate - 0.0025).abs() < 1e-15);
+        assert!(s1.overall.wmse.lower <= s1.overall.wmse.upper);
+        assert!(s1.overall.wmse_change_vs_reference.unwrap().estimate < 0.0);
+    }
+
+    #[test]
+    fn signal_check_recovers_exact_linear_relationship() {
+        // y_t = 0.2 + 0.8 * past_avg for every account/period.
+        let accounts = s(&["A", "A", "B", "B", "C", "C"]);
+        let periods = [2000, 2001, 2000, 2001, 2000, 2001];
+        let exposure = [100.0, 100.0, 500.0, 500.0, 2000.0, 2000.0];
+        let ratios = [
+            0.5,
+            0.2 + 0.8 * 0.5,
+            1.0,
+            0.2 + 0.8 * 1.0,
+            1.5,
+            0.2 + 0.8 * 1.5,
+        ];
+        let is_train = [false, true, false, true, false, true];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &ratios,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+        )
+        .unwrap();
+
+        let sig = signal_check(&panel, true).unwrap();
+        assert!((sig.overall.slope - 0.8).abs() < 1e-12);
+        assert!((sig.overall.intercept - 0.2).abs() < 1e-12);
+        assert!((sig.overall.r_squared - 1.0).abs() < 1e-12);
+        assert_eq!(sig.overall.n_obs, 3);
+    }
+}

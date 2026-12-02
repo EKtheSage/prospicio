@@ -81,6 +81,8 @@ calendar_index_value_rust <- function(first, values, rate, months) rust_native_r
 
 calendar_windows_rust <- function(first_year, last_year, by) rust_native_result(.Call(wrap__calendar_windows_rust, first_year, last_year, by))
 
+calibration_slope_rust <- function(actual, predicted, exposure, bands) rust_native_result(.Call(wrap__calibration_slope_rust, actual, predicted, exposure, bands))
+
 cann_fit_design <- function(x, names, y, offset, weights, family_name, link_name, power, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience) rust_native_result(.Call(wrap__cann_fit_design, x, names, y, offset, weights, family_name, link_name, power, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience))
 
 case_adequacy_rust <- function(triangle, incurred, paid, open_counts, trend, max_age) rust_native_result(.Call(wrap__case_adequacy_rust, triangle, incurred, paid, open_counts, trend, max_age))
@@ -254,6 +256,8 @@ excess_layer_share_rust <- function(severity, attachment, limit) rust_native_res
 excess_pattern_rust <- function(triangle, column, attachment, limit, kind, ultimate, ground_up_cap, threshold, alpha_ages, alphas, ultimate_alpha, base_attachment, base_limit, counts, tail) rust_native_result(.Call(wrap__excess_pattern_rust, triangle, column, attachment, limit, kind, ultimate, ground_up_cap, threshold, alpha_ages, alphas, ultimate_alpha, base_attachment, base_limit, counts, tail))
 
 expectreg_fit_design <- function(x, names, y, offset, weights, tau, lambda, penalty) rust_native_result(.Call(wrap__expectreg_fit_design, x, names, y, offset, weights, tau, lambda, penalty))
+
+experience_panel_rust <- function(accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands) rust_native_result(.Call(wrap__experience_panel_rust, accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands))
 
 experience_ratio_modification_rust <- function(subject_loss_cost, unreported_share, detrend_factor, year, loss, alae, maximum_single_limit, expected_ratio, credibility) rust_native_result(.Call(wrap__experience_ratio_modification_rust, subject_loss_cost, unreported_share, detrend_factor, year, loss, alae, maximum_single_limit, expected_ratio, credibility))
 
@@ -597,6 +601,8 @@ round_premium_rust <- function(premium) .Call(wrap__round_premium_rust, premium)
 
 schedule_trend_rust <- function(years, trend_years, trend_rates, inception, basis, kind, cutoff, before) rust_native_result(.Call(wrap__schedule_trend_rust, years, trend_years, trend_rates, inception, basis, kind, cutoff, before))
 
+score_predictions_rust <- function(accounts, actual, predicted, exposure, bands, reference, n_draws, level, seed) rust_native_result(.Call(wrap__score_predictions_rust, accounts, actual, predicted, exposure, bands, reference, n_draws, level, seed))
+
 separation_fit_rust <- function(triangle, column, keys, values, kind, normaliser, future, rate, first, index_values, index_rate, trend_periods) rust_native_result(.Call(wrap__separation_fit_rust, triangle, column, keys, values, kind, normaliser, future, rate, first, index_values, index_rate, trend_periods))
 
 separation_glm_rust <- function(triangle, column, normaliser, future, rate, first, index_values, index_rate, trend_periods) rust_native_result(.Call(wrap__separation_glm_rust, triangle, column, normaliser, future, rate, first, index_values, index_rate, trend_periods))
@@ -672,6 +678,8 @@ vif_rust <- function(x, names) rust_native_result(.Call(wrap__vif_rust, x, names
 vine_fit_rust <- function(data, n, matrix, families, criterion, independence_test, trunc_level) rust_native_result(.Call(wrap__vine_fit_rust, data, n, matrix, families, criterion, independence_test, trunc_level))
 
 vuong_rust <- function(a, b, k_a, k_b) rust_native_result(.Call(wrap__vuong_rust, a, b, k_a, k_b))
+
+weighted_mse_rust <- function(actual, predicted, exposure, scale) rust_native_result(.Call(wrap__weighted_mse_rust, actual, predicted, exposure, scale))
 
 weighted_quantile_rust <- function(y, w, alpha) rust_native_result(.Call(wrap__weighted_quantile_rust, y, w, alpha))
 
@@ -2724,6 +2732,22 @@ ExpectregModel$to_json <- function() .Call(wrap__ExpectregModel__to_json, self)
 
 #' @export
 `[[.ExpectregModel` <- `$.ExpectregModel`
+
+ExperiencePanelPtr <- new.env(parent = emptyenv())
+
+ExperiencePanelPtr$ewma_experience <- function(decay) rust_native_result(.Call(wrap__ExperiencePanelPtr__ewma_experience, self, decay))
+
+ExperiencePanelPtr$score_new <- function(accounts, periods, exposure, values, input, period_mean_periods, period_mean_values) rust_native_result(.Call(wrap__ExperiencePanelPtr__score_new, self, accounts, periods, exposure, values, input, period_mean_periods, period_mean_values))
+
+ExperiencePanelPtr$signal_check <- function(training_only) rust_native_result(.Call(wrap__ExperiencePanelPtr__signal_check, self, training_only))
+
+ExperiencePanelPtr$values <- function() .Call(wrap__ExperiencePanelPtr__values, self)
+
+#' @export
+`$.ExperiencePanelPtr` <- function (self, name) { func <- ExperiencePanelPtr[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.ExperiencePanelPtr` <- `$.ExperiencePanelPtr`
 
 ExponentialDist <- new.env(parent = emptyenv())
 

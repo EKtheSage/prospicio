@@ -10,3 +10,6 @@ Finished items are in [done/models.md](done/models.md), which agents read when t
 
 - [survival-models] survival models, parked with claim-level reserving by the user on 2026-10-29 until the user has researched how to approach them; no lane works on them until the user picks them up (`docs/design/models.md`)
 - [triangle-design-bridge] The triangle-to-design bridge and the diagonal backtest stay in the Reserving lane
+- #1234 Logistic credibility joint fit (gamma, features on Z and decay rate, MAP; `docs/design/logistic-credibility.md`, part of #1232)
+- #1235 Logistic credibility count and Tweedie likelihoods, dispersion by exposure and profile intervals (`docs/design/logistic-credibility.md`, part of #1232)
+- #1236 Logistic credibility NUTS Bayesian fit with posterior of Z, conservative rate and predictive intervals (`docs/design/logistic-credibility.md`, part of #1232)
