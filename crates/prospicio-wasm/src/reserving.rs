@@ -7,6 +7,7 @@ use crate::convert::{
 use crate::predictive::Predictive;
 use js_sys::{Array, Float64Array};
 use prospicio_reserving as core;
+use prospicio_reserving::completed::level_name;
 use prospicio_reserving::{
     CellStatus, CompletedTriangle, DevelopmentColumn, Grain, Long, Month, ReserveFit, SegmentFits,
 };
@@ -458,7 +459,7 @@ fn optional_cells(values: Option<&[Option<f64>]>) -> JsValue {
 fn completed_segment(key_names: &[String], label: &core::Label, c: &CompletedTriangle) -> JsValue {
     let mut keys = Obj::new();
     for (name, part) in key_names.iter().zip(label.parts()) {
-        keys = keys.set(name, part.as_str());
+        keys = keys.own(name, part.as_str());
     }
     let (n_origins, n_ages) = (c.origins.len(), c.development.len());
     let incremental: Vec<f64> = (0..n_origins)
@@ -506,18 +507,38 @@ fn completed_segment(key_names: &[String], label: &core::Label, c: &CompletedTri
         .done()
 }
 
-/// Every segment's completed triangle: `{ segments, cells }`.
-fn completed(fits: &SegmentFits<CompletedTriangle>) -> JsValue {
+/// Every segment's completed triangle: `{ segments, cells }`. A key
+/// column named as a column of the long table (`origin`, `age`, `value`,
+/// `incremental`, `projected`, `rmsep`, `std_dev` or a percentile's `q..`)
+/// is an error naming both, since one would overwrite the other in
+/// `cells`; `what` names the call.
+fn completed(fits: &SegmentFits<CompletedTriangle>, what: &str) -> Result<JsValue, JsError> {
+    let long = fits.to_long();
+    let columns: Vec<&str> = ["origin", "age"]
+        .into_iter()
+        .chain(long.values.iter().map(|(name, _)| name.as_str()))
+        .collect();
+    if let Some(key) = fits
+        .key_names
+        .iter()
+        .find(|k| columns.contains(&k.as_str()))
+    {
+        return Err(JsError::new(&format!(
+            "{what}: the key column {key:?} has the name of a column of the completed triangle's \
+             long table ({}): rename the key",
+            columns.join(", ")
+        )));
+    }
     let segments: Array = fits
         .labels
         .iter()
         .zip(&fits.fits)
         .map(|(label, c)| completed_segment(&fits.key_names, label, c))
         .collect();
-    Obj::new()
+    Ok(Obj::new()
         .set("segments", segments)
-        .set("cells", table(&fits.to_long()))
-        .done()
+        .set("cells", table(&long))
+        .done())
 }
 
 /// The chain ladder's completed triangle of `column` in every segment of
@@ -553,7 +574,7 @@ fn completed(fits: &SegmentFits<CompletedTriangle>) -> JsValue {
 pub fn completed_chain_ladder(
     triangle: &Triangle,
     column: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "any")] options: JsValue,
 ) -> Result<JsValue, JsError> {
     let o: ChainLadderOptions = read_options(options, "completedChainLadder options")?;
     let fits = chain_ladder_method(&o)
@@ -562,7 +583,7 @@ pub fn completed_chain_ladder(
     let full = fits
         .completed_segments(&triangle.inner, column)
         .map_err(err)?;
-    Ok(completed(&full))
+    completed(&full, "completedChainLadder")
 }
 
 /// Mack's completed triangle: the chain ladder's, with each projected
@@ -574,7 +595,7 @@ pub fn completed_chain_ladder(
 pub fn completed_mack(
     triangle: &Triangle,
     column: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "any")] options: JsValue,
 ) -> Result<JsValue, JsError> {
     let o: ChainLadderOptions = read_options(options, "completedMack options")?;
     let fits = mack_method(&o)
@@ -583,7 +604,7 @@ pub fn completed_mack(
     let full = fits
         .completed_segments(&triangle.inner, column)
         .map_err(err)?;
-    Ok(completed(&full))
+    completed(&full, "completedMack")
 }
 
 /// The Bornhuetter-Ferguson method's completed triangle: each origin's
@@ -604,7 +625,7 @@ pub fn completed_bornhuetter_ferguson(
     let full = fits
         .completed_segments(&triangle.inner, column)
         .map_err(err)?;
-    Ok(completed(&full))
+    completed(&full, "completedBornhuetterFerguson")
 }
 
 #[derive(Deserialize, Default)]
@@ -635,9 +656,12 @@ impl Fields for CompletedBootstrapOptions {
 pub fn completed_odp_bootstrap(
     triangle: &Triangle,
     column: &str,
-    options: JsValue,
+    #[wasm_bindgen(unchecked_optional_param_type = "any")] options: JsValue,
 ) -> Result<JsValue, JsError> {
     let o: CompletedBootstrapOptions = read_options(options, "completedOdpBootstrap options")?;
+    if let Some(levels) = &o.levels {
+        check_level_names(levels, "completedOdpBootstrap options")?;
+    }
     let fits = bootstrap_method(o.n_sims, o.seed, o.levels)
         .fit_segments(&triangle.inner, column)
         .map_err(err)?;
@@ -645,5 +669,30 @@ pub fn completed_odp_bootstrap(
     let full = fits
         .completed_segments(&triangle.inner, column, &[])
         .map_err(err)?;
-    Ok(completed(&full))
+    completed(&full, "completedOdpBootstrap")
+}
+
+/// Percentile levels the long table can name: at least one, and no two
+/// with the same column name ([`level_name`], to six decimals of a
+/// percent), so that each `q..` column is one level's.
+fn check_level_names(levels: &[f64], what: &str) -> Result<(), JsError> {
+    if levels.is_empty() {
+        return Err(JsError::new(&format!(
+            "{what}: levels is empty; give at least one level, or leave levels out for 0.05, \
+             0.5 and 0.95"
+        )));
+    }
+    for (i, &a) in levels.iter().enumerate() {
+        if let Some(&b) = levels[..i]
+            .iter()
+            .find(|&&b| level_name(b) == level_name(a))
+        {
+            return Err(JsError::new(&format!(
+                "{what}: levels {b} and {a} both have the column name {:?} (levels are named to \
+                 six decimals of a percent); give distinct levels",
+                level_name(a)
+            )));
+        }
+    }
+    Ok(())
 }

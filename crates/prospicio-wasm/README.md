@@ -36,6 +36,11 @@ s.stdDev[1 * nAges + 2];   // and its percentiles in s.percentiles, level by lev
 cells;                     // the same cells as one long table
 ```
 
+A key column named as a column of `cells` (`origin`, `age`, `value`,
+`incremental`, `projected`, `rmsep`, `std_dev`, `q05`, ...) is an error, as
+are two `levels` with one column name (0.500000001 and 0.5 are both `q50`)
+and an empty `levels`.
+
 In a browser page with no bundler, import the `web` entry and wait for the
 module:
 

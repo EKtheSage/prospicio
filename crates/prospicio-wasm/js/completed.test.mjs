@@ -168,3 +168,122 @@ test("the package's completed-triangle example runs", () => {
   assert.match(out, /2022's ultimate: mean [\d.]+, sd [\d.]+, 95% [\d.]+ \(2000 simulations\)/);
   assert.match(out, /long table columns: origin, age, value, incremental, projected, std_dev, q05, q50, q95/);
 });
+
+/** A small triangle with one key column of the given name over two segments. */
+function keyed(keyName) {
+  const origin = [2019, 2019, 2019, 2019, 2020, 2020, 2020, 2021, 2021, 2022];
+  const development = [12, 24, 36, 48, 12, 24, 36, 12, 24, 12];
+  const value = [100, 150, 165, 170, 110, 172, 186, 120, 175, 130];
+  return p.Triangle.fromLong({
+    origin: [...origin, ...origin],
+    development: [...development, ...development],
+    values: { paid: [...value, ...value.map((v) => 2 * v)] },
+    keys: { [keyName]: [...origin.map(() => "A"), ...origin.map(() => "B")] },
+  });
+}
+
+test("a key named as a column of the long table is an error, never an overwritten column", () => {
+  const error = (key) => (e) => e instanceof Error && new RegExp(`key column "${key}" has the name of a column`).test(e.message);
+  for (const key of ["origin", "age", "value", "incremental", "projected"]) {
+    const tri = keyed(key);
+    assert.throws(() => p.completedChainLadder(tri, "paid"), error(key), key);
+    tri.free();
+  }
+  const rmsep = keyed("rmsep");
+  assert.throws(() => p.completedMack(rmsep, "paid"), error("rmsep"));
+  // Mack's table has rmsep; the chain ladder's does not, so there the key is a key.
+  assert.deepEqual([...new Set(p.completedChainLadder(rmsep, "paid").cells.rmsep)], ["A", "B"]);
+  rmsep.free();
+  // The percentile columns are named from the levels asked for.
+  const q50 = keyed("q50");
+  assert.throws(() => p.completedOdpBootstrap(q50, "paid", { nSims: 100, seed: 1 }), error("q50"));
+  const other = p.completedOdpBootstrap(q50, "paid", { nSims: 100, seed: 1, levels: [0.25, 0.75] });
+  assert.deepEqual([...new Set(other.cells.q50)], ["A", "B"]);
+  assert.ok(other.cells.q25 instanceof Float64Array && other.cells.q75 instanceof Float64Array);
+  q50.free();
+  for (const key of ["std_dev", "q05"]) {
+    const tri = keyed(key);
+    assert.throws(() => p.completedOdpBootstrap(tri, "paid", { nSims: 100, seed: 1 }), error(key), key);
+    tri.free();
+  }
+  // Names that differ from a column, by case or otherwise, are keys like any other.
+  for (const key of ["Age", "projected_", "lob"]) {
+    const tri = keyed(key);
+    const full = p.completedChainLadder(tri, "paid");
+    assert.deepEqual(full.segments.map((s) => s.keys[key]), ["A", "B"], key);
+    assert.equal(full.cells[key].length, full.cells.value.length, key);
+    assert.deepEqual([...full.cells.projected].filter((x) => x !== 0 && x !== 1), [], key);
+    tri.free();
+  }
+});
+
+test("a key named __proto__ is an own property of keys and of the long table", () => {
+  const tri = keyed("__proto__");
+  assert.deepEqual(tri.keyNames, ["__proto__"]);
+  for (const full of [p.completedChainLadder(tri, "paid"), p.completedMack(tri, "paid", { tail: 1.05 })]) {
+    for (const [i, label] of ["A", "B"].entries()) {
+      const keys = full.segments[i].keys;
+      assert.ok(Object.hasOwn(keys, "__proto__"));
+      assert.equal(keys["__proto__"], label);
+      assert.deepEqual(Object.keys(keys), ["__proto__"]);
+      assert.equal(Object.getPrototypeOf(keys), Object.prototype);
+    }
+    assert.ok(Object.hasOwn(full.cells, "__proto__"));
+    assert.ok(Array.isArray(full.cells["__proto__"]));
+    assert.equal(full.cells["__proto__"].length, full.cells.value.length);
+    assert.deepEqual([...new Set(full.cells["__proto__"])], ["A", "B"]);
+    assert.equal(Object.keys(full.cells)[0], "__proto__");
+    assert.equal(Object.getPrototypeOf(full.cells), Object.prototype);
+  }
+  // The fits' own tables keep the key too.
+  const cl = p.chainLadder(tri, "paid");
+  assert.ok(Object.hasOwn(cl.byOrigin, "__proto__"));
+  assert.deepEqual([...new Set(cl.byOrigin["__proto__"])], ["A", "B"]);
+  assert.deepEqual(cl.totals["__proto__"], ["A", "B"]);
+  tri.free();
+});
+
+test("percentile levels: each column one level's, in either order; colliding names and no levels are errors", () => {
+  const tri = keyed("lob");
+  const at = (full, levels, level) => {
+    const s = full.segments[1];
+    const i = s.status.lastIndexOf("projected");
+    return s.percentiles[i * levels.length + levels.indexOf(level)];
+  };
+  const up = p.completedOdpBootstrap(tri, "paid", { nSims: 200, seed: 2, levels: [0.1, 0.9] });
+  const down = p.completedOdpBootstrap(tri, "paid", { nSims: 200, seed: 2, levels: [0.9, 0.1] });
+  assert.deepEqual([...down.segments[1].levels], [0.9, 0.1]);
+  assert.equal(at(up, [0.1, 0.9], 0.1), at(down, [0.9, 0.1], 0.1));
+  assert.equal(at(up, [0.1, 0.9], 0.9), at(down, [0.9, 0.1], 0.9));
+  assert.ok(at(up, [0.1, 0.9], 0.1) < at(up, [0.1, 0.9], 0.9));
+  assert.deepEqual(up.cells.q10, down.cells.q10);
+  assert.deepEqual(up.cells.q90, down.cells.q90);
+  // Two levels with one column name (six decimals of a percent) are refused before any fit.
+  const collide = (e) => e instanceof Error && /levels 0\.500000001 and 0\.5 both have the column name "q50"/.test(e.message);
+  assert.throws(() => p.completedOdpBootstrap(tri, "paid", { nSims: 200, seed: 2, levels: [0.500000001, 0.5] }), collide);
+  assert.throws(
+    () => p.completedOdpBootstrap(tri, "paid", { nSims: 200, seed: 2, levels: [0.5, 0.5] }),
+    (e) => e instanceof Error && /both have the column name "q50"/.test(e.message),
+  );
+  // Levels a little apart keep both columns.
+  const near50 = p.completedOdpBootstrap(tri, "paid", { nSims: 200, seed: 2, levels: [0.50001, 0.5] });
+  assert.deepEqual(Object.keys(near50.cells).slice(-2), ["q50.001", "q50"]);
+  assert.throws(
+    () => p.completedOdpBootstrap(tri, "paid", { levels: [] }),
+    (e) => e instanceof Error && /levels is empty; give at least one level/.test(e.message),
+  );
+  tri.free();
+});
+
+test("the TypeScript signatures: options optional where they have defaults, required for Bornhuetter-Ferguson", () => {
+  for (const dir of ["bundler", "node", "web"]) {
+    const dts = readFileSync(join(pkg, dir, "prospicio.d.ts"), "utf8");
+    for (const name of ["completedChainLadder", "completedMack", "completedOdpBootstrap"]) {
+      assert.ok(dts.includes(`export function ${name}(triangle: Triangle, column: string, options?: any): any;`), `${dir} ${name}`);
+    }
+    assert.ok(
+      dts.includes("export function completedBornhuetterFerguson(triangle: Triangle, column: string, options: any): any;"),
+      `${dir} completedBornhuetterFerguson`,
+    );
+  }
+});

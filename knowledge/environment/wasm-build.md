@@ -65,6 +65,12 @@ it.
 
 ## Quirks
 
+- Assigning a property named `__proto__` to a plain object (`Reflect.set`, as
+  `convert::Obj::set` does) sets the object's prototype instead of adding
+  a property, so a caller's key column of that name vanished from a result.
+  `Obj::own` defines an own data property (`Object.defineProperty`), which
+  `convert::table` uses for every key and value column (#1274).
+
 - **`serde-wasm-bindgen` ignores unknown fields.** Reading a JavaScript
   object into a struct, it looks up the fields the struct declares and
   never visits the others, so `#[serde(deny_unknown_fields)]` does nothing
