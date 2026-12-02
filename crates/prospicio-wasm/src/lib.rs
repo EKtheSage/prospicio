@@ -38,7 +38,10 @@ pub use predictive::Predictive;
 pub use pricing::{Distortion, price, price_at_cost_of_capital};
 
 pub use prob::Dist;
-pub use reserving::{Triangle, bornhuetter_ferguson, chain_ladder, mack, odp_bootstrap};
+pub use reserving::{
+    Triangle, bornhuetter_ferguson, chain_ladder, completed_bornhuetter_ferguson,
+    completed_chain_ladder, completed_mack, completed_odp_bootstrap, mack, odp_bootstrap,
+};
 
 /// The version of the prospicio crates this module was built from.
 #[wasm_bindgen]

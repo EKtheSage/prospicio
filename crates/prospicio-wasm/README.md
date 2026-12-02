@@ -20,6 +20,22 @@ const boot = odpBootstrap(tri, "value", { nSims: 10000, seed: 1 });
 boot.reserves.tvar(0.99);      // on the simulated total
 ```
 
+A fit's completed triangle is the observed cells and, after each origin's
+latest age, the cells the fit projects, as a row-major grid per segment
+(`js/completed.example.mjs` runs one of each):
+
+```js
+import { completedOdpBootstrap } from "prospicio";
+
+const { segments, cells } = completedOdpBootstrap(tri, "value", { nSims: 10000, seed: 1, levels: [0.5, 0.95] });
+const s = segments[0];
+const [nOrigins, nAges] = s.shape;
+s.values[1 * nAges + 2];   // the mean cumulative value of origin 1 at age 2
+s.status[1 * nAges + 2];   // "observed", "projected" or "missing"
+s.stdDev[1 * nAges + 2];   // and its percentiles in s.percentiles, level by level
+cells;                     // the same cells as one long table
+```
+
 In a browser page with no bundler, import the `web` entry and wait for the
 module:
 
@@ -32,7 +48,7 @@ await init();
 
 | Area | Functions |
 |---|---|
-| Reserving | `Triangle.fromLong`, `chainLadder`, `mack`, `bornhuetterFerguson`, `odpBootstrap` |
+| Reserving | `Triangle.fromLong`, `chainLadder`, `mack`, `bornhuetterFerguson`, `odpBootstrap`; each fit's completed triangle: `completedChainLadder`, `completedMack`, `completedBornhuetterFerguson`, `completedOdpBootstrap` |
 | Distributions | `Dist.fromJson` (the JSON document Rust, Python and R save), `cdf`, `quantile`, `lev`, `layer`, `tvar` |
 | Aggregate loss | `Count.poisson`, `Count.negativeBinomial`, `fft`, `simulateEvents`, `oep`, `occurrencePml` |
 | Reinsurance | `Tower.fromJson`, `apply`, `applyAnnual` |

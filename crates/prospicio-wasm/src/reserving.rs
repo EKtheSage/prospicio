@@ -1,13 +1,15 @@
 //! Reserving: triangles, the chain ladder, Mack, Bornhuetter-Ferguson and
-//! the ODP bootstrap.
+//! the ODP bootstrap, and each fit's completed triangle.
 
 use crate::convert::{
     Fields, Obj, Pairs, err, numbers, options as read_options, read, strings, table,
 };
 use crate::predictive::Predictive;
-use js_sys::Array;
+use js_sys::{Array, Float64Array};
 use prospicio_reserving as core;
-use prospicio_reserving::{DevelopmentColumn, Grain, Long, Month, ReserveFit, SegmentFits};
+use prospicio_reserving::{
+    CellStatus, CompletedTriangle, DevelopmentColumn, Grain, Long, Month, ReserveFit, SegmentFits,
+};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -256,6 +258,20 @@ impl Fields for ChainLadderOptions {
     const FIELDS: &'static [&'static str] = &["tail"];
 }
 
+fn chain_ladder_method(o: &ChainLadderOptions) -> core::ChainLadder {
+    core::ChainLadder {
+        tail: tail(o.tail),
+        ..Default::default()
+    }
+}
+
+fn mack_method(o: &ChainLadderOptions) -> core::Mack {
+    core::Mack {
+        tail: tail(o.tail),
+        ..Default::default()
+    }
+}
+
 fn tail(factor: Option<f64>) -> core::Tail {
     match factor {
         None => core::Tail::default(),
@@ -279,11 +295,9 @@ pub fn chain_ladder(
     options: JsValue,
 ) -> Result<JsValue, JsError> {
     let o: ChainLadderOptions = read_options(options, "chainLadder options")?;
-    let method = core::ChainLadder {
-        tail: tail(o.tail),
-        ..Default::default()
-    };
-    let fits = method.fit_segments(&triangle.inner, column).map_err(err)?;
+    let fits = chain_ladder_method(&o)
+        .fit_segments(&triangle.inner, column)
+        .map_err(err)?;
     Ok(tables(&fits))
 }
 
@@ -294,11 +308,9 @@ pub fn chain_ladder(
 #[wasm_bindgen]
 pub fn mack(triangle: &Triangle, column: &str, options: JsValue) -> Result<JsValue, JsError> {
     let o: ChainLadderOptions = read_options(options, "mack options")?;
-    let method = core::Mack {
-        tail: tail(o.tail),
-        ..Default::default()
-    };
-    let fits = method.fit_segments(&triangle.inner, column).map_err(err)?;
+    let fits = mack_method(&o)
+        .fit_segments(&triangle.inner, column)
+        .map_err(err)?;
     Ok(tables(&fits))
 }
 
@@ -339,21 +351,27 @@ pub fn bornhuetter_ferguson(
     options: JsValue,
 ) -> Result<JsValue, JsError> {
     let o: BornhuetterFergusonOptions = read(options, "bornhuetterFerguson options")?;
-    let apriori = match o.apriori {
-        AprioriInput::All(a) => core::Apriori::All(a),
-        AprioriInput::InOrder(a) => core::Apriori::InOrder(a),
-    };
-    let method = core::BornhuetterFerguson {
-        apriori,
-        chain_ladder: core::ChainLadder {
-            tail: tail(o.tail),
-            ..Default::default()
-        },
-    };
-    let fits = method
+    let fits = bornhuetter_ferguson_method(o.apriori, o.tail)
         .fit_segments(&triangle.inner, column, &o.exposure)
         .map_err(err)?;
     Ok(tables(&fits))
+}
+
+fn bornhuetter_ferguson_method(
+    apriori: AprioriInput,
+    tail_factor: Option<f64>,
+) -> core::BornhuetterFerguson {
+    let apriori = match apriori {
+        AprioriInput::All(a) => core::Apriori::All(a),
+        AprioriInput::InOrder(a) => core::Apriori::InOrder(a),
+    };
+    core::BornhuetterFerguson {
+        apriori,
+        chain_ladder: core::ChainLadder {
+            tail: tail(tail_factor),
+            ..Default::default()
+        },
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -367,6 +385,22 @@ struct BootstrapOptions {
 
 impl Fields for BootstrapOptions {
     const FIELDS: &'static [&'static str] = &["nSims", "seed"];
+}
+
+/// The ODP bootstrap with the given simulations, seed and percentile
+/// levels of each projected cell, each defaulting as the core's.
+fn bootstrap_method(
+    n_sims: Option<usize>,
+    seed: Option<u64>,
+    levels: Option<Vec<f64>>,
+) -> core::OdpBootstrap {
+    let default = core::OdpBootstrap::default();
+    core::OdpBootstrap {
+        n_sims: n_sims.unwrap_or(default.n_sims),
+        seed: seed.unwrap_or(default.seed),
+        cell_levels: levels.unwrap_or_else(|| default.cell_levels.clone()),
+        ..default
+    }
 }
 
 /// The ODP bootstrap of the chain ladder on `column` of every segment.
@@ -385,13 +419,9 @@ pub fn odp_bootstrap(
     options: JsValue,
 ) -> Result<JsValue, JsError> {
     let o: BootstrapOptions = read_options(options, "odpBootstrap options")?;
-    let default = core::OdpBootstrap::default();
-    let method = core::OdpBootstrap {
-        n_sims: o.n_sims.unwrap_or(default.n_sims),
-        seed: o.seed.unwrap_or(default.seed),
-        ..default
-    };
-    let fits = method.fit_segments(&triangle.inner, column).map_err(err)?;
+    let fits = bootstrap_method(o.n_sims, o.seed, None)
+        .fit_segments(&triangle.inner, column)
+        .map_err(err)?;
     let (by_origin, totals) = (
         table(&fits.segments.to_long()),
         table(&fits.segments.totals()),
@@ -401,4 +431,219 @@ pub fn odp_bootstrap(
         .set("byOrigin", by_origin)
         .set("totals", totals)
         .done())
+}
+
+// The completed triangle of a fit (#1274; `reserving-v02.md` decision 38,
+// `wasm.md` decision 15): the core's `completed_segments`, laid out for
+// JavaScript and computing nothing.
+
+fn status_name(status: CellStatus) -> &'static str {
+    match status {
+        CellStatus::Observed => "observed",
+        CellStatus::Projected => "projected",
+        CellStatus::Missing => "missing",
+    }
+}
+
+/// A row-major column of optional cells as a `Float64Array`, `NaN` for
+/// `None`, or `null` when the fit has no such column.
+fn optional_cells(values: Option<&[Option<f64>]>) -> JsValue {
+    values.map_or(JsValue::NULL, |v| {
+        Float64Array::from(numbers(v).as_slice()).into()
+    })
+}
+
+/// One segment's completed triangle as a plain object (see
+/// `completedChainLadder`).
+fn completed_segment(key_names: &[String], label: &core::Label, c: &CompletedTriangle) -> JsValue {
+    let mut keys = Obj::new();
+    for (name, part) in key_names.iter().zip(label.parts()) {
+        keys = keys.set(name, part.as_str());
+    }
+    let (n_origins, n_ages) = (c.origins.len(), c.development.len());
+    let incremental: Vec<f64> = (0..n_origins)
+        .flat_map(|o| (0..n_ages).map(move |d| (o, d)))
+        .map(|(o, d)| c.incremental(o, d).unwrap_or(f64::NAN))
+        .collect();
+    let ages: Vec<f64> = c.development.iter().map(|&a| f64::from(a)).collect();
+    let latest: Vec<f64> = c.latest_position.iter().map(|&p| p as f64).collect();
+    let spread = c.spread.as_ref();
+    Obj::new()
+        .set("keys", keys.done())
+        .set("column", c.column.as_str())
+        .numbers("shape", &[n_origins as f64, n_ages as f64])
+        .strings("origins", c.origins.iter().map(ToString::to_string))
+        .numbers("development", &ages)
+        .set("hasTailAge", c.has_tail_age)
+        .numbers("latestPosition", &latest)
+        .numbers("values", &numbers(&c.values))
+        .strings("status", c.status.iter().map(|&s| status_name(s)))
+        .numbers("incremental", &incremental)
+        .numbers("ultimate", &c.ultimate)
+        .numbers("reserves", &c.reserves())
+        .set(
+            "levels",
+            spread.map_or(JsValue::NULL, |s| {
+                Float64Array::from(s.levels.as_slice()).into()
+            }),
+        )
+        .set(
+            "nSims",
+            spread.map_or(JsValue::NULL, |s| JsValue::from_f64(s.n_sims as f64)),
+        )
+        .set(
+            "stdDev",
+            optional_cells(spread.map(|s| s.std_dev.as_slice())),
+        )
+        .set(
+            "percentiles",
+            optional_cells(spread.map(|s| s.percentiles.as_slice())),
+        )
+        .set(
+            "predictionError",
+            optional_cells(c.prediction_error.as_deref()),
+        )
+        .done()
+}
+
+/// Every segment's completed triangle: `{ segments, cells }`.
+fn completed(fits: &SegmentFits<CompletedTriangle>) -> JsValue {
+    let segments: Array = fits
+        .labels
+        .iter()
+        .zip(&fits.fits)
+        .map(|(label, c)| completed_segment(&fits.key_names, label, c))
+        .collect();
+    Obj::new()
+        .set("segments", segments)
+        .set("cells", table(&fits.to_long()))
+        .done()
+}
+
+/// The chain ladder's completed triangle of `column` in every segment of
+/// `triangle`: the observed cumulative cells and, after each origin's
+/// latest age, the cells the fit projects, each row ending at its
+/// ultimate; with a tail, one more age where every projected row is at
+/// its ultimate.
+///
+/// `options`: `{ tail }`, as `chainLadder`. Returns `{ segments, cells }`.
+/// `segments` has one object per segment, in the triangle's order:
+///
+/// - `keys`: the segment's label, `{ keyName: value }` (`{}` without keys)
+/// - `column`, `shape` (`[origins, ages]`), `origins`, `development` (ages
+///   in months), `hasTailAge`, `latestPosition` (each origin's latest
+///   observed age, by position)
+/// - `values`, `status`, `incremental`: cell by cell, row-major over
+///   origin × age; `values` is cumulative with `NaN` where missing, and
+///   `status` is `"observed"`, `"projected"` or `"missing"`
+/// - `ultimate`, `reserves`: by origin
+/// - `levels`, `nSims`, `stdDev`, `percentiles` (row-major, level by level
+///   within a cell): a bootstrap's spread of each projected cell, `null`
+///   from a point estimate
+/// - `predictionError`: Mack's standard error of each projected cell,
+///   `null` from the other fits
+///
+/// `cells` is one long table over every segment: the key columns,
+/// `origin`, `age`, `value`, `incremental`, `projected` (1 or 0), and
+/// where the fit has them `rmsep`, `std_dev` and one percentile column per
+/// level (`q05`, ...). It lists the cells that have a value.
+///
+/// An incremental triangle gives the same grid: the values are cumulative.
+#[wasm_bindgen(js_name = completedChainLadder)]
+pub fn completed_chain_ladder(
+    triangle: &Triangle,
+    column: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let o: ChainLadderOptions = read_options(options, "completedChainLadder options")?;
+    let fits = chain_ladder_method(&o)
+        .fit_segments(&triangle.inner, column)
+        .map_err(err)?;
+    let full = fits
+        .completed_segments(&triangle.inner, column)
+        .map_err(err)?;
+    Ok(completed(&full))
+}
+
+/// Mack's completed triangle: the chain ladder's, with each projected
+/// cell's Mack standard error in `predictionError` (no percentiles: Mack's
+/// model gives two moments). As `completedChainLadder`.
+///
+/// `options`: `{ tail }`, as `mack`.
+#[wasm_bindgen(js_name = completedMack)]
+pub fn completed_mack(
+    triangle: &Triangle,
+    column: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let o: ChainLadderOptions = read_options(options, "completedMack options")?;
+    let fits = mack_method(&o)
+        .fit_segments(&triangle.inner, column)
+        .map_err(err)?;
+    let full = fits
+        .completed_segments(&triangle.inner, column)
+        .map_err(err)?;
+    Ok(completed(&full))
+}
+
+/// The Bornhuetter-Ferguson method's completed triangle: each origin's
+/// reserve emerging by the chain ladder's pattern after its latest age,
+/// ending at the method's ultimate. As `completedChainLadder`.
+///
+/// `options`: `{ exposure, apriori, tail }`, as `bornhuetterFerguson`.
+#[wasm_bindgen(js_name = completedBornhuetterFerguson)]
+pub fn completed_bornhuetter_ferguson(
+    triangle: &Triangle,
+    column: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let o: BornhuetterFergusonOptions = read(options, "completedBornhuetterFerguson options")?;
+    let fits = bornhuetter_ferguson_method(o.apriori, o.tail)
+        .fit_segments(&triangle.inner, column, &o.exposure)
+        .map_err(err)?;
+    let full = fits
+        .completed_segments(&triangle.inner, column)
+        .map_err(err)?;
+    Ok(completed(&full))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CompletedBootstrapOptions {
+    #[serde(default)]
+    n_sims: Option<usize>,
+    #[serde(default)]
+    seed: Option<u64>,
+    /// Percentile levels of each projected cell, each in `[0, 1]`.
+    #[serde(default)]
+    levels: Option<Vec<f64>>,
+}
+
+impl Fields for CompletedBootstrapOptions {
+    const FIELDS: &'static [&'static str] = &["nSims", "seed", "levels"];
+}
+
+/// The ODP bootstrap's completed triangle: each projected cell the mean
+/// of its simulated cumulative value, with its standard deviation
+/// (`stdDev`) and percentiles at `levels`, each row ending at the mean
+/// simulated ultimate. As `completedChainLadder`.
+///
+/// `options`: `{ nSims, seed, levels }`, by default 10,000 simulations,
+/// seed 0 and levels `[0.05, 0.5, 0.95]`. The same seed gives the same
+/// simulation as `odpBootstrap` and as Rust, Python and R.
+#[wasm_bindgen(js_name = completedOdpBootstrap)]
+pub fn completed_odp_bootstrap(
+    triangle: &Triangle,
+    column: &str,
+    options: JsValue,
+) -> Result<JsValue, JsError> {
+    let o: CompletedBootstrapOptions = read_options(options, "completedOdpBootstrap options")?;
+    let fits = bootstrap_method(o.n_sims, o.seed, o.levels)
+        .fit_segments(&triangle.inner, column)
+        .map_err(err)?;
+    // An empty list asks for every level the fit summarised: `levels`.
+    let full = fits
+        .completed_segments(&triangle.inner, column, &[])
+        .map_err(err)?;
+    Ok(completed(&full))
 }

@@ -1598,6 +1598,7 @@ fn wasm(opts: Options) -> Result {
         .current_dir(&root)
         .arg("--test")
         .arg("crates/prospicio-wasm/js/package.test.mjs")
+        .arg("crates/prospicio-wasm/js/completed.test.mjs")
         .env("PROSPICIO_WASM_PKG", &pkg))
 }
 
