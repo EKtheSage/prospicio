@@ -159,6 +159,17 @@ impl PyCompletedTriangle {
             .map(|_| self.grid(|o, d| self.inner.std_dev(o, d)))
     }
 
+    /// Analytic root mean squared error of prediction of each projected
+    /// cell ``[origin][development]``, ``nan`` for any other cell; ``None``
+    /// from a model without one (only the ODP and APC GLMs have one).
+    #[getter]
+    fn prediction_error(&self) -> Option<Vec<Vec<f64>>> {
+        self.inner
+            .prediction_error
+            .as_ref()
+            .map(|_| self.grid(|o, d| self.inner.rmsep(o, d)))
+    }
+
     /// Percentiles of each projected cell ``[origin][development][level]``,
     /// in the order of ``levels``, ``nan`` for any other cell; ``None``
     /// from a point estimate. A percentile is the smallest simulated value

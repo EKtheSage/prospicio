@@ -9,8 +9,8 @@ use pyo3::types::PyDict;
 
 use crate::distributions::PyPredictiveDistribution;
 use crate::models::family;
-use crate::odp_glm::PyOdpGlmFit;
-use crate::reserving::{PyTriangle, err};
+use crate::odp_glm::{PyOdpGlmFit, glm_completed};
+use crate::reserving::{PyCompletedTriangle, PyTriangle, err};
 use crate::reserving_inflation::{PyFutureCells, cells_of};
 
 fn effects_of(text: &str) -> PyResult<ApcEffects> {
@@ -459,6 +459,52 @@ impl PyApcGlmFit {
         FutureCells::from_apc_glm(&self.inner)
             .map(cells_of)
             .map_err(err)
+    }
+
+    /// The completed triangle, as ``OdpGlmFit.completed``, on the triangle and column the fit was made
+    /// on: the observed cells and, after each origin's latest age, its
+    /// latest plus the fitted future increments (with the extrapolated period effects), ending at the latest plus
+    /// the reserve, with each projected cell's analytic prediction error
+    /// (``prediction_error``: the delta method's parameter error and the
+    /// process error of the cumulative value, the last cell's the
+    /// reserve's). With ``levels`` or ``n_sims``, each projected cell is
+    /// the mean of ``n_sims`` simulations of ``predict_distribution``
+    /// (mean-preserving parameter draws) with ``seed``, with its standard
+    /// deviation and percentiles; the draws are not kept, and
+    /// ``predict_distribution(n_sims, seed)`` gives the same ones.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    /// levels : list of float or None
+    ///     Percentile levels in ``[0, 1]``; 5%, 50% and 95% when only
+    ///     ``n_sims`` is given.
+    /// n_sims : int or None
+    ///     Simulations for the spread; 10,000 when only ``levels`` is given.
+    /// seed : int
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle's column is not the one the fit was made on, or
+    ///     a level is outside ``[0, 1]``.
+    #[pyo3(signature = (triangle, column, levels = None, *, n_sims = None, seed = 0))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+        n_sims: Option<usize>,
+        seed: u64,
+    ) -> PyResult<PyCompletedTriangle> {
+        glm_completed(py, &self.inner.fit, &triangle, column, levels, n_sims, seed)
     }
 
     /// The GLM on the canonical design, as ``OdpGlmFit``: residuals,

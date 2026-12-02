@@ -557,6 +557,27 @@ impl OdpGlmFit {
         Ok(OdpPredictionError { by_origin, total })
     }
 
+    /// The root mean squared error of prediction of each future cell's
+    /// cumulative value given its origin's latest, aligned with
+    /// [`future`](Self::future): the prediction error of the sum of the
+    /// origin's future increments up to the cell, as
+    /// [`prediction_error`](Self::prediction_error) sums them to the last.
+    pub(crate) fn cell_prediction_errors(&self) -> Result<Vec<f64>> {
+        let mut first = 0;
+        (0..self.future.len())
+            .map(|i| {
+                if i > 0 && self.future[i].0 != self.future[i - 1].0 {
+                    first = i;
+                }
+                let rows: Vec<usize> = (first..=i).collect();
+                Ok(self
+                    .glm
+                    .sum_prediction_error(&self.future_design.select(&rows))?
+                    .rmsep())
+            })
+            .collect()
+    }
+
     /// The residuals of every observed cell: Pearson, deviance and
     /// standardized deviance residuals, leverages and the ratio of actual
     /// to fitted, with [`OdpResiduals::summary`] grouping them by origin,

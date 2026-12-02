@@ -9,6 +9,7 @@ use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, Segme
 
 use prospicio_reserving::bayes::CompartmentalResponse;
 
+use crate::odp_glm::OdpGlmFit;
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
     CompartmentalFit, CompartmentalFits, ExpectedLossFit, HierarchicalBfFit, MackBootstrapFit,
@@ -111,6 +112,15 @@ impl CompletedTriangle {
     fn std_dev(&self) -> Nullable<Vec<f64>> {
         match &self.inner.spread {
             Some(_) => Nullable::NotNull(self.grid(|o, d| self.inner.std_dev(o, d))),
+            None => Nullable::Null,
+        }
+    }
+
+    /// The projected cells' analytic prediction errors, `NULL` from a model
+    /// without them.
+    fn prediction_error(&self) -> Nullable<Vec<f64>> {
+        match &self.inner.prediction_error {
+            Some(_) => Nullable::NotNull(self.grid(|o, d| self.inner.rmsep(o, d))),
             None => Nullable::Null,
         }
     }
@@ -314,6 +324,30 @@ fn completed_hierarchical_bf_rust(
     wrap(fit.inner.completed(&tri, column, &levels))
 }
 
+/// The completed triangle of an ODP GLM (or an APC GLM's): the point
+/// estimate with its prediction errors, or with `simulate` the spread of
+/// `n_sims` simulations at `levels` too.
+#[extendr]
+fn completed_odp_glm_rust(
+    fit: &OdpGlmFit,
+    triangle: &Triangle,
+    column: &str,
+    simulate: bool,
+    levels: Vec<f64>,
+    n_sims: f64,
+    seed: f64,
+) -> Result<CompletedTriangle> {
+    if !simulate {
+        return wrap(fit.inner.completed(&triangle.inner, column));
+    }
+    let n_sims = crate::whole(n_sims, "n_sims")? as usize;
+    let seed = crate::whole(seed, "seed")?;
+    wrap(
+        fit.inner
+            .completed_simulated(&triangle.inner, column, &levels, n_sims, seed),
+    )
+}
+
 /// The response a compartmental completed triangle is asked for by name,
 /// and a check that a second response named `outstanding` or `incurred`
 /// is the fit's.
@@ -383,4 +417,5 @@ extendr_module! {
     fn completed_meyers_segments_rust;
     fn completed_compartmental_rust;
     fn completed_compartmental_segments_rust;
+    fn completed_odp_glm_rust;
 }

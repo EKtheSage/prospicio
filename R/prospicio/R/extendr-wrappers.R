@@ -139,6 +139,8 @@ completed_meyers_segments_rust <- function(fit, triangle, column, levels) rust_n
 
 completed_odp_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_odp_bootstrap_rust, fit, triangle, column, levels))
 
+completed_odp_glm_rust <- function(fit, triangle, column, simulate, levels, n_sims, seed) rust_native_result(.Call(wrap__completed_odp_glm_rust, fit, triangle, column, simulate, levels, n_sims, seed))
+
 compound <- function(frequency, severity, points, method) rust_native_result(.Call(wrap__compound, frequency, severity, points, method))
 
 compound_auto_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star))
@@ -2012,6 +2014,8 @@ CompletedTriangle$n_sims <- function() .Call(wrap__CompletedTriangle__n_sims, se
 CompletedTriangle$origins <- function() .Call(wrap__CompletedTriangle__origins, self)
 
 CompletedTriangle$percentiles <- function() .Call(wrap__CompletedTriangle__percentiles, self)
+
+CompletedTriangle$prediction_error <- function() .Call(wrap__CompletedTriangle__prediction_error, self)
 
 CompletedTriangle$reserves <- function() .Call(wrap__CompletedTriangle__reserves, self)
 

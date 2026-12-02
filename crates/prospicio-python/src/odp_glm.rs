@@ -12,7 +12,7 @@ use pyo3::types::PyDict;
 
 use crate::distributions::PyPredictiveDistribution;
 use crate::models::{PyDesign, PyGlmFit, family};
-use crate::reserving::PyTriangle;
+use crate::reserving::{PyCompletedTriangle, PyTriangle};
 
 use crate::reserving::err;
 
@@ -485,6 +485,52 @@ impl PyOdpGlmFit {
         self.inner.predictive_means()
     }
 
+    /// The completed triangle on the triangle and column the fit was made
+    /// on: the observed cells and, after each origin's latest age, its
+    /// latest plus the fitted future increments, ending at the latest plus
+    /// the reserve, with each projected cell's analytic prediction error
+    /// (``prediction_error``: the delta method's parameter error and the
+    /// process error of the cumulative value, the last cell's the
+    /// reserve's). With ``levels`` or ``n_sims``, each projected cell is
+    /// the mean of ``n_sims`` simulations of ``predict_distribution``
+    /// (mean-preserving parameter draws) with ``seed``, with its standard
+    /// deviation and percentiles; the draws are not kept, and
+    /// ``predict_distribution(n_sims, seed)`` gives the same ones.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str
+    /// levels : list of float or None
+    ///     Percentile levels in ``[0, 1]``; 5%, 50% and 95% when only
+    ///     ``n_sims`` is given.
+    /// n_sims : int or None
+    ///     Simulations for the spread; 10,000 when only ``levels`` is given.
+    /// seed : int
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle's column is not the one the fit was made on, or
+    ///     a level is outside ``[0, 1]``.
+    #[pyo3(signature = (triangle, column, levels = None, *, n_sims = None, seed = 0))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+        n_sims: Option<usize>,
+        seed: u64,
+    ) -> PyResult<PyCompletedTriangle> {
+        glm_completed(py, &self.inner, &triangle, column, levels, n_sims, seed)
+    }
+
     /// Joint draws of the future cells' increments, with dimensions
     /// ``["origin", "development"]``. Each simulation draws the coefficients
     /// from their normal approximation, then each cell from the family:
@@ -544,4 +590,32 @@ impl PyOdpGlmFit {
             self.inner.glm.dispersion()
         )
     }
+}
+
+/// The completed triangle of an ODP or APC GLM's fit: the point estimate
+/// with its prediction errors, or with `levels` or `n_sims` the simulated
+/// spread too.
+pub(crate) fn glm_completed(
+    py: Python<'_>,
+    fit: &OdpGlmFit,
+    triangle: &PyTriangle,
+    column: &str,
+    levels: Option<Vec<f64>>,
+    n_sims: Option<usize>,
+    seed: u64,
+) -> PyResult<PyCompletedTriangle> {
+    let tri = &triangle.inner;
+    let inner = py
+        .detach(|| match (levels, n_sims) {
+            (None, None) => fit.completed(tri, column),
+            (levels, n_sims) => fit.completed_simulated(
+                tri,
+                column,
+                &levels.unwrap_or_default(),
+                n_sims.unwrap_or(10_000),
+                seed,
+            ),
+        })
+        .map_err(err)?;
+    Ok(PyCompletedTriangle { inner })
 }

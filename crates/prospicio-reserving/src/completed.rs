@@ -37,12 +37,14 @@ use prospicio_core::{Lag, Period};
 use prospicio_prob::risk::var_sorted;
 use prospicio_prob::{KeyValue, PredictiveDistribution};
 
+use crate::apc::ApcGlmFit;
 use crate::bootstrap::{OdpBootstrapFit, OdpBootstrapFits};
 use crate::chain_ladder::ChainLadderFit;
 use crate::error::{Error, Result};
 use crate::expected_loss::{CapeCodFit, ExpectedLossFit};
 use crate::mack::MackFit;
 use crate::mack_bootstrap::{MackBootstrapFit, MackBootstrapFits};
+use crate::odp_glm::OdpGlmFit;
 use crate::pattern_draws::pattern_ages;
 use crate::segments::{FitTable, SegmentFits};
 use crate::triangle::{Segment, Triangle};
@@ -140,6 +142,13 @@ pub struct CompletedTriangle {
     /// The projected cells' standard deviations and percentiles, from a
     /// method with a distribution; `None` from a point estimate.
     pub spread: Option<CellSpread>,
+    /// Each projected cell's analytic root mean squared error of
+    /// prediction, row-major as [`values`](Self::values) (`None` where the
+    /// cell is not projected), from a model with a closed form: the ODP
+    /// and APC GLMs (parameter error by the delta method and process
+    /// error, of the cumulative value given the latest). `None` from the
+    /// others.
+    pub prediction_error: Option<Vec<Option<f64>>>,
 }
 
 impl CompletedTriangle {
@@ -178,6 +187,13 @@ impl CompletedTriangle {
         self.spread.as_ref()?.std_dev[self.at(origin, dev)?]
     }
 
+    /// The analytic root mean squared error of prediction of the projected
+    /// cell at `origin`, `dev`; `None` for any other cell and from a model
+    /// without one.
+    pub fn rmsep(&self, origin: usize, dev: usize) -> Option<f64> {
+        self.prediction_error.as_ref()?[self.at(origin, dev)?]
+    }
+
     /// The percentile at position `level` of the spread's levels of the
     /// projected cell at `origin`, `dev`; `None` for any other cell, from
     /// a point estimate and for a level out of range.
@@ -210,9 +226,10 @@ impl CompletedTriangle {
     /// One row per cell that has a value, origin by origin and age by age:
     /// `origin`, `age`, then `value` (cumulative), `incremental` (NaN after
     /// a missing cell), `projected` (1 for a projected cell, 0 for an
-    /// observed one) and, from a method with a distribution, `std_dev` and
-    /// one column per level named as [`level_name`] (`q05`, `q50`, `q95`),
-    /// NaN on observed rows.
+    /// observed one), from a model with an analytic prediction error
+    /// `rmsep`, and from a method with a distribution `std_dev` and one
+    /// column per level named as [`level_name`] (`q05`, `q50`, `q95`), NaN
+    /// on observed rows.
     pub fn to_long(&self) -> FitTable {
         let nd = self.development.len();
         let cells: Vec<(usize, usize)> = (0..self.origins.len())
@@ -240,6 +257,9 @@ impl CompletedTriangle {
                 }),
             ),
         ];
+        if self.prediction_error.is_some() {
+            values.push(("rmsep".to_string(), column(&|o, d| self.rmsep(o, d))));
+        }
         if let Some(spread) = &self.spread {
             values.push(("std_dev".to_string(), column(&|o, d| self.std_dev(o, d))));
             for (j, &level) in spread.levels.iter().enumerate() {
@@ -410,6 +430,7 @@ pub(crate) fn from_pattern(
         status,
         ultimate: ultimate.to_vec(),
         spread: None,
+        prediction_error: None,
     })
 }
 
@@ -746,6 +767,7 @@ pub(crate) fn fill_grid(
             std_dev,
             percentiles,
         }),
+        prediction_error: None,
     })
 }
 
@@ -814,6 +836,186 @@ impl ChainLadderFit {
     pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
         from_pattern(self, &self.ultimate, triangle, column)
     }
+}
+
+impl OdpGlmFit {
+    /// The completed triangle of the ODP GLM (or any family of
+    /// [`OdpGlm`](crate::OdpGlm)) on the triangle and column it was fitted
+    /// on: each origin's latest value plus its fitted future increments
+    /// ([`future_means`](Self::future_means)), so each row ends at the
+    /// latest plus the reserve, and each projected cell's analytic
+    /// prediction error ([`CompletedTriangle::prediction_error`]): the
+    /// delta method's parameter error and the process error of the
+    /// cumulative value, as [`prediction_error`](Self::prediction_error)
+    /// gives the reserve's. No percentiles: those come from
+    /// [`completed_simulated`](Self::completed_simulated).
+    ///
+    /// Fails with [`Error::Completed`] when the triangle or column is not
+    /// the one the fit was made on.
+    pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        let (segment, latest_position, latest) = glm_history(self, triangle, column)?;
+        let nd = segment.ages.len();
+        let (mut values, mut status) = observed(&segment, &latest_position, nd);
+        let errors = self.cell_prediction_errors()?;
+        let mut prediction_error = vec![None; values.len()];
+        let mut running = latest.clone();
+        for (i, &(origin, age)) in self.future.iter().enumerate() {
+            let (o, d) = glm_cell(self, &segment, origin, age)?;
+            running[o] += self.future_means[i];
+            values[o * nd + d] = Some(running[o]);
+            status[o * nd + d] = CellStatus::Projected;
+            prediction_error[o * nd + d] = Some(errors[i]);
+        }
+        Ok(CompletedTriangle {
+            column: column.to_string(),
+            origins: self.origins.clone(),
+            development: segment.ages.clone(),
+            has_tail_age: false,
+            latest_position,
+            values,
+            status,
+            ultimate: running,
+            spread: None,
+            prediction_error: Some(prediction_error),
+        })
+    }
+
+    /// [`completed`](Self::completed) with each projected cell's
+    /// standard deviation and percentiles at `levels` ([`DEFAULT_LEVELS`]
+    /// when empty) over `n_sims` simulations of
+    /// [`predict_distribution`](Self::predict_distribution) with `seed`:
+    /// each projected value is the mean of the simulated cumulative values,
+    /// and the analytic prediction errors stay beside them. The draws are
+    /// not kept: [`predict_distribution`](Self::predict_distribution) with
+    /// the same `n_sims` and `seed` gives the same ones.
+    ///
+    /// Fails as [`completed`](Self::completed), and with
+    /// [`Error::InvalidSetting`] for a level outside `[0, 1]`.
+    pub fn completed_simulated(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+        n_sims: usize,
+        seed: u64,
+    ) -> Result<CompletedTriangle> {
+        let levels = if levels.is_empty() {
+            &DEFAULT_LEVELS[..]
+        } else {
+            levels
+        };
+        check_levels(levels)?;
+        let point = self.completed(triangle, column)?;
+        let (segment, latest_position, latest) = glm_history(self, triangle, column)?;
+        let summary = if self.future.is_empty() {
+            CellSummary::empty(levels, n_sims)
+        } else {
+            let draws = self.predict_distribution(n_sims, seed)?;
+            CellSummary::of_cells(&self.origins, &latest, &draws, levels)?
+        };
+        let rows = Rows {
+            origins: &self.origins,
+            latest: &latest,
+            latest_position: &latest_position,
+            development: segment.ages.clone(),
+            has_tail_age: false,
+        };
+        let mut completed = fill(&segment, rows, &summary, levels, column)?;
+        completed.prediction_error = point.prediction_error;
+        Ok(completed)
+    }
+}
+
+impl ApcGlmFit {
+    /// The completed triangle of the APC GLM, as
+    /// [`OdpGlmFit::completed`] on its [`fit`](Self::fit): the future cells
+    /// carry the extrapolated period effects.
+    pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
+        self.fit.completed(triangle, column)
+    }
+
+    /// The same with each projected cell's spread, as
+    /// [`OdpGlmFit::completed_simulated`].
+    pub fn completed_simulated(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: &[f64],
+        n_sims: usize,
+        seed: u64,
+    ) -> Result<CompletedTriangle> {
+        self.fit
+            .completed_simulated(triangle, column, levels, n_sims, seed)
+    }
+}
+
+/// The triangle's segment of `column`, checked to be the one the GLM was
+/// fitted on, with each origin's latest position and value.
+fn glm_history(
+    fit: &OdpGlmFit,
+    triangle: &Triangle,
+    column: &str,
+) -> Result<(Segment, Vec<usize>, Vec<f64>)> {
+    let segment = triangle.segment(column)?;
+    if segment.origins != fit.origins {
+        return Err(err(format!(
+            "the triangle's column {column:?} has {} origins, the fit {}: give the triangle and \
+             column the fit was made on",
+            segment.origins.len(),
+            fit.origins.len()
+        )));
+    }
+    let mut latest_position = Vec::with_capacity(fit.origins.len());
+    let mut latest = Vec::with_capacity(fit.origins.len());
+    for o in 0..fit.origins.len() {
+        let (position, value) = segment.latest(o)?;
+        latest_position.push(position);
+        latest.push(value);
+    }
+    // Each origin's future cells are its ages after the latest, in order.
+    let mut next: Vec<usize> = latest_position.iter().map(|l| l + 1).collect();
+    for &(origin, age) in &fit.future {
+        let (o, d) = glm_cell(fit, &segment, origin, age)?;
+        if d != next[o] {
+            return Err(err(format!(
+                "origin {origin}'s future cell at {age} months is not the age after its latest \
+                 in column {column:?}: give the triangle and column the fit was made on"
+            )));
+        }
+        next[o] += 1;
+    }
+    if let Some(o) = (0..next.len()).find(|&o| next[o] != segment.ages.len()) {
+        return Err(err(format!(
+            "origin {}'s future cells do not reach the triangle's last age in column \
+             {column:?}: give the triangle and column the fit was made on",
+            fit.origins[o]
+        )));
+    }
+    Ok((segment, latest_position, latest))
+}
+
+/// The origin and age positions of a GLM's future cell.
+fn glm_cell(
+    fit: &OdpGlmFit,
+    segment: &Segment,
+    origin: Period,
+    age: Lag,
+) -> Result<(usize, usize)> {
+    let o = fit
+        .origins
+        .iter()
+        .position(|p| *p == origin)
+        .ok_or_else(|| {
+            err(format!(
+                "the future cell's origin {origin} is not the fit's"
+            ))
+        })?;
+    let d = segment.ages.iter().position(|a| *a == age).ok_or_else(|| {
+        err(format!(
+            "the future cell at {age} months is at none of the triangle's ages"
+        ))
+    })?;
+    Ok((o, d))
 }
 
 impl MackFit {

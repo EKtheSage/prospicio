@@ -1,4 +1,4 @@
-#' @include reserving.R
+#' @include reserving.R odp_glm.R reserving_apc.R
 NULL
 
 #' The completed triangle of a fit
@@ -39,6 +39,15 @@ NULL
 #' models draw only each origin's ultimate, so a simulation's cells spread
 #' its reserve along the pattern of its posterior draw.
 #'
+#' An [odp_glm_fit] or [apc_glm_fit] fills each projected cell with its
+#' latest value plus the fitted future increments and gives each projected
+#' cell its analytic prediction error (`prediction_error`: the delta
+#' method's parameter error and the process error of the cumulative value,
+#' the last cell's the reserve's). With `levels` or `n_sims` (in `...`; 10,000
+#' when only `levels` is given), each projected cell is the mean of that
+#' many simulations of [predict_distribution()] with `seed`, with its
+#' standard deviation and percentiles; the draws are not kept.
+#'
 #' A [compartmental_fit] (and [compartmental_fits]) keeps its observed cells
 #' and every posterior predictive draw, so it needs no triangle and reads
 #' any `levels`: `response` is `"paid"` (the default) or the second response
@@ -52,7 +61,8 @@ NULL
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
-#'   [meyers_fits], [compartmental_fit] or [compartmental_fits].
+#'   [meyers_fits], [odp_glm_fit], [apc_glm_fit], [compartmental_fit] or
+#'   [compartmental_fits].
 #' @param triangle The [triangle] the fit was made on; not needed for a
 #'   compartmental fit.
 #' @param column The column the fit was made on; by default the triangle's
@@ -62,7 +72,8 @@ NULL
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
 #'   For a compartmental fit, `response`, and over segments the segment's
-#'   key values (`lob = "A"`). Otherwise unused.
+#'   key values (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit],
+#'   `n_sims` and `seed`. Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
 #'   `development` (months), `has_tail_age`, `latest_position` (from 1),
 #'   `values` and `incremental` (origin x development matrices, `NA` where
@@ -70,9 +81,11 @@ NULL
 #'   `"missing"`), `ultimate`, `reserves`, and from a bootstrap `levels`,
 #'   `n_sims`, `std_dev` (a matrix, `NA` off the projected cells) and
 #'   `percentiles` (an origin x development x level array), `NULL` from a
-#'   point estimate. `as.data.frame()` gives one row per cell with a
-#'   value: `origin`, `development`, `value`, `incremental`, `projected`
-#'   (1 or 0) and from a bootstrap `std_dev` and one column per level
+#'   point estimate, and from an ODP or APC GLM `prediction_error` (a
+#'   matrix, `NA` off the projected cells), `NULL` from the others.
+#'   `as.data.frame()` gives one row per cell with a value: `origin`,
+#'   `development`, `value`, `incremental`, `projected` (1 or 0), from a GLM
+#'   `rmsep`, and from a bootstrap `std_dev` and one column per level
 #'   (`q05`, `q50`, `q95`), `NA` on observed rows.
 #' @examples
 #' tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),
@@ -119,6 +132,10 @@ completed_triangle <- S7::new_class(
     std_dev = S7::new_property(NULL | S7::class_double, getter = function(self) {
       sd <- self@ptr$std_dev()
       if (is.null(sd)) NULL else completed_matrix(self, sd)
+    }),
+    prediction_error = S7::new_property(NULL | S7::class_double, getter = function(self) {
+      e <- self@ptr$prediction_error()
+      if (is.null(e)) NULL else completed_matrix(self, e)
     }),
     percentiles = S7::new_property(NULL | S7::class_double, getter = function(self) {
       p <- self@ptr$percentiles()
@@ -196,6 +213,25 @@ S7::method(completed, hierarchical_bf_fit) <- function(fit, triangle, column = N
   program <- if (is.null(program)) NULL else as.character(program)
   completed_triangle(ptr = reserving_result(
     completed_hierarchical_bf_rust(fit@ptr, triangle@ptr, column, program, levels)))
+}
+
+completed_glm <- function(fit, triangle, column, levels, n_sims, seed) {
+  column <- fit_column(triangle, column)
+  simulate <- !is.null(levels) || !is.null(n_sims)
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  n_sims <- if (is.null(n_sims)) 10000 else as.double(n_sims)
+  completed_triangle(ptr = reserving_result(completed_odp_glm_rust(
+    fit@ptr, triangle@ptr, column, simulate, levels, n_sims, as.double(seed))))
+}
+
+S7::method(completed, odp_glm_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                               n_sims = NULL, seed = 0, ...) {
+  completed_glm(fit, triangle, column, levels, n_sims, seed)
+}
+
+S7::method(completed, apc_glm_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                               n_sims = NULL, seed = 0, ...) {
+  completed_glm(fit@odp_fit, triangle, column, levels, n_sims, seed)
 }
 
 S7::method(completed, compartmental_fit) <- function(fit, triangle, column = NULL, levels = NULL,

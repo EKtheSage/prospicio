@@ -73,3 +73,10 @@
   `completed(fit, response = "paid")`. An origin with no observed cell is
   projected from its first age. New public type `CompartmentalResponse`
   (#1247).
+- The ODP GLM and the APC GLM give a completed triangle: the latest plus
+  the fitted future increments, each projected cell with its analytic
+  prediction error (the new `CompletedTriangle::prediction_error` and the
+  long table's `rmsep` column), and with `completed_simulated` (Python's
+  and R's `levels` or `n_sims`) each cell's standard deviation and
+  percentiles from `predict_distribution`, the draws not kept. New public
+  field `CompletedTriangle::prediction_error` (#1248).
