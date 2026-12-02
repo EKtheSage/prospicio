@@ -166,6 +166,22 @@ fn bayes_odp_over_segments_moves_the_cells_with_the_reserves() {
         plain.completed(&both, "values", &[]),
         Err(Error::Completed(_))
     ));
+    // Every segment's completed triangle at once (#1250): each its own
+    // segment's, from the summaries or from its part of the cells.
+    for (fits, levels) in [(&plain, &[][..]), (&kept, &[][..]), (&kept, &[0.995][..])] {
+        let all = fits.completed_segments(&both, "values", levels).unwrap();
+        assert_eq!(all.len(), 2);
+        for (s, lob) in ["a", "b"].into_iter().enumerate() {
+            let one = both.select(&[("lob", &[lob])]).unwrap();
+            let own = fits
+                .segment(&[("lob", lob)])
+                .unwrap()
+                .completed(&one, "values", levels)
+                .unwrap();
+            assert_eq!(all.fits[s], own, "{lob} {levels:?}");
+        }
+        assert_eq!(all.to_long().keys[0].0, "lob");
+    }
 }
 
 #[test]

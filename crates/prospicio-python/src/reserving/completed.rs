@@ -249,6 +249,42 @@ where
     Ok(PyCompletedTriangle { inner })
 }
 
+/// Whether `keys` names no segment.
+pub(crate) fn no_keys(keys: Option<&Bound<'_, PyDict>>) -> bool {
+    keys.is_none_or(|k| k.is_empty())
+}
+
+/// The completed triangle of the one segment `keys` names (`reserving-v02.md`
+/// decision 38 item 20): `f` gets the keys and gives the completed
+/// triangles of that segment's fit.
+pub(crate) fn completed_keyed(
+    py: Python<'_>,
+    keys: Option<&Bound<'_, PyDict>>,
+    f: impl for<'k> FnOnce(
+        &'k [(&'k str, &'k str)],
+    ) -> prospicio_reserving::Result<SegmentFits<CompletedTriangle>>
+    + Send,
+) -> PyResult<PyCompletedTriangle> {
+    let keys = segment_keys(keys)?;
+    let keys: Vec<(&str, &str)> = keys.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut all = py.detach(|| f(&keys)).map_err(err)?;
+    let inner = all
+        .fits
+        .pop()
+        .ok_or_else(|| PyValueError::new_err("the choice names no segment"))?;
+    Ok(PyCompletedTriangle { inner })
+}
+
+/// Every segment's completed triangle in one long table, the key columns
+/// first, as a pandas DataFrame.
+pub(crate) fn completed_frame<'py>(
+    py: Python<'py>,
+    f: impl FnOnce() -> prospicio_reserving::Result<SegmentFits<CompletedTriangle>> + Send,
+) -> PyResult<Bound<'py, PyAny>> {
+    let all = py.detach(f).map_err(err)?;
+    table_frame(py, all.to_long())
+}
+
 /// The levels asked for, or none for the fit's own (its bootstrap's
 /// `cell_levels`, or [`DEFAULT_LEVELS`] from its cells).
 pub(crate) fn levels_or_default(levels: Option<Vec<f64>>) -> Vec<f64> {
