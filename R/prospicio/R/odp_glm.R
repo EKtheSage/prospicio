@@ -231,7 +231,7 @@ S7::method(predict_distribution, odp_glm_fit) <- function(object, newdata, n_sim
   }
   parameters <- match.arg(parameters)
   ptr <- reserving_result(object@ptr$predict_distribution(as.double(n_sims), as.double(seed),
-                                                     parameters), s7_call())
+                                                     parameters), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 

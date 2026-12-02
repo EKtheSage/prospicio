@@ -209,9 +209,8 @@ S7::method(cdf, lognormal) <- function(dist, q, ...) dist@ptr$cdf(as.double(q))
 S7::method(variance, lognormal) <- function(dist, ...) dist@ptr$variance()
 
 S7::method(draws, lognormal) <- function(dist, n, seed, stream = 0, ...) {
-  # Under S7 dispatch the generic's frame holds the user's call.
-  call <- sys.call(sys.parent())
-  rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), call)
+  rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)),
+              S7::S7_generic_call())
 }
 
 S7::method(print, lognormal) <- function(x, ...) {
@@ -220,9 +219,16 @@ S7::method(print, lognormal) <- function(x, ...) {
   invisible(x)
 }
 
-# The call a user made, for error messages: under S7 dispatch the generic's
-# frame holds it.
-s7_call <- function() sys.call(sys.parent(2))
+# The call a user made to a method of an S3 generic (`predict`, `residuals`,
+# `quantile`), for error messages. UseMethod() calls a method that an S7
+# class registers on an S3 generic, so the method's own call names the
+# method (e.g. `predict.prospicio::glm_model`): put the generic's name back.
+# A method of an S7 generic takes `S7::S7_generic_call()` instead, which S7
+# does not support in methods of S3 generics (#1261).
+s3_call <- function(call, generic) {
+  call[[1L]] <- generic
+  call
+}
 
 #' Limited expected value, stop-loss and layer
 #'
@@ -346,8 +352,8 @@ negative_binomial_count_from_mean_variance <- function(mean, variance) {
 }
 
 for (cls in list(poisson_count, negative_binomial_count)) {
-  S7::method(pmf, cls) <- function(dist, k, ...) rust_result(dist@ptr$pmf(as.double(k)), s7_call())
-  S7::method(cdf, cls) <- function(dist, q, ...) rust_result(dist@ptr$cdf(as.double(q)), s7_call())
+  S7::method(pmf, cls) <- function(dist, k, ...) rust_result(dist@ptr$pmf(as.double(k)), S7::S7_generic_call())
+  S7::method(cdf, cls) <- function(dist, q, ...) rust_result(dist@ptr$cdf(as.double(q)), S7::S7_generic_call())
   S7::method(mean, cls) <- function(x, ...) x@ptr$mean()
   S7::method(variance, cls) <- function(dist, ...) dist@ptr$variance()
   S7::method(quantile, cls) <- function(x, probs, ...) {
@@ -356,7 +362,7 @@ for (cls in list(poisson_count, negative_binomial_count)) {
     rust_result(x@ptr$quantile(as.double(probs)), call)
   }
   S7::method(draws, cls) <- function(dist, n, seed, stream = 0, ...) {
-    rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), s7_call())
+    rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), S7::S7_generic_call())
   }
 }
 
@@ -583,10 +589,10 @@ severity_tvar <- function(ptr, p, call) {
   q + vapply(q, function(v) ptr$stop_loss(v), 0) / (1 - p)
 }
 
-S7::method(VaR, lognormal) <- function(dist, p, ...) rust_result(dist@ptr$quantile(as.double(p)), s7_call())
-S7::method(TVaR, lognormal) <- function(dist, p, ...) severity_tvar(dist@ptr, p, s7_call())
+S7::method(VaR, lognormal) <- function(dist, p, ...) rust_result(dist@ptr$quantile(as.double(p)), S7::S7_generic_call())
+S7::method(TVaR, lognormal) <- function(dist, p, ...) severity_tvar(dist@ptr, p, S7::S7_generic_call())
 S7::method(VaR, grid_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$quantile(as.double(p)), s7_call())
+  rust_result(dist@ptr$quantile(as.double(p)), S7::S7_generic_call())
 }
 
 #' Third moment of a layer
@@ -624,16 +630,16 @@ layer_third_moment <- function(dist, limit, attachment = 0) {
 tvar_threshold <- S7::new_generic("tvar_threshold", "x", function(x, p, ...) S7::S7_dispatch())
 
 S7::method(TVaR, grid_distribution) <- function(dist, p, ...) {
-  rust_result(tvar_weighted_rust(grid_points(dist), dist@probs, as.double(p)), s7_call())
+  rust_result(tvar_weighted_rust(grid_points(dist), dist@probs, as.double(p)), S7::S7_generic_call())
 }
 
 S7::method(window_tvar, grid_distribution) <- function(dist, p_low, p_high, ...) {
   rust_result(window_tvar_weighted_rust(grid_points(dist), dist@probs, as.double(p_low),
-                                        as.double(p_high)), s7_call())
+                                        as.double(p_high)), S7::S7_generic_call())
 }
 
 S7::method(tvar_threshold, grid_distribution) <- function(x, p, ...) {
-  rust_result(tvar_threshold_rust(grid_points(x), x@probs, as.double(p)), s7_call())
+  rust_result(tvar_threshold_rust(grid_points(x), x@probs, as.double(p)), S7::S7_generic_call())
 }
 
 grid_points <- function(g) (seq_along(g@probs) - 1) * g@step
@@ -673,14 +679,14 @@ S7::method(quantile, sampled) <- function(x, probs, ...) {
   rust_result(x@ptr$quantile(as.double(probs)), call)
 }
 S7::method(VaR, sampled) <- function(dist, p, method = "inverted_cdf", ...) {
-  rust_result(dist@ptr$var(as.double(p), as.character(method)), s7_call())
+  rust_result(dist@ptr$var(as.double(p), as.character(method)), S7::S7_generic_call())
 }
 S7::method(TVaR, sampled) <- function(dist, p, method = "exact", ...) {
-  rust_result(dist@ptr$tvar(as.double(p), as.character(method)), s7_call())
+  rust_result(dist@ptr$tvar(as.double(p), as.character(method)), S7::S7_generic_call())
 }
 S7::method(window_tvar, sampled) <- function(dist, p_low, p_high, method = "exact", ...) {
   rust_result(dist@ptr$window_tvar(as.double(p_low), as.double(p_high), as.character(method)),
-              s7_call())
+              S7::S7_generic_call())
 }
 S7::method(print, sampled) <- function(x, ...) {
   cat(sprintf("<sampled> %d draws, mean = %s\n", length(x@draws), format(mean(x), digits = 6)))
@@ -789,7 +795,7 @@ draw_matrix <- S7::new_generic("draw_matrix", "dist", function(dist, ...) S7::S7
 provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_dispatch())
 
 S7::method(marginal, predictive_distribution) <- function(dist, key, ...) {
-  ptr <- rust_result(dist@ptr$marginal(as.list(key)), s7_call())
+  ptr <- rust_result(dist@ptr$marginal(as.list(key)), S7::S7_generic_call())
   if (is.null(ptr)) NULL else sampled(ptr = ptr)
 }
 S7::method(total, predictive_distribution) <- function(dist, ...) sampled(ptr = dist@ptr$total())
@@ -810,20 +816,16 @@ S7::method(quantile, predictive_distribution) <- function(x, probs, ...) {
   rust_result(x@ptr$quantile(as.double(probs)), call)
 }
 S7::method(VaR, predictive_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$var(as.double(p)), s7_call())
+  rust_result(dist@ptr$var(as.double(p)), S7::S7_generic_call())
 }
 S7::method(TVaR, predictive_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$tvar(as.double(p)), s7_call())
+  rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
 }
 S7::method(print, predictive_distribution) <- function(x, ...) {
   cat(sprintf("<predictive_distribution> dims = %s, %d simulations x %d components\n",
               paste(x@dims, collapse = ", "), as.integer(x@n_sims),
               as.integer(x@ptr$n_components())))
   invisible(x)
-}
-
-.onLoad <- function(libname, pkgname) {
-  S7::methods_register()
 }
 
 #' Join predictive distributions into a portfolio
@@ -1102,8 +1104,8 @@ claim_count_dist <- S7::new_class(
   constructor = function(ptr) S7::new_object(S7::S7_object(), ptr = ptr)
 )
 
-S7::method(pmf, claim_count_dist) <- function(dist, k, ...) rust_result(dist@ptr$pmf(as.double(k)), s7_call())
-S7::method(cdf, claim_count_dist) <- function(dist, q, ...) rust_result(dist@ptr$cdf(as.double(q)), s7_call())
+S7::method(pmf, claim_count_dist) <- function(dist, k, ...) rust_result(dist@ptr$pmf(as.double(k)), S7::S7_generic_call())
+S7::method(cdf, claim_count_dist) <- function(dist, q, ...) rust_result(dist@ptr$cdf(as.double(q)), S7::S7_generic_call())
 S7::method(mean, claim_count_dist) <- function(x, ...) x@ptr$mean()
 S7::method(variance, claim_count_dist) <- function(dist, ...) dist@ptr$variance()
 S7::method(quantile, claim_count_dist) <- function(x, probs, ...) {
@@ -1112,7 +1114,7 @@ S7::method(quantile, claim_count_dist) <- function(x, probs, ...) {
   rust_result(x@ptr$quantile(as.double(probs)), call)
 }
 S7::method(draws, claim_count_dist) <- function(dist, n, seed, stream = 0, ...) {
-  rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), s7_call())
+  rust_result(dist@ptr$sample(as.double(n), as.double(seed), as.double(stream)), S7::S7_generic_call())
 }
 S7::method(print, claim_count_dist) <- function(x, ...) {
   cat(sprintf("<claim_count_dist> %s, mean %s\n", x@kind, format(mean(x))))

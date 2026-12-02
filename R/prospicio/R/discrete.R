@@ -85,10 +85,10 @@ S7::method(quantile, discrete_distribution) <- function(x, probs, ...) {
   rust_result(x@ptr$quantile(as.double(probs)), call)
 }
 S7::method(VaR, discrete_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$quantile(as.double(p)), s7_call())
+  rust_result(dist@ptr$quantile(as.double(p)), S7::S7_generic_call())
 }
 S7::method(TVaR, discrete_distribution) <- function(dist, p, ...) {
-  rust_result(dist@ptr$tvar(as.double(p)), s7_call())
+  rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
 }
 S7::method(print, discrete_distribution) <- function(x, ...) {
   v <- x@values

@@ -354,7 +354,7 @@ S7::method(roll_forward, ifrs17_group) <- function(x, actual, expected, risk_adj
     ifrs17_num(risk_adjustment_released), ifrs17_num(acquisition_recovered),
     ifrs17_vec(future_coverage_units), ifrs17_curve(current_curve, "current_curve"), revision,
     ifrs17_vec(crediting_rates)
-  ), s7_call()))
+  ), S7::S7_generic_call()))
 }
 
 S7::method(roll_forward, paa_group) <- function(x, premiums_received, acquisition_paid,
@@ -366,7 +366,7 @@ S7::method(roll_forward, paa_group) <- function(x, premiums_received, acquisitio
     as.double(premiums_received), as.double(acquisition_paid), as.double(claims_incurred),
     as.double(claims_paid), as.double(lic_present_value), as.double(lic_risk_adjustment),
     ifrs17_num(expected_premiums), ifrs17_num(remaining_fulfilment)
-  ), s7_call()))
+  ), S7::S7_generic_call()))
 }
 
 S7::method(roll_forward, reinsurance_held) <- function(x, actual, expected, risk_adjustment,
@@ -381,7 +381,7 @@ S7::method(roll_forward, reinsurance_held) <- function(x, actual, expected, risk
     ifrs17_groups(underlying), ifrs17_num(risk_adjustment_released),
     ifrs17_vec(future_coverage_units), ifrs17_curve(current_curve, "current_curve"),
     ifrs17_num(default_probability), ifrs17_num(loss_given_default)
-  ), s7_call()))
+  ), S7::S7_generic_call()))
 }
 
 #' The next period's cash flows as expected

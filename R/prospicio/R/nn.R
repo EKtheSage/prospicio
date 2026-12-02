@@ -182,7 +182,7 @@ attention_cann_model <- S7::new_class(
 for (cls in list(cann_model, attention_cann_model)) {
   S7::method(predict, cls) <- function(object, newdata, offset = NULL, ...) {
     nd <- nn_newdata(object, newdata, offset)
-    rust_result(object@ptr$predict(as.double(nd$x), nd$names, nd$offset), s7_call())
+    rust_result(object@ptr$predict(as.double(nd$x), nd$names, nd$offset), s3_call(sys.call(), quote(predict)))
   }
   S7::method(predict_distribution, cls) <- function(object, newdata, n_sims, seed,
                                                      offset = NULL, weights = NULL, ...) {
@@ -190,7 +190,7 @@ for (cls in list(cann_model, attention_cann_model)) {
     w <- if (is.null(weights)) double() else as.double(weights)
     ptr <- rust_result(object@ptr$predict_distribution(
       as.double(nd$x), nd$names, nd$offset, w, as.double(n_sims), as.double(seed)
-    ), s7_call())
+    ), S7::S7_generic_call())
     predictive_distribution(ptr = ptr)
   }
   S7::method(print, cls) <- function(x, ...) {
@@ -379,7 +379,7 @@ onnx_design <- function(object, newdata) {
 
 S7::method(predict, onnx_predictor_class) <- function(object, newdata, offset = NULL, ...) {
   rust_result(object@ptr$predict(onnx_design(object, newdata), object@columns,
-                                 if (is.null(offset)) double() else as.double(offset)), s7_call())
+                                 if (is.null(offset)) double() else as.double(offset)), s3_call(sys.call(), quote(predict)))
 }
 
 S7::method(predict_distribution, onnx_predictor_class) <- function(object, newdata, n_sims, seed,
@@ -389,7 +389,7 @@ S7::method(predict_distribution, onnx_predictor_class) <- function(object, newda
     onnx_design(object, newdata), object@columns,
     if (is.null(offset)) double() else as.double(offset),
     if (is.null(weights)) double() else as.double(weights), as.double(n_sims), as.double(seed)
-  ), s7_call())
+  ), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 
@@ -559,7 +559,7 @@ tabular_head <- function(object, head) {
 S7::method(predict, tabular_net_model) <- function(object, newdata, head = 1, offset = NULL, ...) {
   nd <- nn_newdata(object, newdata, offset)
   rust_result(object@ptr$predict(as.double(nd$x), nd$names, tabular_head(object, head),
-                                 nd$offset), s7_call())
+                                 nd$offset), s3_call(sys.call(), quote(predict)))
 }
 
 S7::method(predict_distribution, tabular_net_model) <- function(object, newdata, n_sims, seed,
@@ -569,7 +569,7 @@ S7::method(predict_distribution, tabular_net_model) <- function(object, newdata,
   w <- if (is.null(weights)) double() else as.double(weights)
   ptr <- rust_result(object@ptr$predict_distribution(
     as.double(nd$x), nd$names, nd$offset, w, as.double(n_sims), as.double(seed)
-  ), s7_call())
+  ), S7::S7_generic_call())
   predictive_distribution(ptr = ptr)
 }
 

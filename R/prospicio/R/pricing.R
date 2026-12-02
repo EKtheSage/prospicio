@@ -1170,7 +1170,7 @@ comonotonic_allocation <- function(port) {
 }
 
 S7::method(tvar_threshold, capital_portfolio) <- function(x, p, ...) {
-  rust_result(tvar_threshold_rust(x@ptr$totals(), x@ptr$probs(), as.double(p)), s7_call())
+  rust_result(tvar_threshold_rust(x@ptr$totals(), x@ptr$probs(), as.double(p)), S7::S7_generic_call())
 }
 
 #' Premium, margin and capital pentagon

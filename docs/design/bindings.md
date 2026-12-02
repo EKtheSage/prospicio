@@ -90,3 +90,50 @@ method. Bühlmann–Straub (`buhlmann_straub`) and Hachemeister
 (`hachemeister`) closed #991: their binding docs keep the model in a
 sentence and what the arguments do, and link to their structs' pages.
 A new binding follows the same rule from its first PR.
+
+## The R package's S7 hooks, error calls and renames (#1261)
+
+The R package requires S7 1.0.0 (`Imports: S7 (>= 1.0.0)`) and follows
+its package API:
+
+- **Hooks.** `R/zzz.R` holds `.onLoad()` calling `S7::S7_on_load()`,
+  `.onUnload()` calling `S7::S7_on_unload()`, and a top-level
+  `S7::S7_on_build()`. `zzz.R` collates last, after every method
+  registration: roxygen2 writes `Collate` from the `@include` tags, and
+  `zzz.R` sorts last and is included by no file. A new file needs no
+  change to it. No other file defines `.onLoad()` or `.onUnload()`.
+- **Error calls.** A Rust error is raised in R by `rust_result(x, call)`
+  and names the call the user made, never the method or a helper:
+  - in a method of an S7 generic (`VaR`, `draws`, `ceded`,
+    `predict_distribution`), `call` is `S7::S7_generic_call()`, which
+    also works from a helper the method calls;
+  - in a method that an S7 class registers on an S3 generic of base or
+    stats (`predict`, `residuals`, `quantile`, `vcov`), where
+    `S7_generic_call()` is not supported, `call` is
+    `s3_call(sys.call(), quote(<generic>))`, the method's own call under
+    the generic's name;
+  - in a plain function, `call` is left to `rust_result()`'s default, the
+    function's own call, or is `sys.call()`; an internal helper takes the
+    exported function's `sys.call()` as an argument (`zero_fit()`).
+
+  No code counts frames (`sys.call(sys.parent(n))`) to find a call.
+  `R/prospicio/tests/test-r-s7-lifecycle.R` checks each kind.
+- **Renames.** A class, generic or property of the R package that is
+  renamed or removed keeps working for at least one minor release, with a
+  warning, before it goes:
+  - a class: `S7::deprecated_class("old", ..., when = "<version>", new =
+    <class>)`, with `alias = TRUE` when the old name should construct the
+    new class;
+  - a generic: `S7::deprecated_generic("old", when = "<version>", new =
+    <generic>)`, which forwards calls and method registrations to the new
+    generic;
+  - a property: `S7::deprecated_property("old", new = "<name>", when =
+    "<version>")` in the class's `properties`, which forwards reads and
+    writes.
+
+  `when` is the package version that first carries the deprecation, and
+  the signal is S7's default base R warning (the package does not depend
+  on lifecycle). The R binding keeps the old name exported and documented
+  as deprecated, and the PR adds a changelog line under "Breaking changes"
+  for the release that finally removes it. A rename in Rust or Python
+  does not by itself rename the R API.

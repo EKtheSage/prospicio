@@ -920,10 +920,10 @@ events <- S7::new_generic("events", "x", function(x, sim, ...) S7::S7_dispatch()
 #' event_counts(ev)
 event_counts <- S7::new_generic("event_counts", "x", function(x, ...) S7::S7_dispatch())
 
-S7::method(events, event_set) <- function(x, sim, ...) rust_result(x@ptr$events(as.double(sim)), s7_call())
+S7::method(events, event_set) <- function(x, sim, ...) rust_result(x@ptr$events(as.double(sim)), S7::S7_generic_call())
 S7::method(event_counts, event_set) <- function(x, ...) x@ptr$counts()
 S7::method(total, event_set) <- function(dist, ...) {
-  predictive_distribution(ptr = rust_result(dist@ptr$totals(), s7_call()))
+  predictive_distribution(ptr = rust_result(dist@ptr$totals(), S7::S7_generic_call()))
 }
 S7::method(print, event_set) <- function(x, ...) {
   cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), format(x@seed)))
