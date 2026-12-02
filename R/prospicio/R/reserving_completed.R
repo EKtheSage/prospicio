@@ -82,6 +82,13 @@ NULL
 #' standard error. Frequency-severity projects ultimates only and has no
 #' completed triangle.
 #'
+#' A [paid_incurred_fit] ([paid_incurred_chain()]) completes the paid
+#' triangle: give the triangle and its paid column as `column`. Each future
+#' cell is its posterior mean given the origin's latest paid and latest
+#' incurred value, the last the fit's `ultimate`, with the square root of
+#' its mean squared error of prediction (`prediction_error`), the last
+#' cell's the origin's `std_err`; the oldest origin is settled.
+#'
 #' A [compartmental_fit] (and [compartmental_fits]) keeps its observed cells
 #' and every posterior predictive draw, so it needs no triangle and reads
 #' any `levels`: `response` is `"paid"` (the default) or the second response
@@ -91,7 +98,7 @@ NULL
 #' its last value). Over segments, name the segment by key in `...`, as in
 #' `segment()`.
 #'
-#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [munich_fit], [expected_loss_fit],
+#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [munich_fit], [paid_incurred_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
@@ -227,6 +234,7 @@ completed_bootstrap <- function(rust) {
 
 S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
 S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
+S7::method(completed, paid_incurred_fit) <- completed_point(completed_paid_incurred_rust)
 S7::method(completed, clark_fit) <- completed_point(completed_clark_rust)
 
 S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,

@@ -370,6 +370,41 @@ impl PyPaidIncurredFit {
         table_frame(py, self.inner.development_table())
     }
 
+    /// The completed paid triangle (``CompletedTriangle``): the observed
+    /// cumulative paid cells of ``paid`` of ``triangle``, which the fit was
+    /// made on, and after each origin's latest age its posterior mean paid
+    /// given both its latest paid and its latest incurred value, ending at
+    /// the fit's ``ultimate``. Each projected cell carries the square root
+    /// of its mean squared error of prediction (``prediction_error``), the
+    /// last cell's the origin's ``std_err``. The oldest origin is settled.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// paid : str
+    ///     The paid column the fit was made on.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle's column is not the paid column the fit was made
+    ///     on.
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        paid: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let (fit, tri) = (&self.inner, &triangle.inner);
+        let inner = py.detach(|| fit.completed(tri, paid)).map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "PaidIncurredFit(origins={}, total_reserve={:?}, total_std_err={:?})",
