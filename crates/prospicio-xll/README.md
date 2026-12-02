@@ -121,6 +121,27 @@ The `...` is the chain ladder's options: `[average], [tail], [origins],
 | `PRO.RES.MACK.CDR.YEARS(...)` | CDR SE by future calendar year |
 | `PRO.RES.ODP.CDR(...)`, `PRO.RES.MACK.BOOT.CDR(...)` | Each bootstrap's simulated one-year CDR: mean, SD and percentiles |
 
+### Completed triangles
+
+Each function takes its model function's arguments in the same order and
+returns the fit's completed triangle as a grid: a header row of the ages,
+then one row per origin with the observed cells and each projected cell,
+every row ending at the fit's ultimate. A fit with a tail has one more
+column, `Ult`. `statistic` picks the grid: `"value"` (or `"mean"`),
+`"incremental"`, `"status"` (`observed`, `projected` or `missing`), Mack's
+`"se"`, and for the simulated models `"sd"` and `"percentile"`, one grid
+per level of `levels` (5%, 50% and 95% if omitted).
+
+| Function | Returns |
+|---|---|
+| `PRO.RES.CL.COMPLETED(triangle, [average], [tail], [origins], [selected], [kind], [weight], [pattern_ages], [statistic])` | The chain ladder's completed triangle |
+| `PRO.RES.MACK.COMPLETED(...)`, `PRO.RES.MACK`'s arguments, then `[statistic]` | Mack's, with each projected cell's standard error (`"se"`) |
+| `PRO.RES.EL.COMPLETED(...)`, `PRO.RES.BF.COMPLETED(...)`, `PRO.RES.BENKTANDER.COMPLETED(...)`, `PRO.RES.CAPECOD.COMPLETED(...)`, each method's arguments, then `[statistic]` | The expected-loss methods': the reserve emerges by the chain ladder's pattern |
+| `PRO.RES.ODP.COMPLETED(triangle, [sims], [seed], [levels], [tail], [process], [origins], [average], [statistic])` | The ODP bootstrap's: each projected cell's simulated mean, SD or percentiles |
+| `PRO.RES.MACK.BOOT.COMPLETED(triangle, [sims], [seed], [levels], [average], [tail], [process], [origins], [sigma], [statistic])` | Mack's bootstrap's |
+| `PRO.RES.BAYES.ODP.COMPLETED(triangle, [statistic], [draws], [chains], [seed], [sims], [levels], [prior_sd], [process], [origins])` | The Bayesian ODP's: each projected cell's posterior predictive mean, SD or percentiles |
+| `PRO.RES.BAYES.BF.COMPLETED(triangle, exposure, apriori, [cv], [statistic], [draws], [chains], [seed], [sims], [levels], [prior_sd], [process], [origins], [common_cv], [pattern_mean], [pattern_sd])` | The Bayesian BF's |
+
 ### Other reserving models
 
 | Function | Returns |

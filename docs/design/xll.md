@@ -1896,6 +1896,94 @@ real Excel.
       NIG, a tilted stable and a split one) with their step, left edge
       and two VaRs against aggregate's, and both stable functions.
 
+68. **Completed triangles** (#1251; the Reserving lane's
+    `CompletedTriangle`, `reserving-v02.md` decision 38, #1245 to #1248).
+    Each model with a worksheet function and a completed triangle in the
+    issue's scope gets a twin, `<model>.COMPLETED`, that takes the model
+    function's own arguments in the same order and lays out one
+    statistic of `fit.completed(&triangle, column[, levels])` as a grid:
+    - **Point estimates (synchronous).** `PRO.RES.CL.COMPLETED`,
+      `PRO.RES.MACK.COMPLETED`, `PRO.RES.EL.COMPLETED`,
+      `PRO.RES.BF.COMPLETED`, `PRO.RES.BENKTANDER.COMPLETED` and
+      `PRO.RES.CAPECOD.COMPLETED`: the arguments of `PRO.RES.CL`,
+      `.MACK`, `.EL`, `.BF`, `.BENKTANDER` and `.CAPECOD`, then
+      `[statistic]` last (decision 17): `"value"` (default), `"incremental"`
+      or `"status"`, and for Mack `"se"`, each projected cell's standard
+      error (`CompletedTriangle::rmsep`).
+    - **Bootstraps (asynchronous, decision 48).**
+      `PRO.RES.ODP.COMPLETED(triangle, [sims], [seed], [levels], [tail],
+      [process], [origins], [average], [statistic])` and
+      `PRO.RES.MACK.BOOT.COMPLETED(triangle, [sims], [seed], [levels],
+      [average], [tail], [process], [origins], [sigma], [statistic])`:
+      `PRO.RES.ODP`'s and `PRO.RES.MACK.BOOT`'s arguments with `levels` in
+      place of `percentiles`. `statistic` is `"mean"` (default), `"sd"`,
+      `"percentile"`, `"incremental"` or `"status"`. The fit summarises
+      its cells at `levels` (`cell_levels`), which changes no simulation:
+      the same `sims` and `seed` give `PRO.RES.ODP`'s draws whatever the
+      levels.
+    - **Bayesian fits (asynchronous).**
+      `PRO.RES.BAYES.ODP.COMPLETED(triangle, [statistic], [draws],
+      [chains], [seed], [sims], [levels], [prior_sd], [process],
+      [origins])` and `PRO.RES.BAYES.BF.COMPLETED(triangle, exposure,
+      apriori, [cv], [statistic], [draws], [chains], [seed], [sims],
+      [levels], [prior_sd], [process], [origins], [common_cv],
+      [pattern_mean], [pattern_sd])`: the model function's arguments with
+      the statistic in `output`'s place, `levels` in `percentiles`' and,
+      for the BF, without `new_premium`.
+    - **Levels.** `levels` is a row or column of probabilities, the
+      crate's `DEFAULT_LEVELS` (5%, 50%, 95%) when omitted, and the
+      crate checks that each is in `[0, 1]`: these are the core's
+      percentiles (the smallest simulated value with at least that share
+      of the simulations at or below it), not `percentiles`' default of
+      75%, 90%, 95% and 99.5% or its open interval.
+    - **Kept fits (decision 21).** A Bayesian fit summarises its cells at
+      the levels it was fitted with, and `completed` cannot read another
+      level from a summary. So the kept fit's key holds the cell levels:
+      levels that are all among 5%, 50% and 95% use the fit with the
+      crate's `DEFAULT_LEVELS`, which for the ODP is the fit the other
+      views of the same inputs already keep, and any other list is a fit
+      of its own, keyed on that list. A sheet with one `levels` range
+      shared by its grids fits once. `PRO.RES.BAYES.BF`'s own views keep
+      no cell summary, as before, so the BF's completed fit is a second
+      fit of the same inputs. The draws do not depend on the levels, so
+      every grid of the same inputs reads the same simulations. The
+      bootstraps' results are kept by `jobs::submit` with every argument,
+      levels included (decision 48).
+    - **Layout.** A header row of the ages (12, 24, ..., as the sheet's
+      ages are read), then one row per origin, oldest first, with the
+      origin labels (`origins`, else 1, 2, ...) in the first column; the
+      top left cell names the statistic (`Value`, `Mean`, `SD`, `SE`,
+      `Incremental`, `Status`, or the level, `P95`). A fit with a tail
+      factor other than 1 has one more column, headed `Ult`: the tail age
+      one period past the oldest, where every row is at its ultimate.
+      Observed cells are the triangle's values and each projected row
+      ends at the fit's ultimate, to the bit for the point estimates.
+      A row observed to its last age has no development left and stays
+      at its latest value (decision 38, item 4), so the expected loss
+      method's grid can differ there from `PRO.RES.EL`'s a priori
+      ultimate.
+      SD, SE and percentiles are blank on observed cells. `"percentile"`
+      gives one grid per level in the order asked for, each under the one
+      before with a blank row between. `"status"` is the text `observed`,
+      `projected` or `missing`, as in Python and R. `"sd"` or
+      `"percentile"` of a point estimate, and `"se"` of a model without
+      an analytic error, are errors.
+    - **Not built here.** The core has completed triangles the sheet does
+      not show yet: Clark's (`PRO.RES.CLARK`), the ODP GLM's, Munich's
+      paid and incurred, the paid-incurred chain's and the count methods'
+      (disposal and case outstanding), all with worksheet fits, and the
+      Meyers, hierarchical BF and compartmental models, which have no
+      worksheet function. They are Next items of the lane. Segments and
+      latest-diagonal fits wait on #1250.
+    - **Parity.** `tests/completed.rs` drives every function through the
+      catalogue and checks each grid against the crate's
+      `CompletedTriangle` of the same fit, cell for cell: RAA, RAA cut to
+      ten origins of four ages and to four origins of ten ages, a tail,
+      Mack's SE, GenIns with premium for the expected-loss methods, both
+      bootstraps at levels other than the default, and the Bayesian ODP
+      at the default levels, then others, then a default level again,
+      each the library's fit of its levels.
+
 ## Parity plan
 
 The user's direction (2026-10-16): move toward parity with the Python and

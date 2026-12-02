@@ -12,10 +12,10 @@
 use prospicio_core::{Grain, Lag, Month};
 use prospicio_prob::{Distribution, PredictiveDistribution, Sampled};
 use prospicio_reserving::{
-    Apriori, Average, Benktander, BornhuetterFerguson, CapeCod, ChainLadder, ChainLadderFit,
-    ClarkCapeCod, ClarkFit, ClarkLdf, CurveShape, Development, DevelopmentColumn, ExpectedLoss,
-    ExpectedLossFit, GrowthCurve, Long, Mack, MackBootstrap, MackBootstrapFit, MackFit,
-    MackProcess, OdpBootstrap, OdpBootstrapFit, OneYearMethod, PatternKind, PatternWeight,
+    Apriori, Average, Benktander, BornhuetterFerguson, CapeCod, CapeCodFit, ChainLadder,
+    ChainLadderFit, ClarkCapeCod, ClarkFit, ClarkLdf, CurveShape, Development, DevelopmentColumn,
+    ExpectedLoss, ExpectedLossFit, GrowthCurve, Long, Mack, MackBootstrap, MackBootstrapFit,
+    MackFit, MackProcess, OdpBootstrap, OdpBootstrapFit, OneYearMethod, PatternKind, PatternWeight,
     ProcessDistribution, SelectedPattern, SigmaInterpolation, Tail, TailBondy, TailCurve, Triangle,
 };
 
@@ -347,7 +347,7 @@ pub(crate) fn development_with(
 }
 
 /// The chain-ladder fit of a triangle argument and its options.
-fn chain_ladder(
+pub(crate) fn chain_ladder(
     triangle_arg: &Grid,
     development: Development,
     tail_arg: &Grid,
@@ -659,19 +659,46 @@ fn odp_fit(
     average_arg: &Grid,
     max: usize,
 ) -> Result<OdpBootstrapFit> {
+    let options = [
+        triangle_arg,
+        sims,
+        seed_arg,
+        tail_arg,
+        process_arg,
+        average_arg,
+    ];
+    odp_fit_at(options, max, OdpBootstrap::default().cell_levels).map(|(_, fit)| fit)
+}
+
+/// [`odp_fit`] of `triangle, sims, seed, tail, process, average`, each
+/// projected cell summarised at `cell_levels`, with the triangle it fits.
+pub(crate) fn odp_fit_at(
+    [
+        triangle_arg,
+        sims,
+        seed_arg,
+        tail_arg,
+        process_arg,
+        average_arg,
+    ]: [&Grid; 6],
+    max: usize,
+    cell_levels: Vec<f64>,
+) -> Result<(Triangle, OdpBootstrapFit)> {
     let tri = triangle(triangle_arg)?;
-    odp_excluding(
+    let fit = odp_excluding(
         OdpBootstrap {
             n_sims: count(sims, "sims", 10_000, max)?,
             seed: seed(seed_arg)?,
             tail: tail(tail_arg)?,
             process: process(process_arg)?,
+            cell_levels,
             ..OdpBootstrap::default()
         },
         average_arg,
     )?
     .fit(&tri, COLUMN)
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok((tri, fit))
 }
 
 /// The ODP bootstrap with the link-ratio exclusions of an `average`
@@ -753,8 +780,36 @@ fn mack_bootstrap_fit(
     sigma_arg: &Grid,
     max: usize,
 ) -> Result<MackBootstrapFit> {
+    let options = [
+        triangle_arg,
+        sims,
+        seed_arg,
+        average_arg,
+        tail_arg,
+        process_arg,
+        sigma_arg,
+    ];
+    mack_bootstrap_fit_at(options, max, MackBootstrap::default().cell_levels).map(|(_, fit)| fit)
+}
+
+/// [`mack_bootstrap_fit`] of `triangle, sims, seed, average, tail,
+/// process, sigma`, each projected cell summarised at `cell_levels`, with
+/// the triangle it fits.
+pub(crate) fn mack_bootstrap_fit_at(
+    [
+        triangle_arg,
+        sims,
+        seed_arg,
+        average_arg,
+        tail_arg,
+        process_arg,
+        sigma_arg,
+    ]: [&Grid; 7],
+    max: usize,
+    cell_levels: Vec<f64>,
+) -> Result<(Triangle, MackBootstrapFit)> {
     let tri = triangle(triangle_arg)?;
-    MackBootstrap {
+    let fit = MackBootstrap {
         n_sims: count(sims, "sims", 10_000, max)?,
         seed: seed(seed_arg)?,
         process: mack_process(process_arg)?,
@@ -763,10 +818,12 @@ fn mack_bootstrap_fit(
             ..average(average_arg)?
         },
         tail: tail(tail_arg)?,
+        cell_levels,
         ..MackBootstrap::default()
     }
     .fit(&tri, COLUMN)
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    Ok((tri, fit))
 }
 
 /// Mack's bootstrap exhibit, laid out as `PRO.RES.ODP`'s:
@@ -924,13 +981,7 @@ pub(crate) fn apriori(grid: &Grid, origins: usize) -> Result<Apriori> {
 /// The expected loss method: exposure times the a priori loss ratio:
 /// `PRO.RES.EL(triangle, exposure, apriori, [average], [tail], [origins], [selected], [kind], [weight], [pattern_ages])`.
 pub fn expected_loss(args: &[Grid]) -> Result<Grid> {
-    let tri = exposed_triangle(&args[0], &args[1])?;
-    let fit = ExpectedLoss {
-        apriori: apriori(&args[2], args[0].rows)?,
-        chain_ladder: pattern(&args[3], &args[4], args, 6)?,
-    }
-    .fit(&tri, COLUMN, EXPOSURE)
-    .map_err(|e| e.to_string())?;
+    let (_, fit) = expected_loss_fit(args)?;
     let labels = origin_labels(&args[5], fit.chain_ladder.origins.len())?;
     Ok(expected_loss_exhibit(&fit, labels))
 }
@@ -939,13 +990,7 @@ pub fn expected_loss(args: &[Grid]) -> Result<Grid> {
 /// unreported share:
 /// `PRO.RES.BF(triangle, exposure, apriori, [average], [tail], [origins], [selected], [kind], [weight], [pattern_ages])`.
 pub fn bornhuetter_ferguson(args: &[Grid]) -> Result<Grid> {
-    let tri = exposed_triangle(&args[0], &args[1])?;
-    let fit = BornhuetterFerguson {
-        apriori: apriori(&args[2], args[0].rows)?,
-        chain_ladder: pattern(&args[3], &args[4], args, 6)?,
-    }
-    .fit(&tri, COLUMN, EXPOSURE)
-    .map_err(|e| e.to_string())?;
+    let (_, fit) = bornhuetter_ferguson_fit(args)?;
     let labels = origin_labels(&args[5], fit.chain_ladder.origins.len())?;
     Ok(expected_loss_exhibit(&fit, labels))
 }
@@ -954,14 +999,7 @@ pub fn bornhuetter_ferguson(args: &[Grid]) -> Result<Grid> {
 /// ultimate as its a priori (1 is Bornhuetter-Ferguson):
 /// `PRO.RES.BENKTANDER(triangle, exposure, apriori, [iterations], [average], [tail], [origins], [selected], [kind], [weight], [pattern_ages])`.
 pub fn benktander(args: &[Grid]) -> Result<Grid> {
-    let tri = exposed_triangle(&args[0], &args[1])?;
-    let fit = Benktander {
-        apriori: apriori(&args[2], args[0].rows)?,
-        n_iters: count(&args[3], "iterations", 1, 10_000)?,
-        chain_ladder: pattern(&args[4], &args[5], args, 7)?,
-    }
-    .fit(&tri, COLUMN, EXPOSURE)
-    .map_err(|e| e.to_string())?;
+    let (_, fit) = benktander_fit(args)?;
     let labels = origin_labels(&args[6], fit.chain_ladder.origins.len())?;
     Ok(expected_loss_exhibit(&fit, labels))
 }
@@ -970,6 +1008,54 @@ pub fn benktander(args: &[Grid]) -> Result<Grid> {
 /// triangle, trended and decayed by distance between origins:
 /// `PRO.RES.CAPECOD(triangle, exposure, [trend], [decay], [average], [tail], [origins], [selected], [kind], [weight], [pattern_ages])`.
 pub fn cape_cod(args: &[Grid]) -> Result<Grid> {
+    let (_, fit) = cape_cod_fit(args)?;
+    let labels = origin_labels(&args[6], fit.expected_loss.chain_ladder.origins.len())?;
+    Ok(expected_loss_exhibit(&fit.expected_loss, labels))
+}
+
+/// The expected loss method's fit of `PRO.RES.EL`'s arguments, with the
+/// triangle it fits.
+pub(crate) fn expected_loss_fit(args: &[Grid]) -> Result<(Triangle, ExpectedLossFit)> {
+    let tri = exposed_triangle(&args[0], &args[1])?;
+    let fit = ExpectedLoss {
+        apriori: apriori(&args[2], args[0].rows)?,
+        chain_ladder: pattern(&args[3], &args[4], args, 6)?,
+    }
+    .fit(&tri, COLUMN, EXPOSURE)
+    .map_err(|e| e.to_string())?;
+    Ok((tri, fit))
+}
+
+/// Bornhuetter-Ferguson's fit of `PRO.RES.BF`'s arguments, with the
+/// triangle it fits.
+pub(crate) fn bornhuetter_ferguson_fit(args: &[Grid]) -> Result<(Triangle, ExpectedLossFit)> {
+    let tri = exposed_triangle(&args[0], &args[1])?;
+    let fit = BornhuetterFerguson {
+        apriori: apriori(&args[2], args[0].rows)?,
+        chain_ladder: pattern(&args[3], &args[4], args, 6)?,
+    }
+    .fit(&tri, COLUMN, EXPOSURE)
+    .map_err(|e| e.to_string())?;
+    Ok((tri, fit))
+}
+
+/// Benktander's fit of `PRO.RES.BENKTANDER`'s arguments, with the triangle
+/// it fits.
+pub(crate) fn benktander_fit(args: &[Grid]) -> Result<(Triangle, ExpectedLossFit)> {
+    let tri = exposed_triangle(&args[0], &args[1])?;
+    let fit = Benktander {
+        apriori: apriori(&args[2], args[0].rows)?,
+        n_iters: count(&args[3], "iterations", 1, 10_000)?,
+        chain_ladder: pattern(&args[4], &args[5], args, 7)?,
+    }
+    .fit(&tri, COLUMN, EXPOSURE)
+    .map_err(|e| e.to_string())?;
+    Ok((tri, fit))
+}
+
+/// Cape Cod's fit of `PRO.RES.CAPECOD`'s arguments, with the triangle it
+/// fits.
+pub(crate) fn cape_cod_fit(args: &[Grid]) -> Result<(Triangle, CapeCodFit)> {
     let tri = exposed_triangle(&args[0], &args[1])?;
     let fit = CapeCod {
         trend: number_or(&args[2], "trend", 0.0)?,
@@ -978,14 +1064,13 @@ pub fn cape_cod(args: &[Grid]) -> Result<Grid> {
     }
     .fit(&tri, COLUMN, EXPOSURE)
     .map_err(|e| e.to_string())?;
-    let labels = origin_labels(&args[6], fit.expected_loss.chain_ladder.origins.len())?;
-    Ok(expected_loss_exhibit(&fit.expected_loss, labels))
+    Ok((tri, fit))
 }
 
 /// Mack's model of a triangle argument with the chain-ladder options at
 /// `args[1]` (average), `args[2]` (tail) and `args[4..9]` (selected, kind,
 /// weight, sigma, pattern_ages).
-fn mack_fit(args: &[Grid]) -> Result<MackFit> {
+pub(crate) fn mack_fit(args: &[Grid]) -> Result<MackFit> {
     let tri = triangle(&args[0])?;
     Mack {
         development: development_with(

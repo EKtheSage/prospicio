@@ -19,8 +19,10 @@ use prospicio_prob::Distribution;
 use prospicio_reserving::bayes::{
     BayesBfNormalised, BayesBfNormalisedFit, BayesOdp, BayesOdpFit, Diagnostics,
 };
+use prospicio_reserving::completed::DEFAULT_LEVELS;
 use prospicio_reserving::{IndustryPrior, IndustryPriorSettings, PatternPrior, Triangle};
 
+use crate::completed::{levels, sheet, statistic};
 use crate::reserving::{
     COLUMN, EXPOSURE, MAX_SIMS, bootstrap_exhibit, count, exposed_triangle, origin_labels,
     percentile_label, percentiles, process, seed, triangle,
@@ -104,13 +106,35 @@ fn prior_sd(grid: &Grid) -> Result<f64> {
 
 /// The ODP fit for these inputs, from the kept fits or fitted now.
 fn fit(args: &[Grid]) -> Result<Arc<BayesOdpFit>> {
+    fit_at(args, &DEFAULT_LEVELS)
+}
+
+/// The levels a completed triangle's fit summarises its cells at, for
+/// percentiles at `levels`: the crate's `DEFAULT_LEVELS` when they hold
+/// every level asked for, so a sheet asking for any of 5%, 50% and 95%
+/// shares one fit, else `levels` themselves.
+fn cell_levels(levels: &[f64]) -> Vec<f64> {
+    if levels.iter().all(|l| DEFAULT_LEVELS.contains(l)) {
+        DEFAULT_LEVELS.to_vec()
+    } else {
+        levels.to_vec()
+    }
+}
+
+/// [`fit`] with each projected cell summarised at `cell_levels`, a key of
+/// the kept fits with the rest of the inputs: the fit of the crate's
+/// `DEFAULT_LEVELS` is [`fit`]'s, which the other views read.
+fn fit_at(args: &[Grid], cell_levels: &[f64]) -> Result<Arc<BayesOdpFit>> {
     let (draws, chains, seed, n_sims) = sampling(args, 2)?;
     let prior_sd = prior_sd(&args[7])?;
     let process = process(&args[8])?;
-    let key = format!(
+    let mut key = format!(
         "{:?}|{draws}|{chains}|{seed}|{n_sims}|{prior_sd:?}|{process:?}",
         args[0]
     );
+    if cell_levels != DEFAULT_LEVELS {
+        key.push_str(&format!("|cells {cell_levels:?}"));
+    }
     kept(&ODP_FITS, key, || {
         let tri = triangle(&args[0])?;
         let model = BayesOdp {
@@ -126,6 +150,7 @@ fn fit(args: &[Grid]) -> Result<Arc<BayesOdpFit>> {
             },
             n_sims,
             seed,
+            cell_levels: cell_levels.to_vec(),
             ..BayesOdp::default()
         };
         model.fit(&tri, COLUMN).map_err(|e| e.to_string())
@@ -163,6 +188,27 @@ pub fn bayes_odp(args: &[Grid]) -> Result<Grid> {
 
 const OUTPUTS: &str = "output must be \"reserves\", \"params\" or \"diagnostics\"";
 
+/// The Bayesian ODP chain ladder's completed triangle, each projected cell
+/// the posterior predictive mean of its cumulative value, with its
+/// standard deviation and its percentiles at `levels` (`docs/design/xll.md`,
+/// decision 68):
+/// `PRO.RES.BAYES.ODP.COMPLETED(triangle, [statistic], [draws], [chains],
+/// [seed], [sims], [levels], [prior_sd], [process], [origins])`, the
+/// arguments of `PRO.RES.BAYES.ODP` with the statistic for `output` and
+/// `levels` for `percentiles`. Levels among 5%, 50% and 95% read the fit
+/// the other views keep; other levels fit once per list of levels.
+pub fn bayes_odp_completed(args: &[Grid]) -> Result<Grid> {
+    let statistic = statistic(&args[1])?;
+    let levels = levels(&args[6])?;
+    let tri = triangle(&args[0])?;
+    let f = fit_at(args, &cell_levels(&levels))?;
+    let completed = f
+        .completed(&tri, COLUMN, &levels)
+        .map_err(|e| e.to_string())?;
+    let labels = origin_labels(&args[9], completed.origins.len())?;
+    sheet(&completed, statistic, labels, true)
+}
+
 /// The `cv` argument: a positive number, 0.1 if omitted, or `"flat"` for
 /// a flat prior on the log ultimate (the Bayesian chain ladder).
 fn cv(grid: &Grid) -> Result<f64> {
@@ -186,6 +232,13 @@ fn common_cv(grid: &Grid) -> Result<Option<f64>> {
 /// The normalised Bayesian BF fit for these inputs, from the kept fits or
 /// fitted now.
 fn bf_fit(args: &[Grid]) -> Result<Arc<BayesBfNormalisedFit>> {
+    bf_fit_at(args, &[])
+}
+
+/// [`bf_fit`] with each projected cell summarised at `cell_levels`, a key
+/// of the kept fits with the rest of the inputs; none for [`bf_fit`]'s
+/// views, which read no cell.
+fn bf_fit_at(args: &[Grid], cell_levels: &[f64]) -> Result<Arc<BayesBfNormalisedFit>> {
     let apriori = match args[2].as_scalar() {
         Some(Value::Number(x)) if *x > 0.0 && x.is_finite() => *x,
         Some(v) if v.is_blank() => return Err("apriori is required".into()),
@@ -201,10 +254,13 @@ fn bf_fit(args: &[Grid]) -> Result<Arc<BayesBfNormalisedFit>> {
     }
     let pattern = (args.len() > 16).then(|| pattern_values(&args[15], &args[16]));
     let pattern = pattern.transpose()?.flatten();
-    let key = format!(
+    let mut key = format!(
         "{:?}|{:?}|{apriori:?}|{cv:?}|{draws}|{chains}|{seed}|{n_sims}|{development_sd:?}|{process:?}|{common_cv:?}|{pattern:?}",
         args[0], args[1]
     );
+    if !cell_levels.is_empty() {
+        key.push_str(&format!("|cells {cell_levels:?}"));
+    }
     kept(&BF_FITS, key, || {
         let tri = exposed_triangle(&args[0], &args[1])?;
         let prior = match &pattern {
@@ -225,8 +281,9 @@ fn bf_fit(args: &[Grid]) -> Result<Arc<BayesBfNormalisedFit>> {
             n_sims,
             seed,
             common_cv,
-            // The worksheet reads no completed triangle.
-            cell_levels: Vec::new(),
+            // None unless a completed triangle is asked for: the other
+            // views read no cell.
+            cell_levels: cell_levels.to_vec(),
         };
         match prior {
             Some(prior) => model.fit_with_pattern_prior(&tri, COLUMN, EXPOSURE, &prior),
@@ -314,6 +371,31 @@ pub fn bayes_bf(args: &[Grid]) -> Result<Grid> {
 
 const BF_OUTPUTS: &str =
     "output must be \"reserves\", \"ultimates\", \"params\", \"diagnostics\" or \"new_year\"";
+
+/// The normalised Bayesian BF's completed triangle, as
+/// `PRO.RES.BAYES.ODP.COMPLETED`'s:
+/// `PRO.RES.BAYES.BF.COMPLETED(triangle, exposure, apriori, [cv],
+/// [statistic], [draws], [chains], [seed], [sims], [levels], [prior_sd],
+/// [process], [origins], [common_cv], [pattern_mean], [pattern_sd])`, the
+/// arguments of `PRO.RES.BAYES.BF` with the statistic for `output`,
+/// `levels` for `percentiles` and without `new_premium`. Its fit keeps
+/// the cells' summaries, so it is not the fit of the other views: one fit
+/// serves every level among 5%, 50% and 95%, and other levels one fit per
+/// list of levels.
+pub fn bayes_bf_completed(args: &[Grid]) -> Result<Grid> {
+    let statistic = statistic(&args[4])?;
+    let levels = levels(&args[9])?;
+    // `PRO.RES.BAYES.BF`'s arguments: `new_premium` is the 15th.
+    let mut model = args.to_vec();
+    model.insert(14, Grid::missing());
+    let tri = exposed_triangle(&args[0], &args[1])?;
+    let f = bf_fit_at(&model, &cell_levels(&levels))?;
+    let completed = f
+        .completed(&tri, COLUMN, &levels)
+        .map_err(|e| e.to_string())?;
+    let labels = origin_labels(&args[12], completed.origins.len())?;
+    sheet(&completed, statistic, labels, true)
+}
 
 /// Per origin: exposure, latest, the prior mean of the expected ultimate
 /// (apriori times exposure), its posterior mean, and the posterior mean
