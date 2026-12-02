@@ -643,8 +643,8 @@ impl PicFit {
     /// The completed paid triangle: the observed cumulative paid cells of
     /// `paid` of `triangle`, which the fit was made on, and after each
     /// origin's latest period its posterior mean paid given both its latest
-    /// paid and its latest incurred value ([`cell`](Self::cell)'s
-    /// construction), the last at the fit's `ultimate`. Each projected cell
+    /// paid and its latest incurred value (`reserving-v02.md` decision 38
+    /// item 18), the last at the fit's `ultimate`. Each projected cell
     /// carries the square root of its mean squared error of prediction in
     /// [`CompletedTriangle::prediction_error`], the last cell's the origin's
     /// `std_err`. The oldest origin is settled at its last paid value. The
