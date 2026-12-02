@@ -25,7 +25,7 @@ use prospicio_reserving::{IndustryPrior, IndustryPriorSettings, PatternPrior, Tr
 use crate::completed::{levels, sheet, statistic};
 use crate::reserving::{
     COLUMN, EXPOSURE, MAX_SIMS, bootstrap_exhibit, count, exposed_triangle, origin_labels,
-    percentile_label, percentiles, process, seed, triangle,
+    percentile_labels, percentiles, process, seed, triangle,
 };
 use crate::sheet::{Grid, Value};
 
@@ -344,9 +344,9 @@ pub fn bayes_bf(args: &[Grid]) -> Result<Grid> {
                 Value::from("SD"),
             ];
             header.extend(
-                probabilities
-                    .iter()
-                    .map(|&p| Value::Text(percentile_label(p))),
+                percentile_labels(&probabilities)
+                    .into_iter()
+                    .map(Value::Text),
             );
             let mut rows = vec![header];
             for (label, d) in [

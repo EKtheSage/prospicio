@@ -524,3 +524,86 @@ fn the_bayesian_bf_grids_read_the_fit_of_their_levels() {
     assert_eq!(status.get(1, 1), &Value::from("observed"));
     assert_eq!(status.get(10, 10), &Value::from("projected"));
 }
+
+#[test]
+fn nearby_levels_have_their_own_headings() {
+    // Levels that share a heading at four decimals show every digit;
+    // the others keep their familiar heading.
+    let levels = [0.5, 0.5000001, 0.995];
+    let c = odp_fit(levels.to_vec());
+    let p = odp(row(&levels), "percentile");
+    assert_block(&p, 0, "P50", &c, |i, j| c.percentile(i, j, 0));
+    assert_block(&p, 12, "P50.00001", &c, |i, j| c.percentile(i, j, 1));
+    assert_block(&p, 24, "P99.5", &c, |i, j| c.percentile(i, j, 2));
+
+    // Levels a binary step apart, which multiplying by 100 would round
+    // together, still differ.
+    let next = f64::from_bits(0.5f64.to_bits() + 1);
+    let p = odp(row(&[0.5, next]), "percentile");
+    assert_eq!(p.get(0, 0), &Value::from("P50"));
+    assert_eq!(p.get(12, 0), &Value::from("P50.00000000000001"));
+
+    // The same level twice keeps one heading, and the exhibits' headings
+    // follow the same rule.
+    let twice = odp(row(&[0.25, 0.25]), "percentile");
+    assert_eq!(twice.get(0, 0), &Value::from("P25"));
+    assert_eq!(twice.get(12, 0), &Value::from("P25"));
+    let exhibit = call(
+        "pro_res_odp",
+        vec![raa(), n(2000.0), n(3.0), row(&[0.5, 0.5000001, 0.995])],
+    );
+    let heads: Vec<&Value> = (5..8).map(|j| exhibit.get(0, j)).collect();
+    assert_eq!(
+        heads,
+        [
+            &Value::from("P50"),
+            &Value::from("P50.00001"),
+            &Value::from("P99.5")
+        ]
+    );
+}
+
+#[test]
+fn an_origin_with_no_development_left_stays_at_its_latest_value() {
+    // The link from 24 to 36 is exactly 1, so the first origin (observed
+    // to 36) and the second (latest 105 at 24) have no development left
+    // and stay at their latest values, while the expected loss method's
+    // a priori ultimate is 1000 x 0.5 = 500 for every origin.
+    let v = |x: f64| Value::Number(x);
+    let tri = Grid::from_rows(vec![
+        vec![v(50.0), v(75.0), v(75.0)],
+        vec![v(80.0), v(105.0), Value::Empty],
+        vec![v(40.0), Value::Empty, Value::Empty],
+    ]);
+    let exposure = Grid::column(&[1000.0, 1000.0, 1000.0]);
+    let exhibit = call("pro_res_el", vec![tri.clone(), exposure.clone(), n(0.5)]);
+    for r in 1..=3 {
+        assert_eq!(num(exhibit.get(r, 5)), 500.0, "EL ultimate, origin {r}");
+    }
+    let el = |statistic: &str| {
+        let mut args = vec![tri.clone(), exposure.clone(), n(0.5)];
+        args.extend(missing(7));
+        args.push(t(statistic));
+        call("pro_res_el_completed", args)
+    };
+    let grid = el("value");
+    assert_eq!(num(grid.get(1, 3)), 75.0);
+    assert_eq!(num(grid.get(2, 3)), 105.0);
+    let status = el("status");
+    assert_eq!(status.get(1, 3), &Value::from("observed"));
+    assert_eq!(status.get(2, 3), &Value::from("projected"));
+    // The youngest origin develops toward its a priori ultimate.
+    assert_eq!(num(grid.get(3, 3)), 500.0);
+
+    // The worksheet reader keeps its rule: no observed value after a
+    // blank in a row.
+    let hole = Grid::from_rows(vec![
+        vec![v(50.0), Value::Empty, v(75.0)],
+        vec![v(80.0), v(105.0), Value::Empty],
+        vec![v(40.0), Value::Empty, Value::Empty],
+    ]);
+    let mut args = vec![hole, exposure, n(0.5)];
+    args.extend(missing(8));
+    let err = call("pro_res_el_completed", args);
+    assert!(text(&err).contains("has a value after a blank"), "{err:?}");
+}

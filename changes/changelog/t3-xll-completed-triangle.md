@@ -11,3 +11,8 @@
   cell's status, Mack's standard error per cell, and for the bootstraps
   and the Bayesian fits each projected cell's SD and its percentiles at
   the `levels` asked for (5%, 50% and 95% if omitted), one grid per level.
+- The Excel add-in's percentile headings tell apart levels that agree to
+  four decimals: `PRO.RES.ODP`, `PRO.RES.MACK.BOOT`, the CDR exhibits, the
+  Bayesian functions and the completed triangles head 0.5 and 0.5000001 as
+  `P50` and `P50.00001`, where both were `P50` (#1272). Other headings are
+  unchanged.

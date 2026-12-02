@@ -1953,7 +1953,14 @@ real Excel.
       ages are read), then one row per origin, oldest first, with the
       origin labels (`origins`, else 1, 2, ...) in the first column; the
       top left cell names the statistic (`Value`, `Mean`, `SD`, `SE`,
-      `Incremental`, `Status`, or the level, `P95`). A fit with a tail
+      `Incremental`, `Status`, or the level, `P95`). Two different levels
+      whose headings agree at four decimals (0.5 and 0.5000001) are
+      headed with every digit of the level, its shortest decimal with the
+      point moved by hand so no multiplication rounds them together
+      (`P50`, `P50.00001`); every other heading is as before. The same
+      rule heads the percentile columns of `PRO.RES.ODP`, `.MACK.BOOT`,
+      the CDR exhibits and `PRO.RES.BAYES.*`'s reserves and new year, so
+      their usual headings (`P75`, `P99.5`, `P0.5`) do not change. A fit with a tail
       factor other than 1 has one more column, headed `Ult`: the tail age
       one period past the oldest, where every row is at its ultimate.
       Observed cells are the triangle's values and each projected row
@@ -1982,7 +1989,12 @@ real Excel.
       Mack's SE, GenIns with premium for the expected-loss methods, both
       bootstraps at levels other than the default, and the Bayesian ODP
       at the default levels, then others, then a default level again,
-      each the library's fit of its levels.
+      each the library's fit of its levels; levels 0.5 and 0.5000001 under
+      headings of their own; and the expected loss grid at 75 and 105
+      where `PRO.RES.EL` shows 500. The fake Excel registers 163
+      functions, 15 asynchronous, checks the ten exports, and calls
+      `PRO.RES.CL.COMPLETED` and `PRO.RES.ODP.COMPLETED` (through
+      `xlAsyncReturn`, with the nearby levels).
 
 ## Parity plan
 

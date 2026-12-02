@@ -24,7 +24,7 @@ use prospicio_reserving::completed::{CellStatus, CompletedTriangle, DEFAULT_LEVE
 use crate::reserving::{
     COLUMN, MAX_SIMS, benktander_fit, bornhuetter_ferguson_fit, cape_cod_fit, development_with,
     expected_loss_fit, mack_bootstrap_fit_at, mack_fit, odp_fit_at, origin_labels,
-    percentile_label, tail, text_option, triangle,
+    percentile_labels, tail, text_option, triangle,
 };
 use crate::sheet::{Grid, Value};
 
@@ -142,7 +142,8 @@ fn number(x: Option<f64>) -> Value {
 /// The grid of `statistic` of `completed`, with `labels` down the first
 /// column; `simulated` heads the values "Mean" rather than "Value". The
 /// percentiles are one grid per level, in the order of the levels, each
-/// headed by its level ("P95") and under the one before with a blank row
+/// headed by its level ("P95"; every digit of it where two levels would
+/// otherwise share a heading) and under the one before with a blank row
 /// between.
 pub(crate) fn sheet(
     completed: &CompletedTriangle,
@@ -182,11 +183,11 @@ pub(crate) fn sheet(
             };
             let width = c.development.len() + 1;
             let mut rows = Vec::new();
-            for (k, &level) in spread.levels.iter().enumerate() {
+            for (k, head) in percentile_labels(&spread.levels).into_iter().enumerate() {
                 if k > 0 {
                     rows.push(vec![Value::Empty; width]);
                 }
-                let head = Value::Text(percentile_label(level));
+                let head = Value::Text(head);
                 rows.extend(layout(c, head, &labels, |i, j| {
                     number(c.percentile(i, j, k))
                 }));
@@ -260,7 +261,11 @@ fn expected_loss_completed(
     sheet(&completed, statistic, labels, false)
 }
 
-/// The expected loss method's completed triangle:
+/// The expected loss method's completed triangle. An origin whose factor
+/// to ultimate at its latest age is exactly 1 has no development left: its
+/// later cells stay at the latest observed value, even where the method's
+/// a priori ultimate (`PRO.RES.EL`'s) differs (`reserving-v02.md` decision
+/// 38, item 4):
 /// `PRO.RES.EL.COMPLETED(triangle, exposure, apriori, [average], [tail],
 /// [origins], [selected], [kind], [weight], [pattern_ages], [statistic])`.
 pub fn el_completed(args: &[Grid]) -> Result<Grid> {

@@ -577,10 +577,58 @@ pub(crate) fn process(grid: &Grid) -> Result<ProcessDistribution> {
     }
 }
 
-/// A percentile's column heading: "P99.5" for 0.995.
+/// A percentile's column heading: "P99.5" for 0.995, in percent to four
+/// decimals.
 pub(crate) fn percentile_label(p: f64) -> String {
     let pct = format!("{:.4}", p * 100.0);
     format!("P{}", pct.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// The level itself in percent, every digit kept: the shortest decimal
+/// that reads back as `p`, its point moved two places by hand, so no
+/// multiplication rounds two levels together ("P50.00001" for 0.5000001).
+fn exact_percentile_label(p: f64) -> String {
+    let text = format!("{p}");
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.as_str()),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let fraction = format!("{fraction:0<2}");
+    let (moved, rest) = fraction.split_at(2);
+    let whole = format!("{whole}{moved}");
+    let whole = whole.trim_start_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    let rest = rest.trim_end_matches('0');
+    if rest.is_empty() {
+        format!("P{sign}{whole}")
+    } else {
+        format!("P{sign}{whole}.{rest}")
+    }
+}
+
+/// The headings of a list of percentile levels: [`percentile_label`]'s
+/// ("P5", "P99.5"), except for a level whose heading another, different
+/// level shares at four decimals: those show every digit of the level
+/// ([`exact_percentile_label`]), so distinct levels have distinct
+/// headings (0.5 and 0.5000001 are "P50" and "P50.00001").
+pub(crate) fn percentile_labels(levels: &[f64]) -> Vec<String> {
+    let short: Vec<String> = levels.iter().map(|&p| percentile_label(p)).collect();
+    levels
+        .iter()
+        .zip(&short)
+        .map(|(&p, label)| {
+            let shared = levels
+                .iter()
+                .zip(&short)
+                .any(|(&q, other)| other == label && q.to_bits() != p.to_bits());
+            if shared {
+                exact_percentile_label(p)
+            } else {
+                label.clone()
+            }
+        })
+        .collect()
 }
 
 /// A bootstrap's exhibit: per origin, the chain-ladder reserve and the
@@ -616,9 +664,9 @@ pub(crate) fn bootstrap_exhibit(
         .map(Value::from)
         .to_vec();
     header.extend(
-        probabilities
-            .iter()
-            .map(|&p| Value::Text(percentile_label(p))),
+        percentile_labels(probabilities)
+            .into_iter()
+            .map(Value::Text),
     );
     let mut rows = vec![header];
     let cl_reserves = cl.reserves();
@@ -1176,9 +1224,9 @@ fn cdr_exhibit(
         .map(Value::from)
         .to_vec();
     header.extend(
-        probabilities
-            .iter()
-            .map(|&p| Value::Text(percentile_label(p))),
+        percentile_labels(probabilities)
+            .into_iter()
+            .map(Value::Text),
     );
     let mut rows = vec![header];
     for (j, label) in labels.into_iter().enumerate() {

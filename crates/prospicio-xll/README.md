@@ -130,7 +130,22 @@ every row ending at the fit's ultimate. A fit with a tail has one more
 column, `Ult`. `statistic` picks the grid: `"value"` (or `"mean"`),
 `"incremental"`, `"status"` (`observed`, `projected` or `missing`), Mack's
 `"se"`, and for the simulated models `"sd"` and `"percentile"`, one grid
-per level of `levels` (5%, 50% and 95% if omitted).
+per level of `levels` (5%, 50% and 95% if omitted), headed `P5`, `P50`,
+`P95` and so on; two levels that would share a heading at four decimals
+show every digit (`P50` and `P50.00001` for 0.5 and 0.5000001).
+
+The triangle is the reserving functions' usual input: each row observed
+from its first column to its latest value, with no value after a blank
+(a hole is an error, so `missing` does not arise from a sheet triangle).
+
+An origin whose factor to ultimate at its latest age is exactly 1 has no
+development left: its later cells stay at its latest observed value, even
+where the expected loss method's a priori ultimate differs. With a link
+of exactly 1 from 24 to 36 months and an a priori ultimate of 500, an
+origin observed as 50, 75, 75 stays at 75, and one whose latest value is
+105 at 24 months shows 105 at 36, where `PRO.RES.EL` shows 500 for both.
+Bornhuetter-Ferguson, Benktander and Cape Cod give such an origin no
+reserve, so their grids and exhibits agree.
 
 | Function | Returns |
 |---|---|

@@ -278,8 +278,8 @@ int main(int argc, char **argv) {
     int (*open)(void) = (int (*)(void))GetProcAddress(xll, "xlAutoOpen");
     Free12 free12 = (Free12)GetProcAddress(xll, "xlAutoFree12");
     check("xlAutoOpen returns 1", open && open() == 1);
-    check("one hundred and fifty-three functions registered", registered == 153);
-    check("eleven of them asynchronous (xll.md, decision 48)", async_registered == 11);
+    check("one hundred and sixty-three functions registered", registered == 163);
+    check("fifteen of them asynchronous (xll.md, decision 48)", async_registered == 15);
     check("no old name is exported (xll.md, decision 47)", GetProcAddress(xll, "pro_mack") == NULL);
 
     /* RAA as a Q argument: a 10 x 10 multi with Nil below the diagonal. */
@@ -444,6 +444,66 @@ int main(int argc, char **argv) {
     XLOPER12 *ot = &o->val.array.lparray[11 * 9];
     check("ODP total mean 53842 +- 589 (R BootChainLadder)", fabs(ot[2].val.num - 53842.27) < 589.4);
     check("ODP total SD 18965 +- 484 (R BootChainLadder)", fabs(ot[3].val.num - 18965.35) < 483.9);
+
+    /* The completed triangles (xll.md, decision 68): all ten exported, the
+     * chain ladder's at once and the ODP bootstrap's through xlAsyncReturn,
+     * with two nearby levels under headings of their own. */
+    static const char *completed[] = {
+        "pro_res_cl_completed", "pro_res_mack_completed", "pro_res_el_completed",
+        "pro_res_bf_completed", "pro_res_benktander_completed", "pro_res_capecod_completed",
+        "pro_res_odp_completed", "pro_res_mack_boot_completed", "pro_res_bayes_odp_completed",
+        "pro_res_bayes_bf_completed"};
+    int exported = 1;
+    for (int i = 0; i < 10; i++) exported = exported && GetProcAddress(xll, completed[i]) != NULL;
+    check("the ten completed-triangle functions are exported", exported);
+    XLOPER12 *cl_done = ((Fn9)GetProcAddress(xll, "pro_res_cl_completed"))(
+        &tri, &missing, &missing, &missing, &missing, &missing, &missing, &missing, &missing);
+    print_result("PRO.RES.CL.COMPLETED(RAA)", cl_done);
+    int cl_shape = (cl_done->xltype & 0xFFF) == xltypeMulti && cl_done->val.array.rows == 11 &&
+                   cl_done->val.array.columns == 11;
+    check("CL completed grid is 11 x 11", cl_shape);
+    check("its oldest origin's last age is observed (18834)",
+          cl_shape && cl_done->val.array.lparray[1 * 11 + 10].val.num == 18834.0);
+    check("its youngest origin is projected to 12 x 10 months",
+          cl_shape && cl_done->val.array.lparray[0 * 11 + 10].val.num == 120.0 &&
+              cl_done->val.array.lparray[10 * 11 + 10].val.num > 2063.0);
+    free12(cl_done);
+
+    XLOPER12 level_cells[2], levels, done_sims, percentile;
+    level_cells[0].xltype = level_cells[1].xltype = xltypeNum;
+    level_cells[0].val.num = 0.5;
+    level_cells[1].val.num = 0.5000001;
+    levels.xltype = xltypeMulti;
+    levels.val.array.lparray = level_cells;
+    levels.val.array.rows = 1;
+    levels.val.array.columns = 2;
+    done_sims.xltype = xltypeNum;
+    done_sims.val.num = 2000;
+    static wchar_t percentile_s[] = L"\x0A" L"percentile";
+    percentile.xltype = xltypeStr;
+    percentile.val.str = percentile_s;
+    t0 = GetTickCount();
+    ((AFn9)GetProcAddress(xll, "pro_res_odp_completed"))(&tri, &done_sims, &seed, &levels, &missing, &missing,
+                                                         &missing, &missing, &percentile, new_handle());
+    returned = GetTickCount() - t0;
+    XLOPER12 *od = await_async();
+    ms = GetTickCount() - t0;
+    check("PRO.RES.ODP.COMPLETED returns before its result", returned < ms || ms < 2);
+    check("PRO.RES.ODP.COMPLETED answers through xlAsyncReturn", od != NULL && async_bad == 0);
+    if (od) {
+        print_table("PRO.RES.ODP.COMPLETED(RAA, 2000, 1, {0.5, 0.5000001}, ..., \"percentile\")", od);
+        int od_shape = (od->xltype & 0xFFF) == xltypeMulti && od->val.array.rows == 23 &&
+                       od->val.array.columns == 11;
+        check("two percentile grids of 11 x 11, a blank row between", od_shape);
+        char first[64] = "", second[64] = "";
+        if (od_shape) {
+            narrow(od->val.array.lparray[0].val.str, first, sizeof first);
+            narrow(od->val.array.lparray[12 * 11].val.str, second, sizeof second);
+        }
+        check("the nearby levels are headed P50 and P50.00001",
+              strcmp(first, "P50") == 0 && strcmp(second, "P50.00001") == 0);
+        free_copy(od);
+    }
 
     /* The same inputs again, as a second cell or the next recalculation:
      * answered from the kept result, the same numbers at once. */

@@ -977,7 +977,7 @@ pub static FUNCTIONS: &[Function] = &[
     Function {
         symbol: "pro_res_el_completed",
         name: "PRO.RES.EL.COMPLETED",
-        help: "Expected loss method's completed triangle: the reserve emerges by the chain ladder's pattern, every row ending at its ultimate.",
+        help: "Expected loss method's completed triangle by the chain ladder's pattern; an origin with no development left (factor to ultimate 1) stays at its latest value, not the a priori ultimate.",
         args: &[
             TRIANGLE,
             EXPOSURE,
