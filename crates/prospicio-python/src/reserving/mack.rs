@@ -817,15 +817,17 @@ impl PyMackFit {
     /// (``prediction_error``): the recursions of ``standard_error`` stopped
     /// at the cell's age, so each row's last cell carries the origin's
     /// standard error. No percentiles: ``MackBootstrap`` gives those.
-    /// Needs a single-segment fit: choose one with
-    /// ``segment(...)`` and give that segment's triangle
-    /// (``Triangle.select``).
+    /// Over segments, name the segment by key;
+    /// ``completed_frame`` gives every segment's.
     ///
     /// Parameters
     /// ----------
     /// triangle : Triangle
     ///     The triangle the fit was made on.
     /// column : str
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``), as in
+    ///     ``segment``; the whole triangle or that segment's then serves.
     ///
     /// Returns
     /// -------
@@ -834,18 +836,54 @@ impl PyMackFit {
     /// Raises
     /// ------
     /// ValueError
-    ///     If the fit has several segments, or the triangle's column is not
+    ///     If the fit has several segments and no key names one, or the triangle's column is not
     ///     the one the fit was made on (other origins, ages or latest
-    ///     values; a fit of a latest diagonal has no completed triangle
-    ///     yet).
+    ///     values; a fit of a latest diagonal takes
+    ///     ``completed_diagonal``).
+    #[pyo3(signature = (triangle, column, **keys))]
     fn completed(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
+        keys: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyCompletedTriangle> {
         let tri = &triangle.inner;
-        completed_point(py, &self.inner, |f| f.completed(tri, column))
+        if no_keys(keys) {
+            return completed_point(py, &self.inner, |f| f.completed(tri, column));
+        }
+        completed_keyed(py, keys, |k| {
+            self.inner.segment(k)?.completed_segments(tri, column)
+        })
+    }
+
+    /// Every segment's completed triangle in one long table
+    /// (``pandas.DataFrame``): the key columns, then the columns of
+    /// ``CompletedTriangle.to_frame()``, segment after segment.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on, every segment of it.
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the triangle has other keys, lacks a segment of the fit, or
+    ///     a segment's column is not the one the fit was made on.
+    fn completed_frame<'py>(
+        &self,
+        py: Python<'py>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tri = &triangle.inner;
+        completed_frame(py, || self.inner.completed_segments(tri, column))
     }
 
     fn __repr__(&self) -> String {

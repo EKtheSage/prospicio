@@ -1419,7 +1419,9 @@ impl PyMeyersFits {
     /// ``BayesOdpFit.completed``: from the summary the fit kept at the
     /// model's ``cell_levels`` (5%, 50% and 95% by default) when that has
     /// every level asked for, otherwise from the cells of
-    /// ``fit_segments(..., cells=True)``, for a fit of one segment. Each row ends at the mean simulated ultimate.
+    /// ``fit_segments(..., cells=True)``. Each row ends at the mean
+    /// simulated ultimate. Over segments, name the segment by key;
+    /// ``completed_frame`` gives every segment's.
     ///
     /// Parameters
     /// ----------
@@ -1430,6 +1432,9 @@ impl PyMeyersFits {
     /// levels : list of float, optional
     ///     Percentile levels, each in ``[0, 1]``; by default the model's
     ///     ``cell_levels``.
+    /// **keys
+    ///     Over segments, the segment's key values (``lob="a"``), as in
+    ///     ``segment``; the whole triangle or that segment's then serves.
     ///
     /// Returns
     /// -------
@@ -1443,22 +1448,60 @@ impl PyMeyersFits {
     /// ValueError
     ///     If a level is outside ``[0, 1]`` or, without the cells, not one
     ///     of ``cell_levels``, or the triangle's column is not the one the
-    ///     fit was made on, or the fit has several
-    ///     segments (choose one with ``segment``).
-    #[pyo3(signature = (triangle, column, levels = None))]
+    ///     fit was made on, or the fit has several segments and no key
+    ///     names one.
+    #[pyo3(signature = (triangle, column, levels = None, **keys))]
     fn completed(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         levels: Option<Vec<f64>>,
+        keys: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyCompletedTriangle> {
         let tri = &triangle.inner;
         let levels = levels_or_default(levels);
-        let inner = py
-            .detach(|| self.inner.completed(tri, column, &levels))
-            .map_err(err)?;
-        Ok(PyCompletedTriangle { inner })
+        if no_keys(keys) {
+            let inner = py
+                .detach(|| self.inner.completed(tri, column, &levels))
+                .map_err(err)?;
+            return Ok(PyCompletedTriangle { inner });
+        }
+        completed_keyed(py, keys, |k| {
+            self.inner
+                .segment(k)?
+                .completed_segments(tri, column, &levels)
+        })
+    }
+
+    /// Every segment's completed triangle in one long table
+    /// (``pandas.DataFrame``): the key columns, then the columns of
+    /// ``CompletedTriangle.to_frame()``, segment after segment, each from
+    /// the segment's summary or its part of the cells.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on, every segment of it.
+    /// column : str
+    /// levels : list of float, optional
+    ///     Percentile levels, each in ``[0, 1]``; by default the fit's
+    ///     ``cell_levels``.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    #[pyo3(signature = (triangle, column, levels = None))]
+    fn completed_frame<'py>(
+        &self,
+        py: Python<'py>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        levels: Option<Vec<f64>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let tri = &triangle.inner;
+        let levels = levels_or_default(levels);
+        completed_frame(py, || self.inner.completed_segments(tri, column, &levels))
     }
 
     /// Each simulation's ultimate, for a tower, a deal book or the cash-flow

@@ -344,7 +344,7 @@ pub(crate) fn history(fit: &ChainLadderFit, triangle: &Triangle, column: &str) -
         return Err(err(format!(
             "the triangle's column {column:?} has {} origins and ages {:?}, the fit {} origins \
              and ages {:?}: give the triangle and column the fit was made on (a fit of a latest \
-             diagonal or with a pattern off the triangle's ages has no completed triangle yet)",
+             diagonal, whose ages are its pattern's grid, takes its diagonal: completed_diagonal)",
             segment.origins.len(),
             segment.ages,
             fit.origins.len(),
@@ -398,11 +398,25 @@ pub(crate) fn from_pattern(
     column: &str,
 ) -> Result<CompletedTriangle> {
     let segment = history(fit, triangle, column)?;
+    Ok(project(fit, ultimate, column, |nd| {
+        observed(&segment, &fit.latest_position, nd)
+    }))
+}
+
+/// [`from_pattern`] on the observed cells `observed(n_dev)` lays out over
+/// the grid's `n_dev` ages: the triangle's history, or a latest diagonal's
+/// latest cells alone.
+pub(crate) fn project(
+    fit: &ChainLadderFit,
+    ultimate: &[f64],
+    column: &str,
+    observed: impl FnOnce(usize) -> (Vec<Option<f64>>, Vec<CellStatus>),
+) -> CompletedTriangle {
     let ages = &fit.development.development;
     let has_tail_age = fit.cdf.last().is_some_and(|f| (f - 1.0).abs() > 1e-12);
     let development = pattern_ages(ages, has_tail_age);
     let nd = development.len();
-    let (mut values, mut status) = observed(&segment, &fit.latest_position, nd);
+    let (mut values, mut status) = observed(nd);
     // The share of the ultimate emerged at each age; 1 at the tail's.
     let share = |k: usize| fit.cdf.get(k).map_or(1.0, |f| 1.0 / f);
     for (o, &l) in fit.latest_position.iter().enumerate() {
@@ -421,7 +435,7 @@ pub(crate) fn from_pattern(
             status[o * nd + k] = CellStatus::Projected;
         }
     }
-    Ok(CompletedTriangle {
+    CompletedTriangle {
         column: column.to_string(),
         origins: fit.origins.clone(),
         development,
@@ -432,7 +446,7 @@ pub(crate) fn from_pattern(
         ultimate: ultimate.to_vec(),
         spread: None,
         prediction_error: None,
-    })
+    }
 }
 
 /// The projected cells of a bootstrap fit summarised without their draws
@@ -832,8 +846,9 @@ impl ChainLadderFit {
     ///
     /// Fails with [`Error::Completed`] when the triangle's column is not
     /// the one the fit was made on (other origins, ages or latest values;
-    /// a fit of a latest diagonal has no completed triangle yet), and as
-    /// reading the column does (an unknown column, several segments).
+    /// a fit of a latest diagonal completes with
+    /// [`completed_diagonal`](Self::completed_diagonal)), and as reading the
+    /// column does (an unknown column, several segments).
     pub fn completed(&self, triangle: &Triangle, column: &str) -> Result<CompletedTriangle> {
         from_pattern(self, &self.ultimate, triangle, column)
     }
@@ -1261,13 +1276,14 @@ impl MackBootstrapFit {
 }
 
 /// The one segment of a fit over segments, for a completed triangle; a fit
-/// of several segments is #1250.
+/// of several segments gives each segment's with `completed_segments`.
 fn one_segment<'a, T>(fits: &'a SegmentFits<T>, method: &str) -> Result<&'a T> {
     match fits.fits.as_slice() {
         [one] => Ok(one),
         _ => Err(err(format!(
             "{method} needs a fit of one segment, and this one has {}: choose one with \
-             segment() and give that segment's triangle",
+             segment() and give that segment's triangle, or complete every segment with \
+             completed_segments",
             fits.len()
         ))),
     }
@@ -1327,6 +1343,8 @@ impl MackBootstrapFits {
 
 #[cfg(all(test, feature = "bayes"))]
 mod bayes_tests;
+mod diagonal;
+mod over_segments;
 #[cfg(test)]
 mod tests;
 

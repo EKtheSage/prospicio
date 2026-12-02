@@ -1,0 +1,1458 @@
+---
+title: "Reserving methods: which one when"
+subtitle: "R version, with the prospicio R package"
+format:
+  html:
+    toc: true
+    code-tools: true
+    embed-resources: true
+execute:
+  warning: false
+  output: false
+---
+
+<!-- site: execute -->
+
+This is the R twin of the Python guide
+[`reserving-methods.md`](reserving-methods.md), with the same sections, data
+and numbers. The R package calls the same Rust code as the Python package, so
+every figure equals the figure in the Python guide, except the Bayesian
+checks: the NUTS sampler's digits differ between the two packages' builds, so
+those print checks rather than digits.
+
+`R/prospicio/tests/test-guides.R` runs the chunks in sequence and requires each
+chunk to print exactly the text that follows it. To render the page, install
+the R package (`remotes::install_github`, see `R/prospicio/bootstrap.R`) and run
+`quarto render docs/guides/reserving-methods.qmd`.
+
+## Use this guide when
+
+You have a loss triangle and must select a reserving method in prospicio. Which
+method answers your question with the data that you have? Typical questions:
+
+- a best estimate for the balance sheet
+- a standard error
+- a full distribution, for capital or to price a cover on the reserve
+- a one-year view, for a solvency standard
+
+Terms:
+
+- The **origin** (accident year) is the year in which the losses occurred.
+- The **development age** is the number of months from the start of the origin
+  year. Age 12 on accident year 2021 is the valuation date December 2021.
+- A **triangle** holds one cumulative value for each origin and age. You observe
+  only the upper-left part.
+- The **reserve** is the **ultimate** (the final cost of the origin) minus the
+  amount paid to date.
+- A **link ratio** is the growth of an origin from one age to the next. An
+  **age-to-age factor** is an average of the link ratios across origins. A
+  **tail factor** gives the development after the oldest age.
+- An **increment** is the amount paid in one cell.
+- **Bornhuetter-Ferguson (BF)**, **Benktander** and **Cape Cod** mix the data
+  with an **a priori**: an expected loss ratio that you set before you look at
+  the triangle.
+- **Over-dispersed Poisson (ODP)**: the variance of each increment is a scale
+  times its mean. **CV**: standard error over mean.
+- **Claims development result (CDR)**: the opening ultimate minus the ultimate
+  one year later. Positive is favourable, negative is adverse.
+- **NUTS** samples a Bayesian posterior. **R-hat** is its convergence check (a
+  value near 1 is good).
+- The **completed triangle** holds the observed cells and, after each origin's
+  latest age, the cells that a method projects, each row ending at the
+  method's ultimate.
+
+## Start here
+
+1. **Best estimate.** Check the data (section 1). Run the chain ladder. For
+   young origins with small paid amounts, compare it with BF or Cape Cod
+   (section 4).
+2. **Uncertainty.** For a standard error, use Mack (section 3). For a quantile,
+   a cover or capital, use a bootstrap (section 6).
+3. **Horizon.** Run-off to the last payment is the lifetime view. The next year
+   only, as a solvency standard asks, is the one-year view (section 7).
+
+## The decision table
+
+| Situation | Method | prospicio call | Why |
+|---|---|---|---|
+| Mature book, stable pattern, you need a best estimate | Chain ladder | `chain_ladder()` | Uses only the triangle. Assumes that the pattern is stable |
+| You also need a standard error, with no distribution assumed | Mack | `mack()` | Chain ladder plus Mack's formula, split into process and parameter risk |
+| Young origins whose few payments give little information | Bornhuetter-Ferguson | `bornhuetter_ferguson(apriori =)` | Reserves only the share of a prior that is still to develop |
+| A plan loss ratio exists, but you want the data to have more weight | Benktander | `benktander(apriori =, n_iters = 2)` | Repeats Bornhuetter-Ferguson and moves toward the chain ladder |
+| No plan loss ratio that you trust, but you have premium | Cape Cod | `cape_cod(trend =, decay =)` | Estimates the loss ratio from the triangle |
+| An origin with no paid amount yet | Expected loss | `expected_loss(apriori =)` | The prior alone, ignores the data |
+| Few ages, you need a smooth pattern to compare with the chain ladder | Clark growth curve | `clark_ldf(curve =, max_age =)`, `clark_cape_cod()` | One curve for all cells. Set `max_age` where development stops |
+| Development continues after the oldest age | Tail factor | `tail =` on `chain_ladder()`, `mack()`, the expected-loss methods and the two bootstraps | A constant, or a curve fitted to the factors |
+| You need the projected cells, not only the ultimate | Completed triangle | `completed(fit, tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
+| A distribution of the reserve, ODP assumptions | ODP bootstrap | `odp_bootstrap()` | Resamples residuals, draws gamma process error |
+| A distribution that agrees with the standard error of Mack | Mack bootstrap | `mack_bootstrap()` | Same variance structure as Mack, simulated |
+| A posterior with a prior on the development or origin effects | Bayesian ODP | `bayes_odp()` | Posterior predictive reserve by NUTS |
+| Premium, 10 or more years, positive cells, a prior on the loss ratio | Meyers CRC or CSR | `meyers(model =)` | Log-normal ultimates with a prior on the loss ratio |
+| One-year risk of the chain ladder, no simulation | Merz-Wuthrich | `claims_development_result(mack())` | Closed form. Volume-weighted factors, no tail, one segment |
+| One-year risk of chain ladder, BF, Benktander, Cape Cod or expected loss, with a tail or another grain | Simulated one-year view | `mack_one_year()`, `odp_one_year()` | Re-reserves each simulation |
+| Several lines, capital for the total | Dependence between lines | `dependence =` (and `spearman =`) on the two bootstraps | Keeps the joint behaviour of the lines |
+| Check a method on your own history | Diagonal backtest | the loop in section 9 | Refit without the newest diagonal, forecast it |
+| Reinsurance on the reserve (ADC, LPT) | Aggregate cover | `apply_tower()` on the reserve distribution | Applies a layer to each simulated total |
+
+## 1. The data, and the rules about ages and exposure
+
+The example is a synthetic paid triangle: seven accident years, annual ages 12
+to 84 months and an earned premium for each origin. Money is in thousands of a
+synthetic currency.
+
+```{r}
+#| label: data
+library(prospicio)
+library(gt)
+
+paid <- list(  # cumulative paid by accident year, one row per year, ages 12, 24, ... months
+  c(203, 374, 508, 583, 644, 656, 667),
+  c(232, 432, 555, 659, 711, 754),
+  c(219, 407, 550, 664, 720),
+  c(246, 434, 601, 678),
+  c(267, 470, 632),
+  c(305, 539),
+  c(323)
+)
+premium <- c(1000, 1050, 1100, 1160, 1220, 1280, 1350)  # earned premium by accident year
+years <- 2018:2024
+cols <- as.character(years)
+
+origin <- rep(years, lengths(paid))
+age <- unlist(lapply(paid, function(row) 12 * seq_along(row)))
+long <- data.frame(origin = origin, age = age, paid = unlist(paid),
+                   premium = rep(premium, lengths(paid)))
+tri <- triangle(long, "origin", "age", c("paid", "premium"))
+cat(tri@origins[1], "to", tri@origins[length(tri@origins)], "| ages", tri@development,
+    "| valued", format(tri@valuation), "\n")
+print(tri)
+```
+
+```text
+2018 to 2024 | ages 12 24 36 48 60 72 84 | valued 2024-12-31
+Triangle: 1 segment x 2 columns (cumulative, valuation 2024-12)
+column   n_origins  first_origin  last_origin  valuation  latest
+paid             7          2018         2024    2024-12   4,313
+premium          7          2018         2024    2024-12   8,160
+```
+
+`triangle()` takes a data frame with one row for each origin and age. Rules:
+
+- **Ages are months.** Annual data has ages 12, 24, 36. A quarterly triangle
+  has ages 3, 6, 9 and needs `development_grain = "Q"`. If your data gives the
+  valuation date of each cell, use `development_is_valuation = TRUE`.
+- **Cumulative is the default.** Use `cumulative = FALSE` for incremental
+  payments. An unobserved cell is `NA`. An observed zero stays zero.
+- **A segment is a key.** `keys = "line"` holds several lines in one
+  triangle. Each fit then runs on each segment separately.
+
+**Exposure columns.** `bornhuetter_ferguson()`, `benktander()`, `cape_cod()`,
+`expected_loss()` and `clark_cape_cod()` take a second column name, the
+exposure (for example premium): `bornhuetter_ferguson(tri, "paid", "premium")`.
+The library reads the **latest observed cumulative value** of that column for
+each origin. For a cumulative triangle, repeat the premium on each cell of the
+origin, as above. For an incremental triangle, the library adds the column over
+the ages: give the premium at the first age only and set the later cells to
+zero, or it counts the premium once for each age.
+
+### Before you choose: check the data
+
+Examine the link ratios, and compare paid with incurred.
+
+```{r}
+#| label: link-ratios
+lr <- link_ratios(tri)@values[1, "paid", , ]  # origin x age
+steps <- paste(tri@development[1:6], "to", tri@development[1:6] + 12)
+ratios <- data.frame(ages = steps, t(lr[1:6, 1:6]), check.names = FALSE)
+names(ratios)[-1] <- cols[1:6]
+gt(ratios, rowname_col = "ages") |>
+  tab_header("Link ratios of the paid triangle", "One column for each origin") |>
+  fmt_number(columns = all_of(cols[1:6]), decimals = 3) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+           2018   2019   2020   2021   2022   2023
+12 to 24  1.842  1.862  1.858  1.764  1.760  1.767
+24 to 36  1.358  1.285  1.351  1.385  1.345
+36 to 48  1.148  1.187  1.207  1.128
+48 to 60  1.105  1.079  1.084
+60 to 72  1.019  1.060
+72 to 84  1.017
+```
+
+No ratio is an outlier, but the three newest 12 to 24 ratios are below the
+three oldest. Faster reporting or a change in payment practice can cause this.
+The volume-weighted factor mixes the two regimes: find the cause before you
+accept either. The late factors each use one or two ratios; a tail or a
+benchmark helps there.
+
+For an outlying link ratio, compare the three averages (section 2). If one large
+loss causes it, remove the loss from the triangle and reserve it separately.
+
+**Paid or incurred.** Incurred (paid plus case reserves) develops faster, so it
+says more about young origins and long-tailed lines. But it also contains each
+change in how the claims department sets case reserves. Run the same calls on
+both columns. Here a synthetic incurred triangle has stable case reserving, or
+case reserves on the latest diagonal increased by 25%.
+
+```{r}
+#| label: incurred
+case <- c(0.80, 0.45, 0.25, 0.13, 0.06, 0.03, 0.015)  # case reserve over paid, by age
+
+incurred_triangle <- function(strengthen) {
+  vals <- unlist(lapply(paid, function(row) {
+    k <- seq_along(row)
+    round(row * (1 + case[k] * ifelse(k == length(row), strengthen, 1)))
+  }))
+  triangle(data.frame(origin = origin, age = age, incurred = vals), "origin", "age", "incurred")
+}
+
+# One row for each element of rows (the stub), with the given columns.
+wide <- function(rows, stub, columns) {
+  frame <- data.frame(names(rows), do.call(rbind, unname(rows)), check.names = FALSE)
+  names(frame) <- c(stub, columns)
+  frame
+}
+
+fits <- list(
+  "paid" = chain_ladder(tri, "paid"),
+  "incurred" = chain_ladder(incurred_triangle(1), "incurred"),
+  "incurred, case +25%" = chain_ladder(incurred_triangle(1.25), "incurred")
+)
+ultimates <- lapply(fits, function(fit) c(fit@ultimate, sum(fit@ultimate)))
+gt(wide(ultimates, "triangle", c(cols, "total")), rowname_col = "triangle") |>
+  tab_header("Chain ladder ultimate by origin", "Thousands of a synthetic currency") |>
+  fmt_number(columns = all_of(c(cols, "total")), decimals = 0)
+```
+
+```text
+                     2018  2019  2020  2021  2022   2023   2024  total
+paid                  667   767   762   781   850    974  1,053  5,853
+incurred              677   778   773   792   862    989  1,068  5,939
+incurred, case +25%   680   787   790   826   924  1,099  1,245  6,350
+```
+
+With stable case reserving, the two agree within the case reserve still open at
+84 months (5,939 against 5,853), so paid may need a tail. After the increase, the
+incurred chain ladder applies the old factors to the stronger cells, and the
+youngest ultimate rises from 1,068 to 1,245. The paid triangle does not show the
+change. When paid and incurred disagree like this, ask the claims department
+before you select either.
+
+## 2. Chain ladder: the default
+
+**What it is.** Each age-to-age factor is an average of the link ratios at that
+age. The product of the factors from the age of an origin to the end is its
+age-to-ultimate factor (`cdf`). The ultimate is the latest value times it.
+
+**Use it when** the book is mature and stable, payment patterns did not change,
+and each origin has a sufficient paid amount.
+
+**Do not use it alone when** the youngest origins have small paid amounts. Their
+ultimate is the latest cell times the largest factor, so a noisy first cell goes
+directly into the reserve.
+
+**Data it needs.** Only the triangle.
+
+```{r}
+#| label: chain-ladder
+cl <- chain_ladder(tri, "paid")
+n <- length(years)
+k <- n:1  # each origin's number of observed ages
+cl_rows <- data.frame(
+  origin = c(cols, "total"),
+  age = c(12 * k, NA),
+  next_factor = c(ifelse(k <= length(cl@ldf), cl@ldf[pmin(k, length(cl@ldf))], NA), NA),
+  cdf = c(cl@cdf[k], NA),
+  ultimate = c(cl@ultimate, sum(cl@ultimate)),
+  reserve = c(cl@reserve, cl@total_reserve)
+)
+gt(cl_rows, rowname_col = "origin") |>
+  tab_header("Chain ladder, volume-weighted", "Thousands of a synthetic currency") |>
+  cols_label(age = "latest age", next_factor = "next factor", cdf = "to ultimate") |>
+  fmt_integer(columns = age) |>
+  fmt_number(columns = c(next_factor, cdf), decimals = 3) |>
+  fmt_number(columns = c(ultimate, reserve), decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+       latest age  next factor  to ultimate  ultimate  reserve
+2018           84                     1.000       667        0
+2019           72        1.017        1.017       767       13
+2020           60        1.041        1.058       762       42
+2021           48        1.089        1.152       781      103
+2022           36        1.167        1.344       850      218
+2023           24        1.344        1.807       974      435
+2024           12        1.804        3.261     1,053      730
+total                                           5,853    1,540
+```
+
+`average` sets how the link ratios become a factor: `"volume"` (the default)
+weights by size, `"simple"` is the plain mean and `"regression"` is least
+squares through the origin.
+
+```{r}
+#| label: averages
+for (average in c("volume", "simple", "regression")) {
+  cat(average, round(chain_ladder(tri, "paid", average = average)@total_reserve, 1), "\n")
+}
+```
+
+```text
+volume 1540.4
+simple 1542.7
+regression 1538
+```
+
+The three differ by less than 5 in 1,540. They differ more when one origin has
+an outlying link ratio: then compare all three.
+
+**Pitfalls.** The chain ladder assumes that the next diagonal develops like the
+last ones. A change in claims handling or case reserving makes this false, and
+the chain ladder does not show it. The diagonal backtest (section 9) can.
+
+### Tail factors
+
+The oldest age is 84 months and paid still grows (the last factor is more than
+1). Without a tail, the model assumes that development stops. `tail =` adds
+development after the oldest age. `chain_ladder()`, `mack()`, the expected-loss
+methods of section 4 and the two bootstraps take it. Clark uses `max_age`; the
+Bayesian models take no tail.
+
+| Argument | What it does | Use it when |
+|---|---|---|
+| `tail = 1.02` or `tail_constant(1.02)` | A given factor from the oldest age to ultimate | You have a benchmark |
+| `tail_curve()` | Regresses `ln(f - 1)` on the development index 1, 2, 3, ... (`"exponential"`) or on its log (`"inverse_power"`), over the factors above 1, and extrapolates | The factors decay smoothly |
+| `tail_bondy()` | Each log factor is a constant times the one before it. By default this repeats the last factor | A simple rule when you do not trust a curve |
+| `tail_log_linear()` | R ChainLadder's `tail = TRUE` rule | You must match an R `MackChainLadder(tail = TRUE)` |
+
+```{r}
+#| label: tails
+rules <- list("none" = 1, "tail_constant(1.02)" = tail_constant(1.02), "tail_curve()" = tail_curve(),
+              "tail_bondy()" = tail_bondy(), "tail_log_linear()" = tail_log_linear())
+tails <- do.call(rbind, lapply(names(rules), function(name) {
+  fit <- chain_ladder(tri, "paid", tail = rules[[name]])
+  data.frame(rule = name, tail = fit@tail, reserve = fit@total_reserve)
+}))
+gt(tails, rowname_col = "rule") |>
+  tab_header("Chain ladder with a tail", "Thousands of a synthetic currency") |>
+  fmt_number(columns = tail, decimals = 4) |>
+  fmt_number(columns = reserve, decimals = 1)
+```
+
+```text
+                       tail  reserve
+none                 1.0000  1,540.4
+tail_constant(1.02)  1.0200  1,657.5
+tail_curve()         1.0161  1,634.5
+tail_bondy()         1.0168  1,638.6
+tail_log_linear()    1.0161  1,634.5
+```
+
+`tail_curve()` and `tail_log_linear()` agree here because both regress
+`ln(f - 1)` on the development index. Their guards differ. `tail_log_linear()`
+is 1 unless the third-last and second-last factors multiply to more than
+1.0001, and it resets a tail above 2 to 1, as R ChainLadder does. A tail adds 94
+to 117, about 6% to 8% of the reserve, so a tail is always an important
+assumption.
+
+### The completed triangle
+
+The table above gives one number for each origin: its ultimate. A payment
+pattern, a cash flow projection or an actual-against-expected check needs the
+cells between the latest age and the ultimate as well. `completed()` gives the
+**completed triangle**: the observed cells of the column, then the cells that
+the fit projects after each origin's latest age, each row ending at the fit's
+ultimate. For the chain ladder, a projected cell is
+`latest x cdf(latest age) / cdf(age)`.
+
+```{r}
+#| label: completed
+full <- completed(cl, tri, "paid")
+print(full)
+```
+
+```text
+Completed triangle: paid (cumulative, projected after each origin's latest age)
+          12      24      36      48      60        72        84
+2018  203.00  374.00  508.00  583.00  644.00    656.00    667.00
+2019  232.00  432.00  555.00  659.00  711.00    754.00    766.64
+2020  219.00  407.00  550.00  664.00  720.00    749.23    761.79
+2021  246.00  434.00  601.00  678.00  738.12    768.08    780.96
+2022  267.00  470.00  632.00  737.62  803.02    835.62    849.63
+2023  305.00  539.00  724.61  845.70  920.69    958.06    974.13
+2024  323.00  582.80  783.50  914.43  995.51  1,035.92  1,053.29
+```
+
+The grid does not mark which cells are projected; `status` does, cell by cell
+(`"observed"`, `"projected"` or `"missing"`). The long table
+(`as.data.frame(full)`) has one row per cell, with its incremental value and
+`projected` (1 for a projected cell). For accident year 2022, observed to 36
+months:
+
+```{r}
+#| label: completed-row
+cells <- as.data.frame(full)
+row_2022 <- cells[cells$origin == "2022", c("development", "value", "incremental", "projected")]
+row_2022$status <- full@status["2022", ]
+cat("last column equals the ultimates:",
+    all(abs(full@values[, ncol(full@values)] - cl@ultimate) < 1e-9), "\n")
+gt(row_2022) |>
+  tab_header("Accident year 2022 in the completed triangle", "Thousands of a synthetic currency") |>
+  cols_label(development = "age") |>
+  fmt_number(columns = c(value, incremental), decimals = 1) |>
+  fmt_integer(columns = projected)
+```
+
+```text
+last column equals the ultimates: TRUE
+age  value  incremental  projected     status
+ 12  267.0        267.0          0   observed
+ 24  470.0        203.0          0   observed
+ 36  632.0        162.0          0   observed
+ 48  737.6        105.6          1  projected
+ 60  803.0         65.4          1  projected
+ 72  835.6         32.6          1  projected
+ 84  849.6         14.0          1  projected
+```
+
+The projected increments shrink with age, as the factors do, and add up to the
+reserve of 218. With a tail (`tail =`), the grid has one more age, one period
+past the oldest, which holds the ultimate (`full@has_tail_age`). The
+expected-loss methods of section 4 complete the triangle in the same way: their
+reserve emerges by the same pattern. A Mack fit adds each projected cell's
+standard error (`prediction_error`), and a bootstrap adds each cell's range
+(section 6).
+
+## 3. Mack: the chain ladder with a standard error
+
+**What it is.** Mack's distribution-free model has the chain ladder's reserve
+and adds its standard error, in two parts:
+
+- **Process risk** is the randomness of the payments.
+- **Parameter risk** is the error in the estimated factors.
+
+**Use it when** a mean and a standard deviation are sufficient (a reserve
+range, a CV).
+
+**Do not use it when** you need a quantile of the reserve. A standard error is
+not a distribution. For the 99.5% reserve, use a bootstrap (section 6).
+
+```{r}
+#| label: mack
+mack_fit_ <- mack(tri, "paid")
+tailed <- mack(tri, "paid", tail = tail_curve())
+mack_rows <- data.frame(
+  origin = c(cols, "total"),
+  reserve = c(mack_fit_@reserve, mack_fit_@total_reserve),
+  standard_error = c(mack_fit_@standard_error, mack_fit_@total_standard_error)
+)
+gt(mack_rows, rowname_col = "origin") |>
+  tab_header("Mack, no tail", "Thousands of a synthetic currency") |>
+  cols_label(standard_error = "standard error") |>
+  fmt_number(columns = c(reserve, standard_error), decimals = 1)
+```
+
+```text
+       reserve  standard error
+2018       0.0             0.0
+2019      12.6            20.8
+2020      41.8            33.2
+2021     103.0            35.5
+2022     217.6            47.1
+2023     435.1            58.2
+2024     730.3            67.4
+total  1,540.4           173.6
+```
+
+```{r}
+#| label: mack-totals
+summary_fits <- list("no tail" = mack_fit_, "fitted tail" = tailed)
+mack_totals <- do.call(rbind, lapply(names(summary_fits), function(k) {
+  m <- summary_fits[[k]]
+  data.frame(total = k, reserve = m@total_reserve, standard_error = m@total_standard_error,
+             cv = m@total_cv, process = m@total_process_risk, parameter = m@total_parameter_risk)
+}))
+gt(mack_totals, rowname_col = "total") |>
+  tab_header("Mack, total reserve", "Thousands of a synthetic currency") |>
+  cols_label(standard_error = "standard error") |>
+  fmt_number(columns = c(reserve, standard_error, process, parameter), decimals = 1) |>
+  fmt_number(columns = cv, decimals = 3)
+```
+
+```text
+             reserve  standard error     cv  process  parameter
+no tail      1,540.4           173.6  0.113     90.8      148.0
+fitted tail  1,634.5           204.0  0.125    100.1      177.8
+```
+
+Parameter risk exceeds process risk. A tail changes the standard error more
+(+17%) than the reserve (+6%), because the tail has its own sigma and standard
+error. By default, Mack extrapolates both from the factors; `tail_sigma =` and
+`tail_std_err =` replace them.
+
+## 4. Methods that use an a priori: BF, Benktander, Cape Cod, expected loss
+
+The chain ladder gives full weight to the latest cell. These methods mix it with
+a **prior** ultimate: the expected loss ratio times the exposure.
+
+| Method | Ultimate | Prior | Trust the data |
+|---|---|---|---|
+| `expected_loss(apriori =)` | prior | given | not at all |
+| `bornhuetter_ferguson(apriori =)` | latest + prior x (1 - 1 / cdf) | given | in what is already paid |
+| `benktander(apriori =, n_iters =)` | BF repeated `n_iters` times | given | grows with `n_iters` |
+| `cape_cod(trend =, decay =)` | BF with a prior estimated from the triangle | estimated | in what is already paid |
+
+```{r}
+#| label: methods
+methods <- list(
+  "chain ladder" = chain_ladder(tri, "paid"),
+  "expected loss" = expected_loss(tri, "paid", "premium", apriori = 0.70),
+  "Bornhuetter-Ferguson" = bornhuetter_ferguson(tri, "paid", "premium", apriori = 0.70),
+  "Benktander (2 steps)" = benktander(tri, "paid", "premium", apriori = 0.70, n_iters = 2),
+  "Cape Cod" = cape_cod(tri, "paid", "premium")
+)
+reserves <- lapply(methods, function(fit) c(fit@reserve, fit@total_reserve))
+gt(wide(reserves, "method", c(cols, "total")), rowname_col = "method") |>
+  tab_header("Reserve by method and origin", "Thousands of a synthetic currency") |>
+  fmt_number(columns = all_of(c(cols, "total")), decimals = 0)
+```
+
+```text
+                      2018  2019  2020  2021  2022  2023  2024  total
+chain ladder             0    13    42   103   218   435   730  1,540
+expected loss           33   -19    50   134   222   357   622  1,399
+Bornhuetter-Ferguson     0    12    42   107   219   400   655  1,436
+Benktander (2 steps)     0    13    42   103   218   420   678  1,474
+Cape Cod                 0    12    43   108   221   404   661  1,448
+```
+
+Expected loss ignores what is paid: it puts a reserve of 33 on the closed year
+2018 and a negative reserve on 2019 (70% of premium is less than the amount
+already paid). The real difference is the youngest origin, 2024: 730 for the
+chain ladder, 655 to 678 with a prior, 622 for expected loss. That is the
+actuarial judgment you must make.
+
+**Bornhuetter-Ferguson (BF).** The reserve is the prior ultimate times the
+share still to develop. The paid amount to date does not change the reserve
+(only the pattern does). This protects against an unusual first cell, but also
+ignores a good or bad one.
+
+**Use BF when** the origin is young or the pattern is volatile, and the prior
+comes from outside the triangle (a plan, pricing, a benchmark). **Do not use BF
+when** the prior is old, or the people under evaluation set it: the method then
+repeats the error.
+
+**Benktander** uses the ultimate of BF as the new prior and repeats the
+calculation. `n_iters = 0` is the expected loss method, `1` is BF, and many
+steps give the chain ladder:
+
+```{r}
+#| label: benktander
+for (n_steps in c(0, 1, 2, 5, 100)) {
+  cat(n_steps, round(benktander(tri, "paid", "premium", apriori = 0.70, n_iters = n_steps)@total_reserve, 1), "\n")
+}
+```
+
+```text
+0 1399
+1 1435.6
+2 1473.6
+5 1521.7
+100 1540.4
+```
+
+`n_iters` moves the result between the prior (1,399) and the data (1,540). The
+default is 1 (BF). Use `n_iters = 2`, Benktander's own choice, which is near the
+credibility-optimal mix of BF and the chain ladder (Mack 2000). If you want more
+steps, use the chain ladder.
+
+**Cape Cod** needs no plan loss ratio. It estimates the loss ratio from the
+triangle: the paid amount to date divided by the exposure that has developed.
+`trend` adjusts each year's ratio by an annual rate to the valuation date. A
+`decay` below 1 gives more weight to nearby years. Use `decay = 1` and
+`trend = 0` only if the years are exchangeable, which they rarely are in a
+changing market.
+
+```{r}
+#| label: cape-cod
+cc <- cape_cod(tri, "paid", "premium")
+cc2 <- cape_cod(tri, "paid", "premium", trend = 0.03, decay = 0.7)
+priors <- data.frame(origin = cols, defaults = cc@apriori, trended = cc2@apriori)
+gt(priors, rowname_col = "origin") |>
+  tab_header("Cape Cod loss ratio by origin") |>
+  cols_label(trended = "3% trend, decay 0.7") |>
+  fmt_number(columns = c(defaults, trended), decimals = 3)
+```
+
+```text
+      defaults  3% trend, decay 0.7
+2018     0.706                0.665
+2019     0.706                0.684
+2020     0.706                0.695
+2021     0.706                0.706
+2022     0.706                0.724
+2023     0.706                0.749
+2024     0.706                0.772
+```
+
+**A different prior for each year.** The plan loss ratio often differs by year.
+Give `apriori` as a vector named by accident year. The premium stays in the
+exposure column. Here the plan expects the loss ratio to fall from 70% to 65%
+after rate increases:
+
+```{r}
+#| label: plan
+elr <- c(0.70, 0.70, 0.69, 0.68, 0.67, 0.66, 0.65)
+plan <- stats::setNames(elr, years)
+bf <- bornhuetter_ferguson(tri, "paid", "premium", apriori = plan)
+flat_bf <- methods[["Bornhuetter-Ferguson"]]
+plan_rows <- data.frame(
+  origin = c(cols, "total"),
+  plan = c(elr, NA),
+  plan_reserve = c(bf@reserve, bf@total_reserve),
+  flat_reserve = c(flat_bf@reserve, flat_bf@total_reserve)
+)
+gt(plan_rows, rowname_col = "origin") |>
+  tab_header("Bornhuetter-Ferguson with a prior for each year", "Reserves in thousands of a synthetic currency") |>
+  cols_label(plan = "plan loss ratio", plan_reserve = "plan reserve", flat_reserve = "flat 70% reserve") |>
+  fmt_number(columns = plan, decimals = 2) |>
+  fmt_number(columns = c(plan_reserve, flat_reserve), decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+       plan loss ratio  plan reserve  flat 70% reserve
+2018              0.70             0                 0
+2019              0.70            12                12
+2020              0.69            42                42
+2021              0.68           104               107
+2022              0.67           209               219
+2023              0.66           377               400
+2024              0.65           608               655
+total                          1,353             1,436
+```
+
+Each origin has its own expected ultimate, `apriori[o] * exposure[o]`, for
+`expected_loss()`, `bornhuetter_ferguson()` and `benktander()`. An unnamed
+vector in origin order (oldest first) also works, but use the names when you
+can: an unnamed vector can go to the wrong origins without an error. In Python,
+give a dict keyed by origin.
+
+The older form puts the expected ultimate in a column, uses it as the exposure
+and sets `apriori = 1`. It gives the same reserve. It is still how you give Cape
+Cod (and Clark's Cape Cod) a column of relativities between years, because they
+estimate the level again. Here the data raise the plan by 1.034, to a reserve of
+1,399:
+
+```{r}
+#| label: prior-column
+expected <- elr * premium
+tri_prior <- triangle(data.frame(origin = origin, age = age, paid = unlist(paid),
+                                 prior = expected[match(origin, years)]),
+                      "origin", "age", c("paid", "prior"))
+bf_col <- bornhuetter_ferguson(tri_prior, "paid", "prior", apriori = 1)
+cat("exposure column form, total", round(bf_col@total_reserve), "same as the named form:",
+    abs(bf_col@total_reserve - bf@total_reserve) < 1e-9, "\n")
+cc_prior <- cape_cod(tri_prior, "paid", "prior")
+cat(sprintf("Cape Cod on the same column: apriori %.3f, total %.0f\n", cc_prior@apriori[1],
+            cc_prior@total_reserve))
+```
+
+```text
+exposure column form, total 1353 same as the named form: TRUE
+Cape Cod on the same column: apriori 1.034, total 1399
+```
+
+**Is the result reasonable?** Before you book a method, compare each origin's
+ultimate loss ratio with the plan:
+
+```{r}
+#| label: loss-ratios
+loss_ratios <- c(lapply(methods, function(fit) fit@ultimate / premium), list(plan = elr))
+gt(wide(loss_ratios, "method", cols), rowname_col = "method") |>
+  tab_header("Ultimate loss ratio by method and origin") |>
+  fmt_number(columns = all_of(cols), decimals = 3)
+```
+
+```text
+                       2018   2019   2020   2021   2022   2023   2024
+chain ladder          0.667  0.730  0.693  0.673  0.696  0.761  0.780
+expected loss         0.700  0.700  0.700  0.700  0.700  0.700  0.700
+Bornhuetter-Ferguson  0.667  0.730  0.693  0.677  0.697  0.734  0.725
+Benktander (2 steps)  0.667  0.730  0.693  0.674  0.697  0.749  0.742
+Cape Cod              0.667  0.730  0.693  0.678  0.699  0.736  0.729
+plan                  0.700  0.700  0.690  0.680  0.670  0.660  0.650
+```
+
+The chain ladder puts 2023 and 2024 at 0.761 and 0.780, above all earlier years
+(0.67 to 0.73) and far above the plan. Either the business became worse, or the
+first cells of the young origins are high and the chain ladder multiplies them
+by its largest factors. This question, not the arithmetic, decides between the
+chain ladder and BF for those two years.
+
+## 5. Clark: a growth curve instead of factors
+
+**What it is.** Clark fits a parametric growth curve (`"loglogistic"` or
+`"weibull"`) and an expected ultimate for each origin, to the incremental losses
+by over-dispersed Poisson maximum likelihood. `clark_cape_cod()` uses one
+expected loss ratio times the exposure instead of one ultimate for each origin.
+
+**Use it when** there are few ages, the triangle is noisy from cell to cell, or
+you want a smooth pattern with few parameters. The fit gives a standard error
+(`total_standard_error`).
+
+**Do not use it without checks.** The curve sets the tail. By default the curve
+develops to infinity, and a log-logistic curve has a heavy tail:
+
+```{r}
+#| label: clark
+curves <- list(
+  "loglogistic, to infinity" = clark_ldf(tri, "paid"),
+  "loglogistic, stop at 120" = clark_ldf(tri, "paid", max_age = 120),
+  "weibull, to infinity" = clark_ldf(tri, "paid", "weibull"),
+  "weibull, stop at 120" = clark_ldf(tri, "paid", "weibull", max_age = 120)
+)
+clark <- data.frame(
+  curve = c(names(curves), "Clark Cape Cod, weibull, 120"),
+  reserve = c(vapply(curves, function(f) f@total_reserve, 0),
+              clark_cape_cod(tri, "paid", "premium", "weibull", 120)@total_reserve),
+  standard_error = c(vapply(curves, function(f) f@total_standard_error, 0), NA)
+)
+gt(clark, rowname_col = "curve") |>
+  tab_header("Clark's reserve by curve", "Thousands of a synthetic currency") |>
+  cols_label(standard_error = "standard error") |>
+  fmt_number(columns = c(reserve, standard_error), decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+                              reserve  standard error
+loglogistic, to infinity        5,267           1,425
+loglogistic, stop at 120        2,407             309
+weibull, to infinity            2,588             538
+weibull, stop at 120            2,128             289
+Clark Cape Cod, weibull, 120    1,985
+```
+
+The curve and the cut-off move the reserve from 2,128 to 5,267. The chain ladder
+gives 1,540 with no tail and 1,635 with a fitted tail. Check the fit before you
+use any of these: the curve gives an age-to-age factor between any two ages,
+`growth(fit, a + 12) / growth(fit, a)`, to compare with the chain ladder's.
+
+```{r}
+#| label: clark-factors
+starts <- seq(12, 72, 12)
+step_names <- paste(starts, "to", starts + 12)
+clark_factors <- list("chain ladder" = c(cl@ldf, NA))
+for (label in c("loglogistic, inf", "weibull, 120")) {
+  f <- if (label == "loglogistic, inf") clark_ldf(tri, "paid") else clark_ldf(tri, "paid", "weibull", max_age = 120)
+  end <- if (is.finite(f@max_age)) f@max_age else Inf
+  clark_factors[[label]] <- c(growth(f, starts + 12) / growth(f, starts), growth(f, 84) / growth(f, end))
+}
+gt(wide(clark_factors, "curve", c(step_names, "developed at 84")), rowname_col = "curve") |>
+  tab_header("Age-to-age factors: chain ladder and Clark's curves") |>
+  fmt_number(columns = all_of(step_names), decimals = 3) |>
+  fmt_percent(columns = "developed at 84", decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+                  12 to 24  24 to 36  36 to 48  48 to 60  60 to 72  72 to 84  developed at 84
+chain ladder         1.804     1.344     1.167     1.089     1.041     1.017
+loglogistic, inf     1.903     1.276     1.148     1.096     1.069     1.052              63%
+weibull, 120         1.923     1.282     1.147     1.091     1.061     1.043              93%
+```
+
+The curves miss the last two factors (log-logistic 1.069 and 1.052, triangle
+1.041 and 1.017) and, in the other direction, the first. A two-parameter curve
+cannot bend enough for this pattern, so it puts too much development after 84
+months (the log-logistic curve says that only 63% is paid at 84 months).
+
+On a triangle this mature, use Clark as a comparison, not as the booked method.
+Use it when the triangle has few ages and the factors are too noisy to read one
+by one. Set `max_age` to the age at which you think that development stops.
+
+## 6. When you need a distribution, not a number
+
+The methods above give a mean and at most a standard error. A 99.5% capital
+figure, an adverse development cover, a risk margin and a reserve range need a
+distribution. prospicio has four methods for this: the three below and
+`meyers()`. Select one by the variance structure that you think is correct.
+
+| | `odp_bootstrap()` | `mack_bootstrap()` | `bayes_odp()` |
+|---|---|---|---|
+| Model | Over-dispersed Poisson on increments | Mack's model on link ratios | Over-dispersed Poisson with priors |
+| Variance | scale x mean increment | Mack's: sigma squared per age, times the cumulative value | scale x mean increment |
+| Reproduces | R `BootChainLadder` | Mack's standard error, Merz-Wuthrich one-year | The ODP model with priors (England and Verrall) |
+| Negative cells | allowed | not allowed | allowed |
+| Tail | yes | yes | no |
+
+### The two bootstraps
+
+```{r}
+#| label: bootstraps
+odp <- odp_bootstrap(tri, "paid", n_sims = 10000, seed = 1)
+mb <- mack_bootstrap(tri, "paid", n_sims = 10000, seed = 1)
+compare <- data.frame(
+  method = c("ODP bootstrap", "Mack bootstrap", "Mack formula"),
+  mean = c(mean(odp@reserves), mean(mb@reserves), mack_fit_@total_reserve),
+  std_dev = c(sqrt(variance(odp@reserves)), sqrt(variance(mb@reserves)), mack_fit_@total_standard_error),
+  q995 = c(quantile(odp@reserves, 0.995), quantile(mb@reserves, 0.995), NA)
+)
+gt(compare, rowname_col = "method") |>
+  tab_header("Total reserve by method", "Thousands of a synthetic currency") |>
+  cols_label(std_dev = "std dev", q995 = "99.5%") |>
+  fmt_number(columns = c(mean, std_dev, q995), decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+                 mean  std dev  99.5%
+ODP bootstrap   1,544      125  1,881
+Mack bootstrap  1,541      174  1,981
+Mack formula    1,540      174
+```
+
+The Mack bootstrap agrees with Mack's formula in mean and standard deviation.
+The ODP bootstrap has the same mean and a smaller standard deviation, because
+the ODP sets the process variance in proportion to the increment and Mack's
+formula in proportion to the cumulative value. These are different assumptions,
+and neither is wrong. The knowledge note
+[`mack-bootstrap-lifetime-vs-mack.md`](../../knowledge/findings/mack-bootstrap-lifetime-vs-mack.md)
+records the reconciliation. At the 99.5% level that a capital model reads, the
+two differ by 100.
+
+```{r}
+#| label: bootstrap-figure
+library(ggplot2, exclude = "layer")   # keeps prospicio's layer()
+totals <- rbind(
+  data.frame(method = "ODP bootstrap", reserve = rowSums(draw_matrix(odp@reserves))),
+  data.frame(method = "Mack bootstrap", reserve = rowSums(draw_matrix(mb@reserves)))
+)
+ggplot(totals, aes(reserve, colour = method)) +
+  geom_freqpoly(breaks = seq(1200, 2300, 25), linewidth = 1) +
+  geom_vline(xintercept = mack_fit_@total_reserve, colour = "grey75", linetype = "dotted") +
+  labs(x = "total reserve (thousands; dotted: the Mack reserve)", y = "simulations out of 10,000",
+       colour = NULL, title = "Total reserve: the two bootstraps") +
+  theme(legend.position = "top")
+```
+
+Use `mack_bootstrap()` when the distribution must agree with the standard error
+of Mack. Use `odp_bootstrap()` for agreement with R `BootChainLadder`, or when a
+triangle has a negative increment. Both use the volume-weighted chain ladder by
+default and give `fit@reserves`, a joint distribution by origin with `mean()`,
+`quantile(x, p)`, `variance()`, `TVaR(x, p)` and `total()`.
+
+**Read the tail carefully.** A 99.5% quantile from 10,000 simulations uses the
+worst 50 of them. Run again with other seeds to see the simulation error:
+
+```{r}
+#| label: seeds
+seeds <- do.call(rbind, lapply(1:3, function(seed) {
+  o <- odp_bootstrap(tri, "paid", n_sims = 10000, seed = seed)@reserves
+  m <- mack_bootstrap(tri, "paid", n_sims = 10000, seed = seed)@reserves
+  data.frame(seed = as.character(seed), ODP = quantile(o, 0.995), Mack = quantile(m, 0.995))
+}))
+gt(seeds, rowname_col = "seed") |>
+  tab_header("99.5% of the total reserve by seed", "Thousands of a synthetic currency") |>
+  fmt_number(columns = c(ODP, Mack), decimals = 0)
+```
+
+```text
+     ODP   Mack
+1  1,881  1,981
+2  1,884  1,987
+3  1,890  1,984
+```
+
+The seeds move the 99.5% by less than 10, far less than the 100 between the two
+models. The large errors are in no bootstrap: seven years of residuals are a
+small sample from which to learn a tail shape, and model error (the choice of
+method and tail, an inflation shock) adds to it. Treat a 99.5% from a triangle
+of this size as a central estimate of a very uncertain number.
+
+**Tails.** Use `tail =` and, for a constant, `tail_std_err =`. The bootstrap
+refits an estimated tail (`tail_curve()`, `tail_bondy()`, `tail_log_linear()`)
+on each simulation, which adds its own parameter error. A constant tail varies
+in `odp_bootstrap()` only with `tail_std_err`; `mack_bootstrap()` without it
+extrapolates the standard error of Mack.
+
+```{r}
+#| label: bootstrap-tail
+lifetime <- mack_bootstrap(tri, "paid", n_sims = 10000, seed = 1, tail = 1.02, tail_std_err = 0.01)
+one_year <- mack_one_year(tri, "paid", tail = 1.02, bootstrap_tail = TRUE, tail_std_err = 0.01,
+                          n_sims = 10000, seed = 1)
+cat(sprintf("lifetime  mean %.0f  std dev %.0f\n", mean(lifetime@reserves), sqrt(variance(lifetime@reserves))))
+cat(sprintf("one-year  mean %.0f  std dev %.0f\n", mean(one_year@cdr), sqrt(variance(one_year@cdr))))
+```
+
+```text
+lifetime  mean 1660  std dev 191
+one-year  mean 2  std dev 130
+```
+
+The tail raises the lifetime mean to 1,660 (the plug-in chain ladder with that
+tail gives 1,657.5) and the standard deviation to 191. The one-year mean is
+about zero and its standard deviation is 130, against 127.2 without a tail (section 7).
+
+Pitfall: an estimated tail that the ODP refits on its pseudo factors is
+sometimes exactly 1. The ODP bootstrap with `tail_log_linear()` is therefore
+less stable than a constant with a standard error (the finding
+[`bootstrap-tail-parameter-error.md`](../../knowledge/findings/bootstrap-tail-parameter-error.md)).
+
+### Each cell's range: the completed triangle of a bootstrap
+
+The completed triangle of section 2 has one value in each projected cell. From
+a bootstrap, each projected cell is the mean of its simulated cumulative
+values, and it has their standard deviation (`std_dev`) and percentiles
+(`percentiles`). The fit keeps them at 5%, 50% and 95% (`cell_levels`) without
+keeping the simulations, so `completed()` needs no refit. Accident year 2024,
+observed at 12 months only, in the Mack bootstrap:
+
+```{r}
+#| label: completed-bootstrap
+boot_full <- completed(mb, tri, "paid")
+cat("levels", boot_full@levels, "| simulations", boot_full@n_sims, "\n")
+boot_cells <- as.data.frame(boot_full)
+row_2024 <- boot_cells[boot_cells$origin == "2024",
+                       c("development", "value", "std_dev", "q05", "q50", "q95", "projected")]
+gt(row_2024) |>
+  tab_header("Accident year 2024 in the completed triangle of the Mack bootstrap",
+             "Cumulative paid, thousands of a synthetic currency") |>
+  cols_label(development = "age", value = "mean", std_dev = "std dev") |>
+  fmt_number(columns = c(value, std_dev, q05, q50, q95), decimals = 0) |>
+  fmt_integer(columns = projected) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+levels 0.05 0.5 0.95 | simulations 10000
+age   mean  std dev  q05    q50    q95  projected
+ 12    323                                      0
+ 24    583       16  557    583    608          1
+ 36    783       29  736    782    832          1
+ 48    913       44  843    913    989          1
+ 60    995       50  914    994  1,080          1
+ 72  1,035       61  939  1,035  1,139          1
+ 84  1,053       68  944  1,051  1,168          1
+```
+
+The 12-month cell is observed, so it has no spread. The 90% range of each
+projected cell widens with age, to the range of the origin's ultimate at 84
+months. A cell's percentiles are those of that cell alone: the 95% of a row's
+last cell is not the 95% of the total reserve. Another level needs the
+simulations: fit with `cells = TRUE`, or set `cell_levels` before the fit.
+
+### Bayesian models
+
+**`bayes_odp()`** puts normal priors on the log-scale origin and development
+effects of the same ODP model. It samples the posterior with NUTS and gives the
+posterior predictive distribution of the reserve. The priors are on the
+log-scale effects, not on an ultimate or a loss ratio, so they are hard to state
+from actuarial judgment. `intercept_sd`, `origin_sd` and `development_sd` set
+their widths (10 by default). It takes a cumulative triangle with no tail and no
+exposure column.
+
+```{r}
+#| label: bayes-odp
+n_warnings <- 0
+bayes <- withCallingHandlers(
+  bayes_odp(tri, "paid", n_sims = 10000, seed = 1),
+  warning = function(w) {
+    n_warnings <<- n_warnings + 1
+    invokeRestart("muffleWarning")
+  }
+)
+d <- bayes@diagnostics
+cat("warnings", n_warnings, "| max R-hat below 1.01:", d$max_rhat < 1.01, "| divergences", d$divergences, "\n")
+cat(sprintf("posterior predictive mean / chain ladder reserve %.2f\n", mean(bayes@reserves) / cl@total_reserve))
+cat(sprintf("posterior predictive std dev / ODP bootstrap std dev %.1f\n",
+            sqrt(variance(bayes@reserves)) / sqrt(variance(odp@reserves))))
+```
+
+```text
+warnings 0 | max R-hat below 1.01: TRUE | divergences 0
+posterior predictive mean / chain ladder reserve 1.00
+posterior predictive std dev / ODP bootstrap std dev 1.0
+```
+
+With the wide default priors, the posterior predictive mean and standard
+deviation equal the chain ladder's and the ODP bootstrap's, as a Bayesian fit
+with weak priors must give. The finding
+[`bayes-odp-vs-odp-bootstrap.md`](../../knowledge/findings/bayes-odp-vs-odp-bootstrap.md)
+compares them with Stan.
+
+Always read `fit@diagnostics` (R-hat, effective sample sizes, divergences). When
+the sampler fails, the library does not stop: it gives one warning (0 here). Do
+not report a posterior if you did not read its warning.
+
+With its default priors, `bayes_odp()` repeats the ODP bootstrap by a different
+method. Use it to put a belief about the origin levels or the development
+pattern into the model. A smaller `origin_sd`, for example, moves each origin's
+level toward the first origin's, because each prior is centred at 0. For a prior
+on the loss ratio, which an actuary usually has, use `meyers()`.
+
+**`meyers()`** fits the log-normal models of Meyers (CAS Monograph 8): `"crc"`
+(correlated chain ladder, without the correlation between origins) and `"csr"`
+(changing settlement rate). It takes the premium as a base
+(`meyers(tri, "paid", "premium")`) and puts a prior on the log loss ratio. The
+standard deviation of the log value decreases with age. All observed cells must
+be positive. Its ultimate is the value at the oldest age, so there is no tail.
+
+```{r}
+#| label: meyers
+meyers_crc <- suppressWarnings(  # the sampler warns when its diagnostics fail
+  meyers(tri, "paid", "premium", model = "crc", n_sims = 5000, seed = 1)
+)
+cat("Meyers std dev more than twice the ODP bootstrap's:",
+    sqrt(variance(meyers_crc@reserves)) > 2 * sqrt(variance(odp@reserves)), "\n")
+```
+
+```text
+Meyers std dev more than twice the ODP bootstrap's: TRUE
+```
+
+It needs more data than this example has. On this 7 by 7 triangle the log-normal
+ultimates are very uncertain, and the sampler can warn that its diagnostics
+fail. Use it on triangles like those of Meyers (10 by 10 with premium), and read
+the diagnostics before the reserve. The knowledge note
+[`meyers-crc-csr-parity.md`](../../knowledge/findings/meyers-crc-csr-parity.md)
+gives the parity checks. The Bayesian models complete the triangle as the
+bootstraps do; [`reserving-meyers.qmd`](reserving-meyers.qmd) shows Meyers'
+completed triangle against the cells that came in later.
+
+## 7. Lifetime or one-year?
+
+The bootstraps above give the **lifetime** (run-off) view: the uncertainty in
+the reserve until the last claim is paid. A solvency standard asks for the
+**one-year view**: the uncertainty over the next year, the **claims development
+result (CDR)**. It is smaller because it excludes what occurs after next year.
+
+| Question | View | Call |
+|---|---|---|
+| Reserve range, ADC or LPT pricing, IFRS 17 run-off | Lifetime | `mack_bootstrap()`, `odp_bootstrap()` |
+| Solvency II reserve risk, a 99.5% one-year loss | One-year | `claims_development_result()`, `mack_one_year()` or `odp_one_year()` |
+
+```{r}
+#| label: one-year
+mw <- claims_development_result(mack_fit_)
+mack_1y <- mack_one_year(tri, "paid", n_sims = 10000, seed = 1)
+odp_1y <- odp_one_year(tri, "paid", n_sims = 10000, seed = 1)
+bf_1y <- mack_one_year(tri, "paid", method = "bornhuetter_ferguson", exposure = "premium",
+                       apriori = 0.70, n_sims = 10000, seed = 1)
+one_year_rows <- data.frame(
+  view = c("Mack lifetime (formula)", "Merz-Wuthrich one-year", "Mack bootstrap one-year",
+           "ODP bootstrap one-year", "Bornhuetter-Ferguson one-year"),
+  std_dev = c(mack_fit_@total_standard_error, mw@total_one_year_standard_error,
+              sqrt(variance(mack_1y@cdr)), sqrt(variance(odp_1y@cdr)), sqrt(variance(bf_1y@cdr))),
+  mean_cdr = c(NA, NA, mean(mack_1y@cdr), mean(odp_1y@cdr), mean(bf_1y@cdr))
+)
+gt(one_year_rows, rowname_col = "view") |>
+  tab_header("Reserve risk: lifetime and one-year", "Thousands of a synthetic currency") |>
+  cols_label(std_dev = "std dev", mean_cdr = "mean CDR") |>
+  fmt_number(columns = c(std_dev, mean_cdr), decimals = 1) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+                               std dev  mean CDR
+Mack lifetime (formula)          173.6
+Merz-Wuthrich one-year           127.1
+Mack bootstrap one-year          127.2      -1.2
+ODP bootstrap one-year           100.5      -1.6
+Bornhuetter-Ferguson one-year    102.5     -38.8
+```
+
+```{r}
+#| label: one-year-loss
+cat("one-year 99.5% loss:", round(-quantile(mack_1y@cdr, 0.005)), "\n")
+```
+
+```text
+one-year 99.5% loss: 326
+```
+
+How to read the results:
+
+- The one-year standard error of the chain ladder is 127.1 by Merz-Wuthrich,
+  against 173.6 for the lifetime. `mack_one_year()` reproduces it (127.2, with
+  a mean CDR of -1.2, about zero).
+- The ODP gives 100.5 with the same re-reserving, from its process model. The
+  ratio to Merz-Wuthrich differs by triangle (the finding
+  [`one-year-bootstrap-vs-merz-wuthrich.md`](../../knowledge/findings/one-year-bootstrap-vs-merz-wuthrich.md)).
+  Use `mack_one_year()` when the figure must agree with Merz-Wuthrich.
+- `method` is `"chain_ladder"` (the default), `"expected_loss"`,
+  `"bornhuetter_ferguson"`, `"benktander"` or `"cape_cod"`, with any averaging,
+  tail or development grain. The closed form does not take these. For the
+  expected-loss methods, give `exposure =`.
+- The simulated next diagonal always follows the bootstrap's process (here
+  Mack's); the method only re-estimates on it. The Bornhuetter-Ferguson row is
+  thus the risk of a BF estimate in a chain ladder world. Its mean CDR of -38.8
+  is not zero, because BF opens below the chain ladder (1,436 against 1,540) and
+  one more diagonal moves it toward the chain ladder. Do not read its 102.5
+  against 127.2 as "BF has less reserve risk", and state the offset when a CDR
+  with a non-zero mean goes into a capital figure.
+- A one-year loss is a negative CDR: `-quantile(cdr, 0.005)` is the one-year
+  99.5% loss, here 326.
+- With a bootstrap `tail`, an origin whose tail step is in the next year takes
+  all of the tail in that year, so its one-year risk is an upper bound.
+
+## 8. Several lines and dependence
+
+A triangle with `keys` holds several segments. A bootstrap fit on all segments
+gives one joint distribution, and `dependence` sets how the lines move
+together.
+
+| `dependence` | What it does | Use it when |
+|---|---|---|
+| `"independent"` | Each line resamples its own residuals | The lines are not related, or as a lower bound when you expect no negative correlation |
+| `"synchronized"` | All lines take the residuals of the same origins and ages | All lines have the same shape of data, and you think that the residuals correlate |
+| `"rank_correlation"` with `spearman =` | Iman-Conover reorders the simulations of the lines to your Spearman matrix | You have a correlation from a different source: the matrix of a regulator, or your own study of the calendar-year results of the lines |
+
+Synchronized resampling needs the same origins, ages and observed cells in all
+lines. Its correlation is that of the lines' residuals, reduced by process
+error. Here the second line is half of the first, so the residuals are almost
+identical and the correlation is larger than in a real pair of lines.
+
+```{r}
+#| label: dependence
+vals <- unlist(paid)
+two <- triangle(data.frame(origin = c(origin, origin), age = c(age, age),
+                           paid = c(vals, round(0.5 * vals)),
+                           line = rep(c("property", "liability"), each = length(vals))),
+                "origin", "age", "paid", keys = "line")
+dep_rows <- do.call(rbind, lapply(c("independent", "synchronized", "rank_correlation"), function(dependence) {
+  spearman <- if (dependence == "rank_correlation") matrix(c(1, 0.5, 0.5, 1), 2) else NULL
+  r <- odp_bootstrap(two, "paid", n_sims = 5000, seed = 2, dependence = dependence,
+                     spearman = spearman)@reserves
+  by_line <- aggregate(r, keep = "line")
+  data.frame(dependence = dependence, total = sqrt(variance(r)), q995 = quantile(r, 0.995),
+             property = sqrt(variance(marginal(by_line, list(line = "property")))),
+             liability = sqrt(variance(marginal(by_line, list(line = "liability")))))
+}))
+gt(dep_rows, rowname_col = "dependence") |>
+  tab_header("Reserve risk of two lines", "Standard deviation, except the 99.5% of the total") |>
+  cols_label(q995 = "total 99.5%") |>
+  fmt_number(columns = c(total, property, liability), decimals = 1) |>
+  fmt_number(columns = q995, decimals = 0)
+```
+
+```text
+                  total  total 99.5%  property  liability
+independent       138.8        2,695     125.0       60.3
+synchronized      176.6        2,779     126.0       60.3
+rank_correlation  164.5        2,751     125.0       60.3
+```
+
+Dependence does not change the standard deviation of a line, but it widens the
+total. The triangle does not estimate the Spearman correlation of 0.5: it is an
+input. Take it from a regulator's matrix or your own study, then test how much
+the total changes with it. `aggregate(fit@reserves, keep = "line")` gives the
+reserve of each line and keeps the dependence between them.
+
+## 9. Which method is right? Backtest it
+
+No method is right in general. One method is right for your book. A **diagonal
+backtest** refits the triangle without its newest calendar diagonal, forecasts
+that diagonal and compares. An actual-over-expected ratio near 1, with no drift,
+supports the assumptions of the method.
+
+The loop below is a chain ladder backtest on an annual triangle. It fits the
+cells with a valuation before a calendar year, then compares the next diagonal
+with the forecast `latest x age-to-age factor`.
+
+```{r}
+#| label: backtest
+valuation_year <- long$origin + long$age %/% 12 - 1
+actual <- function(oy, dev) long$paid[long$origin == oy & long$age == dev]
+
+backtest <- function(year) {
+  keep <- valuation_year < year
+  train <- triangle(long[keep, c("origin", "age", "paid")], "origin", "age", "paid")
+  ldf <- chain_ladder(train, "paid")@ldf
+  pairs <- list()  # origin: c(observed, forecast)
+  for (oy in 2018:(year - 1)) {
+    k <- year - oy
+    if (k <= length(ldf)) {
+      pairs[[as.character(oy)]] <- c(actual(oy, 12 * (k + 1)), actual(oy, 12 * k) * ldf[k])
+    }
+  }
+  pairs
+}
+
+ae_cols <- c("total", cols[2:6])
+ae <- lapply(c("2022" = 2022, "2023" = 2023, "2024" = 2024), function(year) {
+  pairs <- backtest(year)
+  row <- stats::setNames(rep(NA_real_, length(ae_cols)), ae_cols)
+  row[["total"]] <- sum(vapply(pairs, `[`, 0, 1)) / sum(vapply(pairs, `[`, 0, 2))
+  for (oy in names(pairs)) row[[oy]] <- pairs[[oy]][1] / pairs[[oy]][2]
+  row
+})
+gt(wide(ae, "diagonal", ae_cols), rowname_col = "diagonal") |>
+  tab_header("Backtest: actual over expected paid", "By diagonal and accident year") |>
+  fmt_number(columns = all_of(ae_cols), decimals = 3) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+      total   2019   2020   2021   2022   2023
+2022  1.008  1.035  1.025  0.951
+2023  1.004  0.977  1.033  1.041  0.962
+2024  0.994  1.041  0.994  0.955  1.000  0.974
+```
+
+```{r}
+#| label: backtest-figure
+points <- do.call(rbind, lapply(2022:2024, function(year) {
+  pairs <- backtest(year)
+  data.frame(diagonal = paste("diagonal", year), accident_year = as.numeric(names(pairs)),
+             ratio = vapply(pairs, function(p) p[1] / p[2], 0))
+}))
+ggplot(points, aes(accident_year, ratio, colour = diagonal)) +
+  geom_hline(yintercept = 1, colour = "grey75") +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = years[2:6]) +
+  labs(x = "accident year", y = "actual over expected", colour = NULL,
+       title = "Backtest: actual over expected paid, by origin") +
+  theme(legend.position = "top")
+```
+
+The totals are within 1% of 1, but the origins show more. In each year the
+youngest origin (forecast by the 12 to 24 factor) was below its forecast. This
+is the fall in the newest 12 to 24 ratios of section 1: the first factor is
+high, which also explains the high 2023 and 2024 loss ratios of section 4. Three
+diagonals alone are weak evidence, but with the other two checks they support BF
+or Cape Cod on the two youngest origins.
+
+A BF backtest needs its own loop: it forecasts the next increment of each origin
+as `prior x (1 / cdf(k + 1) - 1 / cdf(k))`, with the age-to-ultimate factors
+`cdf` from the training fit and `k` the current age of the origin.
+
+## 10. From reserve distribution to reinsurance and capital
+
+A reserve distribution is a `predictive_distribution`, the type that the
+pricing guides use, so it goes directly into a reinsurance structure.
+
+- **Capital.** `quantile(reserves, 0.995)` is the 99.5% reserve, not the
+  capital: the capital is the amount by which it exceeds the mean (or the booked
+  reserve). `TVaR(reserves, 0.995)` is the tail value at risk. For a one-year
+  standard, the capital is `-quantile(cdr, 0.005)`.
+- **Adverse development cover (ADC).** A stop-loss layer on the total reserve.
+  `apply_tower()` on a reserve distribution treats the total of each simulation
+  as one loss and applies the layer to it.
+- **Loss portfolio transfer (LPT).** A quota share of the full reserve.
+
+```{r}
+#| label: adc
+adc <- apply_tower(reinsurance_tower(list(aggregate_stop_loss("ADC", 300, 1700))), mb@reserves)
+by_kind <- aggregate(adc, keep = "kind")
+views <- lapply(c(gross = "gross", ceded = "ceded", net = "net"),
+                function(k) marginal(by_kind, list(kind = k)))
+cat(sprintf("ADC pays on average %.1f, attaches in %.1f%% of simulations\n", mean(views$ceded),
+            100 * (1 - cdf(views$ceded, 0))))
+lpt <- apply_tower(reinsurance_tower(list(quota_share("LPT", 1))), mb@reserves)
+cat(sprintf("gross 99.5%% tail value at risk %.0f\n", TVaR(mb@reserves, 0.995)))
+cat("LPT cedes", round(mean(marginal(aggregate(lpt, keep = "kind"), list(kind = "ceded")))), "\n")
+cat(sprintf("one-year 99.5%% loss, -quantile(cdr, 0.005): %.0f\n", -quantile(mack_1y@cdr, 0.005)))
+```
+
+```text
+ADC pays on average 17.7, attaches in 18.7% of simulations
+gross 99.5% tail value at risk 2019
+LPT cedes 1541
+one-year 99.5% loss, -quantile(cdr, 0.005): 326
+```
+
+```{r}
+#| label: adc-capital
+capital <- data.frame(
+  view = names(views),
+  mean = vapply(views, mean, 0),
+  q995 = vapply(views, function(d) quantile(d, 0.995), 0)
+)
+capital$capital <- ifelse(capital$view == "ceded", NA, capital$q995 - capital$mean)
+gt(capital, rowname_col = "view") |>
+  tab_header("Lifetime reserve with the ADC 300 xs 1,700", "Capital: the 99.5% less the mean") |>
+  cols_label(q995 = "99.5%") |>
+  fmt_number(columns = mean, decimals = 1) |>
+  fmt_number(columns = c(q995, capital), decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+          mean  99.5%  capital
+gross  1,541.3  1,981      440
+ceded     17.7    281
+net    1,523.7  1,700      176
+```
+
+The ADC caps the net 99.5% at 1,700 and cuts the lifetime capital from 440 to
+176. Over one year the same reserve's 99.5% loss is 326 (section 7), and its
+one-year capital, that loss less the expected loss, is 325 (section 11). These
+figures are undiscounted and exclude unallocated loss adjustment expenses;
+section 11 discounts the reserve and adds an IFRS 17 risk adjustment, and the
+price of a cover discounts as below.
+
+The LPT cedes all 1,541 on average. Its price starts from that mean, adds a load
+for the risk and subtracts a discount for the time to pay. The pricing
+functions do both:
+
+1. `risk_loaded_price()` on the ceded marginal of the LPT with a distortion
+   (`distortion()`) and a cost of capital gives a one-period price.
+2. `price_over_payout()` gives the price over a payment pattern: it discounts
+   the losses and charges the cost of capital (a spread over the discount rate)
+   on the capital, which falls with the share of the loss still unpaid. Give it
+   the same cost of capital or distortion as step 1.
+
+A reserve on the books needs its run-off pattern from the valuation date, not
+the pattern of a new origin. Make it from the paid chain ladder: for each
+calendar year `j` after the valuation, add the expected payments of all origins,
+`ultimate x (1 / cdf(k + j) - 1 / cdf(k + j - 1))` (`cdf(k)` is the factor at
+the current age of the origin), divide by the total reserve, and give the times
+`1, 2, ...` and these shares to `payment_pattern()`.
+`payment_pattern_from_development(tri@development / 12, cl@cdf)` gives instead
+the pattern of a new accident year from its start (the last factor must be 1),
+for a prospective cover. [`reinsurance-price.md`](reinsurance-price.md) gives
+an example on a layer, and the time value bullet in
+[`risk-loads-and-distortions.md`](risk-loads-and-distortions.md) explains the
+calculation over the payout.
+
+To price the cover, add a load for the reinsurer's risk
+([`risk-loads-and-distortions.md`](risk-loads-and-distortions.md);
+[`reinsurance-price.md`](reinsurance-price.md) shows the parts of a price). The
+expected loss of an ADC is sensitive to the tail of the reserve distribution:
+the bootstrap `tail` and the choice of Mack's or the ODP's process change it.
+
+## 11. Discounted reserves and the IFRS 17 risk adjustment
+
+Under IFRS 17 the liability for incurred claims is the present value of the
+unpaid claims plus a risk adjustment for non-financial risk, and an entity
+discloses the confidence level that its risk adjustment corresponds to (para.
+119, as the design note `docs/design/reserving-ifrs17.md` reads it; the
+paragraph texts have not been checked here against the standard). Every
+stochastic fit of section 6 goes into `discounted_reserves()`, which discounts
+each simulation's unpaid claims from the valuation date along its own payment
+timing, by origin and in total.
+
+- **The basis is stated.** `basis = "paid"` pays each simulation's reserve
+  along that simulation's own development pattern, so the fit must be on paid
+  claims. For a fit on incurred claims give `basis = "incurred"` with
+  `paid_pattern =` (the cumulative paid share at each age) and `latest_paid =`
+  (each origin's latest paid): the amount discounted is then the IBNR plus each
+  origin's case reserve. There is no default, so an incurred fit is not
+  discounted by its reporting pattern by mistake.
+- **The curve.** `rate =` is a flat annual effective rate;
+  `curve = discount_curve(maturities, rates)` gives spot rates by maturity in
+  years, linear between them and flat outside.
+- **The timing.** Payments fall at the middle of each development period by
+  default (`timing = "mid"`), or at its end (`timing = "end"`).
+
+```{r}
+#| label: discounted
+flat <- discounted_reserves(mb, basis = "paid", rate = 0.03)
+end <- discounted_reserves(mb, basis = "paid", rate = 0.03, timing = "end")
+spot <- discounted_reserves(mb, basis = "paid", curve = discount_curve(c(1, 5, 10), c(0.02, 0.03, 0.035)))
+cat(sprintf("undiscounted mean %.0f\n", mean(mb@reserves)))
+for (label in c("3% mid-period", "3% end of period", "spot curve")) {
+  d <- list("3% mid-period" = flat, "3% end of period" = end, "spot curve" = spot)[[label]]
+  cat(sprintf("%-17s best estimate %.0f  99.5%% %.0f\n", label, d@best_estimate, quantile(d@discounted, 0.995)))
+}
+cat("discount factor by origin:", round(flat@discount_factors, 3), "\n")
+```
+
+```text
+undiscounted mean 1541
+3% mid-period     best estimate 1472  99.5% 1882
+3% end of period  best estimate 1450  99.5% 1855
+spot curve        best estimate 1486  99.5% 1900
+discount factor by origin: 1 0.985 0.976 0.969 0.962 0.956 0.948
+```
+
+Each simulation is discounted on its own timing and the origins are then
+summed, so the 99.5% of the discounted total is read from the discounted
+draws, not by scaling the undiscounted 99.5%. The oldest origins pay sooner
+and are discounted less. Payments at the end of each period are half a period
+later than at the middle, so they are discounted more.
+
+**The risk adjustment.** `risk_adjustment()` reads it off the discounted total
+`X`, whose mean is the best estimate `BE`, by a confidence level
+(`Q_p(X) - BE`), by TVaR (`TVaR_p(X) - BE`) or by a cost of capital: a rate
+times the capital held in each future year, discounted, the capital running off
+with the best estimate (`flat@runoff`). Each result gives `implied_confidence`,
+the share of the discounted draws at or below `BE` plus the risk adjustment,
+which is the confidence level that para. 119 asks an entity to disclose. The
+cost of capital needs the capital at the valuation date (there is no default):
+a VaR or TVaR level of `X`, or an amount. It is charged at the end of each year
+by default, as Solvency II's risk margin is; `charge = "start"` charges it at
+the start, as `price_over_payout()` does.
+
+```{r}
+#| label: risk-adjustment
+adjustments <- list(
+  "75% confidence level" = risk_adjustment(flat, "confidence", 0.75),
+  "TVaR 75%" = risk_adjustment(flat, "tvar", 0.75),
+  "6% cost of capital, lifetime 99.5%" = risk_adjustment(flat, "cost_of_capital", rate = 0.06,
+                                                         capital = c(var = 0.995))
+)
+for (label in names(adjustments)) {
+  ra <- adjustments[[label]]
+  cat(sprintf("%-36s %5.0f  implied confidence %.1f%%\n", label, ra$amount, 100 * ra$implied_confidence))
+}
+```
+
+```text
+75% confidence level                   111  implied confidence 75.0%
+TVaR 75%                               210  implied confidence 89.9%
+6% cost of capital, lifetime 99.5%      49  implied confidence 61.7%
+```
+
+**The one-year view as the capital.** Solvency II's reserve risk is the
+one-year view of section 7: the claims development result (CDR) is the
+opening ultimate less the ultimate a year later, so an adverse year is a
+negative CDR and the 99.5% loss is `-quantile(cdr, 0.005)`. The capital above
+the expected loss is that less the expected loss, `-mean(cdr)`, so
+`mean(cdr) - quantile(cdr, 0.005)`. It can be brought to the cost of capital as
+an amount, which is how a risk margin in the manner of Solvency II's is built
+on the lifetime run-off (an approximation in the spirit of EIOPA's
+proportional run-off simplification, not a full Solvency II calculation:
+it runs on the one segment's reserve risk alone, at this curve).
+
+```{r}
+#| label: one-year-capital
+one_year_capital <- mean(mack_1y@cdr) - quantile(mack_1y@cdr, 0.005)
+margin <- risk_adjustment(flat, "cost_of_capital", rate = 0.06, capital = one_year_capital)
+cat(sprintf("one-year capital %.0f, cost-of-capital risk adjustment %.0f\n", one_year_capital, margin$amount))
+cat(sprintf("implied confidence %.1f%%\n", 100 * margin$implied_confidence))
+```
+
+```text
+one-year capital 325, cost-of-capital risk adjustment 39
+implied confidence 59.3%
+```
+
+Which method and which level to use is the entity's choice under IFRS 17,
+which prescribes neither; state the method, the level and the implied
+confidence level together. Here the 75% confidence level adds 111 to the best
+estimate of 1,472, TVaR 75% adds 210 (an implied confidence level of 89.9%),
+and a 6% cost of capital on the lifetime 99.5% capital adds 49 (61.7%). On the
+one-year capital of 325 (the 326 of section 7 less the expected loss of 1.2)
+it adds 39, a 59.3% confidence level: the one-year capital is smaller than the
+lifetime one, so the margin is too.
+
+## See also
+
+- [`ifrs17-measurement.qmd`](ifrs17-measurement.qmd): the group of contracts
+  that the LIC belongs to, its CSM and loss component, period by period
+- [`reserving-friedland.qmd`](reserving-friedland.qmd): Friedland's basic
+  techniques, reproduced
+- [`reserving-meyers.qmd`](reserving-meyers.qmd): the Bayesian models of CAS
+  Monograph 8, reproduced
+- [`choosing-a-method.md`](choosing-a-method.md): how to select from all the
+  methods in prospicio
+- [`risk-loads-and-distortions.md`](risk-loads-and-distortions.md): a load on
+  an expected loss for risk
+- [`reinsurance-price.md`](reinsurance-price.md): what a reinsurance price is

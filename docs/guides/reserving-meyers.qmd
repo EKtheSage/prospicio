@@ -476,6 +476,97 @@ On the 200 triangles, CRC is no better than Mack and the ODP: it predicts too
 high on paid data and its tails are too light on incurred data. Each of the
 next two models corrects one of these failures.
 
+### The completed triangle: each cell's range against the outcome
+
+The checks above read the 120-month total. `completed(crc_paid, tri, "paid")`
+gives the whole lower triangle: each projected cell is the mean of its
+simulated cumulative paid, with its standard deviation and its 5%, 50% and 95%
+percentiles, which the fit
+keeps without the simulations. Meyers' models simulate only each origin's
+ultimate, so a simulation's cells spread its reserve along the development
+pattern of its posterior draw, with `s_d` the draw's share of the ultimate at
+age `d` and `l` the origin's latest age. When `s_l` is below 1, a cell at age
+`d` is `latest + (ultimate - latest) (s_d - s_l) / (1 - s_l)`. When it is
+not, the cells before the last age keep the latest value and the last age
+(120 months here) takes the whole reserve. Either way the last age holds what
+is left, so each draw's row ends at its simulated ultimate. No further random
+draw is made. Projected cumulative values can fall from one age to the next,
+as the 1997 means below show.
+
+The database holds the lower triangle, so every projected cell has an outcome.
+The checks below leave room for the platform's NUTS path, as in section 4; the
+digits of one row are in the block after them.
+
+```{r}
+full <- completed(crc_paid, tri, "paid")
+actual <- matrix(NA_real_, nrow(full@values), ncol(full@values), dimnames = dimnames(full@values))
+actual[cbind(as.character(square$origin), as.character(square$development))] <- square$paid
+projected <- full@status == "projected"
+q <- full@percentiles  # origin x age x level, at 5%, 50% and 95%
+ends <- colMeans(draw_matrix(crc_paid@ultimates))
+inside <- sum(q[, , 1][projected] <= actual[projected] & actual[projected] <= q[, , 3][projected])
+py <- function(x) if (isTRUE(x)) "True" else "False"
+cat(sprintf("cells: %d observed, %d projected\n", sum(full@status == "observed"), sum(projected)))
+cat("each row ends at its mean simulated ultimate:",
+    py(all(abs(full@values[, ncol(full@values)] - ends) <= 1e-9 * abs(ends))), "\n")
+cat("5% <= 50% <= 95% in every projected cell:",
+    py(all(q[, , 1][projected] <= q[, , 2][projected] & q[, , 2][projected] <= q[, , 3][projected])), "\n")
+cat("outcomes inside their cell's 90% range, at least 43 of 45:", py(inside >= 43), "\n")
+cell <- q["1997", "24", ]
+cat(sprintf("1997 at 24 months: outcome %s inside its 90%% range: %s\n", fmt(actual["1997", "24"]),
+            py(cell[1] <= actual["1997", "24"] && actual["1997", "24"] <= cell[3])))
+```
+
+```text
+cells: 55 observed, 45 projected
+each row ends at its mean simulated ultimate: True
+5% <= 50% <= 95% in every projected cell: True
+outcomes inside their cell's 90% range, at least 43 of 45: True
+1997 at 24 months: outcome 2,683 inside its 90% range: True
+```
+
+A 90% range should hold the outcome in about 9 cells of 10. Here it holds
+nearly all 45, but the cells of one origin move together, so 45 cells are far
+fewer than 45 independent tests; Meyers' test reads one total for each of 200
+triangles for that reason. The one cell that falls just outside on Windows at
+seed 0 is 1994 at 60 months, the year after its latest diagonal, which came in
+near its 95%. The youngest year, 1997, came in below its median from 36
+months on.
+
+The cells of 1997 from a real run (Windows x86_64, release build, seed 0).
+**CI does not run this block**, because the NUTS draws differ by platform:
+
+```r
+cells_1997 <- as.data.frame(full)
+cells_1997 <- cells_1997[cells_1997$origin == "1997", c("development", "value", "q05", "q50", "q95")]
+cells_1997$outcome <- actual["1997", ]
+gt(cells_1997) |>
+  tab_header("CRC paid: accident year 1997 in the completed triangle", "Thousands of dollars") |>
+  cols_label(development = "age", value = "mean") |>
+  fmt_number(columns = c(value, q05, q50, q95, outcome), decimals = 0) |>
+  sub_missing(missing_text = "")
+```
+
+```text
+age   mean    q05    q50    q95  outcome
+ 12  1,413                         1,413
+ 24  2,741  1,857  2,611  3,996    2,683
+ 36  3,698  2,259  3,513  5,696    3,173
+ 48  4,484  2,553  4,253  7,107    3,674
+ 60  4,634  2,613  4,378  7,368    3,805
+ 72  4,857  2,706  4,601  7,792    4,005
+ 84  4,906  2,739  4,639  7,853    4,020
+ 96  4,922  2,728  4,664  7,836    4,095
+108  4,917  2,729  4,651  7,911    4,132
+120  4,946  2,749  4,664  7,946    4,139
+```
+
+The range widens with age and then barely moves: by 72 months most of the
+year's claims are paid in each draw. A row's percentiles need not rise with
+age. The late development effects are close to the 120-month one and
+uncertain, so in some draws a cell before 120 months lies above the ultimate,
+and a row's 95% can fall from one late age to the next.
+
 ## 5. Checking a model on the data in hand
 
 The p-p plot measures the reputation of a model. An actuary who sets reserves

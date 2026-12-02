@@ -1,7 +1,8 @@
 //! The completed triangle of a fit (`reserving-v02.md` decision 38, #1245,
 //! #1253): `completed()` on the chain ladder, Mack, the expected-loss
 //! methods, the ODP and Mack bootstraps and the Bayesian ODP chain ladder
-//! (#1247).
+//! (#1247), and over segments and of latest valuations `completed()` with
+//! the segment's keys and `completed_frame()` (#1250).
 
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
@@ -13,8 +14,8 @@ use crate::odp_glm::OdpGlmFit;
 use crate::reserving::{
     BayesBfFit, BayesBfNormalisedFit, BayesOdpFit, BayesOdpFits, CapeCodFit, ChainLadderFit,
     ClarkFit, CompartmentalFit, CompartmentalFits, ExpectedLossFit, HierarchicalBfFit,
-    MackBootstrapFit, MackFit, MeyersFit, MeyersFits, MunichFit, OdpBootstrapFit, PaidIncurredFit,
-    Triangle, choice, fit_table, to_r,
+    LatestDiagonals, MackBootstrapFit, MackFit, MeyersFit, MeyersFits, MunichFit, OdpBootstrapFit,
+    PaidIncurredFit, Triangle, choice, fit_table, to_r,
 };
 
 /// A fit's completed triangle of one segment and measure. Grids are
@@ -165,17 +166,53 @@ pub(crate) fn wrap(
     })
 }
 
-/// The one fit of a single-segment result, or an error pointing to
-/// `segment()`.
-fn one<T>(fits: &SegmentFits<T>) -> Result<&T> {
-    match fits.fits.as_slice() {
-        [one] => Ok(one),
-        _ => Err(Error::Other(format!(
-            "completed() needs a single-segment fit, and this one has {} segments; choose one \
-             with segment() and give that segment's triangle (select())",
-            fits.len()
-        ))),
+/// Every segment's completed triangle of a fit over segments
+/// (`reserving-v02.md` decision 38 item 20, #1250), labelled as the fits.
+#[extendr]
+pub(crate) struct CompletedTriangles {
+    inner: SegmentFits<CompletedInner>,
+}
+
+#[extendr]
+impl CompletedTriangles {
+    fn n_segments(&self) -> i32 {
+        self.inner.len() as i32
     }
+
+    /// The completed triangle of segment `i`, from 1.
+    fn get(&self, i: i32) -> Result<CompletedTriangle> {
+        let at = usize::try_from(i - 1)
+            .ok()
+            .filter(|&at| at < self.inner.len())
+            .ok_or_else(|| Error::Other(format!("no segment {i}")))?;
+        Ok(CompletedTriangle {
+            inner: self.inner.fits[at].clone(),
+        })
+    }
+
+    /// One long table of every segment's cells, with the key columns.
+    fn long_table(&self) -> List {
+        fit_table(self.inner.to_long())
+    }
+}
+
+/// Every segment's completed triangle of a fit of `n` segments; unless
+/// `all`, the fit must have one segment, as `completed()` takes one.
+fn segments(
+    n: usize,
+    all: bool,
+    completed: impl FnOnce() -> prospicio_reserving::Result<SegmentFits<CompletedInner>>,
+) -> Result<CompletedTriangles> {
+    if !all && n != 1 {
+        return Err(Error::Other(format!(
+            "completed() needs a fit of one segment, and this one has {n} segments; name the \
+             segment by key (lob = \"a\"), choose one with segment(), or take every segment's \
+             with completed_frame()"
+        )));
+    }
+    Ok(CompletedTriangles {
+        inner: completed().map_err(to_r)?,
+    })
 }
 
 #[extendr]
@@ -183,8 +220,11 @@ fn completed_chain_ladder_rust(
     fit: &ChainLadderFit,
     triangle: &Triangle,
     column: &str,
-) -> Result<CompletedTriangle> {
-    wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_segments(&triangle.inner, column)
+    })
 }
 
 #[extendr]
@@ -192,8 +232,11 @@ fn completed_mack_rust(
     fit: &MackFit,
     triangle: &Triangle,
     column: &str,
-) -> Result<CompletedTriangle> {
-    wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_segments(&triangle.inner, column)
+    })
 }
 
 #[extendr]
@@ -201,8 +244,11 @@ fn completed_clark_rust(
     fit: &ClarkFit,
     triangle: &Triangle,
     column: &str,
-) -> Result<CompletedTriangle> {
-    wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_segments(&triangle.inner, column)
+    })
 }
 
 #[extendr]
@@ -211,15 +257,23 @@ fn completed_munich_rust(
     triangle: &Triangle,
     column: &str,
     response: &str,
-) -> Result<CompletedTriangle> {
-    let fit = one(&fit.inner)?;
-    wrap(match response {
-        "paid" => fit.completed_paid(&triangle.inner, column),
-        "incurred" => fit.completed_incurred(&triangle.inner, column),
+    all: bool,
+) -> Result<CompletedTriangles> {
+    let paid = match response {
+        "paid" => true,
+        "incurred" => false,
         other => {
             return Err(Error::Other(format!(
                 "response must be \"paid\" or \"incurred\", not {other:?}"
             )));
+        }
+    };
+    let fits = &fit.inner;
+    segments(fits.len(), all, || {
+        if paid {
+            fits.completed_paid_segments(&triangle.inner, column)
+        } else {
+            fits.completed_incurred_segments(&triangle.inner, column)
         }
     })
 }
@@ -247,8 +301,11 @@ fn completed_expected_loss_rust(
     fit: &ExpectedLossFit,
     triangle: &Triangle,
     column: &str,
-) -> Result<CompletedTriangle> {
-    wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_segments(&triangle.inner, column)
+    })
 }
 
 #[extendr]
@@ -256,8 +313,11 @@ fn completed_cape_cod_rust(
     fit: &CapeCodFit,
     triangle: &Triangle,
     column: &str,
-) -> Result<CompletedTriangle> {
-    wrap(one(&fit.inner)?.completed(&triangle.inner, column))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_segments(&triangle.inner, column)
+    })
 }
 
 #[extendr]
@@ -266,8 +326,12 @@ fn completed_odp_bootstrap_rust(
     triangle: &Triangle,
     column: &str,
     levels: Vec<f64>,
-) -> Result<CompletedTriangle> {
-    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.segments.len(), all, || {
+        fit.inner
+            .completed_segments(&triangle.inner, column, &levels)
+    })
 }
 
 #[extendr]
@@ -276,8 +340,12 @@ fn completed_mack_bootstrap_rust(
     triangle: &Triangle,
     column: &str,
     levels: Vec<f64>,
-) -> Result<CompletedTriangle> {
-    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.segments.len(), all, || {
+        fit.inner
+            .completed_segments(&triangle.inner, column, &levels)
+    })
 }
 
 #[extendr]
@@ -296,8 +364,12 @@ fn completed_bayes_odp_segments_rust(
     triangle: &Triangle,
     column: &str,
     levels: Vec<f64>,
-) -> Result<CompletedTriangle> {
-    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.segments.len(), all, || {
+        fit.inner
+            .completed_segments(&triangle.inner, column, &levels)
+    })
 }
 
 #[extendr]
@@ -336,8 +408,12 @@ fn completed_meyers_segments_rust(
     triangle: &Triangle,
     column: &str,
     levels: Vec<f64>,
-) -> Result<CompletedTriangle> {
-    wrap(fit.inner.completed(&triangle.inner, column, &levels))
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.segments.len(), all, || {
+        fit.inner
+            .completed_segments(&triangle.inner, column, &levels)
+    })
 }
 
 /// The completed triangle of one program of a hierarchical BF: `triangle`
@@ -397,6 +473,56 @@ fn completed_odp_glm_rust(
     )
 }
 
+/// Every segment's completed triangle of a chain ladder fitted to a
+/// latest valuation, on the fit's grid with each origin's latest value
+/// its only observed cell; unless `all`, of a fit of one segment.
+#[extendr]
+fn completed_diagonal_chain_ladder_rust(
+    fit: &ChainLadderFit,
+    diagonal: &LatestDiagonals,
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_diagonal_segments(&diagonal.inner)
+    })
+}
+
+/// The same for an expected-loss method fitted to a latest valuation.
+#[extendr]
+fn completed_diagonal_expected_loss_rust(
+    fit: &ExpectedLossFit,
+    diagonal: &LatestDiagonals,
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_diagonal_segments(&diagonal.inner)
+    })
+}
+
+/// The same for Cape Cod fitted to a latest valuation.
+#[extendr]
+fn completed_diagonal_cape_cod_rust(
+    fit: &CapeCodFit,
+    diagonal: &LatestDiagonals,
+    all: bool,
+) -> Result<CompletedTriangles> {
+    segments(fit.inner.len(), all, || {
+        fit.inner.completed_diagonal_segments(&diagonal.inner)
+    })
+}
+
+/// A compartmental response by name.
+fn compartmental_response(response: &str) -> Result<CompartmentalResponse> {
+    match response {
+        "paid" => Ok(CompartmentalResponse::Paid),
+        "outstanding" | "incurred" | "second" => Ok(CompartmentalResponse::Second),
+        _ => Err(Error::Other(format!(
+            "response {response:?} is none of \"paid\", \"outstanding\", \"incurred\" and \
+             \"second\""
+        ))),
+    }
+}
+
 /// The response a compartmental completed triangle is asked for by name,
 /// and a check that a second response named `outstanding` or `incurred`
 /// is the fit's.
@@ -404,16 +530,7 @@ fn compartmental(
     response: &str,
     completed: impl FnOnce(CompartmentalResponse) -> prospicio_reserving::Result<CompletedInner>,
 ) -> Result<CompletedTriangle> {
-    let which = match response {
-        "paid" => CompartmentalResponse::Paid,
-        "outstanding" | "incurred" | "second" => CompartmentalResponse::Second,
-        _ => {
-            return Err(Error::Other(format!(
-                "response {response:?} is none of \"paid\", \"outstanding\", \"incurred\" and \
-                 \"second\""
-            )));
-        }
-    };
+    let which = compartmental_response(response)?;
     let triangle = wrap(completed(which))?;
     let column = &triangle.inner.column;
     if matches!(response, "outstanding" | "incurred") && response != column {
@@ -435,6 +552,27 @@ fn completed_compartmental_rust(
     compartmental(response, |r| fit.inner.completed(r, &levels))
 }
 
+/// Every segment's completed triangle of one response of a compartmental
+/// fit over segments.
+#[extendr]
+fn completed_compartmental_all_rust(
+    fit: &CompartmentalFits,
+    response: &str,
+    levels: Vec<f64>,
+) -> Result<CompletedTriangles> {
+    let which = compartmental_response(response)?;
+    let all = fit.inner.completed_segments(which, &levels).map_err(to_r)?;
+    if let (Some(first), "outstanding" | "incurred") = (all.fits.first(), response)
+        && first.column != response
+    {
+        return Err(Error::Other(format!(
+            "this fit's second response is {}, not {response}",
+            first.column
+        )));
+    }
+    Ok(CompletedTriangles { inner: all })
+}
+
 /// The same for one segment of a compartmental fit over segments.
 #[extendr]
 fn completed_compartmental_segments_rust(
@@ -451,6 +589,7 @@ fn completed_compartmental_segments_rust(
 extendr_module! {
     mod reserving_completed;
     impl CompletedTriangle;
+    impl CompletedTriangles;
     fn completed_chain_ladder_rust;
     fn completed_mack_rust;
     fn completed_munich_rust;
@@ -469,5 +608,9 @@ extendr_module! {
     fn completed_meyers_segments_rust;
     fn completed_compartmental_rust;
     fn completed_compartmental_segments_rust;
+    fn completed_compartmental_all_rust;
+    fn completed_diagonal_chain_ladder_rust;
+    fn completed_diagonal_expected_loss_rust;
+    fn completed_diagonal_cape_cod_rust;
     fn completed_odp_glm_rust;
 }

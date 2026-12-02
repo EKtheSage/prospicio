@@ -36,7 +36,7 @@ fn label_from_r(text: &str, n_keys: usize) -> Label {
 /// and `as_latest_valuation()`.
 #[extendr]
 pub(crate) struct LatestDiagonals {
-    inner: LatestDiagonalsInner,
+    pub(crate) inner: LatestDiagonalsInner,
 }
 
 #[extendr]

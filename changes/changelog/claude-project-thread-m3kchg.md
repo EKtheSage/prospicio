@@ -124,3 +124,18 @@
   prediction error, each row ending at the fit's ultimate and `std_err`.
   Python's `completed` now takes `column` (default the response's name) in
   place of `paid` (#1249).
+- Completed triangles over segments and of latest diagonals: in Rust,
+  `completed_segments` on every fit over segments (the chain ladder, Mack,
+  Clark, the expected-loss methods, Cape Cod, the ODP and Mack bootstraps,
+  `BayesOdpFits`, `MeyersFits`, `CompartmentalFits`; Munich's
+  `completed_paid_segments` and `completed_incurred_segments`) returns a
+  `SegmentFits<CompletedTriangle>`, whose `to_long` is one long table with
+  the key columns; `completed_diagonal(&diagonal)` on `ChainLadderFit`,
+  `ExpectedLossFit` and `CapeCodFit` completes a fit of a latest diagonal
+  on its pattern's grid, the latest value its only observed cell
+  (`completed_diagonal_segments` over segments). Python's `completed` takes
+  the segment's keys (`lob="a"`) and `completed_frame` gives every
+  segment's table, with `completed_diagonal` and `completed_diagonal_frame`
+  for latest diagonals; R's `completed()` takes the keys in `...`, the new
+  `completed_frame()` gives the data frame, and a `latest_valuation` in
+  `triangle` completes a fit of it (#1250).

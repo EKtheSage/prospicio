@@ -52,9 +52,22 @@ NULL
 #' 50% and 95% by default) without the draws; other levels need the cells
 #' (`cells = TRUE`), and a fit with neither has nothing to read them from.
 #'
-#' The fit must have one segment: choose one with `segment()` and give that
-#' segment's triangle ([subset()][subset.triangle]). Fits over segments
-#' and the other methods come later (issues #1249 and #1250). A [hierarchical_bf_fit] gives one program's triangle:
+#' Over segments, name the segment by key in `...` (`lob = "a"`), as in
+#' `segment()`, and give the whole triangle (or that segment's,
+#' [subset()][subset.triangle]); a fit of one segment needs no key.
+#' `completed_frame()` gives every segment's cells in one data frame, the
+#' key columns first, then `as.data.frame()`'s columns, segment after
+#' segment; on a fit of one segment it is `as.data.frame(completed(...))`.
+#' This holds for the chain ladder, Mack, Clark, Munich, the expected-loss
+#' methods, both bootstraps, [bayes_odp_segments()], [meyers_segments()]
+#' and [compartmental_fits].
+#'
+#' A [chain_ladder_fit], [expected_loss_fit] or [cape_cod_fit] fitted to a
+#' [latest_valuation] takes that latest valuation as `triangle`: its rows
+#' run over the fit's grid (the latest values' ages and the pattern's
+#' together), each origin's latest value the only observed cell, the cells
+#' before it missing, and the cells after it projected as from a triangle;
+#' the column is named `latest`. A [hierarchical_bf_fit] gives one program's triangle:
 #' give that program's triangle, or the fit's own (a triangle or a named
 #' list, as [bayes_hierarchical_bf()] takes) with `program` its label. Its
 #' rows run to the fit's last age, past a thin program's own ages. Meyers'
@@ -105,8 +118,9 @@ NULL
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
 #'   [meyers_fits], [odp_glm_fit], [apc_glm_fit], [compartmental_fit],
 #'   [compartmental_fits], [disposal_fit] or [case_outstanding_fit].
-#' @param triangle The [triangle] the fit was made on; not needed for a
-#'   compartmental, disposal or case outstanding fit.
+#' @param triangle The [triangle] the fit was made on, or the
+#'   [latest_valuation] a chain ladder or expected-loss method was fitted
+#'   to; not needed for a compartmental, disposal or case outstanding fit.
 #' @param column The column the fit was made on; by default the triangle's
 #'   only column.
 #' @param levels For a bootstrap or a Bayesian model: percentile levels, each in `[0, 1]`; by
@@ -116,9 +130,9 @@ NULL
 #'   For a [munich_fit] or [paid_incurred_fit], `response` (`"paid"` or
 #'   `"incurred"`). For a
 #'   disposal or case outstanding fit, `response`. For a
-#'   compartmental fit, `response`, and over segments the segment's
-#'   key values (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit],
-#'   `n_sims` and `seed`. Otherwise unused.
+#'   compartmental fit, `response`. Over segments the segment's key values
+#'   (`lob = "A"`). For an [odp_glm_fit] or [apc_glm_fit], `n_sims` and
+#'   `seed`. Otherwise unused.
 #' @returns A `completed_triangle` with the properties `column`, `origins`,
 #'   `development` (months), `has_tail_age`, `latest_position` (from 1),
 #'   `values` and `incremental` (origin x development matrices, `NA` where
@@ -131,7 +145,8 @@ NULL
 #'   `as.data.frame()` gives one row per cell with a value: `origin`,
 #'   `development`, `value`, `incremental`, `projected` (1 or 0), from Mack, Clark or a GLM
 #'   `rmsep`, and from a bootstrap `std_dev` and one column per level
-#'   (`q05`, `q50`, `q95`), `NA` on observed rows.
+#'   (`q05`, `q50`, `q95`), `NA` on observed rows. `completed_frame()`
+#'   returns that data frame for every segment, with the key columns first.
 #' @examples
 #' tri <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),
 #'                            paid = c(100, 150, 200)), "year", "age", "paid")
@@ -215,14 +230,47 @@ completed_level_names <- function(levels) {
   paste0("q", strrep("0", pmax(0, 2 - whole)), percent)
 }
 
-completed_point <- function(rust) {
+# The fit's segment named by the key values in `...` (lob = "a"), or the
+# fit itself without them.
+completed_segment <- function(fit, ...) {
+  if (...length()) segment(fit, ...) else fit
+}
+
+# Every segment's completed triangles of a point estimate (a
+# CompletedTriangles pointer): from `triangle`, or with `diagonal` from a
+# latest valuation; unless `all`, of a fit of one segment.
+completed_point_all <- function(rust, diagonal, fit, triangle, column, all) {
+  if (is_latest_valuation(triangle)) {
+    if (is.null(diagonal)) {
+      stop("a completed triangle of a latest valuation is the chain ladder's or an ",
+           "expected-loss method's fitted to it", call. = FALSE)
+    }
+    return(reserving_result(diagonal(fit@ptr, triangle@ptr, all)))
+  }
+  column <- fit_column(triangle, column)
+  reserving_result(rust(fit@ptr, triangle@ptr, column, all))
+}
+
+completed_point <- function(rust, diagonal = NULL) {
   function(fit, triangle, column = NULL, levels = NULL, ...) {
     if (!is.null(levels)) {
       stop("`levels` is for a bootstrap's completed triangle; a point estimate has none",
            call. = FALSE)
     }
-    column <- fit_column(triangle, column)
-    completed_triangle(ptr = reserving_result(rust(fit@ptr, triangle@ptr, column)))
+    fit <- completed_segment(fit, ...)
+    all <- completed_point_all(rust, diagonal, fit, triangle, column, FALSE)
+    completed_triangle(ptr = all$get(1L))
+  }
+}
+
+completed_point_frame <- function(rust, diagonal = NULL) {
+  function(fit, triangle, column = NULL, levels = NULL, ...) {
+    if (!is.null(levels)) {
+      stop("`levels` is for a bootstrap's completed triangle; a point estimate has none",
+           call. = FALSE)
+    }
+    all <- completed_point_all(rust, diagonal, fit, triangle, column, TRUE)
+    fit_table_frame(all$long_table())
   }
 }
 
@@ -234,7 +282,32 @@ completed_bootstrap <- function(rust) {
   }
 }
 
-S7::method(completed, chain_ladder_fit) <- completed_point(completed_chain_ladder_rust)
+# A simulation over segments (the bootstraps, bayes_odp_segments(),
+# meyers_segments()): every segment's completed triangles, unless `all` of
+# a fit of one segment.
+completed_simulated_all <- function(rust, fit, triangle, column, levels, all) {
+  column <- fit_column(triangle, column)
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  reserving_result(rust(fit@ptr, triangle@ptr, column, levels, all))
+}
+
+completed_simulated <- function(rust) {
+  function(fit, triangle, column = NULL, levels = NULL, ...) {
+    fit <- completed_segment(fit, ...)
+    all <- completed_simulated_all(rust, fit, triangle, column, levels, FALSE)
+    completed_triangle(ptr = all$get(1L))
+  }
+}
+
+completed_simulated_frame <- function(rust) {
+  function(fit, triangle, column = NULL, levels = NULL, ...) {
+    all <- completed_simulated_all(rust, fit, triangle, column, levels, TRUE)
+    fit_table_frame(all$long_table())
+  }
+}
+
+S7::method(completed, chain_ladder_fit) <-
+  completed_point(completed_chain_ladder_rust, completed_diagonal_chain_ladder_rust)
 S7::method(completed, mack_fit) <- completed_point(completed_mack_rust)
 S7::method(completed, paid_incurred_fit) <- function(fit, triangle, column = NULL, levels = NULL,
                                                      response = "paid", ...) {
@@ -245,25 +318,32 @@ S7::method(completed, paid_incurred_fit) <- function(fit, triangle, column = NUL
 }
 S7::method(completed, clark_fit) <- completed_point(completed_clark_rust)
 
-S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,
-                                              response = "paid", ...) {
+completed_munich_all <- function(fit, triangle, column, response, all) {
   response <- match.arg(response, c("paid", "incurred"))
   if (is.null(column)) column <- response
-  completed_triangle(ptr = reserving_result(
-    completed_munich_rust(fit@ptr, triangle@ptr, as.character(column), response)))
+  reserving_result(
+    completed_munich_rust(fit@ptr, triangle@ptr, as.character(column), response, all))
 }
-S7::method(completed, expected_loss_fit) <- completed_point(completed_expected_loss_rust)
-S7::method(completed, cape_cod_fit) <- completed_point(completed_cape_cod_rust)
-S7::method(completed, odp_bootstrap_fit) <- completed_bootstrap(completed_odp_bootstrap_rust)
-S7::method(completed, mack_bootstrap_fit) <- completed_bootstrap(completed_mack_bootstrap_rust)
+
+S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                              response = "paid", ...) {
+  fit <- completed_segment(fit, ...)
+  completed_triangle(ptr = completed_munich_all(fit, triangle, column, response, FALSE)$get(1L))
+}
+S7::method(completed, expected_loss_fit) <-
+  completed_point(completed_expected_loss_rust, completed_diagonal_expected_loss_rust)
+S7::method(completed, cape_cod_fit) <-
+  completed_point(completed_cape_cod_rust, completed_diagonal_cape_cod_rust)
+S7::method(completed, odp_bootstrap_fit) <- completed_simulated(completed_odp_bootstrap_rust)
+S7::method(completed, mack_bootstrap_fit) <- completed_simulated(completed_mack_bootstrap_rust)
 S7::method(completed, bayes_odp_fit) <- completed_bootstrap(completed_bayes_odp_rust)
-S7::method(completed, bayes_odp_fits) <- completed_bootstrap(completed_bayes_odp_segments_rust)
+S7::method(completed, bayes_odp_fits) <- completed_simulated(completed_bayes_odp_segments_rust)
 S7::method(completed, bayes_bf_fit) <- completed_bootstrap(completed_bayes_bf_rust)
 S7::method(completed, bayes_bf_normalised_fit) <-
   completed_bootstrap(completed_bayes_bf_normalised_rust)
 
 S7::method(completed, meyers_fit) <- completed_bootstrap(completed_meyers_rust)
-S7::method(completed, meyers_fits) <- completed_bootstrap(completed_meyers_segments_rust)
+S7::method(completed, meyers_fits) <- completed_simulated(completed_meyers_segments_rust)
 S7::method(completed, hierarchical_bf_fit) <- function(fit, triangle, column = NULL,
                                                        levels = NULL, program = NULL, ...) {
   if (is.list(triangle) && !S7::S7_inherits(triangle)) {
@@ -325,6 +405,44 @@ S7::method(completed, compartmental_fits) <- function(fit, triangle, column = NU
   levels <- if (is.null(levels)) double() else as.double(levels)
   completed_triangle(ptr = reserving_result(completed_compartmental_segments_rust(
     fit@ptr, as.character(keys), values, as.character(response), levels)))
+}
+
+#' @rdname completed
+#' @export
+completed_frame <- S7::new_generic("completed_frame", "fit",
+                                   function(fit, triangle, column = NULL, levels = NULL, ...) {
+  S7::S7_dispatch()
+})
+
+S7::method(completed_frame, chain_ladder_fit) <-
+  completed_point_frame(completed_chain_ladder_rust, completed_diagonal_chain_ladder_rust)
+S7::method(completed_frame, mack_fit) <- completed_point_frame(completed_mack_rust)
+S7::method(completed_frame, clark_fit) <- completed_point_frame(completed_clark_rust)
+S7::method(completed_frame, expected_loss_fit) <-
+  completed_point_frame(completed_expected_loss_rust, completed_diagonal_expected_loss_rust)
+S7::method(completed_frame, cape_cod_fit) <-
+  completed_point_frame(completed_cape_cod_rust, completed_diagonal_cape_cod_rust)
+S7::method(completed_frame, munich_fit) <- function(fit, triangle, column = NULL, levels = NULL,
+                                                    response = "paid", ...) {
+  fit_table_frame(completed_munich_all(fit, triangle, column, response, TRUE)$long_table())
+}
+S7::method(completed_frame, odp_bootstrap_fit) <-
+  completed_simulated_frame(completed_odp_bootstrap_rust)
+S7::method(completed_frame, mack_bootstrap_fit) <-
+  completed_simulated_frame(completed_mack_bootstrap_rust)
+S7::method(completed_frame, bayes_odp_fits) <-
+  completed_simulated_frame(completed_bayes_odp_segments_rust)
+S7::method(completed_frame, meyers_fits) <- completed_simulated_frame(completed_meyers_segments_rust)
+S7::method(completed_frame, compartmental_fits) <- function(fit, triangle, column = NULL,
+                                                            levels = NULL, response = "paid", ...) {
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  fit_table_frame(reserving_result(
+    completed_compartmental_all_rust(fit@ptr, as.character(response), levels))$long_table())
+}
+# A fit of one segment: its completed triangle's long table.
+S7::method(completed_frame, S7::class_any) <- function(fit, triangle, column = NULL,
+                                                       levels = NULL, ...) {
+  as.data.frame(completed(fit, triangle, column, levels, ...))
 }
 
 S7::method(as.data.frame, completed_triangle) <- function(x, ...) {

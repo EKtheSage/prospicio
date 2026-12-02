@@ -256,5 +256,22 @@ mod tests {
             fits.completed(&[("lob", "C")], CompartmentalResponse::Paid, &[])
                 .is_err()
         );
+        // Every segment's at once (#1250), with the key column in the long
+        // table.
+        let all = fits
+            .completed_segments(CompartmentalResponse::Paid, &[])
+            .unwrap();
+        for (k, lob) in ["A", "B"].into_iter().enumerate() {
+            let one = fits
+                .completed(&[("lob", lob)], CompartmentalResponse::Paid, &[])
+                .unwrap();
+            assert_eq!(all.fits[k], one);
+        }
+        let long = all.to_long();
+        assert_eq!(long.keys[0].0, "lob");
+        assert_eq!(
+            long.n_rows(),
+            all.fits.iter().map(|f| f.to_long().n_rows()).sum::<usize>()
+        );
     }
 }
