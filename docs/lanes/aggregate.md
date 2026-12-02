@@ -8,6 +8,3 @@ Finished items are in [done/aggregate.md](done/aggregate.md), which agents read 
 
 ## Next
 
-- [reinsurer-default-setoff] premiums and commissions owed to a defaulted reinsurer set off against its recoveries (`reinsurer-default.md` decision (c)); after #980
-- [reinsurer-default-structural] a structural default model: a reinsurer fails when its share of an industry loss exceeds its capital (`reinsurer-default.md` decision (g)); after #980
-- [reinsurer-default-tail] a systematic factor with tail dependence (t or Clayton) for wrong-way risk (`reinsurer-default.md` decision (g)); after #980

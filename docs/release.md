@@ -295,6 +295,25 @@ and #1206 (#982), and the release PR sets 0.4.0.
 tag and then added as a trusted publisher on crates.io (one-time setup,
 step 2).
 
+**0.5.0** (the user's decisions of 2026-12-01): the completed triangle of
+every reserving fit (`reserving-v02.md` decision 38), #1245 to #1253, in
+milestone 11.
+
+| Lane | Items |
+|---|---|
+| Reserving | #1245 (the shared `CompletedTriangle`, the chain ladder, Mack and the expected-loss methods, the bootstraps' cells), #1246 (the bootstraps keep each cell's summary by default), #1247 (the Bayesian models), #1248 (the ODP and APC GLMs), #1249 (Mack's standard error per cell, Clark, Munich, the paid-incurred chain, the count methods), #1250 (over segments and of latest diagonals) |
+| Bindings | #1253 (Python and R, with #1245) |
+| Excel | #1251 (completed triangles on the sheet) |
+| Guides | #1252 (the completed triangle in the reserving guides and their R twins) |
+
+Status on 2026-12-02: every item is merged, the last ones in #1271 (#1250),
+#1272 (#1251) and #1273 (#1252), and the release PR sets 0.5.0. Merged
+beyond the scope: reinsurer default set-off, the structural default model
+and tail dependence (with their Python, R and JavaScript bindings, #1231,
+#1242, #1243), the ESG and DFA hardening (#1208, #1209) and the model
+metrics' input checks (#1212). `pin-project-lite` 0.2.17, yanked on
+crates.io, moved to 0.2.19 (#1277) so that `cargo deny` passes.
+
 ## Each release
 
 1. On `main`, set `workspace.package.version`, the `prospicio-*`
