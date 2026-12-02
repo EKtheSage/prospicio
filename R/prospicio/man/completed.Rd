@@ -28,7 +28,8 @@ default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
 without them).}
 
 \item{...}{For a \link{hierarchical_bf_fit}, \code{program}: the program's label.
-For a \link{munich_fit}, \code{response} (\code{"paid"} or \code{"incurred"}). For a
+For a \link{munich_fit} or \link{paid_incurred_fit}, \code{response} (\code{"paid"} or
+\code{"incurred"}). For a
 disposal or case outstanding fit, \code{response}. For a
 compartmental fit, \code{response}, and over segments the segment's
 key values (\code{lob = "A"}). For an \link{odp_glm_fit} or \link{apc_glm_fit},
@@ -129,7 +130,8 @@ standard error. Frequency-severity projects ultimates only and has no
 completed triangle.
 
 A \link{paid_incurred_fit} (\code{\link[=paid_incurred_chain]{paid_incurred_chain()}}) completes the paid
-triangle: give the triangle and its paid column as \code{column}. Each future
+triangle, or with \code{response = "incurred"} the incurred one: give the
+triangle and the column (by default the response's name). Each future
 cell is its posterior mean given the origin's latest paid and latest
 incurred value, the last the fit's \code{ultimate}, with the square root of
 its mean squared error of prediction (\code{prediction_error}), the last

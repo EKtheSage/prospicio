@@ -228,9 +228,18 @@ fn completed_munich_rust(
 fn completed_paid_incurred_rust(
     fit: &PaidIncurredFit,
     triangle: &Triangle,
-    paid: &str,
+    column: &str,
+    response: &str,
 ) -> Result<CompletedTriangle> {
-    wrap(fit.inner.completed(&triangle.inner, paid))
+    wrap(match response {
+        "paid" => fit.inner.completed(&triangle.inner, column),
+        "incurred" => fit.inner.completed_incurred(&triangle.inner, column),
+        other => {
+            return Err(Error::Other(format!(
+                "response must be \"paid\" or \"incurred\", not {other:?}"
+            )));
+        }
+    })
 }
 
 #[extendr]

@@ -133,3 +133,96 @@ fn another_triangle_is_refused() {
     let tri = triangle_columns("usaa", &["paid", "incurred"]);
     assert!(fit.completed(&tri, "incurred").is_err());
 }
+
+#[test]
+fn the_incurred_triangle_runs_from_the_latest_incurred_to_the_ultimate() {
+    for dataset in ["usaa", "dahms"] {
+        for convention in [PicConvention::Model, PicConvention::RChainLadder] {
+            let tri = triangle_columns(dataset, &["paid", "incurred"]);
+            let fit = PaidIncurredChain {
+                convention,
+                ..Default::default()
+            }
+            .fit(&tri, "paid", "incurred")
+            .unwrap();
+            let c = fit.completed_incurred(&tri, "incurred").unwrap();
+            let paid = fit.completed(&tri, "paid").unwrap();
+            let n = fit.ages.len();
+            assert_eq!(c.column, "incurred");
+            for o in 0..n {
+                let k = n - 1 - o;
+                assert_eq!(c.get(o, k), Some(fit.latest_incurred[o]));
+                if o == 0 {
+                    // The oldest origin is settled at its last paid; its
+                    // incurred row is all observed, its last cell the last
+                    // incurred.
+                    assert_eq!(c.status(0, n - 1), CellStatus::Observed);
+                    continue;
+                }
+                assert_eq!(c.get(o, n - 1), Some(fit.ultimate[o]));
+                // The last cell is the paid triangle's: the ultimate and its
+                // error.
+                let (se, want) = (c.rmsep(o, n - 1).unwrap(), paid.rmsep(o, n - 1).unwrap());
+                assert!((se / want - 1.0).abs() < 1e-10, "{dataset} {o}");
+                for j in k + 1..n {
+                    assert_eq!(c.status(o, j), CellStatus::Projected);
+                    assert!(c.rmsep(o, j).unwrap() > 0.0, "{dataset} {o} {j}");
+                }
+            }
+        }
+    }
+    let (fit, _) = fit("usaa", PicConvention::Model);
+    let tri = triangle_columns("usaa", &["paid", "incurred"]);
+    assert!(fit.completed_incurred(&tri, "paid").is_err());
+}
+
+#[test]
+fn the_incurred_cells_are_the_models_conditional_means() {
+    // As for paid, with the incurred cell given the draw: log I[j] =
+    // log P[J] - sum_{n>=j} Psi_n - E_j, where E_j, the sum of the incurred
+    // noise from j on, given the whole sum from k on (fixed by the observed
+    // log(I/P)), is normal with mean gap T_j / T_k and variance
+    // T_j (1 - T_j / T_k); its exponential is averaged in closed form.
+    let (fit, _) = fit("usaa", PicConvention::Model);
+    let tri = triangle_columns("usaa", &["paid", "incurred"]);
+    let c = fit.completed_incurred(&tri, "incurred").unwrap();
+    let n = fit.ages.len();
+    let dim = fit.posterior_mean.len();
+    let chol = cholesky(&fit.posterior_covariance, dim).unwrap();
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let draws = 400_000;
+    let tail = |j: usize| fit.tau[j.min(n - 1)..].iter().map(|t| t * t).sum::<f64>();
+    for o in [3, n / 2, n - 1] {
+        let k = n - 1 - o;
+        let y = (fit.latest_incurred[o] / fit.latest_paid[o]).ln();
+        let t_k = tail(k);
+        let mut sums = vec![0.0; n];
+        let mut total_weight = 0.0;
+        for _ in 0..draws {
+            let z: Vec<f64> = (0..dim).map(|_| rng.normal()).collect();
+            let theta: Vec<f64> = (0..dim)
+                .map(|r| fit.posterior_mean[r] + (0..=r).map(|s| chol[r * dim + s] * z[s]).sum::<f64>())
+                .collect();
+            let mut log_paid = fit.latest_paid[o].ln();
+            for m in k + 1..n {
+                log_paid += theta[m] + fit.sigma[m] * rng.normal();
+            }
+            let incurred_mean: f64 = theta[n + k..].iter().sum();
+            let gap = log_paid - fit.latest_paid[o].ln() - incurred_mean - y;
+            let w = (-0.5 * gap * gap / t_k).exp();
+            total_weight += w;
+            for (j, sum) in sums.iter_mut().enumerate().skip(k + 1) {
+                let t_j = tail(j);
+                let psi: f64 = theta[n + j..].iter().sum();
+                let (mean, var) = (gap * t_j / t_k, t_j * (1.0 - t_j / t_k));
+                *sum += w * (log_paid - psi - mean + var / 2.0).exp();
+            }
+        }
+        for (j, sum) in sums.iter().enumerate().skip(k + 1) {
+            let mc = sum / total_weight;
+            let got = c.get(o, j).unwrap();
+            let rel = (mc / got - 1.0).abs();
+            assert!(rel < 3e-3, "origin {o} period {j}: {got} vs Monte Carlo {mc}");
+        }
+    }
+}

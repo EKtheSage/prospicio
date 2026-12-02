@@ -45,3 +45,16 @@ def test_the_paid_triangle_completes_to_the_ultimate():
     assert errors[n - 1][n - 1] > errors[n - 1][1] > 0
     with pytest.raises(ValueError):
         fit.completed(tri, "incurred")
+
+
+def test_the_incurred_triangle_completes_to_the_ultimate():
+    tri = load("usaa")
+    fit = PaidIncurredChain().fit(tri, "paid", "incurred")
+    c = fit.completed(tri, response="incurred")
+    assert c.column == "incurred"
+    n = len(fit.ultimate)
+    for o in range(1, n):
+        assert c.values[o][n - 1] == pytest.approx(fit.ultimate[o], rel=1e-12)
+        assert c.prediction_error[o][n - 1] == pytest.approx(fit.std_err[o], rel=1e-10)
+    with pytest.raises(ValueError, match="response"):
+        fit.completed(tri, response="case")
