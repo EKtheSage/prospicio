@@ -10,15 +10,15 @@ completed(fit, triangle, column = NULL, levels = NULL, ...)
 completed_triangle(ptr)
 }
 \arguments{
-\item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{clark_fit}, \link{expected_loss_fit},
+\item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{clark_fit}, \link{munich_fit}, \link{paid_incurred_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
 \link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
 \link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit},
-\link{meyers_fits}, \link{odp_glm_fit}, \link{apc_glm_fit}, \link{compartmental_fit} or
-\link{compartmental_fits}.}
+\link{meyers_fits}, \link{odp_glm_fit}, \link{apc_glm_fit}, \link{compartmental_fit},
+\link{compartmental_fits}, \link{disposal_fit} or \link{case_outstanding_fit}.}
 
 \item{triangle}{The \link{triangle} the fit was made on; not needed for a
-compartmental fit.}
+compartmental, disposal or case outstanding fit.}
 
 \item{column}{The column the fit was made on; by default the triangle's
 only column.}
@@ -28,7 +28,9 @@ default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
 without them).}
 
 \item{...}{For a \link{hierarchical_bf_fit}, \code{program}: the program's label.
-For a compartmental fit, \code{response}, and over segments the segment's
+For a \link{munich_fit}, \code{response} (\code{"paid"} or \code{"incurred"}). For a
+disposal or case outstanding fit, \code{response}. For a
+compartmental fit, \code{response}, and over segments the segment's
 key values (\code{lob = "A"}). For an \link{odp_glm_fit} or \link{apc_glm_fit},
 \code{n_sims} and \code{seed}. Otherwise unused.}
 }
@@ -78,6 +80,13 @@ cell carries its standard error (\code{prediction_error}), the process and
 delta-method parameter error of the emergence up to it, the last cell's
 the origin's \code{standard_error}.
 
+A \link{munich_fit} (\code{\link[=munich_chain_ladder]{munich_chain_ladder()}}) completes paid (\code{response = "paid"}, the default) or incurred (\code{response = "incurred"}) by the
+Munich projection, both columns developed together step by step with
+each factor corrected by the ratio's residual, each row ending at the
+Munich ultimate; \code{column} is the response's column, its name by default.
+With a tail on either column the grid has one more age. No standard
+error per cell: the method gives none.
+
 From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
 \code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}},
 \code{\link[=bayes_hierarchical_bf]{bayes_hierarchical_bf()}} or \code{\link[=meyers]{meyers()}} (and \code{\link[=meyers_segments]{meyers_segments()}}), a
@@ -106,6 +115,25 @@ the last cell's the reserve's). With \code{levels} or \code{n_sims} (in \code{..
 when only \code{levels} is given), each projected cell is the mean of that
 many simulations of \code{\link[=predict_distribution]{predict_distribution()}} with \code{seed}, with its
 standard deviation and percentiles; the draws are not kept.
+
+A \link{disposal_fit} (\code{\link[=disposal_method]{disposal_method()}}) and a \link{case_outstanding_fit}
+(\code{\link[=case_outstanding]{case_outstanding()}}) keep the completed triangles of the triangle they
+were fitted on, so they need no triangle: \code{response} is \code{"paid"} (the
+default), and \code{"counts"} for the disposal method's closed counts or
+\code{"incurred"} for case outstanding development's incurred claims (the
+projected paid plus the projected case outstanding). Each projected cell
+is the method's own cumulative projection, and the method's step to
+ultimate is one more age, one development period past the oldest,
+holding the ultimate (the ultimate count for counts). They have no
+standard error. Frequency-severity projects ultimates only and has no
+completed triangle.
+
+A \link{paid_incurred_fit} (\code{\link[=paid_incurred_chain]{paid_incurred_chain()}}) completes the paid
+triangle: give the triangle and its paid column as \code{column}. Each future
+cell is its posterior mean given the origin's latest paid and latest
+incurred value, the last the fit's \code{ultimate}, with the square root of
+its mean squared error of prediction (\code{prediction_error}), the last
+cell's the origin's \code{std_err}; the oldest origin is settled.
 
 A \link{compartmental_fit} (and \link{compartmental_fits}) keeps its observed cells
 and every posterior predictive draw, so it needs no triangle and reads

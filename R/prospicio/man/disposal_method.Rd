@@ -32,7 +32,9 @@ disposal_fit(
   incremental_paid = NULL,
   latest = numeric(0),
   ultimate = numeric(0),
-  reserve = numeric(0)
+  reserve = numeric(0),
+  completed_paid = NULL,
+  completed_counts = NULL
 )
 }
 \arguments{
@@ -56,6 +58,9 @@ into one value, total trended paid over total counts, used to ultimate.}
 base level besides the trend.}
 
 \item{origins, ages, selected_rates, selected_severities, trended_severities, incremental_counts, projected_severities, incremental_paid, latest, ultimate, reserve}{The fit's values.}
+
+\item{completed_paid, completed_counts}{The fit's completed triangles, which
+\code{\link[=completed]{completed()}} reads.}
 }
 \value{
 A \code{disposal_fit}.

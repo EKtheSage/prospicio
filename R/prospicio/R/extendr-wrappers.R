@@ -139,9 +139,13 @@ completed_meyers_rust <- function(fit, triangle, column, levels) rust_native_res
 
 completed_meyers_segments_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_meyers_segments_rust, fit, triangle, column, levels))
 
+completed_munich_rust <- function(fit, triangle, column, response) rust_native_result(.Call(wrap__completed_munich_rust, fit, triangle, column, response))
+
 completed_odp_bootstrap_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_odp_bootstrap_rust, fit, triangle, column, levels))
 
 completed_odp_glm_rust <- function(fit, triangle, column, simulate, levels, n_sims, seed) rust_native_result(.Call(wrap__completed_odp_glm_rust, fit, triangle, column, simulate, levels, n_sims, seed))
+
+completed_paid_incurred_rust <- function(fit, triangle, paid) rust_native_result(.Call(wrap__completed_paid_incurred_rust, fit, triangle, paid))
 
 compound <- function(frequency, severity, points, method) rust_native_result(.Call(wrap__compound, frequency, severity, points, method))
 

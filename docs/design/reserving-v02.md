@@ -5944,9 +5944,8 @@ fit's own ultimate.
    `to_html` print the grid as a triangle's view does.
 
 10. **Not built here.** A fit of a latest diagonal or with a pattern off the
-    triangle's ages, and fits over segments (#1250); Munich, the
-    paid-incurred chain and the count methods (#1249; Mack and Clark are
-    items 15 and 16); the Excel functions
+    triangle's ages, and fits over segments (#1250); the methods of #1249
+    are items 15 to 19; the Excel functions
     (#1251) and the guides (#1252). The library has no machine-learning
     reserving model; one added later returns the same type.
 
@@ -6103,3 +6102,85 @@ fit's own ultimate.
     reading of the curve at the unshifted `max_age` in the LDF process
     risk included. Python's `fit.completed(triangle, column)` and R's
     `completed(fit, triangle)`.
+
+17. **The Munich chain ladder** (#1249). `MunichFit::completed_paid(&triangle,
+    column)` and `completed_incurred(&triangle, column)` complete each column
+    by the Munich projection itself: paid and incurred developed together
+    step by step from each origin's latest cells, each factor corrected by
+    the ratio's residual, `P[s+1] = P[s] (f_P + lambda_P sigma_P / rho_P
+    (I[s]/P[s] - q^-1_s))` and the same for incurred, so each row ends at
+    `ultimate_paid` or `ultimate_incurred` to the bit. The projection and the
+    completed triangle share one function of the steps (`MunichFit::paths`).
+    With a tail on either column the grid has the tail age, one development
+    period past the oldest, holding the ultimate; a column without a tail
+    keeps its 84-month value there. No standard error per cell: the method
+    gives none. Every projected cell matches R ChainLadder 0.2.21's
+    `MCLPaid` and `MCLIncurred` to 1e-12 relative on `MCLpaid` and
+    `MCLincurred`, without a tail, with R's log-linear tails and with the
+    constants 1.05 and 1.02 (130 cells,
+    `reference/reserving_completed_munich_r.csv`,
+    `validation/tests/reserving_completed_munich.rs`). Under a tail R puts
+    the ultimate in its last column in place of the oldest age's value, so
+    R has no projected cell at 84 months there; prospicio keeps both. Python's
+    `fit.completed(triangle, column=None, *, response="paid")` and R's
+    `completed(fit, triangle, column = NULL, response = "paid")`, the column
+    the response's name by default.
+
+18. **The paid-incurred chain** (#1249). `PicFit::completed(&triangle,
+    paid)` completes the paid triangle: each future cell of origin `i`
+    (latest period `k`) is its posterior mean given both its latest paid
+    and its latest incurred value. Given the parameters, `X = log(P[i,j] /
+    P[i,k])` and the observed `y = log(I[i,k] / P[i,k])` are jointly normal
+    with covariance `S_j = sum_{k<m<=j} sigma_m^2`, so with `beta = S_j /
+    (v_k^2 - w_k^2)` the log cell given `y` is normal with mean
+    `log P[i,k] + beta y + e . theta` (`e` puts `1 - beta` on `Phi_m` for
+    `k < m <= j`, `-beta` on `Phi_m` for `m > j` and `beta` on `Psi_n` for
+    `n >= k`) and variance `S_j (1 - beta)`; averaging over the normal
+    posterior of `theta` gives a log-normal mean and mean squared error of
+    prediction. At `j = J`, `beta` is the credibility weight `b_k` and both
+    are the fit's `ultimate` and `std_err`, so each row ends at the
+    ultimate (set to it exactly) and its last cell's `prediction_error` is
+    the origin's `std_err`. The errors need not grow along a row: the
+    latest incurred bears on the ultimate more than on the paid cells
+    before it (`S_j (1 - beta)` is largest midway), and on Dahms' 2003
+    origin the ultimate's error is below the cell before. The oldest origin
+    is settled at its last paid value. The model has no tail, so the grid is the triangle's ages; the
+    incurred triangle is not completed, since the model develops incurred
+    backwards from the ultimate. R's `PaidIncurredChain` gives only
+    ultimates, so the cells are checked against a Monte Carlo run of the
+    model that conditions on the latest incurred by weighting each draw
+    with the incurred side's density (USAA, three origins, 400,000 draws,
+    to 3e-3), and each row's end against the fit
+    (`validation/tests/reserving_completed_pic.rs`, both conventions on
+    USAA and Dahms). Python's `fit.completed(triangle, paid)` and R's
+    `completed(fit, triangle, "paid")`.
+
+19. **The methods on claim counts** (#1249). The disposal rate method and
+    case outstanding development project cells, and each always has a step
+    to ultimate, so their completed triangles always have the tail age, one
+    development period past the oldest, holding the ultimate.
+    `DisposalFit::completed(&triangle, column)` is the paid column: the
+    latest paid plus the projected incremental payments (projected closed
+    counts times the selected severities at the origin's cost level);
+    `completed_counts` is the closed counts, ending at the ultimate count,
+    and refuses a column whose latest counts and projected closings do not
+    make the ultimate counts. `CaseOutstandingFit::completed` is the paid
+    column (latest paid plus the projected payments, the paid-to-ultimate
+    step last) and `completed_incurred` the incurred column (the projected
+    cumulative paid plus the projected case outstanding, the step to
+    ultimate, where no case is left, the ultimate). Both check the
+    triangle's origins, ages and the column's latest values against the
+    fit. No standard error: the methods have none. Frequency-severity has no
+    completed triangle: it multiplies an ultimate count by an ultimate
+    severity, and neither approach #1 (each developed on its own) nor #2
+    (trended selections) gives a path of cumulative amounts between the
+    latest diagonal and the ultimate that is the method's own. Python's
+    `fit.completed(triangle, column)`, `completed_counts` and
+    `completed_incurred`; R's fits keep their completed triangles (the R
+    fit objects keep no triangle), so `completed(fit)` takes `response =
+    "paid"` (default), `"counts"` (disposal) or `"incurred"` (case
+    outstanding) and no triangle. Tests: Friedland chapter 11 Exhibit VI
+    (XYZ disposal, the book's projected 2008 closed counts to 2) and
+    chapter 12 Exhibit I (U.S. Industry Auto), every projected cell the
+    cell before plus the method's own increment
+    (`validation/tests/reserving_completed_counts.rs`).

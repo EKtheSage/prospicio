@@ -92,3 +92,27 @@
   the ultimate unless `max_age` is the last age, and each projected cell's
   standard error in `prediction_error`, the last cell's the origin's
   (#1249).
+- The Munich chain ladder gives a completed triangle of paid and of
+  incurred: `completed_paid(triangle, column)` and
+  `completed_incurred(triangle, column)` on `MunichFit` (Python's
+  `fit.completed(triangle, response="incurred")`, R's
+  `completed(fit, triangle, response = "incurred")`), both columns
+  developed together by the Munich projection, each row ending at the
+  Munich ultimate; it matches R ChainLadder's `MCLPaid` and `MCLIncurred`
+  (#1249).
+- The paid-incurred chain gives a completed paid triangle:
+  `completed(triangle, paid)` on `PicFit` (Python's
+  `PaidIncurredFit.completed(triangle, "paid")`, R's
+  `completed(fit, triangle, "paid")`), each future paid cell its posterior
+  mean given the latest paid and incurred, with its prediction error in
+  `prediction_error`, each row ending at the fit's ultimate and `std_err`
+  (#1249).
+- The disposal rate method and case outstanding development give a
+  completed triangle: `completed(triangle, column)` on `DisposalFit` and
+  `CaseOutstandingFit` (paid), `DisposalFit::completed_counts` (closed
+  counts) and `CaseOutstandingFit::completed_incurred` (incurred), each
+  with the method's step to ultimate as one more age; Python's methods of
+  the same names, and R's `completed(fit, response = "paid")` on a
+  `disposal_fit` or `case_outstanding_fit`, which now keep their completed
+  triangles (new properties `completed_paid`, `completed_counts`,
+  `completed_incurred`). Frequency-severity projects ultimates only (#1249).
