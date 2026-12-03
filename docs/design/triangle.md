@@ -290,6 +290,12 @@ R ChainLadder and chainladder-python do:
   2), so the others' equal ratios are off the factor and keep the
   formula's sigma, `sqrt(30)` there; at zero to zero, or under the
   regression weights, the origin adds nothing and the rule applies.
+- Where ratios differ but `f x` rounds to `y` itself (1.3 and
+  1.3000000000000003 over 1 and 26, factor 1.3), the plain residual is 0
+  and would hide the difference. A residual that comes out 0 is taken
+  fused instead, `y - f x` with a single rounding (`mul_add`): the sigma
+  there is 6.096514164465497e-16, its exact value on the `f64` inputs.
+  Every other residual is as before, so ordinary fits do not move.
 
 `Mack` uses R's `mse.method = "Mack"` recursions: per-origin process and
 parameter risk, and a total parameter risk that carries the covariance

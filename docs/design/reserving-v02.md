@@ -6372,7 +6372,18 @@ incurred residuals of one draw come from the same cell.
    cannot fill (fewer than two positive values for the log-linear line, as
    when a short column's pseudo link ratios all drew a zero residual) takes
    the fit's value rather than NaN; it does not arise on the two reference
-   data sets, where the numpy port has no such rule.
+   data sets, where the numpy port has no such rule. A measured 0 is told
+   apart from a missing value before the fill (#1283 third review): a link
+   whose pseudo link ratios are all the same `f64` (a flat link keeps its
+   observed ones; one donor drawn into equal weights gives equal ones) has
+   `sigma*` exactly 0, and an age whose ratios are all the same over every
+   cell, those that drew and the latest diagonal's (the centre is over all
+   of them), has `rho*` exactly 0. A 0 is no point of the log-linear line
+   and only a link or age with too few values is filled; before, the
+   re-averaged round-off (near 1e-17) entered the line and filled a last
+   paid `sigma*` of 12788938.75 where the two varying links give
+   0.000205891. Equal drawn ratios whose centre other cells move, and ratios
+   that differ by any amount, keep the formula.
 5. **Projection.** From each origin's observed latest pair to the oldest
    age, the next cumulative value has the Munich mean on the current
    simulated pair and variance `sigma*^2 |C|`, paid and incurred drawn
@@ -6386,22 +6397,23 @@ incurred residuals of one draw come from the same cell.
    down by 2.2% and 3.7%, and the two-step example's paid mean was 178.97
    against 177.37). A pool is needed only where a step's variance is
    positive: a zero variance gives the mean under every process, and a
-   `sigma*` is held at 0 wherever the fit's is (every link ratio at its
-   factor, so the resample cannot move them), so a column flat at every
-   link, with no residual to standardise, stays at its forecast while the
-   other column draws from its pool. A positive variance in a column with
+   flat link's pseudo link ratios are its observed ones, so its `sigma*` is
+   a measured 0 (item 4) and a column flat at every link, with no residual
+   to standardise, stays at its forecast while the other column draws from
+   its pool. A positive variance in a column with
    fewer than two different residuals is an error (`Error::Munich`, naming
    the column), never a draw from an empty pool. Mack's sigma at a link
    whose ratios were all equal used to keep the round-off of `y - f x`
    (6.6e-16 on paid rows 11, 15, 30, 33, whose first ratios are all 15/11),
    so its residuals were 0, the column had no pool, and every simulation
    met this error; that sigma is now exactly 0 (`triangle.md`), so the
-   fit, the donors, the resampled `sigma*` (held at the fit's 0) and the
+   fit, the donors, the resampled `sigma*` (a measured 0, item 4) and the
    projection agree that the link is flat. Where the factor rounds a unit
    in the last place off such ratios (proportional links on exposures
    969.07, 30 and 763.9: ratios 1.88, factor 1.8799999999999997) the
    residual is a ratio over 0, infinite; any residual that is not finite
-   is NaN in the pool and the residual grids, as 0/0 is. No input found since reaches
+   is NaN in the pool and the residual grids, as 0/0 is. No input found
+   since reaches
    the error: a positive sigma now comes from ratios that differ, whose
    residuals differ, or from filling such sigmas; it is not proven
    unreachable, so the error stays, tested by taking a pool away. (Before

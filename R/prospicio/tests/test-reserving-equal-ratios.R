@@ -23,3 +23,17 @@ near_abs(unname(moved@standard_error[4]), 59.142952994324595, 1e-11)
 # 0 to 0 adds nothing: the ratios are on the factor 2 and the sigma is 0.
 stayed <- mack(zero_start(c(0, 0, 0)), average = "volume")
 near_abs(unname(stayed@standard_error[4]), 8, 1e-12)
+
+# 1.3 and 1.3000000000000003 over 1 and 26: the factor 1.3 times each start
+# rounds to its end, so the plain residuals are 0; taken fused, the sigma is
+# its exact value. The second origin's third value gives the second link two
+# ratios, so Mack has its sigma.
+cancel <- triangle(
+  data.frame(origin = c(2001, 2001, 2001, 2002, 2002, 2002, 2003),
+             age = c(12, 24, 36, 12, 24, 36, 12),
+             paid = c(1, 1.3, 1.6, 26, 33.800000000000004, 40, 13)),
+  "origin", "age", "paid"
+)
+m <- mack(cancel, average = "volume", sigma_interpolation = "mack")
+stopifnot(m@ldf[1] == 1.3)
+near(m@sigma[1], 6.096514164465497e-16, 1e-12)

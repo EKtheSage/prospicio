@@ -19,4 +19,6 @@
   exactly 0 at an age whose paid-to-incurred ratios are all equal; ratios
   that differ, by however little, are unchanged. Incurred proportional to
   paid on non-integer values now gives the Munich chain ladder its chain
-  ladders instead of failing with a non-finite projection (#1283).
+  ladders instead of failing with a non-finite projection. Where ratios
+  differ but a residual `y - f x` rounds to 0, it is taken with a single
+  rounding, so their small sigma is no longer 0 (#1283).

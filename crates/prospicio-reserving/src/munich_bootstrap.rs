@@ -488,6 +488,14 @@ impl Model {
                 let fk = pairs.iter().map(|(x, r)| x * r).sum::<f64>() / w;
                 ldf[c].push(fk);
                 sigma[c].push((pairs.len() >= 2).then(|| {
+                    // Every pseudo link ratio the same (a flat link keeps
+                    // its observed ones; one donor drawn into equal
+                    // weights gives equal ones): a measured 0, whatever the
+                    // round-off of re-averaging them, so that it is no
+                    // point of the fill below.
+                    if all_equal(pairs.iter().map(|p| p.1)) {
+                        return 0.0;
+                    }
                     let ss: f64 = pairs.iter().map(|(x, r)| x * (r - fk).powi(2)).sum();
                     (ss / (pairs.len() - 1) as f64).sqrt()
                 }));
@@ -495,14 +503,13 @@ impl Model {
         }
         // A sigma* the resample cannot fill (fewer than two positive values
         // to fit the log-linear line, as when every pseudo link ratio of a
-        // short column drew a zero residual) is the fit's.
-        // A sigma 0 in the fit (every link ratio at its factor) is 0 in
-        // every resample: no residual moves those pseudo link ratios, and
-        // round-off in re-averaging them must not give it a variance.
+        // short column drew a zero residual) is the fit's. A measured 0
+        // (above) stays 0 and is left out of the fill, as in the fit; only
+        // a link with a single ratio is filled.
         let sigma = [0, 1].map(|c| {
             let mut filled = interpolate_sigma(&sigma[c], self.sigma_interpolation[c]);
             for (v, &fit) in filled.iter_mut().zip(&self.sigma[c]) {
-                if !v.is_finite() || fit == 0.0 {
+                if !v.is_finite() {
                     *v = fit;
                 }
             }
@@ -544,6 +551,13 @@ impl Model {
                 // Step 5: over the cells that drew a residual.
                 let drew: Vec<&(f64, f64, bool)> = ratios.iter().filter(|t| t.2).collect();
                 rho[c].push((drew.len() >= 2).then(|| {
+                    // Every cell's ratio the same, those that drew and the
+                    // oldest age's alike, so the centre is made of them: a
+                    // measured 0, as in the fit. Equal drawn ratios away
+                    // from a centre that other cells move keep the formula.
+                    if all_equal(ratios.iter().map(|t| t.1)) {
+                        return 0.0;
+                    }
                     let ss: f64 = drew.iter().map(|(x, r, _)| x * (r - centre).powi(2)).sum();
                     (ss / (drew.len() - 1) as f64).sqrt()
                 }));
@@ -868,6 +882,14 @@ impl MunichBootstrap {
 
 /// The values standardised to mean 0 and variance 1 (population moments,
 /// over the values themselves), or `None` when fewer than two differ.
+/// Whether every value is the same finite `f64`.
+fn all_equal(mut values: impl Iterator<Item = f64>) -> bool {
+    let Some(first) = values.next() else {
+        return true;
+    };
+    first.is_finite() && values.all(|v| v == first)
+}
+
 fn standardised(values: Vec<f64>) -> Option<Vec<f64>> {
     let n = values.len() as f64;
     let mean = values.iter().sum::<f64>() / n;

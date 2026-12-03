@@ -453,3 +453,127 @@ fn the_bootstrap_keeps_proportional_links_flat() {
         }
     }
 }
+
+/// The bootstrap's sigma* fill (log-linear, #1283 third review): the paid
+/// first link is flat (every ratio 1.2), so its sigma* is a measured 0 and
+/// no point of the line that fills the last link; that fill is the line
+/// through the second and third links, `s2^2 / s1`. It used to take the
+/// re-averaged link's round-off as a point and fill 12788938.75. Either
+/// column order. A single donor drawn into the second link's equal weights
+/// (1.2 from three origins) makes those pseudo ratios equal too: a measured
+/// 0, while the third link's, on weights 1.8 and 1.5, varies.
+#[test]
+fn the_bootstrap_fill_leaves_out_a_measured_zero() {
+    let paid: [&[f64]; 5] = [
+        &[1.0, 1.2, 1.8, 2.0, 2.2],
+        &[1.0, 1.2, 1.5, 1.9],
+        &[1.0, 1.2, 1.4],
+        &[4.0, 4.8],
+        &[2.0],
+    ];
+    let incurred: [&[f64]; 5] = [
+        &[3.0, 3.4, 3.6, 3.8, 4.2],
+        &[2.6, 3.1, 3.3, 3.9],
+        &[2.8, 2.9, 3.4],
+        &[10.0, 11.0],
+        &[5.0],
+    ];
+    let tri = rows(&paid, &incurred);
+    for (p, i, paid_flat) in [("paid", "incurred", true), ("incurred", "paid", false)] {
+        let fit = MunichBootstrap {
+            munich: MunichChainLadder::default(),
+            n_sims: 30,
+            seed: 0,
+            process: MackProcess::None,
+            cell_levels: vec![],
+        }
+        .fit(&tri, p, i)
+        .unwrap();
+        let flat = if paid_flat { &fit.munich.paid } else { &fit.munich.incurred };
+        assert_eq!(flat.chain_ladder.development.sigma[0], 0.0);
+        let picks: Vec<usize> = (0..9).map(|s| 4 + s % 5).collect();
+        let r = fit.resampled(&picks).unwrap();
+        let s = if paid_flat { &r.sigma_paid } else { &r.sigma_incurred };
+        assert_eq!(s[0], 0.0);
+        assert!(s[1] > 0.0 && s[2] > 0.0);
+        let line = s[2] * s[2] / s[1];
+        assert!((s[3] - line).abs() < 1e-12 * line, "{p}: {} against {line}", s[3]);
+        assert!((s[3] - 0.000_205_891_221_605_908_7).abs() < 1e-12, "{}", s[3]);
+        let r = fit.resampled(&[4; 9]).unwrap();
+        let s = if paid_flat { &r.sigma_paid } else { &r.sigma_incurred };
+        assert_eq!((s[0], s[1]), (0.0, 0.0), "{p}");
+        assert!(s[2] > 0.0);
+        // One positive point cannot fit a line: the last is the fit's.
+        assert_eq!(s[3], flat.chain_ladder.development.sigma[3]);
+    }
+}
+
+/// Ratios a few units in the last place apart whose residuals `y - f x`
+/// cancel to 0 in `f64`: 1.3 and 1.3000000000000003 over 1 and 26, the
+/// factor 1.3 times each start rounding to its end. The residual is taken
+/// fused there, so the sigma is the exact 6.096514164465497e-16, not 0,
+/// and the factor is unchanged.
+#[test]
+fn a_cancelling_residual_keeps_its_difference() {
+    let rows_: [&[f64]; 3] = [&[1.0, 1.3, 1.6], &[26.0, 33.800_000_000_000_004], &[13.0]];
+    assert_ne!(1.3 / 1.0, 33.800_000_000_000_004 / 26.0);
+    assert_eq!(1.3 * 1.0, 1.3);
+    assert_eq!(1.3 * 26.0, 33.800_000_000_000_004);
+    let fit = development(Average::Volume)
+        .fit(&rows(&rows_, &rows_), "paid")
+        .unwrap();
+    assert_eq!(fit.ldf[0], 1.3);
+    assert!(
+        (fit.sigma[0] - 6.096_514_164_465_497e-16).abs() < 1e-28,
+        "{}",
+        fit.sigma[0]
+    );
+}
+
+/// The bootstrap's rho* where the fit's is 0: incurred 1.88 times paid, a
+/// single donor redrawn into every slot leaves every `I/P` at its observed
+/// 1.88, so rho* is a measured 0 at every age (it was 8.7e-15 at the second
+/// age, from re-averaging them). In the control the two cells of that age
+/// that draw are still equal, but its latest-diagonal cell is not, so the
+/// centre over every cell is off them and the fit's rho and rho* there stay
+/// positive.
+#[test]
+fn the_bootstrap_rho_of_equal_ratios_is_zero() {
+    let paid: [&[f64]; 4] = [
+        &[969.07, 1500.3, 1800.9, 1850.1],
+        &[30.0, 47.7, 60.3],
+        &[763.9, 1100.1],
+        &[400.7],
+    ];
+    let incurred: Vec<Vec<f64>> = paid.iter().map(|r| r.iter().map(|x| x * 1.88).collect()).collect();
+    let refs: Vec<&[f64]> = incurred.iter().map(|r| r.as_slice()).collect();
+    let fit = boot(50, MackProcess::Normal)
+        .fit(&rows(&paid, &refs), "paid", "incurred")
+        .unwrap();
+    assert!(fit.munich.rho_paid[..3].iter().all(|&r| r == 0.0));
+    let r = fit.resampled(&[3; 5]).unwrap();
+    assert_eq!(&r.rho_paid[..3], &[0.0, 0.0, 0.0]);
+
+    // The control: `I/P` 1.88 for the two cells of the second age that
+    // draw, 2 for its latest-diagonal cell, and varying at the other ages.
+    let factor: [&[f64]; 4] = [
+        &[1.7, 1.88, 1.85, 1.9],
+        &[1.9, 1.88, 1.95],
+        &[2.0, 2.0],
+        &[1.8],
+    ];
+    let moved: Vec<Vec<f64>> = paid
+        .iter()
+        .zip(factor)
+        .map(|(r, f)| r.iter().zip(f).map(|(x, m)| x * m).collect())
+        .collect();
+    let refs: Vec<&[f64]> = moved.iter().map(|r| r.as_slice()).collect();
+    let fit = boot(50, MackProcess::Normal)
+        .fit(&rows(&paid, &refs), "paid", "incurred")
+        .unwrap();
+    assert!(fit.munich.rho_paid[1] > 0.0);
+    let r = (0..5)
+        .find_map(|d| fit.resampled(&[d; 5]).ok())
+        .expect("a donor");
+    assert!(r.rho_paid[1] > 0.0, "{:?}", r.rho_paid);
+}

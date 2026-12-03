@@ -107,8 +107,12 @@ reproducing the table, so no single convention explains the gap.
 
 **Constant ratios and flat links.** Where every link ratio of a link, or
 every ratio of an age, is equal, its deviation is 0 and its residuals are
-0/0. The pseudo value there is the observation, and a quadruple missing a
-residual that another link needs cannot be drawn whole, so it is no donor.
+0/0, or a ratio over 0 where the factor rounds a unit in the last place off
+the equal ratios; either is no residual (NaN). The pseudo value there is the
+observation, and its re-estimated deviation is a measured 0 rather than
+the round-off of re-averaging, so it is no point of the fill. A quadruple
+missing a residual that another link needs cannot be drawn whole, so it is
+no donor.
 Paid equal to incurred is the limit where both ratios are constant: the
 correction vanishes and the link residuals are still drawn whole[^tests].
 

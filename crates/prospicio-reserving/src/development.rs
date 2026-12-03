@@ -472,9 +472,18 @@ impl Development {
             if only_informative && informative.iter().all(|&(x, y)| y / x == y0 / x0) {
                 return Ok((f, Some(0.0), den));
             }
+            // `y - f x` cancels where a ratio is within round-off of the
+            // factor: `f x` can round to `y` itself though the ratios differ
+            // (1.3 and 1.3000000000000003 over 1 and 26). There the residual
+            // is taken fused, `y - f x` with one rounding, so a true
+            // difference is not lost; every other residual is as before.
+            let residual = |x: f64, y: f64| {
+                let r = y - f * x;
+                if r == 0.0 { (-f).mul_add(x, y) } else { r }
+            };
             let ss: f64 = informative
                 .iter()
-                .map(|&(x, y)| x.powf(alpha - 2.0) * (y - f * x).powi(2))
+                .map(|&(x, y)| x.powf(alpha - 2.0) * residual(x, y).powi(2))
                 .sum();
             Some((ss / (informative.len() - 1) as f64).sqrt())
         } else {
