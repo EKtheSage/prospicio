@@ -495,6 +495,33 @@ fn a_flat_column_is_deterministic_and_the_other_varies() {
     assert!(matches!(residual, Err(Error::Munich(_))));
 }
 
+/// Paid flat from age 1 to 2 and incurred flat from age 2 to 3: every
+/// quadruple is NaN in a residual another link needs, so none can be drawn
+/// whole, and the fit says so rather than fill one from the destination.
+#[test]
+fn no_whole_quadruple_is_an_error() {
+    let tri = rows(
+        &[
+            &[100.0, 150.0, 165.0, 170.0],
+            &[80.0, 120.0, 140.0],
+            &[90.0, 135.0],
+            &[70.0],
+        ],
+        &[
+            &[200.0, 240.0, 300.0, 290.0],
+            &[170.0, 200.0, 250.0],
+            &[160.0, 190.0],
+            &[150.0],
+        ],
+    );
+    let munich = boot_mack(10, 71, MackProcess::Normal).munich;
+    let point = munich.fit(&tri, "paid", "incurred").unwrap();
+    assert_eq!(point.paid.chain_ladder.development.sigma[0], 0.0);
+    assert_eq!(point.incurred.chain_ladder.development.sigma[1], 0.0);
+    let fit = boot_mack(10, 71, MackProcess::Normal).fit(&tri, "paid", "incurred");
+    assert!(matches!(fit, Err(Error::Bootstrap(_))), "{fit:?}");
+}
+
 /// Every link ratio and every ratio equal at each age: nothing varies, and
 /// each simulation is the Munich point estimate.
 #[test]

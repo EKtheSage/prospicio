@@ -52,8 +52,10 @@ matrices \code{residuals_paid}, \code{residuals_q_inverse}, \code{residuals_incu
 and \code{residuals_q} (origin x development, \code{NA} where no link). Its
 \code{resampled(picks)} gives one resample's parameters and ultimates without
 process error, \code{picks} the 0-based index of the quadruple each link
-draws, the links in the order of the residual matrices' non-missing
-cells by development age, then origin.
+draws, one per link at a factor with two or more link ratios in both
+columns, by development age, then origin. A quadruple that is \code{NA} in
+a residual some link needs (one from a link whose sigma or rho is 0)
+cannot be picked.
 }
 \description{
 Liu and Verrall's (2010) bootstrap of the Munich chain ladder

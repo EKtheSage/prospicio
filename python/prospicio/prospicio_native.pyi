@@ -29449,7 +29449,10 @@ class MunichBootstrapFit:
         Parameters
         ----------
         picks : list of int
-            One index into the pool of quadruples per quadruple.
+            One index into the pool of quadruples per quadruple (per link at
+            a factor with two or more link ratios in both columns). A
+            quadruple that is NaN in a residual some link needs (one from a
+            link whose sigma or rho is 0) cannot be picked.
         
         Returns
         -------

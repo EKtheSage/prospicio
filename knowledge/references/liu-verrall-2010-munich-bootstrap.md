@@ -65,7 +65,7 @@ and 7194.513, and R's default, log-linear, falls back to Mack's rule on this
 data with a warning (p-value above 5%); prospicio's log-linear, without the
 fallback, gives 6918.531 and 7182.824[^r]. prospicio has no fixed sigma. In
 the numpy port the last sigma's convention moves the bootstrap's total
-prediction errors by about 1% (paid 820.8, 823.1 and 811.5 for log-linear,
+prediction errors by about 1% (a scratch wrapper around the port) (paid 820.8, 823.1 and 811.5 for log-linear,
 Mack's rule and 0.1, against the paper's 776), so it does not explain the
 bootstrap gap.
 
@@ -85,8 +85,9 @@ about 6%, but the total prediction errors 2191 and 2283 against 1911 and 1994
 and the youngest origin's 2052 against 1762; on Quarg and Mack's data the
 totals 825 and 849 against 776 and 782. 100 independent 10,000-simulation
 runs of prospicio put the Lloyd's gaps at about 15 between-run standard
-deviations. A recursive oracle written from the paper alone reproduces
-prospicio, and with both lambdas 0 gives the paper's chain ladder paid
+deviations. A recursive oracle written separately to the same reading
+(not kept in the repository) reproduces prospicio, and with both lambdas 0
+gives the paper's chain ladder paid
 column (1941 and 2290 against Table 9's 1940 and 2277), so the gap arises
 with the Munich correction, whose resampled slope widens the spread the
 correction narrows at fixed parameters. With both lambdas zero the total

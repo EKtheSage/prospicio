@@ -598,8 +598,9 @@ what it is aiming for by v1.0.
     Liu and Verrall's (2010) resampling of each link's paid, incurred and
     ratio residuals together gives the paid and incurred reserves'
     predictive distributions, their correlation and completed triangles
-    with each cell's spread; checked against a numpy port of the paper and
-    its Table 8 Munich reserves on the Lloyd's data.
+    with each cell's spread; checked against exact moments enumerated on
+    small triangles, a numpy port of the paper and its Table 8 Munich
+    reserves on the Lloyd's data.
   - Friedland's exhibits and a weighted selection of ultimates
     (`reserving-v02.md`, decision 34; branch `claude/friedland-exhibits`,
     issue #557, in Rust, Python and R): `DevelopmentExhibit` (link ratios,

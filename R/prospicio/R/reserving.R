@@ -1822,8 +1822,10 @@ S7::method(print, munich_fit) <- function(x, ...) {
 #'   and `residuals_q` (origin x development, `NA` where no link). Its
 #'   `resampled(picks)` gives one resample's parameters and ultimates without
 #'   process error, `picks` the 0-based index of the quadruple each link
-#'   draws, the links in the order of the residual matrices' non-missing
-#'   cells by development age, then origin.
+#'   draws, one per link at a factor with two or more link ratios in both
+#'   columns, by development age, then origin. A quadruple that is `NA` in
+#'   a residual some link needs (one from a link whose sigma or rho is 0)
+#'   cannot be picked.
 #' @seealso [munich_chain_ladder()], [mack_bootstrap()].
 #' @export
 #' @examples

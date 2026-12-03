@@ -853,10 +853,12 @@ impl MunichBootstrapFit {
     /// within a link by origin) draws quadruple `picks[s]` of the pool, and
     /// the projection they give with no process error: Liu and Verrall's
     /// steps 2 to 6 for one resample. Fails with [`Error::Bootstrap`]
-    /// unless there is one pick per quadruple, each one of the pool's that
-    /// can be drawn: finite in every residual whose deviation is positive
-    /// at some link. A quadruple from a link whose sigma or rho is 0 is NaN
-    /// in that residual, and cannot be drawn when another link needs it.
+    /// unless there is one pick per quadruple (per link at a factor with
+    /// two or more link ratios in both columns), each one of the pool's
+    /// that can be drawn: finite in every residual whose deviation is
+    /// positive at some link. A quadruple from a link whose sigma or rho is
+    /// 0 is NaN in that residual, and cannot be drawn when another link
+    /// needs it.
     pub fn resampled(&self, picks: &[usize]) -> Result<MunichResample> {
         let model = &self.model;
         let n = model.pool.len();

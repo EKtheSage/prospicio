@@ -6433,10 +6433,12 @@ incurred residuals of one draw come from the same cell.
      50,000-simulation run within four combined Monte Carlo standard errors
      of the port's 400,000 simulations (the standard deviation's error from
      the sample kurtosis). This is a cross-implementation check of the
-     conventions above, not an independent one. A second, recursive oracle
-     written for the review from the paper alone agrees with the public
-     `resampled` to 1e-12 on both examples, and with prospicio's simulation
-     on the Lloyd's totals (item 9).
+     conventions above, not an independent one. A recursive oracle written
+     separately for the review to the same conventions (an independent
+     implementation of this reading, not an independent reading; not kept
+     in the repository) agrees with the public `resampled` to 1e-12 on both
+     examples, and with prospicio's simulation on the Lloyd's totals (item
+     9).
    - **The paper's Table 8** on its Lloyd's data
      (`data/lloyds_liu_verrall.csv`, Tables 6 and 7): the Munich point
      reserves by origin and in total, paid and incurred, which the fit
@@ -6505,9 +6507,11 @@ incurred residuals of one draw come from the same cell.
      the rhos, lambdas and other sigmas are the same under all three.
      prospicio has no fixed sigma, so the paper's convention cannot be set
      on `MunichBootstrap`; it is not added here.
-   - **Its effect on the bootstrap** (numpy port, Quarg and Mack's data,
-     normal process, 100,000 simulations, the last link's sigma held at the
-     convention's value in every resample): paid and incurred total
+   - **Its effect on the bootstrap** (a wrapper around the numpy port, not
+     kept in the repository; Quarg and Mack's data, normal process, 100,000
+     simulations, the last link's sigma held at the convention's value in
+     every resample, which reproduces the three point columns above
+     exactly): paid and incurred total
      prediction errors 820.8 and 847.9 with log-linear, 823.1 and 844.0
      with Mack's rule, 811.5 and 841.5 at 0.1, against the paper's 776 and
      782; the paid origin 2 (only the last link to go) 3.1, 8.6 and 4.9
@@ -6541,7 +6545,7 @@ incurred residuals of one draw come from the same cell.
      14.8, 15.9 and 14.2 between-run standard deviations off. This is the
      default normal process and is unrelated to the residual process of item
      5. The means agree within 0.5%, and origins 2004 to 2009 within about 6%.
-     Localized so far: an independent recursive oracle reproduces the
+     Localized so far: the recursive oracle of item 8 reproduces the
      simulation (2182 against 2192 with 20,000 simulations); with lambda 0
      it gives 1941 and 2290 for the youngest and total paid against the
      paper's chain ladder 1940 and 2277 (Table 9), so the multi-step
