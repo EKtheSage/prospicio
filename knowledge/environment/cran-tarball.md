@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: The R package's CRAN tarball and its vendored Rust crates
-description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources, 15.1 MB as vendor.tar.xz and an 18.5 MB source tarball, over CRAN's 10 MB guideline. 82 of 104 test files read validation/ or are slow and stay out of the tarball.
+description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources, 15.1 MB as vendor.tar.xz and an 18.5 MB source tarball, over CRAN's 10 MB guideline. 82 of 105 test files read validation/ or are slow and stay out of the tarball.
 tags: [environment, r, release, cran, rust]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-03T12:00:00Z }
@@ -82,26 +82,75 @@ without the configure-time templating.
   script writes entries in sorted order with fixed owners, modes and times.
   A Linux and a Windows build differ by about 20 entries, so the bytes are
   reproducible per host, not across hosts.
-- Installing from the tarball offline, with two jobs, took 513 s (Linux,
-  no network namespace), 456 s (macOS) and 10 min (Windows) on CI's
-  runners, and 17 to 40 minutes on the local Windows machine.
+- Installing from the tarball offline, with two jobs, took 418 to 513 s
+  (Linux), 456 s to 12 min (macOS) and 10 min (Windows) on CI's runners,
+  and 17 to 40 minutes on the local Windows machine.
 - `R CMD build` on Windows corrects `configure`'s missing execute bit and
   CRLF line endings, but `.gitattributes` keeps `configure` and
   `src/Makevars*` LF in every checkout anyway.
 
 # Tests and threads under R CMD check
 
-22 of the package's 104 test files run from the tarball, in about 30 to
-40 s. The other 82 read the checkout (`helper.R`'s `validation()` and
+23 of the package's 105 test files run from the tarball, in about 33 to
+38 s. The other 82 read the checkout (`helper.R`'s `validation()` and
 `reference()`, or paths built from `"validation"`, relative to the
 repository root where `validation/scripts/run_r_tests.py` runs them), or
 the guides, or took five seconds or more in CI's nightly `r` job (most of
 it NUTS sampling); the script leaves them out of the tarball and CI still
 runs them all. `R CMD check` runs each test file without `--file`, so the
 files' own lookup of `helper.R` falls back to `R/prospicio/tests/`; the
-script rewrites that line to `source("helper.R")` in the shipped copies.
+script rewrites that line to `source("helper.R")` in the shipped copies,
+and also the shorter `source("R/prospicio/tests/helper.R")` that some
+files use (the logistic credibility tests of #1284).
 
 Rayon starts one thread per core and reads `RAYON_NUM_THREADS` once, when
-its pool starts, so `.onLoad` sets it to 2 when `_R_CHECK_LIMIT_CORES_`
-(set by `R CMD check --as-cran`) or `OMP_THREAD_LIMIT` (set on CRAN's
-machines) is present and the user has not set it. Under `R CMD check --as-cran` the slowest examples then ran at a CPU to elapsed ratio of about 1.9 (16.5 s user, 8.7 s elapsed).
+its pool starts. When the user has not set it, `.onLoad` sets it to 2
+under `_R_CHECK_LIMIT_CORES_` (set by `R CMD check --as-cran`), or fewer
+if `OMP_THREAD_LIMIT` (set on CRAN's machines) says so, and otherwise to
+`OMP_THREAD_LIMIT`'s value when that is set. Under `R CMD check --as-cran`
+the slowest examples then ran at a CPU to elapsed ratio of about 1.9
+(16.5 s user, 8.7 s elapsed).
+
+# The examples under R CMD check --as-cran
+
+`--as-cran` runs the `\donttest` examples too, so every example has to
+run. The first checks of the tarball (#1285 at 6ad01da9) failed on two
+examples and warned on the help pages:
+
+- `compartmental_fit`: model 2 has 55 parameters, more than the 30 cells
+  of the six-year triangle the example used, and cannot be fitted on fewer
+  than nine origin years. The example now builds a nine-year triangle with
+  smooth paid and incurred patterns, and fits with 2 chains of 100 draws
+  (about 1.4 s).
+- `zeroinfl_fit`: the hurdle negative binomial did not converge on
+  positive counts with no overdispersion; the example's counts are now
+  overdispersed.
+- `bayes_new_year` took 7.3 s under `\donttest`; with 500 simulations it
+  runs as a plain example in about 1.2 s.
+- The usage-and-arguments WARNING: the help pages it listed had arguments
+  in their usage but not in their `@param`s (S7 constructors' `ptr`,
+  properties of fitted objects, method arguments). They are documented,
+  a method's own arguments under `...`, and four usage or example lines
+  over 100 characters are wrapped.
+
+At e6a1bea8 the 432 help topics' examples run in 5.9 s (Linux), 8.6 s
+(macOS) and 15.1 s (Windows) in total; the slowest topic,
+`fit_vine_copula`, takes 0.75 s on Linux and 2.4 s on Windows.
+
+# Check results at e6a1bea8
+
+`R CMD check --as-cran --no-manual` of the tarball, offline with an empty
+`CARGO_HOME` (cargo wrote no file there): 0 ERRORs and 0 WARNINGs on
+Linux, macOS and Windows. The NOTEs:
+
+- CRAN incoming feasibility: the source tarball is 18.5 MB, over the
+  10 MB guideline (the vendored crates). A check with CRAN's network
+  access would also say "New submission".
+- Future file timestamps, on Linux only: the check, run without a
+  network, cannot read the time from a server. It does not appear where
+  the network is up.
+
+The installed size, 69.2 MB on Linux, 56.5 MB on macOS (51.6 MB of it
+the compiled library) and 43.8 MB on Windows, is reported as INFO, not as
+a NOTE. The install took 418 s (793 s CPU) on Linux, 12 min (21 min CPU)
+on macOS and 10 min on Windows, within the two-job limit.
