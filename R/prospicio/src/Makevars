@@ -34,7 +34,7 @@ $(SHLIB): $(STATLIB)
 
 .PHONY: $(STATLIB) rust_clean
 $(STATLIB):
-	@PATH="$(PATH):$(HOME)/.cargo/bin"; export PATH; \
+	@PATH="$$PATH:$$HOME/.cargo/bin"; export PATH; \
 	if [ "$(VENDORED)" = yes ]; then \
 		echo "prospicio: building offline from the vendored crates in src/rust/vendor.tar.xz"; \
 		rm -Rf "$(CARGO_TMP)" vendor && mkdir -p "$(CARGO_TMP)" && \

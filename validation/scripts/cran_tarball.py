@@ -160,6 +160,113 @@ def prunable(crate: Path) -> set[str]:
     return {d for d in present if f"{d}/" not in joined}
 
 
+# A crate's licence and notice texts stay in the archive byte for byte,
+# whether the crate is compiled or kept as a manifest, and wherever they
+# sit: `LICENSE-MIT`, `LICENSE.txt`, `NOTICE.txt` (arrow), `LICENSE.APACHE`
+# (naga), `license-mit` (windows), `COPYRIGHT`, `UNLICENSE`, `COPYING.*`,
+# `AUTHORS`, nested ones such as `liblzma-sys/xz/COPYING.GPLv2`, any file
+# under a `LICENSES/` directory, and the manifest's `license-file`. Source
+# files whose names happen to match (objc2's `copying.rs`) are not texts.
+LICENCE_NAME = re.compile(
+    r"^(licen[cs]e|unlicen[cs]e|copying|copyright|notice|notices|authors|patents)([-._ ].*)?$", re.I
+)
+LICENCE_DIR = re.compile(r"^licen[cs]es?$", re.I)
+NOT_TEXT = {".rs", ".sh", ".py", ".c", ".h", ".cc", ".cpp", ".js", ".ts", ".toml", ".json", ".yml", ".yaml"}
+
+
+def licence_files(crate: Path) -> set[str]:
+    """The licence and notice files of an unpacked crate, as paths relative
+    to it."""
+    found = set()
+    for f in crate.rglob("*"):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(crate)
+        in_dir = any(LICENCE_DIR.match(p) for p in rel.parts[:-1])
+        if (in_dir or LICENCE_NAME.match(f.name)) and f.suffix.lower() not in NOT_TEXT:
+            found.add(rel.as_posix())
+    manifest = crate / "Cargo.toml"
+    if manifest.is_file():
+        named = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package", {}).get("license-file")
+        if isinstance(named, str) and (crate / named).is_file():
+            found.add((crate / named).resolve().relative_to(crate.resolve()).as_posix())
+    return found
+
+
+def copy_crate(src: Path, dst: Path, compiled: bool) -> None:
+    """Copy one vendored crate: all of it but its prunable directories when
+    it is compiled, else its manifest, its licence files and an empty
+    lib.rs. Either way every licence file comes along, and the checksum
+    file lists the kept files with their upstream checksums, which cargo
+    verifies when it builds."""
+    upstream = json.loads((src / ".cargo-checksum.json").read_text(encoding="utf-8"))
+    lib = None
+    if compiled:
+        drop = prunable(src)
+
+        def ignore(directory: str, names: list[str], top=src, drop=drop) -> set[str]:
+            return set(names) & drop if Path(directory) == top else set()
+        shutil.copytree(src, dst, ignore=ignore)
+    else:
+        # The manifest alone: cargo reads it to resolve the lock file,
+        # and never compiles the crate. An empty lib.rs at the path it
+        # names keeps a manifest that lists no [lib] valid.
+        dst.mkdir(parents=True)
+        shutil.copy2(src / "Cargo.toml", dst / "Cargo.toml")
+        lib = tomllib.loads((src / "Cargo.toml").read_text(encoding="utf-8")).get("lib", {}).get("path", "src/lib.rs")
+        (dst / lib).parent.mkdir(parents=True, exist_ok=True)
+        (dst / lib).write_text("")
+    for rel in sorted(licence_files(src)):
+        if not (dst / rel).is_file():
+            (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src / rel, dst / rel)
+    files = {
+        rel: digest
+        for rel, digest in upstream["files"].items()
+        if (dst / rel).is_file() and rel != lib
+    }
+    (dst / ".cargo-checksum.json").write_text(
+        json.dumps({"files": dict(sorted(files.items())), "package": upstream["package"]}), encoding="utf-8"
+    )
+
+
+def audit_archive(archive: Path, raw: Path, stubs: set[str]) -> int:
+    """Read vendor.tar.xz back and compare it with the crates cargo vendor
+    wrote: every file but a stub's empty lib.rs and the checksum files
+    equals its upstream bytes and the SHA-256 in upstream's checksum file,
+    every checksum file lists only such files, and every licence file of
+    every crate is there. Returns the number of licence files."""
+    seen: dict[str, set[str]] = {}
+    with tarfile.open(archive, mode="r:xz") as tar:
+        for m in tar:
+            if not m.isfile():
+                continue
+            crate, rel = m.name.split("/", 2)[1:]
+            data = tar.extractfile(m).read()
+            seen.setdefault(crate, set()).add(rel)
+            if rel == ".cargo-checksum.json":
+                listed = json.loads(data)["files"]
+                upstream = json.loads((raw / crate / ".cargo-checksum.json").read_text(encoding="utf-8"))
+                if json.loads(data)["package"] != upstream["package"]:
+                    sys.exit(f"{crate}: package checksum differs from upstream")
+                for f, digest in listed.items():
+                    if upstream["files"].get(f) != digest:
+                        sys.exit(f"{crate}/{f}: listed checksum is not upstream's")
+                continue
+            if crate in stubs and data == b"" and rel.endswith(".rs"):
+                continue
+            want = json.loads((raw / crate / ".cargo-checksum.json").read_text(encoding="utf-8"))["files"].get(rel)
+            if want is None or hashlib.sha256(data).hexdigest() != want or (raw / crate / rel).read_bytes() != data:
+                sys.exit(f"{crate}/{rel}: archive bytes differ from upstream")
+    n = 0
+    for crate in sorted(p.name for p in raw.iterdir() if p.is_dir()):
+        for rel in licence_files(raw / crate):
+            n += 1
+            if rel not in seen.get(crate, set()):
+                sys.exit(f"{crate}/{rel}: licence file missing from the archive")
+    return n
+
+
 # Fixed metadata for the archive's entries, so its bytes depend on the
 # files alone: 2020-01-01T00:00:00Z.
 EPOCH = 1577836800
@@ -341,31 +448,11 @@ def vendor(rust: Path, work: Path, offline: bool, reuse: Path | None) -> tuple[P
     kept, stubbed = [], []
     for d in dirs:
         pkg = by_dir[d]
-        src, dst = raw / d, out / d
-        checksum = json.loads((src / ".cargo-checksum.json").read_text())["package"]
-        if (pkg["name"], pkg["version"]) in built:
-            drop = prunable(src)
-
-            def ignore(directory: str, names: list[str], top=src, drop=drop) -> set[str]:
-                return set(names) & drop if Path(directory) == top else set()
-            shutil.copytree(src, dst, ignore=ignore)
-            kept.append(pkg)
-        else:
-            # The manifest alone: cargo reads it to resolve the lock file,
-            # and never compiles the crate. An empty lib.rs at the path it
-            # names keeps a manifest that lists no [lib] valid.
-            dst.mkdir(parents=True)
-            shutil.copy2(src / "Cargo.toml", dst / "Cargo.toml")
-            for name in ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYING"):
-                if (src / name).is_file():
-                    shutil.copy2(src / name, dst / name)
-            lib = tomllib.loads((src / "Cargo.toml").read_text(encoding="utf-8")).get("lib", {}).get("path", "src/lib.rs")
-            (dst / lib).parent.mkdir(parents=True, exist_ok=True)
-            (dst / lib).write_text("")
-            stubbed.append(pkg)
-        (dst / ".cargo-checksum.json").write_text(json.dumps({"files": {}, "package": checksum}))
+        compiled = (pkg["name"], pkg["version"]) in built
+        copy_crate(raw / d, out / d, compiled)
+        (kept if compiled else stubbed).append({**pkg, "dir": d})
     print(f"vendored crates: {len(kept)} with sources, {len(stubbed)} as manifests only")
-    return out, kept, stubbed
+    return out, raw, kept, stubbed
 
 
 def write_archive(vendor_dir: Path, dest: Path) -> None:
@@ -481,9 +568,11 @@ def build(args: argparse.Namespace) -> None:
     bootstrap(stage, rscript)
     rust = stage / "src" / "rust"
     trim_lock(rust, args.offline)
-    vendor_dir, kept, stubbed = vendor(rust, out / "work", args.offline, Path(args.reuse_vendor) if args.reuse_vendor else None)
+    vendor_dir, raw, kept, stubbed = vendor(rust, out / "work", args.offline, Path(args.reuse_vendor) if args.reuse_vendor else None)
     archive = rust / "vendor.tar.xz"
     write_archive(vendor_dir, archive)
+    licences = audit_archive(archive, raw, {p["dir"] for p in stubbed})
+    print(f"vendor.tar.xz matches upstream: every file's bytes and checksum, and {licences} licence files of {len(kept) + len(stubbed)} crates")
     (rust / "vendor-config.toml").write_text(
         '[source.crates-io]\nreplace-with = "vendored-sources"\n\n'
         '[source.vendored-sources]\ndirectory = "vendor"\n',

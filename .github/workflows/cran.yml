@@ -27,6 +27,7 @@ on:
       - "R/prospicio/.Rbuildignore"
       - "R/prospicio/R/zzz.R"
       - "validation/scripts/cran_tarball.py"
+      - "validation/scripts/test_cran_tarball.py"
       - ".github/workflows/cran.yml"
 
 permissions:
@@ -52,6 +53,10 @@ jobs:
           touch "$PROSPICIO_BOOTSTRAP_OUT/.marker"
           if Rscript bootstrap.R; then exit 1; fi
           test -f "$PROSPICIO_BOOTSTRAP_OUT/.marker"
+      # How the script copies a vendored crate: licence files kept byte for
+      # byte, the checksum file, the audit of the archive.
+      - name: Self-test of the crate copying
+        run: python3 validation/scripts/test_cran_tarball.py
       # bootstrap.R and R CMD build need base R only.
       - name: Build the CRAN tarball
         run: python3 validation/scripts/cran_tarball.py build "$RUNNER_TEMP/cran"
@@ -115,6 +120,13 @@ jobs:
       - name: R CMD check --as-cran, offline
         run: |
           tarball=$(ls tarball/prospicio_*.tar.gz)
+          # rustup's ~/.cargo/bin (%USERPROFILE%\.cargo\bin on Windows)
+          # leaves the PATH, as on a machine where rustup did not add it:
+          # configure and src/Makevars* must find cargo and rustc there
+          # themselves.
+          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/\.cargo/bin$' | paste -sd: -)
+          export PATH
+          if command -v cargo; then echo "cargo is still on the PATH"; exit 1; fi
           cmd=(python validation/scripts/cran_tarball.py check "$tarball" "$RUNNER_TEMP/check" --lib "$RLIB" -- --no-manual)
           if [ "$RUNNER_OS" = Linux ]; then
             # A network namespace with no network: the install cannot
