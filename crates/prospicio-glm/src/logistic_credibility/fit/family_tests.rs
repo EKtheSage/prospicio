@@ -367,6 +367,57 @@ fn predictive_intervals_and_coverage() {
         assert!((p.lower[i] - d.quantile(0.025).unwrap()).abs() <= 1e-12 * p.lower[i]);
         assert_eq!(p.shape[i], shape);
     }
+
+    // The Poisson: ends are the smallest counts whose distribution function,
+    // summed here term by term, reaches each tail probability.
+    let fit = LogisticCredibility::new()
+        .family(LikelihoodFamily::Poisson)
+        .fit(&counts)
+        .unwrap();
+    let p = fit.predictive(&counts, 0.9, None).unwrap();
+    assert!(p.shape.iter().all(|s| s.is_nan()));
+    for i in 0..counts.n_rows() {
+        let m = p.mean[i];
+        let end = |prob: f64| {
+            let (mut k, mut term, mut cdf) = (0.0, (-m).exp(), (-m).exp());
+            while cdf < prob {
+                k += 1.0;
+                term *= m / k;
+                cdf += term;
+            }
+            k
+        };
+        assert_eq!((p.lower[i], p.upper[i]), (end(0.05), end(0.95)), "row {i}");
+    }
+
+    // The Tweedie: the zero response trains; the lower end is 0 exactly
+    // when the atom at 0, exp(-μ^(2-p) / (φ (2-p))), exceeds the lower tail,
+    // and otherwise the distribution function reaches the tail there.
+    let ratio = ratio_panel();
+    let power = 1.5;
+    let fit = LogisticCredibility::new()
+        .family(LikelihoodFamily::Tweedie { power })
+        .dispersion(Dispersion::ByExposure)
+        .fit(&ratio)
+        .unwrap();
+    let p = fit.predictive(&ratio, 0.95, None).unwrap();
+    assert_eq!(p.target, "response");
+    let (mut zero_lower, mut positive_lower) = (0, 0);
+    for i in 0..ratio.n_rows() {
+        let (mu, phi) = (p.mean[i], 1.0 / p.shape[i]);
+        let atom = (-mu.powf(2.0 - power) / (phi * (2.0 - power))).exp();
+        let d = Tweedie::new(mu, phi, power).unwrap();
+        if atom >= 0.025 {
+            assert_eq!(p.lower[i], 0.0, "row {i}: atom {atom}");
+            zero_lower += 1;
+        } else {
+            assert!(p.lower[i] > 0.0, "row {i}");
+            assert!((d.cdf(p.lower[i]) - 0.025).abs() < 1e-6, "row {i}");
+            positive_lower += 1;
+        }
+        assert!((d.cdf(p.upper[i]) - 0.975).abs() < 1e-6, "row {i}");
+    }
+    assert!(zero_lower + positive_lower == ratio.n_rows());
 }
 
 #[test]

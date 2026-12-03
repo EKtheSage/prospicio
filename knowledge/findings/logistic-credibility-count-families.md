@@ -5,7 +5,6 @@ description: On Morris (2026) Appendix F's S1 process with every training row an
 tags: [models, credibility, logistic-credibility, poisson, tweedie, simulation]
 status: draft
 generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00Z }
-verified: { by: process:ci, at: 2026-12-03T12:00:00Z }
 sources:
   - id: paper
     resource: https://arxiv.org/abs/2606.08692
