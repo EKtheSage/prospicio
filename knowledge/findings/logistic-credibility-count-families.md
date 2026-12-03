@@ -24,10 +24,14 @@ sources:
   against `-ln K = -4.35061` and 1, `|b - 1|` below its sandwich standard
   error. Over seeds 1 to 50 the mean of `a + ln K` is -0.2125 (sd 1.240) and
   the mean `b` 1.0340 (sd 0.380, range 0.347 to 2.047); the sandwich 95%
-  interval of `b` covers 1 in 47 of 50 seeds. Only 21 of 50 seeds meet
-  `|b - 1| < 0.2` and `|a + ln K| < 1`, against the pre-registered 40:
-  the estimator is centred on the truth but one S1 panel, with its small
-  exposures, identifies `b` only to about ±0.4. The gamma fit of #1234 on
+  interval of `b` covers 1 in 47 of 50 seeds. A stricter criterion that
+  #1235's PR added beyond the issue's simulation requirement, at least
+  40 of 50 seeds each within `|b - 1| < 0.2` and `|a + ln K| < 1`, is
+  not met: 21 of 50. The estimator is centred on the truth but one S1
+  panel, with its small exposures, identifies `b` only to about ±0.4. An
+  independent review's estimates on panels of increasing size broadly
+  approach (-4.351, 1), consistent with recovery; that is not a proof of
+  consistency. The gamma fit of #1234 on
   the positive outcomes alone met the thresholds on 2 of 8
   seeds.[^paper][^test]
 * **S2, estimated decay against none.** With ψ uniform on [0.1, 0.6] and a

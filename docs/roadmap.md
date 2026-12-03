@@ -729,8 +729,8 @@ what it is aiming for by v1.0.
   (Rust, Python and R, #1234).
   Logistic credibility gamma, Tweedie, Poisson and negative-binomial
   likelihoods, dispersion by exposure, plug-in predictive intervals and
-  held-out coverage, and profile-likelihood intervals (Rust, Python and
-  R, #1235).
+  held-out coverage, and profile-likelihood intervals; the Tweedie
+  distribution near power 2 (Rust, Python and R, #1235).
 - **Next:** logistic credibility NUTS fit (#1236);
   survival models remain parked with claim-level reserving (the user's
   decision of 2026-10-29).
