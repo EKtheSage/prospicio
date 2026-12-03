@@ -137,6 +137,21 @@ sources:
   complement 25% off the history, or an estimated complement, keeps the
   column. With one usable lag a fixed decay at logit 0 is the model without
   decay: 0.5237002 on 1 df, no boundary, whichever fit carries it.[^test]
+* **Constancy is a property of the row, not of the part.** A free
+  coefficient whose design entry is 0 on a row cannot move it. With the
+  complement intercept fixed at 0, a free `complement.band:Mid` and every
+  Small training row's one lag set to 1, the Small complement is
+  `exp(0) = 1` throughout the family, equal to the rate, so a free
+  `z.band:Small` moves no mean; judged by whole part it counted 2 df for an
+  unchanged statistic (35.4521 on the panel's ratios, 36.2638 on a decaying
+  signal: p 1.72e-9 reported as 1.33e-8). The test now reads each row's
+  design entries as the fit evaluates them and refuses the column; a free
+  `complement.band:Small` (Small complement 1.416) keeps it, as does a free
+  decay intercept against a decay whose intercept is fixed and only its Mid
+  column free. A standardised continuous feature is exactly 0 only at the
+  training mean bit for bit: on the eight-account panel the Small accounts
+  training in 2003 alone sit at the mean period, and a free `period` column
+  there is refused the same way.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

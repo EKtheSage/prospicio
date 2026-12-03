@@ -805,6 +805,23 @@ struct EstimationRow {
     /// `NaN` without history).
     fitted_complement: f64,
     fitted_experience: f64,
+    /// Whether the complement's and the decay's linear predictors can move
+    /// on this row within the fit's family ([`predictor_varies`]).
+    complement_varies: bool,
+    decay_varies: bool,
+}
+
+/// Whether a linear predictor can take more than one value on a row within
+/// a fit's family: whether a free coefficient has a design entry other than
+/// exactly 0 there (an undefined entry counts as one). `x` is the row's
+/// design entries as the fit evaluates them, in coefficient order, and
+/// `fixed` the fixed values of the same coefficients. Fixed coefficients are
+/// offsets, so with every free entry 0 the predictor is one constant
+/// whatever the free coefficients are.
+fn predictor_varies(x: &[f64], fixed: &[Option<f64>]) -> bool {
+    x.iter()
+        .zip(fixed)
+        .any(|(v, f)| f.is_none() && (*v != 0.0 || v.is_nan()))
 }
 
 /// Relative tolerance of the likelihood-ratio test's row comparison: the same
@@ -820,6 +837,7 @@ fn estimation_rows(
     obj: &Objective<'_>,
     components: &CredibilityComponents,
 ) -> Vec<EstimationRow> {
+    let layout = &obj.layout;
     let mut rows: Vec<EstimationRow> = obj
         .rows
         .iter()
@@ -848,6 +866,14 @@ fn estimation_rows(
             band: panel.exposure_band_indices()[i],
             fitted_complement: components.complement[i],
             fitted_experience: components.experience[i],
+            complement_varies: predictor_varies(
+                &obj.prep.xc[i * layout.n_c..(i + 1) * layout.n_c],
+                &obj.fixed_values[..layout.n_c],
+            ),
+            decay_varies: predictor_varies(
+                &obj.prep.xd[i * layout.n_d..(i + 1) * layout.n_d],
+                &obj.fixed_values[layout.d_offset()..layout.d_offset() + layout.n_d],
+            ),
         })
         .collect();
     rows.sort_by(|a, b| (&a.account, a.period).cmp(&(&b.account, b.period)));
@@ -913,29 +939,25 @@ impl LogisticCredibilityFit {
         (used, bands)
     }
 
-    /// Whether every coefficient of a part is fixed, so the part is the
-    /// same throughout the fit's family (a fixed complement, or no decay,
-    /// counts as fixed).
-    fn part_fixed(&self, part: &str) -> bool {
-        let prefix = format!("{part}.");
-        self.names
-            .iter()
-            .zip(&self.fixed_mask)
-            .filter(|(n, _)| n.starts_with(&prefix))
-            .all(|(_, fixed)| *fixed)
-    }
-
     /// Whether a part's coefficients can move the mean of an estimation row
     /// somewhere in the fit's family. The complement moves every row
     /// (`Z < 1`). `Z` moves a row with a usable lag (positive exposure and a
     /// finite value), unless the complement and the historical rate are the
-    /// same constant throughout the family: then every `Z` gives that mean
-    /// (`(1 - Z) μ + Z R` or `μ^(1 - Z) R^Z`, with `R` floored at `1e-8` in
-    /// the geometric blend). The decay moves a row whose usable lags take
-    /// two or more values (in the geometric blend, one of them above the
-    /// floor), since otherwise the decayed rate is the same whatever `λ`.
-    /// Equality at the fit is used only where both sides are constants of
-    /// the family, so it holds throughout it.
+    /// same constant on that row throughout the family: then every `Z` gives
+    /// that mean (`(1 - Z) μ + Z R` or `μ^(1 - Z) R^Z`, with `R` floored at
+    /// `1e-8` in the geometric blend). The complement is constant on the row
+    /// when it is fixed or every free coefficient's design entry there is 0
+    /// ([`predictor_varies`], on the design as the fit evaluates it, so a
+    /// free band column of another band or a free continuous feature at 0
+    /// cannot move it); the rate is constant when the usable lags take one
+    /// value (in the geometric blend, or all at or below the floor), or the
+    /// decay's predictor is constant on the row in the same sense, or there
+    /// is no decay. The decay moves a row whose usable lags take two or more
+    /// values (in the geometric blend, one of them above the floor), since
+    /// otherwise the decayed rate is the same whatever `λ`; a decay level
+    /// fixed on such a row still counts, so that the levels of two fits are
+    /// compared there. Equality at the fit is used only where both sides are
+    /// constants of the family on the row, so it holds throughout it.
     fn acts(&self, part: &str, r: &EstimationRow) -> bool {
         let values: Vec<f64> = r
             .lag_exposures
@@ -953,8 +975,8 @@ impl LogisticCredibilityFit {
                 if values.is_empty() {
                     return false;
                 }
-                let complement_constant = self.part_fixed("complement");
-                let rate_constant = !rate_varies || self.part_fixed("decay");
+                let complement_constant = !r.complement_varies;
+                let rate_constant = !rate_varies || !r.decay_varies;
                 if !(complement_constant && rate_constant) {
                     return true;
                 }
@@ -2783,8 +2805,10 @@ impl LogisticCredibilityFit {
     ///   design, judged on the rows each part can move somewhere in the fit's
     ///   family (the complement every row; `Z` a row with a usable lag,
     ///   unless the complement and the historical rate are the same constant
-    ///   throughout the family; the decay a row whose usable lags take two or
-    ///   more values): a repeated column, a free coefficient of
+    ///   on that row throughout the family, judged from the row's design
+    ///   entries and the fixed coefficients, so a free column whose entry is
+    ///   0 there cannot move it; the decay a row whose usable lags take two
+    ///   or more values): a repeated column, a free coefficient of
     ///   a part that acts on no row, a free band column of a band none of
     ///   those rows has, or a free intercept with a free column for every
     ///   band of those rows. A column fixed at any value is an offset and
@@ -3417,6 +3441,27 @@ mod tests {
             let ll = model.log_likelihood(&panel, &[0.0, 1.0]).unwrap();
             assert!(ll.is_finite());
         }
+    }
+
+    #[test]
+    fn a_predictor_varies_only_through_a_free_nonzero_entry() {
+        // The intercept fixed, band Mid free, on a Small row: [1, 0].
+        assert!(!predictor_varies(&[1.0, 0.0], &[Some(0.0), None]));
+        // The same design on a Mid row.
+        assert!(predictor_varies(&[1.0, 1.0], &[Some(0.0), None]));
+        // A free continuous feature at exactly 0 (the training mean) cannot
+        // move the row; one a step away can, and so can a free intercept.
+        assert!(!predictor_varies(&[1.0, 0.0], &[Some(0.3), None]));
+        assert!(predictor_varies(&[1.0, -1e-300], &[Some(0.3), None]));
+        assert!(predictor_varies(&[1.0, 0.0], &[None, Some(0.0)]));
+        // An undefined entry is not taken for 0; fixed entries are offsets
+        // whatever their values; an empty design is a constant.
+        assert!(predictor_varies(&[f64::NAN], &[None]));
+        assert!(!predictor_varies(
+            &[f64::NAN, 2.0],
+            &[Some(1.0), Some(-1.0)]
+        ));
+        assert!(!predictor_varies(&[], &[]));
     }
 
     #[test]

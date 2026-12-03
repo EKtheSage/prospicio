@@ -462,6 +462,74 @@ def test_likelihood_ratio_test_judges_inertness_over_the_family():
         )
 
 
+def test_likelihood_ratio_test_judges_inertness_row_by_row():
+    # Every Small training row has one lag of 1.
+    mask = [y > 2000 for y in PERIODS]
+    labels = ExperiencePanel(ACCOUNTS, PERIODS, EXPOSURE, RATIOS, mask, max_lags=1).exposure_band_labels
+    small = [i for i in range(40) if labels[i] == "Small" and PERIODS[i] > 2000]
+    y = list(RATIOS)
+    for i in small:
+        y[i - 1] = 1.0
+    q = ExperiencePanel(ACCOUNTS, PERIODS, EXPOSURE, y, mask, max_lags=1)
+    opts = dict(
+        n_starts=3, weight_exponent=0.0, bounds={"log_shape": (-5.0, 12.0), "decay_level": (-6.0, math.inf)},
+        z_features=["intercept"], decay_features=None,
+    )
+
+    def fit(band, z=("intercept",), **fixed):
+        return LogisticCredibility(**dict(
+            opts, complement_features=["intercept", f"band:{band}"], z_features=list(z),
+            fixed={"complement.intercept": 0.0, **fixed},
+        )).fit(q)
+
+    # A free complement.band:Mid with the intercept fixed at 0 leaves the
+    # complement of every Small row at exp(0) = 1, the rate there, so a free
+    # z.band:Small moves no mean and is refused.
+    full, null = fit("Mid"), fit("Mid", **{"z.intercept": 0.0})
+    lr = full.likelihood_ratio_test(null)
+    assert lr["df"] == 1 and lr["boundary"] is True
+    assert lr["statistic"] == pytest.approx(35.4521031195, abs=1e-6)
+    assert lr["p_value"] == pytest.approx(2.6139998786772e-9, rel=1e-6)
+    extra = fit("Mid", z=("intercept", "band:Small"))
+    assert all(extra.components["complement"][i] == 1.0 for i in small)
+    assert all(extra.components["experience"][i] == 1.0 for i in small)
+    for a, b, which in ((extra, null, "full"), (extra, full, "full"), (full, extra, "restricted")):
+        with pytest.raises(ValueError, match=f"{which} fit is aliased \\(z.band:Small is free"):
+            a.likelihood_ratio_test(b)
+    # Control: a free complement.band:Small moves the Small complement off
+    # the rate, so the column acts.
+    null = fit("Small", **{"z.intercept": 0.0})
+    lr = fit("Small").likelihood_ratio_test(null)
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(55.356422090650, abs=1e-6)
+    assert fit("Small", z=("intercept", "band:Small")).likelihood_ratio_test(null)["df"] == 2
+
+    # A decay with a fixed intercept and a free Mid column is one lambda on
+    # the Small rows: with the complement fixed at their decayed rate, a free
+    # z.band:Small is refused; a free decay intercept makes it act.
+    later = [p > 2001 for p in PERIODS]
+    q3 = ExperiencePanel(ACCOUNTS, PERIODS, EXPOSURE, RATIOS, later, max_lags=3)
+    small3 = [i for i in range(40) if q3.exposure_band_labels[i] == "Small" and later[i]]
+    rate = LogisticCredibility(**dict(
+        opts, complement_features=["intercept"], decay_features=["intercept"], fixed={"decay.intercept": 0.5},
+    )).fit(q3).components["experience"]
+    matched = [rate[i] if i in small3 else 0.75 for i in range(40)]
+
+    def decayed(z=("intercept",), **fixed):
+        return LogisticCredibility(**dict(
+            opts, complement="fixed", z_features=list(z), decay_features=["intercept", "band:Mid"], fixed=fixed,
+        )).fit(q3, fixed_complement=matched)
+
+    pinned = {"decay.intercept": 0.5}
+    null = decayed(**pinned, **{"z.intercept": 0.0})
+    assert decayed(**pinned).likelihood_ratio_test(null)["df"] == 1
+    with pytest.raises(ValueError, match="full fit is aliased \\(z.band:Small is free"):
+        decayed(("intercept", "band:Small"), **pinned).likelihood_ratio_test(null)
+    assert decayed(("intercept", "band:Small")).likelihood_ratio_test(
+        decayed(**{"z.intercept": 0.0})
+    )["df"] == 2
+
+
 def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
     # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
     rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),

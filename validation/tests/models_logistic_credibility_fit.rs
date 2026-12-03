@@ -338,6 +338,16 @@ fn small_panel_trained(train: impl Fn(&str, i64) -> bool, bands: usize) -> Exper
 
 /// As [`small_panel_trained`], with `lags` lags of history.
 fn small_panel_lags(train: impl Fn(&str, i64) -> bool, bands: usize, lags: usize) -> ExperiencePanel {
+    small_panel_ratios(train, bands, lags, &SMALL_RATIOS)
+}
+
+/// As [`small_panel_lags`], with other ratios.
+fn small_panel_ratios(
+    train: impl Fn(&str, i64) -> bool,
+    bands: usize,
+    lags: usize,
+    ratios: &[f64],
+) -> ExperiencePanel {
     let accounts: Vec<String> = (0..40)
         .map(|i| ["A", "B", "C", "D", "E", "F", "G", "H"][i / 5].to_string())
         .collect();
@@ -347,7 +357,7 @@ fn small_panel_lags(train: impl Fn(&str, i64) -> bool, bands: usize, lags: usize
         &accounts,
         &periods,
         &SMALL_EXPOSURE,
-        &SMALL_RATIOS,
+        ratios,
         ExperienceInput::Ratio,
         &is_train,
         ExperiencePanelOptions::new().max_lags(lags).exposure_bands(bands),
@@ -919,6 +929,163 @@ fn logistic_credibility_likelihood_ratio_test_judges_inertness_over_the_family()
     assert!(err.contains("fixes at λ = 1"), "{err}");
     let lr = scalar.fit(&three_lags).unwrap().likelihood_ratio_test(&no_decay.fit(&three_lags).unwrap()).unwrap();
     assert!(lr.boundary && lr.df == 1);
+}
+
+/// Whether `Z` can act is judged row by row from the design entries the fit
+/// evaluates and its fixed coefficients: a free column whose entry is 0 on a
+/// row (another band's indicator, or a continuous feature at its training
+/// mean) cannot move that row's complement or decay.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_judges_inertness_row_by_row() {
+    let mut bounds = LogisticCredibilityBounds::default();
+    bounds.set("log_shape", (-5.0, 12.0)).unwrap();
+    bounds.set("decay_level", (-6.0, f64::INFINITY)).unwrap();
+    let base = LogisticCredibility::new()
+        .starts(3, 48)
+        .weight_exponent(0.0)
+        .bounds(bounds)
+        .z_features(FeatureDesign::intercept_only())
+        .decay_features(None);
+    let small_z = FeatureDesign::new(true, vec![CredibilityFeature::ExposureBand(0)]);
+    let err_of = |full: &LogisticCredibilityFit, restricted: &LogisticCredibilityFit| {
+        full.likelihood_ratio_test(restricted).unwrap_err().to_string()
+    };
+    let aliased_small = "fit is aliased (z.band:Small is free but no estimation row that the z part acts on has that band)";
+    let train = |_: &str, p: i64| p > 2000;
+    let bands = small_panel_lags(train, 3, 1).exposure_band_indices().to_vec();
+    let small: Vec<usize> = (0..40).filter(|&i| bands[i] == Some(0) && i % 5 > 0).collect();
+    assert_eq!(small.len(), 12);
+    // The one lag of every Small training row is 1.
+    let lag_one = |mut y: Vec<f64>| {
+        for &i in &small {
+            y[i - 1] = 1.0;
+        }
+        y
+    };
+
+    // The complement has its intercept fixed at 0 and a free Mid column: on
+    // a Small row it is exp(0) = 1 throughout the family, as is the rate, so
+    // `Z` cannot move it and a free z.band:Small is refused. With a free
+    // Small column instead the complement moves there and the column acts.
+    let complement = |band: usize| {
+        base.clone()
+            .complement(Complement::LogLinear(FeatureDesign::new(
+                true,
+                vec![CredibilityFeature::ExposureBand(band)],
+            )))
+            .fix("complement.intercept", 0.0)
+    };
+    // (panel ratios, complement band, LR on 1 df, its p-value, boundary)
+    let mut signal = vec![0.0; 40];
+    for (j, start) in [0.7, 1.5, 0.6, 1.35, 0.66, 1.45, 0.68, 1.6].into_iter().enumerate() {
+        signal[5 * j] = start;
+        for k in 1..5 {
+            signal[5 * j + k] = 1.0 + 0.8 * (signal[5 * j + k - 1] - 1.0) + 0.028 * (((k + 1) * (j + 1)) as f64).cos();
+        }
+    }
+    let cases = [
+        (lag_one(SMALL_RATIOS.to_vec()), 1, 35.4521031195, 2.6139998786772e-9, true),
+        (lag_one(signal), 1, 36.2638460169, 1.7233130012581e-9, false),
+        (lag_one(SMALL_RATIOS.to_vec()), 0, 55.356422090650, 1.0054085117663e-13, false),
+    ];
+    for (ratios, band, statistic, p_value, boundary) in cases {
+        let panel = small_panel_ratios(train, 3, 1, &ratios);
+        let model = complement(band);
+        let full = model.fit(&panel).unwrap();
+        let null = model.clone().fix("z.intercept", 0.0).fit(&panel).unwrap();
+        let lr = full.likelihood_ratio_test(&null).unwrap();
+        assert_eq!(lr.df, 1, "band {band}");
+        assert!((lr.statistic - statistic).abs() < 1e-6, "band {band}: {}", lr.statistic);
+        assert!((lr.p_value - p_value).abs() < 1e-6 * p_value, "band {band}: {}", lr.p_value);
+        assert_eq!(lr.boundary, boundary, "band {band}");
+        let extra = model.clone().z_features(small_z.clone()).fit(&panel).unwrap();
+        let fitted = extra.components();
+        for &i in &small {
+            assert_eq!(fitted.experience[i], 1.0, "row {i}");
+        }
+        if band == 1 {
+            for &i in &small {
+                assert_eq!(fitted.complement[i], 1.0, "row {i}");
+            }
+            assert!((extra.log_likelihood() - full.log_likelihood()).abs() < 1e-8);
+            assert!(err_of(&extra, &null).contains(&format!("full {aliased_small}")));
+            assert!(err_of(&extra, &full).contains(&format!("full {aliased_small}")));
+            assert!(err_of(&full, &extra).contains(&format!("restricted {aliased_small}")));
+        } else {
+            assert!(small.iter().all(|&i| (fitted.complement[i] - 1.0).abs() > 0.1));
+            assert_eq!(extra.likelihood_ratio_test(&null).unwrap().df, 2);
+            assert_eq!(extra.likelihood_ratio_test(&full).unwrap().df, 1);
+        }
+    }
+
+    // A free continuous feature at exactly 0 on every Small row: the Small
+    // accounts train only in 2003, the training mean of the period, so the
+    // standardised period is 0 there and a free period column cannot move
+    // their complement. A free log exposure, not 0 there, can.
+    let mid_year = |a: &str, p: i64| if matches!(a, "A" | "D" | "G") { p == 2003 } else { p > 2001 };
+    let mut y = SMALL_RATIOS.to_vec();
+    let panel = small_panel_ratios(mid_year, 3, 1, &y);
+    let small_2003: Vec<usize> = (0..40).filter(|&i| panel.exposure_band_indices()[i] == Some(0) && panel.is_train()[i]).collect();
+    assert_eq!(small_2003, vec![3, 18, 33]);
+    for &i in &small_2003 {
+        y[i - 1] = 1.0;
+    }
+    let panel = small_panel_ratios(mid_year, 3, 1, &y);
+    for &i in &small_2003 {
+        assert_eq!(panel.period_std()[i], 0.0, "row {i}");
+    }
+    let continuous = |feature: CredibilityFeature| {
+        base.clone()
+            .complement(Complement::LogLinear(FeatureDesign::new(true, vec![feature])))
+            .fix("complement.intercept", 0.0)
+    };
+    let model = continuous(CredibilityFeature::Period);
+    let null = model.clone().fix("z.intercept", 0.0).fit(&panel).unwrap();
+    assert_eq!(model.fit(&panel).unwrap().likelihood_ratio_test(&null).unwrap().df, 1);
+    let extra = model.clone().z_features(small_z.clone()).fit(&panel).unwrap();
+    assert!(err_of(&extra, &null).contains(&format!("full {aliased_small}")));
+    let model = continuous(CredibilityFeature::LogExposure);
+    let null = model.clone().fix("z.intercept", 0.0).fit(&panel).unwrap();
+    let extra = model.clone().z_features(small_z.clone()).fit(&panel).unwrap();
+    assert_eq!(extra.likelihood_ratio_test(&null).unwrap().df, 2);
+
+    // A decay with its intercept fixed and a free Mid column is one `λ` on
+    // the Small rows, so their decayed rate over three lags is a constant
+    // of the family; with a fixed complement equal to it there, a free
+    // z.band:Small is refused. A free decay intercept moves the rate on the
+    // Small rows, and the column acts.
+    let later = |_: &str, p: i64| p > 2001;
+    let three = small_panel_lags(later, 3, 3);
+    let train3: Vec<usize> = (0..40).filter(|&i| three.is_train()[i] && three.exposure_band_indices()[i] == Some(0)).collect();
+    let decay = |fixed: bool| {
+        let model = base.clone().decay_features(Some(FeatureDesign::new(true, vec![CredibilityFeature::ExposureBand(1)])));
+        if fixed { model.fix("decay.intercept", 0.5) } else { model }
+    };
+    let rate = base
+        .clone()
+        .decay_features(Some(FeatureDesign::intercept_only()))
+        .fix("decay.intercept", 0.5)
+        .fit(&three)
+        .unwrap()
+        .components()
+        .experience
+        .clone();
+    let mut matched = vec![0.75; 40];
+    for &i in &train3 {
+        matched[i] = rate[i];
+    }
+    let fixed_complement = |model: LogisticCredibility| model.complement(Complement::Fixed(matched.clone()));
+    let null = fixed_complement(decay(true)).fix("z.intercept", 0.0).fit(&three).unwrap();
+    let full = fixed_complement(decay(true)).fit(&three).unwrap();
+    assert_eq!(full.likelihood_ratio_test(&null).unwrap().df, 1);
+    let extra = fixed_complement(decay(true)).z_features(small_z.clone()).fit(&three).unwrap();
+    for &i in &train3 {
+        assert!((extra.components().experience[i] - rate[i]).abs() <= 1e-15 * rate[i], "row {i}");
+    }
+    assert!(err_of(&extra, &null).contains(&format!("full {aliased_small}")));
+    let null = fixed_complement(decay(false)).fix("z.intercept", 0.0).fit(&three).unwrap();
+    let extra = fixed_complement(decay(false)).z_features(small_z.clone()).fit(&three).unwrap();
+    assert_eq!(extra.likelihood_ratio_test(&null).unwrap().df, 2);
 }
 
 /// What defines the two likelihoods is compared, not metadata the models do

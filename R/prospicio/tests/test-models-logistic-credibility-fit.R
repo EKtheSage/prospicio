@@ -240,6 +240,61 @@ for (pair in list(
   near(t$p_value, 0.4692675437, rel = 0, abs = 1e-9)
 }
 expect_error_like(logistic_credibility_lrt(dfix(), ofit()), "decay.intercept is free")
+# Row by row: a free complement.band:Mid with the intercept fixed at 0 leaves
+# the complement of every Small row at exp(0) = 1, their one lag's rate, so a
+# free z.band:Small is refused; a free complement.band:Small makes it act.
+y_one <- ratios
+y_one[small_rows - 1] <- 1
+row_panel <- experience_panel(accounts, periods, exposure, y_one, is_train = periods > 2000, max_lags = 1)
+rowfit <- function(band, z = "intercept", fix = NULL) {
+  logistic_credibility(row_panel, n_starts = 3, weight_exponent = 0,
+    bounds = list(log_shape = c(-5, 12), decay_level = c(-6, Inf)),
+    complement_features = c("intercept", paste0("band:", band)), z_features = z, decay_features = NULL,
+    fixed = c(complement.intercept = 0, fix))
+}
+row_full <- rowfit("Mid")
+row_null <- rowfit("Mid", fix = c(z.intercept = 0))
+t <- logistic_credibility_lrt(row_full, row_null)
+stopifnot(t$df == 1, isTRUE(t$boundary))
+near(t$statistic, 35.4521031195, rel = 0, abs = 1e-6)
+near(t$p_value, 2.6139998786772e-9, rel = 1e-6, abs = 0)
+row_extra <- rowfit("Mid", z = c("intercept", "band:Small"))
+stopifnot(all(row_extra$components$complement[small_rows] == 1),
+          all(row_extra$components$experience[small_rows] == 1))
+expect_error_like(logistic_credibility_lrt(row_extra, row_null), "full fit is aliased (z.band:Small is free")
+expect_error_like(logistic_credibility_lrt(row_extra, row_full), "full fit is aliased (z.band:Small is free")
+expect_error_like(logistic_credibility_lrt(row_full, row_extra), "restricted fit is aliased (z.band:Small is free")
+row_null <- rowfit("Small", fix = c(z.intercept = 0))
+t <- logistic_credibility_lrt(rowfit("Small"), row_null)
+stopifnot(t$df == 1)
+near(t$statistic, 55.356422090650, rel = 0, abs = 1e-6)
+stopifnot(logistic_credibility_lrt(rowfit("Small", z = c("intercept", "band:Small")), row_null)$df == 2)
+# A decay with a fixed intercept and a free Mid column is one lambda on the
+# Small rows: with the complement fixed at their decayed rate, a free
+# z.band:Small is refused; a free decay intercept makes it act.
+later <- experience_panel(accounts, periods, exposure, ratios, is_train = periods > 2001, max_lags = 3)
+later_small <- which(later$exposure_band_labels == "Small" & periods > 2001)
+dfit <- function(..., z = "intercept", decay = "intercept", comp = NULL) {
+  args <- list(later, n_starts = 3, weight_exponent = 0,
+    bounds = list(log_shape = c(-5, 12), decay_level = c(-6, Inf)),
+    z_features = z, decay_features = decay, ...)
+  if (is.null(comp)) args$complement_features <- "intercept"
+  else args <- c(args, list(complement = "fixed", fixed_complement = comp))
+  do.call(logistic_credibility, args)
+}
+rate <- dfit(fixed = c(decay.intercept = 0.5))$components$experience
+matched3 <- rep(0.75, 40)
+matched3[later_small] <- rate[later_small]
+mid_decay <- c("intercept", "band:Mid")
+null3 <- dfit(decay = mid_decay, comp = matched3, fixed = c(decay.intercept = 0.5, z.intercept = 0))
+stopifnot(logistic_credibility_lrt(
+  dfit(decay = mid_decay, comp = matched3, fixed = c(decay.intercept = 0.5)), null3)$df == 1)
+expect_error_like(logistic_credibility_lrt(
+  dfit(decay = mid_decay, comp = matched3, z = c("intercept", "band:Small"), fixed = c(decay.intercept = 0.5)),
+  null3), "full fit is aliased (z.band:Small is free")
+stopifnot(logistic_credibility_lrt(
+  dfit(decay = mid_decay, comp = matched3, z = c("intercept", "band:Small")),
+  dfit(decay = mid_decay, comp = matched3, fixed = c(z.intercept = 0)))$df == 2)
 flat <- function(q, w = 1, fixed = NULL) {
   logistic_credibility(q, complement_features = "intercept", z_features = "intercept",
                        decay_features = NULL, weight_exponent = w, fixed = fixed, n_starts = 3)
