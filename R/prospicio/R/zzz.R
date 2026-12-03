@@ -22,20 +22,20 @@
 # unless RAYON_NUM_THREADS says otherwise, and rayon reads that variable
 # once, when the pool starts. CRAN allows a package two cores while it is
 # checked: `R CMD check --as-cran` sets _R_CHECK_LIMIT_CORES_, and CRAN's
-# machines set OMP_THREAD_LIMIT. Under either, and only when the user has
-# not set RAYON_NUM_THREADS, the pool gets two threads, or fewer if
-# OMP_THREAD_LIMIT says so (#1276).
+# machines set OMP_THREAD_LIMIT. Only when the user has not set
+# RAYON_NUM_THREADS: under the first the pool gets two threads (fewer if
+# OMP_THREAD_LIMIT says so), and otherwise OMP_THREAD_LIMIT, when set,
+# caps it at its own value (#1276).
 limit_threads_under_check <- function() {
   if (nzchar(Sys.getenv("RAYON_NUM_THREADS"))) {
     return(invisible())
   }
   limit_cores <- Sys.getenv("_R_CHECK_LIMIT_CORES_")
   omp <- suppressWarnings(as.integer(Sys.getenv("OMP_THREAD_LIMIT")))
+  if (is.na(omp) || omp < 1L) omp <- NA_integer_
   checked <- nzchar(limit_cores) && !identical(tolower(limit_cores), "false")
-  if (checked || !is.na(omp)) {
-    n <- if (!is.na(omp) && omp >= 1L) min(2L, omp) else 2L
-    Sys.setenv(RAYON_NUM_THREADS = as.character(n))
-  }
+  n <- if (checked) min(2L, omp, na.rm = TRUE) else omp
+  if (!is.na(n)) Sys.setenv(RAYON_NUM_THREADS = as.character(n))
   invisible()
 }
 

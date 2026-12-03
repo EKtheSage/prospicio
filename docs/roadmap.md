@@ -858,8 +858,11 @@ what it is aiming for by v1.0.
    r-universe can build it without a checkout of the whole repository
    (done for `install_github`: `R/prospicio/bootstrap.R` copies the crates
    into the tarball, and CI installs it that way. r-universe needs a
-   registry repository from the user and has not been tried. CRAN still
-   needs the third-party crates vendored).
+   registry repository from the user and has not been tried. The CRAN
+   tarball vendors the third-party crates and installs offline (#1276,
+   #1285; `docs/release.md`); its `R CMD check --as-cran` still reports
+   the package's own example and documentation findings, and the
+   submission is the maintainer's).
 3. Rate indication and credibility in `prospicio-pricing` (credibility
    done: limited fluctuation and Bühlmann–Straub; rate indication done,
    with premium at the current rate level and trend).
@@ -901,4 +904,5 @@ the WASM scope; the docs are published to GitHub Pages. Still open:
 
 - ~~the first release to PyPI and crates.io~~: done 2026-10-08, v0.0.1
   (PyPI `prospicio` and the 11 crates; `knowledge/environment/publishing.md`).
-  CRAN comes later.
+  CRAN comes later: the release workflow builds and checks the CRAN
+  tarball (#1276), and the maintainer submits it.

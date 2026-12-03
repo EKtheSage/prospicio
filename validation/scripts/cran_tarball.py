@@ -391,7 +391,7 @@ def write_archive(vendor_dir: Path, dest: Path) -> None:
 
 def write_authors(path: Path, kept: list[dict], stubbed: list[dict], version: str) -> list[str]:
     def entry(p: dict) -> list[str]:
-        authors = ", ".join(a.split(" <")[0] for a in p.get("authors") or []) or "the crate's authors (none listed in its manifest)"
+        authors = ", ".join(a.split(" <")[0] for a in p.get("authors") or []) or "not listed in its manifest; the contributors named in its repository"
         lines = [f"{p['name']} {p['version']}", f"  Authors: {authors}", f"  License: {p.get('license') or p.get('license-file') or 'not given'}"]
         if p.get("repository"):
             lines.append(f"  Repository: {p['repository']}")
