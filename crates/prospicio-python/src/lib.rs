@@ -31,6 +31,7 @@ mod esg;
 mod excess;
 mod experience;
 mod grouped_fit;
+mod logistic_credibility;
 mod models;
 mod multivariate;
 mod natural;
@@ -153,6 +154,11 @@ mod prospicio_native {
     #[pymodule_export]
     use super::grouped_fit::{
         PyGroupedFit, PyLevDistanceFit, fit_grouped, fit_lev_distance, grouped_goodness_of_fit,
+    };
+    #[pymodule_export]
+    use super::logistic_credibility::{
+        PyExperiencePanel, PyPanelStandardization, calibration_slope, score_predictions,
+        signal_check, weighted_mse,
     };
     #[pymodule_export]
     use super::models::{

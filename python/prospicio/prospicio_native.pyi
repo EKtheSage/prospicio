@@ -17151,6 +17151,293 @@ class Expense:
         """
 
 @final
+class ExperiencePanel:
+    """
+    Account-period experience panel for logistic credibility with temporal decay
+    (Morris 2026).
+    
+    Builds strictly time-aligned lookback lags ``t - 1 .. t - max_lags``, keeps
+    ratio, loss-amount and claim-count inputs distinct, distinguishes missing
+    periods from explicit zero-loss years, retains one-lag observations and
+    zero-exposure rows, and fits all standardisation constants and exposure-band
+    breaks on explicit training rows only.
+    
+    Parameters
+    ----------
+    accounts : list of str
+        Account identifier per row.
+    periods : list of int
+        Integer period (e.g. accident year) per row.
+    exposure : array-like of float
+        Non-negative exposure per row.
+    values : array-like of float
+        Observed loss ratio, loss amount or claim count per row, interpreted
+        according to ``input``.
+    is_train : list of bool
+        Explicit training-row indicator controlling which rows enter training
+        standardisation, exposure bands and training-only period means. Lags
+        ``t - k`` read all earlier observations of the same account present in
+        the table (e.g. pre-training warmup years with ``is_train=False``); omit
+        concealed earlier outcomes from the training table if running a
+        nonchronological within-account holdout.
+    input : {"ratio", "amount", "count"}, default "ratio"
+        Semantic kind of ``values``.
+    max_lags : int, default 7
+        Maximum lookback lag ``W``.
+    calendar_normalization : bool or {"none", "training_only", "retrospective"}, default False
+        Calendar-period normalisation mode. ``False`` / ``"none"`` disables
+        normalisation; ``True`` / ``"training_only"`` fits period means strictly
+        from training rows and reuses them for known periods (requiring explicit
+        ``period_means`` for non-training or future periods); ``"retrospective"``
+        explicitly enables Morris (2026, Section 3.1) Option B across all rows
+        in the panel.
+    exposure_bands : int, default 3
+        Number of account-size exposure bands (default 3 = terciles).
+    period_means : dict of int to float, optional
+        Optional explicit period normalisers extending or overriding fitted
+        means when ``calendar_normalization`` is active.
+    
+    Examples
+    --------
+    >>> from prospicio.credibility import ExperiencePanel
+    >>> panel = ExperiencePanel(
+    ...     ["A", "A", "B", "B"],
+    ...     [2020, 2021, 2020, 2021],
+    ...     [100.0, 120.0, 300.0, 320.0],
+    ...     [60.0, 72.0, 240.0, 256.0],
+    ...     [False, True, False, True],
+    ...     input="amount",
+    ...     max_lags=3,
+    ... )
+    >>> panel.n_rows
+    4
+    """
+    def __new__(cls, /, accounts: Sequence[str], periods: Sequence[int], exposure: Incomplete |Sequence[float], values: Incomplete |Sequence[float], is_train: Sequence[bool], input: str = "ratio", max_lags: int = 7, calendar_normalization: Any |None = None, exposure_bands: int = 3, period_means: dict[int, float] |None = None) -> ExperiencePanel: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def account_mean_exposure(self, /) -> list[float]:
+        """
+        Account-level mean exposure (training mean, or as-of mean over
+        ``period <= t`` for unseen accounts).
+        """
+    @property
+    def accounts(self, /) -> list[str]:
+        """
+        Account identifiers, one per row.
+        """
+    @property
+    def calendar_normalization(self, /) -> str:
+        """
+        Calendar-period normalisation mode (``"none"``, ``"training_only"`` or ``"retrospective"``).
+        """
+    @property
+    def counts(self, /) -> list[float] |None:
+        """
+        Raw claim counts when ``input == "count"``, else ``None``.
+        """
+    @property
+    def cv(self, /) -> list[float]:
+        """
+        Rolling sample CV of raw lag ratios per row (``NaN`` when fewer than 2
+        positive-exposure lags exist or their mean is not positive).
+        """
+    @property
+    def cv_std(self, /) -> list[float]:
+        """
+        Training-standardised ``cv`` per row.
+        """
+    def ewma_experience(self, /, decay: float) -> list[float]:
+        """
+        Arithmetic exposure-weighted EWMA experience for scalar decay ``decay``
+        in ``[0, 1]``.
+        """
+    @property
+    def exposure(self, /) -> list[float]:
+        """
+        Exposure per row.
+        """
+    @property
+    def exposure_band_labels(self, /) -> list[str]:
+        """
+        Exposure band label per row (``""`` if undefined).
+        """
+    @property
+    def exposure_weight(self, /) -> list[float]:
+        """
+        Mean-1 exposure case weight ``exposure / mean_train(exposure)`` per row.
+        """
+    @property
+    def input(self, /) -> str:
+        """
+        Input semantic kind (``"ratio"``, ``"amount"`` or ``"count"``).
+        """
+    @property
+    def is_train(self, /) -> list[bool]:
+        """
+        Training-row indicator per row.
+        """
+    @property
+    def lag_count(self, /) -> list[int]:
+        """
+        Positive-exposure lag count ``W_i`` in ``1..=max_lags`` per row.
+        """
+    @property
+    def lag_count_std(self, /) -> list[float]:
+        """
+        Training-standardised ``lag_count`` per row.
+        """
+    @property
+    def lag_exposures(self, /) -> Incomplete:
+        """
+        Read-only ``(n_rows, max_lags)`` NumPy array of time-aligned lag exposures.
+        """
+    @property
+    def lag_losses(self, /) -> Incomplete:
+        """
+        Read-only ``(n_rows, max_lags)`` NumPy array of time-aligned lag losses.
+        """
+    @property
+    def lag_present(self, /) -> list[list[bool]]:
+        """
+        ``(n_rows, max_lags)`` boolean matrix of lag presence.
+        """
+    @property
+    def lag_ratios(self, /) -> Incomplete:
+        """
+        Read-only ``(n_rows, max_lags)`` NumPy array of unnormalised lag ratios.
+        """
+    @property
+    def lag_responses(self, /) -> Incomplete:
+        """
+        Read-only ``(n_rows, max_lags)`` NumPy array of modelling-scale lag ratios.
+        """
+    @property
+    def log_account_mean_exposure_std(self, /) -> list[float]:
+        """
+        Training-standardised ``log(account_mean_exposure)`` per row.
+        """
+    @property
+    def log_exposure_std(self, /) -> list[float]:
+        """
+        Training-standardised ``log(exposure)`` per row.
+        """
+    @property
+    def log_lookback_exposure_std(self, /) -> list[float]:
+        """
+        Training-standardised ``log(lookback_exposure)`` per row (``NaN`` at zero lookback).
+        """
+    @property
+    def lookback_exposure(self, /) -> list[float]:
+        """
+        Lookback exposure ``E_tilde_it`` per row.
+        """
+    @property
+    def max_lags(self, /) -> int:
+        """
+        Maximum lookback lag ``W``.
+        """
+    @property
+    def n_rows(self, /) -> int:
+        """
+        Number of rows in the panel.
+        """
+    @property
+    def past_average(self, /) -> list[float]:
+        """
+        Flat (``decay = 1``) exposure-weighted past average on the modelling scale.
+        """
+    @property
+    def past_raw_average(self, /) -> list[float]:
+        """
+        Flat exposure-weighted past average on the raw unnormalised scale.
+        """
+    @property
+    def period_means(self, /) -> dict[int, float]:
+        """
+        Exposure-weighted portfolio mean per period (empty when unnormalised).
+        """
+    @property
+    def period_std(self, /) -> list[float]:
+        """
+        Training-standardised ``period`` per row.
+        """
+    @property
+    def periods(self, /) -> list[int]:
+        """
+        Integer periods, one per row.
+        """
+    @property
+    def prior_periods(self, /) -> list[int]:
+        """
+        Total prior positive-exposure periods before ``period`` per row.
+        """
+    @property
+    def prior_periods_std(self, /) -> list[float]:
+        """
+        Training-standardised ``prior_periods`` per row.
+        """
+    @property
+    def raw_losses(self, /) -> list[float]:
+        """
+        Derived loss or claim totals per row.
+        """
+    @property
+    def raw_ratios(self, /) -> list[float]:
+        """
+        Unnormalised loss ratios or claim rates per row.
+        """
+    @property
+    def raw_values(self, /) -> list[float]:
+        """
+        Original input values as supplied.
+        """
+    @property
+    def response(self, /) -> list[float]:
+        """
+        Modelling-scale response per row (``raw_ratio / period_mean`` when
+        calendar-normalised, else ``raw_ratio``).
+        """
+    @property
+    def row_period_means(self, /) -> list[float]:
+        """
+        Per-row period normaliser (all ``1.0`` when unnormalised).
+        """
+    def score_new(self, /, accounts: Sequence[str], periods: Sequence[int], exposure: Incomplete |Sequence[float], values: Incomplete |Sequence[float], input: str |None = None, period_means: dict[int, float] |None = None) -> ExperiencePanel:
+        """
+        Build a panel for new observations (including unseen accounts) using
+        this panel's frozen training standardisation constants.
+        
+        Time-aligned lags ``t - k`` are recomputed strictly from the caller-
+        supplied rows (any prior training or historical observations needed as
+        lags must be supplied by the caller). Including an earlier known
+        observation makes it available as a lag; omitting a withheld observation
+        leaves that calendar lag missing (``lag_present = False``,
+        ``lag_ratio = NaN``) without shifting older lags.
+        
+        Parameters
+        ----------
+        accounts : list of str
+        periods : list of int
+        exposure : array-like of float
+        values : array-like of float
+        input : {"ratio", "amount", "count"}, optional
+            Defaults to this panel's input kind.
+        period_means : dict of int to float, optional
+            Optional explicit period normalisers extending or overriding the
+            stored training period means when ``calendar_normalization`` is
+            enabled (required for unseen/future periods).
+        
+        Returns
+        -------
+        ExperiencePanel
+        """
+    @property
+    def standardization(self, /) -> PanelStandardization:
+        """
+        Stored training-only standardisation constants.
+        """
+
+@final
 class Exponential:
     """
     Exponential distribution with mean ``theta``: ``S(x) = exp(-x / theta)``,
@@ -32396,6 +32683,78 @@ class Panel:
         """
 
 @final
+class PanelStandardization:
+    """
+    Training-only standardisation constants, exposure-band boundaries and
+    per-account training mean exposures stored by :class:`ExperiencePanel`.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def account_mean_exposures(self, /) -> dict[str, float]:
+        """
+        Mapping of training account identifier to mean training exposure.
+        """
+    @property
+    def cv(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of rolling lag-ratio CV on training rows.
+        """
+    @property
+    def exposure_band_breaks(self, /) -> list[float]:
+        """
+        Exposure-band quantile boundaries on unique training accounts' mean exposures.
+        """
+    def exposure_band_name(self, /, account_mean_exposure: float) -> str |None:
+        """
+        Exposure band label for an account mean exposure, or ``None``.
+        """
+    @property
+    def exposure_band_names(self, /) -> list[str]:
+        """
+        Ordered exposure-band labels (e.g. ``["Small", "Mid", "Large"]``).
+        """
+    @property
+    def exposure_mean(self, /) -> float:
+        """
+        Mean exposure on training rows (for mean-1 case weights).
+        """
+    @property
+    def lag_count(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of effective lag count ``W_i`` on training rows.
+        """
+    @property
+    def log_account_mean_exposure(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of ``log(mean_train_exposure)`` across training accounts.
+        """
+    @property
+    def log_exposure(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of ``log(exposure)`` on training rows.
+        """
+    @property
+    def log_lookback_exposure(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of ``log(lookback_exposure)`` on training rows.
+        """
+    @property
+    def period(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of period index on training rows.
+        """
+    @property
+    def period_means(self, /) -> dict[int, float]:
+        """
+        Fitted calendar-period normalisers (empty when ``calendar_normalization`` is ``"none"``).
+        """
+    @property
+    def prior_periods(self, /) -> dict:
+        """
+        ``{"mean": ..., "sd": ...}`` of prior positive-exposure periods on training rows.
+        """
+
+@final
 class Pareto:
     """
     Single-parameter Pareto: ``P(X > x) = (t / x) ** alpha`` for ``x >= t``,
@@ -44674,6 +45033,25 @@ def calibrate_distortions(dist: Any, premium: float, assets: float |None = None,
     3.069093
     """
 
+def calibration_slope(actual: Incomplete |Sequence[float], predicted: Incomplete |Sequence[float], exposure: Incomplete |Sequence[float], bands: Sequence[str] |None = None) -> dict:
+    """
+    Exposure-weighted calibration slope (WLS regression of ``actual`` on
+    ``predicted`` with weights ``exposure``), overall and optionally by band.
+    
+    Parameters
+    ----------
+    actual : array-like of float
+    predicted : array-like of float
+    exposure : array-like of float
+    bands : list of str, optional
+        Band label per row.
+    
+    Returns
+    -------
+    dict
+        ``{"overall": {...}, "by_band": [{...}, ...]}``.
+    """
+
 def capital(pd: PredictiveDistribution, distortion: Distortion, method: str = "euler") -> Allocation:
     """
     Allocates the distortion risk measure of a portfolio's total to its
@@ -48968,6 +49346,36 @@ def schedule_trend(years: Sequence[int], trend_years: Sequence[float |None], tre
     [1.10831, 1.060596]
     """
 
+def score_predictions(accounts: Sequence[str], actual: Incomplete |Sequence[float], predicted: Incomplete |Sequence[float], exposure: Incomplete |Sequence[float], bands: Sequence[str] |None = None, reference: Incomplete |Sequence[float] |None = None, n_draws: int = 2000, level: float = 0.90, seed: int = 0) -> dict:
+    """
+    Held-out scoring on ``wMSE``, ``log-wMSE``, normalised Gini, calibration
+    slope and optional relative ``wMSE`` change versus ``reference``, overall
+    and by band, with seeded account-level pairs bootstrap percentile intervals.
+    
+    Parameters
+    ----------
+    accounts : list of str
+        Account identifier per row (resampling unit).
+    actual : array-like of float
+    predicted : array-like of float
+    exposure : array-like of float
+    bands : list of str, optional
+        Optional exposure-band label per row.
+    reference : array-like of float, optional
+        Optional comparator predictions for paired relative ``wMSE`` change.
+    n_draws : int, default 2000
+        Number of account-level bootstrap replications (0 for point estimates only).
+    level : float, default 0.90
+        Nominal percentile interval level in ``(0, 1)``.
+    seed : int, default 0
+        Reproducible RNG seed.
+    
+    Returns
+    -------
+    dict
+        ``{"overall": ..., "by_band": [...], "level": ..., "n_draws": ..., "n_accounts": ..., "seed": ...}``.
+    """
+
 def select_pair(u: Sequence[float], v: Sequence[float], families: Sequence[str] |None = None, criterion: str = "aic", independence_test: float |None = None) -> PairFit:
     """
     The best pair copula for observations ``(u, v)`` by AIC or BIC over
@@ -49118,6 +49526,24 @@ def shapley(pd: PredictiveDistribution, cost: Any) -> Allocation:
     >>> a = shapley(pd, lambda x: statistics.fmean(x) + statistics.pstdev(x))
     >>> round(sum(a.allocated) - a.total, 12)
     0.0
+    """
+
+def signal_check(panel: ExperiencePanel, training_only: bool = True) -> dict:
+    """
+    Pre-modelling historical signal check (Morris 2026, Section 3.2):
+    exposure-weighted OLS slope and ``R^2`` of next-period ratio on the flat
+    exposure-weighted past average, overall and by exposure band.
+    
+    Parameters
+    ----------
+    panel : ExperiencePanel
+    training_only : bool, default True
+        If ``True``, restrict to rows where ``panel.is_train`` is ``True``.
+    
+    Returns
+    -------
+    dict
+        ``{"overall": {...}, "by_band": [{...}, ...]}``.
     """
 
 def simulate(copula: Any, marginals: Sequence[Any], n_sims: int, seed: int, keys: Sequence[Sequence[int |str]] |None = None, dims: Sequence[str] |None = None) -> PredictiveDistribution:
@@ -50075,6 +50501,28 @@ def vuong(a: Sequence[float], b: Sequence[float], k_a: int, k_b: int) -> dict[st
     (pscl counts the coefficients only, not ``theta``). Returns a dict with
     ``"raw"``, ``"aic"`` and ``"bic"``, each ``(statistic, p_value)``: a
     positive statistic favours ``a``, the p-value is one-sided.
+    """
+
+def weighted_mse(actual: Incomplete |Sequence[float], predicted: Incomplete |Sequence[float], exposure: Incomplete |Sequence[float], scale: str = "ratio") -> float:
+    """
+    Exposure-weighted MSE on the ratio (``"ratio"``) or log-ratio (``"log"``)
+    scale.
+    
+    Parameters
+    ----------
+    actual : array-like of float
+        Observed loss ratios or rates.
+    predicted : array-like of float
+        Predicted loss ratios or rates.
+    exposure : array-like of float
+        Non-negative exposure weights.
+    scale : {"ratio", "log"}, default "ratio"
+        ``"ratio"`` for ``sum(w * (pred - actual)**2) / sum(w)``; ``"log"`` for
+        ``sum(w * (log(pred) - log(actual))**2) / sum(w)``.
+    
+    Returns
+    -------
+    float
     """
 
 def weighted_quantile(y: Sequence[float], weights: Sequence[float], alpha: float) -> float:

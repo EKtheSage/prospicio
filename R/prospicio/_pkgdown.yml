@@ -312,13 +312,15 @@ reference:
       - tower_model
   - title: Credibility
     contents:
-      - credibility_standard
-      - buhlmann_straub
-      - hierarchical_credibility
-      - hachemeister
       - bonus_malus
-      - bonus_malus_transition
       - bonus_malus_portfolio
+      - bonus_malus_transition
+      - buhlmann_straub
+      - credibility_standard
+      - experience_panel
+      - hachemeister
+      - hierarchical_credibility
+      - weighted_mse
   - title: Ratemaking
     contents:
       - year_fraction

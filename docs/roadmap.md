@@ -711,8 +711,14 @@ what it is aiming for by v1.0.
   ICE curves, accumulated local effects and SHAP values, exact or
   sampled, and tree SHAP on the boosters (ALEPlot and shap parity; Python
   and R, #547).
-- **Next:** survival models, parked with claim-level reserving (the
-  user's decision of 2026-10-29).
+  Logistic credibility experience panel, held-out scoring on ratio and
+  log scales, banded calibration slope, account-level bootstrap intervals
+  and historical signal check (`prospicio_glm::logistic_credibility`,
+  `docs/design/logistic-credibility.md`; Rust, Python and R, #1233).
+- **Next:** logistic credibility joint fit (#1234), count/Tweedie
+  likelihoods and dispersion by exposure (#1235) and NUTS fit (#1236);
+  survival models remain parked with claim-level reserving (the user's
+  decision of 2026-10-29).
 - **v1.0:** mgcv's useful part for Tweedie, Poisson and gamma.
 
 ### `prospicio-nn` (Models lane, opt-in)
