@@ -91,7 +91,9 @@ per start.}
 \code{complement}, \code{experience}, \code{decay}, \code{rate}, \code{absolute_rate},
 \code{implied_k}, \code{effective_lookback} and \code{mean_memory} per panel row).
 \code{logistic_credibility_predict()}: such a data frame.
-\code{logistic_credibility_lrt()}: a list of \code{statistic}, \code{df} and \code{p_value}.
+\code{logistic_credibility_lrt()}: a list of \code{statistic}, \code{df}, \code{p_value},
+\code{weighted} and \code{boundary} (the p-value is approximate when either flag
+is \code{TRUE}).
 \code{logistic_credibility_evaluate()}: a list of \code{log_likelihood} and
 \code{components}.
 }
@@ -100,7 +102,9 @@ Fits the model of Morris (2026) on an \code{\link[=experience_panel]{experience_
 weight \verb{Z = logistic(z . x)} (\code{Z = 0} without lookback exposure), the
 exponentially decayed experience with \verb{logit(lambda) = d . x} and a fixed or
 log-linear complement, blended arithmetically \verb{(1 - Z) mu + Z f} or
-geometrically, as the mean of an exposure-weighted gamma likelihood with
+geometrically \verb{mu^(1 - Z) f^Z} (the same decayed rate \code{f}, floored at
+\code{1e-8} before its logarithm), as the mean of an exposure-weighted gamma
+likelihood with
 one \code{log_shape}. Case weights are \code{E^weight_exponent} normalised to mean 1
 on the training rows. Without priors the fit is maximum likelihood; with
 priors it is the posterior mode (MAP). The search is bounded projected
@@ -115,8 +119,13 @@ method and formulas are documented in the
 training standardisation (\code{\link[=experience_panel_new]{experience_panel_new()}}) or the training panel:
 a row without history takes \code{Z = 0} and the complement.
 \code{logistic_credibility_lrt()} compares a fit with a restricted fit of a
-nested model on the same rows (approximate under case weights and at
-bounds). \code{logistic_credibility_evaluate()} gives the weighted
+nested model on the same estimation rows. It stops unless both fits
+converged without priors, use the same rows (in any order), responses,
+case weights, histories and features, and the restricted model maps into
+the full one within its bounds; no decay (\code{lambda = 1}) against a decay
+bounded above, as under the default bounds, is refused. The p-value is
+approximate under case weights and on a boundary.
+\code{logistic_credibility_evaluate()} gives the weighted
 log-likelihood and the per-row components at given parameters.
 }
 \examples{

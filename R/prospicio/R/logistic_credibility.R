@@ -398,7 +398,9 @@ signal_check <- function(panel, training_only = TRUE) {
 #' weight `Z = logistic(z . x)` (`Z = 0` without lookback exposure), the
 #' exponentially decayed experience with `logit(lambda) = d . x` and a fixed or
 #' log-linear complement, blended arithmetically `(1 - Z) mu + Z f` or
-#' geometrically, as the mean of an exposure-weighted gamma likelihood with
+#' geometrically `mu^(1 - Z) f^Z` (the same decayed rate `f`, floored at
+#' `1e-8` before its logarithm), as the mean of an exposure-weighted gamma
+#' likelihood with
 #' one `log_shape`. Case weights are `E^weight_exponent` normalised to mean 1
 #' on the training rows. Without priors the fit is maximum likelihood; with
 #' priors it is the posterior mode (MAP). The search is bounded projected
@@ -412,8 +414,13 @@ signal_check <- function(panel, training_only = TRUE) {
 #' training standardisation ([experience_panel_new()]) or the training panel:
 #' a row without history takes `Z = 0` and the complement.
 #' `logistic_credibility_lrt()` compares a fit with a restricted fit of a
-#' nested model on the same rows (approximate under case weights and at
-#' bounds). `logistic_credibility_evaluate()` gives the weighted
+#' nested model on the same estimation rows. It stops unless both fits
+#' converged without priors, use the same rows (in any order), responses,
+#' case weights, histories and features, and the restricted model maps into
+#' the full one within its bounds; no decay (`lambda = 1`) against a decay
+#' bounded above, as under the default bounds, is refused. The p-value is
+#' approximate under case weights and on a boundary.
+#' `logistic_credibility_evaluate()` gives the weighted
 #' log-likelihood and the per-row components at given parameters.
 #'
 #' @param panel An `experience_panel` from [experience_panel()].
@@ -450,7 +457,9 @@ signal_check <- function(panel, training_only = TRUE) {
 #'   `complement`, `experience`, `decay`, `rate`, `absolute_rate`,
 #'   `implied_k`, `effective_lookback` and `mean_memory` per panel row).
 #'   `logistic_credibility_predict()`: such a data frame.
-#'   `logistic_credibility_lrt()`: a list of `statistic`, `df` and `p_value`.
+#'   `logistic_credibility_lrt()`: a list of `statistic`, `df`, `p_value`,
+#'   `weighted` and `boundary` (the p-value is approximate when either flag
+#'   is `TRUE`).
 #'   `logistic_credibility_evaluate()`: a list of `log_likelihood` and
 #'   `components`.
 #' @export

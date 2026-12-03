@@ -1,7 +1,7 @@
 ---
 type: Finding
-title: The joint gamma fit of logistic credibility reproduces the companion code's maximum-likelihood optima and Morris (2026) Tables 13 and 10 on Commercial Auto, with the Mid decay at its bound and b_Z barely identified
-description: On the 96-company Commercial Auto runtime extract, prospicio's bounded projected Newton fit reaches the companion code's L-BFGS-B optimum on all five cases (log-likelihood within 3e-6), reproduces Table 13 at omega 1, 0.57 and 0 and the likelihood-ratio statistic 47.7 (paper 48), and Table 10's two accounts at the paper's posterior means; the tercile Mid decay runs to its upper bound 6, and the ML slope b_Z = -0.08 has sandwich SE 0.19. On the S1 simulation the raw slope b lies in [0.89, 1.10] over eight seeds.
+title: The joint gamma fit of logistic credibility reproduces the companion code's maximum-likelihood optima and Morris (2026) Tables 13 and 10 on Commercial Auto, but the gamma on positive outcomes does not recover S1's coefficients
+description: On the 96-company Commercial Auto runtime extract, prospicio's bounded projected Newton fit reaches the companion code's L-BFGS-B optimum on all five cases (log-likelihood within 3e-6), reproduces Table 13 at omega 1, 0.57 and 0 and the likelihood-ratio statistic 47.7 (paper 48), and Table 10's two accounts at the paper's posterior means; the tercile Mid decay runs to its upper bound 6, and the ML slope b_Z = -0.08 has sandwich SE 0.19. On the paper's S1 simulation the gamma fit on the positive outcomes converges but gives a = -6.21 and b = 1.33 (seed 1) against -ln K = -4.35 and 1, and meets the original thresholds on only 2 of 8 seeds; recovery from the full counts is the Poisson fit of #1235.
 tags: [models, credibility, logistic-credibility, buhlmann-straub, parity, optimisation]
 status: draft
 generated: { by: claude-code/t3-worktree, at: 2026-12-02T22:00:00Z }
@@ -17,7 +17,7 @@ sources:
     title: Independent port of the companion code's maximum-likelihood fits, writing validation/reference/logistic_credibility_fit_comauto.csv
   - id: test
     resource: ../validation/tests/models_logistic_credibility_fit.rs
-    title: Nesting and S1 recovery (run in CI) and the ignored Commercial Auto parity, Table 13 and Table 10 tests
+    title: Nesting, the likelihood-ratio refusals and S1 (run in CI) and the ignored Commercial Auto parity, Table 13 and Table 10 tests
 ---
 
 # What was found
@@ -51,21 +51,41 @@ sources:
   `0.741`. The MAP slopes are `0.018` (Listing 2 priors, held-out wMSE
   `8.069e-3`, nothing at a bound) and `-0.044` (Listing 4, `8.190e-3`); the
   paper's Bayesian `0.06` is prior-driven. The geometric blend's scalar fit
-  holds out `8.8285e-3`.[^test]
+  (the paper's `μ^(1-Z) R^Z`, the log of the decayed arithmetic rate) holds
+  out `8.8369e-3`.[^test]
 * **Table 10.** At the paper's posterior means with all seven lags and the
   training constants, the two worked-example accounts' credibility weight,
   complement, decayed experience, rate and actual ratio each round to the
   percent the paper prints (`Z` 63% and 66%, rates 144% and 73%); the
   unrounded per-account values stay in the gitignored
   `target/logistic_credibility/fit_rows.csv`.[^paper][^test]
-* **S1 recovery.** With exposure log-mean 4.5 (paper 1.5, so that the gamma
-  likelihood has few zero-claim years; those stay as lags and are not
-  estimated), `μ0 = 0.2`, `σ_B = 0.25`, `K = 77.6` and 1,000 accounts, the raw
-  `Z` slope lies in [0.888, 1.098] and `a + ln K` in [-0.669, 0.550] over
-  seeds 1 to 8; seed 1 gives `a = -4.310` against `-ln K = -4.351` and
-  `b = 0.979`, and the likelihood-ratio test of the B-S slope gives
-  p = 0.81. This and the exact rolling B-S nesting run in CI; the Commercial
-  Auto tests read the runtime extract and are ignored in CI.[^test]
+* **S1 as Appendix F states it, under the gamma.** 1,000 accounts,
+  exposure log-mean 1.5, entry in years 3 to 7, year 8 held out, zero
+  counts kept as history, `StreamRng(1, 0)`: 2,996 rows before year 8, of
+  which 1,703 have a positive count (the estimation rows, 546 without
+  history) and 1,293 none. The fit converges in the interior at
+  `a = -6.21005`, `b = 1.32869`, against `-ln K = -4.35061` and 1; its
+  log-likelihood 914.626103 equals the gamma density written out in the
+  test to `1e-9`. Over seeds 1 to 8 all
+  fits converge in the interior but only seeds 3 and 7 meet `|b - 1| < 0.2`
+  and `|a + ln K| < 1`; `b` runs from 0.79 to 2.03. The positive-count rates
+  are a selected sample, inflated most at small exposure, so the gamma on
+  them does not estimate the unconditional Poisson coefficients; that
+  recovery is #1235's Poisson fit.[^paper][^test]
+* **High-exposure sanity check.** With exposure log-mean 4.5 instead, entry
+  in years 1 to 5 and no holdout, zero counts are rare and the raw slope
+  lies in [0.888, 1.098] and `a + ln K` in [-0.669, 0.550] over seeds 1 to 8;
+  seed 1 gives `a = -4.310` and `b = 0.979`, and the likelihood-ratio test
+  of the B-S slope p = 0.81.[^test]
+* **The likelihood-ratio test refuses what it cannot establish.** On an
+  eight-account panel, a no-decay fit at `ω = 0` against the scalar-decay
+  fit at `ω = 1` differs by 56.0 in twice the log-likelihood, an artefact of
+  the weights that the test used to pass as a chi-square statistic before it
+  compared case weights, and a fit stopped at zero iterations still got a
+  p-value;
+  both are now refused, as are posterior modes, different samples of the
+  same size and no decay against a decay bounded by `logit λ ≤ 6`. Table
+  13's slope test passes every check.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

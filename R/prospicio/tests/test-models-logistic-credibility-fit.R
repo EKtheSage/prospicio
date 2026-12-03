@@ -67,10 +67,41 @@ stopifnot(identical(is.nan(full$standard_errors), full$at_bound | full$fixed))
 stopifnot(identical(dim(full$covariance), c(6L, 6L)))
 stopifnot(nrow(full$components) == panel$n_rows)
 
-restricted <- logistic_credibility(panel, decay_features = "none")
+# A genuine nested restriction: the B-S slope on the same rows.
+restricted <- logistic_credibility(panel, n_starts = 3, fixed = c(z.log_lookback_exposure = s$sd))
 lr <- logistic_credibility_lrt(full, restricted)
-stopifnot(lr$df == 1)
-near(lr$statistic, 2 * (full$log_likelihood - restricted$log_likelihood), rel = 1e-12)
+stopifnot(lr$df == 1, isTRUE(lr$weighted), is.logical(lr$boundary))
+near(lr$statistic, max(0, 2 * (full$log_likelihood - restricted$log_likelihood)), rel = 1e-12, abs = 1e-12)
+
+# What the test cannot establish is refused.
+expect_error_like(
+  logistic_credibility_lrt(full, logistic_credibility(panel, weight_exponent = 0, decay_features = NULL)),
+  "case weights"
+)
+other <- experience_panel(accounts, periods, exposure, ifelse(accounts == "H", 1.5, 1) * ratios,
+                          is_train = periods > 2000, max_lags = 3)
+expect_error_like(
+  logistic_credibility_lrt(full, logistic_credibility(other, fixed = c(z.log_lookback_exposure = s$sd))),
+  "different responses"
+)
+expect_error_like(
+  logistic_credibility_lrt(full, logistic_credibility(panel, priors = "listing_4",
+                                                      fixed = c(z.log_lookback_exposure = s$sd))),
+  "priors"
+)
+stopped <- logistic_credibility(panel, max_iterations = 0, fixed = c(z.log_lookback_exposure = s$sd))
+stopifnot(!stopped$converged)
+expect_error_like(logistic_credibility_lrt(full, stopped), "did not converge")
+expect_error_like(
+  logistic_credibility_lrt(full, logistic_credibility(panel, decay_features = NULL)),
+  "cannot reach"
+)
+open_bounds <- list(decay_level = c(-6, Inf))
+lr_open <- logistic_credibility_lrt(
+  logistic_credibility(panel, n_starts = 3, bounds = open_bounds),
+  logistic_credibility(panel, bounds = open_bounds, decay_features = NULL)
+)
+stopifnot(lr_open$df == 1, isTRUE(lr_open$boundary))
 
 slope <- logistic_credibility(
   panel, complement_features = "intercept", decay_features = NULL,
@@ -118,3 +149,24 @@ bad[2] <- 0
 bad_panel <- experience_panel(accounts, periods, exposure, bad,
                               is_train = periods > 2000, max_lags = 3)
 expect_error_like(logistic_credibility(bad_panel), "positive response")
+
+# The geometric blend logs the decayed rate: lags 1 and 9, Z = 1/2, complement 1.
+g_accounts <- c("A", "A", "A", "B", "B", "B", "C", "C", "C", "D")
+g_periods <- c(1, 2, 3, 1, 2, 3, 1, 2, 3, 3)
+g_values <- c(1, 9, 2, 0, 0, 3, 0, 4, 1, 5)
+g_panel <- experience_panel(g_accounts, g_periods, rep(10, 10), g_values,
+                            is_train = g_periods == 3, max_lags = 2)
+g_row <- function(a) which(g_panel$accounts == a & g_panel$periods == 3)
+g_complement <- rep(1, g_panel$n_rows)
+g_complement[g_row("D")] <- 1e-10
+g <- logistic_credibility_evaluate(
+  g_panel, c(0, 1), blend = "geometric", complement = "fixed",
+  z_features = "intercept", decay_features = NULL, fixed_complement = g_complement
+)$components
+near(g$experience[g_row("A")], 5, rel = 1e-15)
+near(g$rate[g_row("A")], sqrt(5), rel = 1e-15)
+stopifnot(g$experience[g_row("B")] == 0)
+near(g$rate[g_row("B")], 1e-4, rel = 1e-12)
+near(g$rate[g_row("C")], sqrt(2), rel = 1e-15)
+# No history: Z = 0 and the supplied complement exactly.
+stopifnot(g$z[g_row("D")] == 0, g$rate[g_row("D")] == 1e-10)

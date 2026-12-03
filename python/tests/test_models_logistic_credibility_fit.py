@@ -148,14 +148,17 @@ def test_fit_inference_prediction_and_lr_test():
     assert set(full.coefficients) == set(full.names)
     comp = full.components
     assert len(comp["rate"]) == p.n_rows
-    # The scalar decay is a no-decay model with one more parameter.
-    restricted = LogisticCredibility(decay_features="none").fit(p)
+    # A genuine nested restriction: the B-S slope on the same rows.
+    sd = p.standardization.log_lookback_exposure["sd"]
+    restricted = LogisticCredibility(n_starts=3, fixed={"z.log_lookback_exposure": sd}).fit(p)
     lr = full.likelihood_ratio_test(restricted)
     assert lr["df"] == 1
     assert lr["statistic"] == pytest.approx(
-        2 * (full.log_likelihood - restricted.log_likelihood), rel=1e-12
+        max(0.0, 2 * (full.log_likelihood - restricted.log_likelihood)), rel=1e-12, abs=1e-12
     )
     assert 0.0 <= lr["p_value"] <= 1.0
+    assert lr["weighted"] is True
+    assert isinstance(lr["boundary"], bool)
     # New rows, scored with the training standardisation: an unseen account
     # with no history takes the complement, a known one blends its history.
     new = p.score_new(
@@ -193,6 +196,62 @@ def test_priors_presets_geometric_blend_and_fixed_complement():
         LogisticCredibility(complement="fixed").fit(p)
     with pytest.raises(ValueError, match="fixed-complement"):
         fixed.predict(p)
+
+
+def test_likelihood_ratio_test_refuses_what_it_cannot_establish():
+    p = panel()
+    full = LogisticCredibility(n_starts=3).fit(p)
+    sd = p.standardization.log_lookback_exposure["sd"]
+    # Different case weights (omega 0 against 1) on the same rows.
+    with pytest.raises(ValueError, match="case weights"):
+        full.likelihood_ratio_test(LogisticCredibility(weight_exponent=0.0, decay_features=None).fit(p))
+    # A different sample of the same size.
+    other = ExperiencePanel(
+        ACCOUNTS, PERIODS, EXPOSURE, [r * (1.5 if a == "H" else 1.0) for a, r in zip(ACCOUNTS, RATIOS)],
+        [q > 2000 for q in PERIODS], max_lags=3,
+    )
+    with pytest.raises(ValueError, match="different responses"):
+        full.likelihood_ratio_test(LogisticCredibility(fixed={"z.log_lookback_exposure": sd}).fit(other))
+    # Posterior modes and unconverged fits.
+    with pytest.raises(ValueError, match="priors"):
+        full.likelihood_ratio_test(
+            LogisticCredibility(priors="listing_4", fixed={"z.log_lookback_exposure": sd}).fit(p)
+        )
+    stopped = LogisticCredibility(max_iterations=0, fixed={"z.log_lookback_exposure": sd}).fit(p)
+    assert not stopped.converged
+    with pytest.raises(ValueError, match="did not converge"):
+        full.likelihood_ratio_test(stopped)
+    # No decay is outside a scalar decay bounded by logit(lambda) <= 6 ...
+    with pytest.raises(ValueError, match="cannot reach"):
+        full.likelihood_ratio_test(LogisticCredibility(decay_features=None).fit(p))
+    # ... and a boundary limit when the decay is unbounded above.
+    bounds = {"decay_level": (-6.0, math.inf)}
+    open_full = LogisticCredibility(n_starts=3, bounds=bounds).fit(p)
+    lr = open_full.likelihood_ratio_test(LogisticCredibility(bounds=bounds, decay_features=None).fit(p))
+    assert lr["df"] == 1 and lr["boundary"] is True
+
+
+def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
+    # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
+    rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),
+            ("B", 3, 3.0), ("C", 1, 0.0), ("C", 2, 4.0), ("C", 3, 1.0), ("D", 3, 5.0)]
+    q = ExperiencePanel([r[0] for r in rows], [r[1] for r in rows], [10.0] * len(rows),
+                        [r[2] for r in rows], [r[1] == 3 for r in rows], max_lags=2)
+    row = {a: next(i for i in range(q.n_rows) if q.accounts[i] == a and q.periods[i] == 3)
+           for a in "ABCD"}
+    complement = [1.0] * q.n_rows
+    complement[row["D"]] = 1e-10
+    model = LogisticCredibility(blend="geometric", complement="fixed", z_features=["intercept"],
+                                decay_features=None)
+    c = model.components(q, [0.0, 1.0], fixed_complement=complement)
+    assert c["experience"][row["A"]] == pytest.approx(5.0, rel=1e-15)
+    assert c["rate"][row["A"]] == pytest.approx(math.sqrt(5.0), rel=1e-15)
+    assert c["experience"][row["B"]] == 0.0
+    assert c["rate"][row["B"]] == pytest.approx(1e-4, rel=1e-12)
+    assert c["rate"][row["C"]] == pytest.approx(math.sqrt(2.0), rel=1e-15)
+    # No history: Z = 0 and the supplied complement exactly, below the floor.
+    assert c["z"][row["D"]] == 0.0
+    assert c["rate"][row["D"]] == 1e-10
 
 
 def test_errors():

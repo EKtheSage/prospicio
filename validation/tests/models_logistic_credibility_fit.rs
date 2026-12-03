@@ -1,7 +1,9 @@
 //! The joint gamma fit of logistic credibility (Morris 2026; #1234): exact
-//! nesting of rolling Bühlmann-Straub, recovery on a simulated portfolio, and
-//! (ignored, on the runtime Commercial Auto extract) parity with the
-//! companion code's maximum-likelihood fits and the paper's Tables 10 and 13.
+//! nesting of rolling Bühlmann-Straub, the paper's simulation S1 (Appendix F)
+//! under the gamma likelihood on positive outcomes, a high-exposure sanity
+//! check, the likelihood-ratio test's refusals, and (ignored, on the runtime
+//! Commercial Auto extract) parity with the companion code's
+//! maximum-likelihood fits and the paper's Tables 10 and 13.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -9,9 +11,10 @@ use std::path::{Path, PathBuf};
 use prospicio_core::StreamRng;
 use prospicio_glm::logistic_credibility::{
     CalendarNormalization, Complement, CredibilityFeature, ExperienceInput, ExperiencePanel,
-    ExperiencePanelOptions, FeatureDesign, LogisticCredibility, LogisticCredibilityPriors,
-    MseScale, weighted_mse,
+    ExperiencePanelOptions, FeatureDesign, LogisticCredibility, LogisticCredibilityBounds,
+    LogisticCredibilityFit, LogisticCredibilityPriors, MseScale, weighted_mse,
 };
+use prospicio_math::special::ln_gamma;
 use prospicio_validation::{check, reference};
 
 fn normal(rng: &mut StreamRng) -> f64 {
@@ -33,24 +36,43 @@ fn poisson(rng: &mut StreamRng, mean: f64) -> f64 {
     k
 }
 
-/// A simulated portfolio after Morris (2026) scenario S1 (Appendix F):
-/// Poisson counts with mean `μ0 E θ`, lognormal account risk
-/// `θ = exp(u)`, `u ~ N(-σ²/2, σ²)`, no transient term, so rolling B-S holds
-/// with `K = 1 / (μ0 (exp(σ²) - 1))`. Two departures from S1, since the gamma
-/// likelihood needs positive rates: exposures are larger (log-mean 4.5
-/// instead of 1.5, so a zero count is rare), and the rare zero-count rows are
-/// kept as lags but not as estimation rows.
+/// The paper's simulation S1 (Morris 2026, Appendix F): `n` accounts over
+/// 8 years with base frequency `μ0 = 0.2`; account exposure lognormal with
+/// log-mean 1.5 and log-sd 0.9 and annual lognormal noise with sd 0.15;
+/// entry at random in years 3 to 7; Poisson counts with mean `μ0 E θ`,
+/// `θ = exp(u)`, `u ~ N(-σ²/2, σ²)`, `σ_B = 0.25` and no transient term, so
+/// rolling B-S holds with `K = 1 / (μ0 (exp(σ²) - 1))`. Year 8 is held out.
+/// The gamma likelihood of #1234 needs positive outcomes, so the estimation
+/// rows are the years before 8 with a positive count; zero-count years stay
+/// in the panel as history. The paper fits Poisson counts, which is #1235.
 fn s1_panel(seed: u64, n_accounts: usize) -> (ExperiencePanel, f64, f64) {
+    simulate_s1(seed, n_accounts, 1.5, 3, true)
+}
+
+/// A high-exposure sanity check, not the paper's S1: log-mean exposure 4.5
+/// (so a zero count is rare), entry in years 1 to 5, no holdout, zero-count
+/// rows kept as history only.
+fn high_exposure_panel(seed: u64, n_accounts: usize) -> (ExperiencePanel, f64, f64) {
+    simulate_s1(seed, n_accounts, 4.5, 1, false)
+}
+
+fn simulate_s1(
+    seed: u64,
+    n_accounts: usize,
+    log_mean: f64,
+    first_entry: i64,
+    hold_out_last: bool,
+) -> (ExperiencePanel, f64, f64) {
     let (mu0, sigma_b, years) = (0.2_f64, 0.25_f64, 8_i64);
     let k_true = 1.0 / (mu0 * ((sigma_b * sigma_b).exp() - 1.0));
     let mut rng = StreamRng::new(seed, 0);
     let (mut accounts, mut periods, mut exposure, mut counts, mut is_train) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for a in 0..n_accounts {
-        let base = 4.5 + 0.9 * normal(&mut rng);
+        let base = log_mean + 0.9 * normal(&mut rng);
         let u = -0.5 * sigma_b * sigma_b + sigma_b * normal(&mut rng);
         let theta = u.exp();
-        let entry = 1 + (rng.next_open01() * 5.0) as i64;
+        let entry = first_entry + (rng.next_open01() * 5.0) as i64;
         for t in entry..=years {
             let e = (base + 0.15 * normal(&mut rng)).exp();
             let n = poisson(&mut rng, mu0 * e * theta);
@@ -58,7 +80,7 @@ fn s1_panel(seed: u64, n_accounts: usize) -> (ExperiencePanel, f64, f64) {
             periods.push(t);
             exposure.push(e);
             counts.push(n);
-            is_train.push(n > 0.0);
+            is_train.push(n > 0.0 && !(hold_out_last && t == years));
         }
     }
     let panel = ExperiencePanel::new(
@@ -84,7 +106,7 @@ fn rolling_bs() -> LogisticCredibility {
 
 #[test]
 fn logistic_credibility_nests_rolling_buhlmann_straub_exactly() {
-    let (panel, _, _) = s1_panel(7, 120);
+    let (panel, _, _) = high_exposure_panel(7, 120);
     let scale = panel.standardization().log_lookback_exposure;
     let (k, market) = (85.0_f64, 0.21_f64);
     // `a_Z + b_Z (ln Ẽ - m) / s = ln Ẽ - ln K` with `b_Z = s`, `a_Z = m - ln K`.
@@ -132,11 +154,13 @@ fn logistic_credibility_nests_rolling_buhlmann_straub_exactly() {
 }
 
 #[test]
-fn logistic_credibility_recovers_the_simulated_credibility_constant() {
+fn logistic_credibility_high_exposure_sanity_check_finds_the_credibility_constant() {
+    // A sanity check on a high-exposure variant of S1, not the paper's
+    // design (that is `logistic_credibility_s1_appendix_f_under_the_gamma`).
     // Seeds 1 to 8 of this simulation gave raw slopes 0.89 to 1.10 and
     // `a + ln K` from -0.67 to 0.55 (1,000 accounts each); the tolerances
     // cover that spread.
-    let (panel, mu0, k_true) = s1_panel(1, 1000);
+    let (panel, mu0, k_true) = high_exposure_panel(1, 1000);
     let model = LogisticCredibility::new()
         .complement(Complement::Fixed(vec![mu0; panel.n_rows()]))
         .decay_features(None);
@@ -144,7 +168,7 @@ fn logistic_credibility_recovers_the_simulated_credibility_constant() {
     assert!(fit.converged(), "gradient norm {}", fit.gradient_norm());
     let (a_raw, b_raw) = fit.raw_z_coefficients().unwrap();
     eprintln!(
-        "S1 recovery: a = {a_raw:.4} against -ln K = {:.4}, b = {b_raw:.4} against 1; \
+        "high-exposure check: a = {a_raw:.4} against -ln K = {:.4}, b = {b_raw:.4} against 1; \
          SE(b_Z standardised) = {:.4}",
         -k_true.ln(),
         fit.standard_errors()[1]
@@ -157,7 +181,7 @@ fn logistic_credibility_recovers_the_simulated_credibility_constant() {
     let scale = panel.standardization().log_lookback_exposure;
     let restricted = model.clone().fix("z.log_lookback_exposure", scale.sd).fit(&panel).unwrap();
     let lr = fit.likelihood_ratio_test(&restricted).unwrap();
-    eprintln!("S1 LR test of b = 1: statistic {:.3}, p {:.3}", lr.statistic, lr.p_value);
+    eprintln!("high-exposure LR test of b = 1: statistic {:.3}, p {:.3}", lr.statistic, lr.p_value);
     assert_eq!(lr.df, 1);
     assert!(lr.statistic >= -1e-6);
     // New accounts with no history take the complement.
@@ -175,6 +199,247 @@ fn logistic_credibility_recovers_the_simulated_credibility_constant() {
     let p = fit.predict(&new, Some(&[mu0])).unwrap();
     assert_eq!(p.z, [0.0]);
     assert_eq!(p.rate, [mu0]);
+}
+
+/// The weighted gamma log-likelihood written out from the density, for an
+/// independent check of the fit's objective.
+fn gamma_log_likelihood(
+    panel: &ExperiencePanel,
+    fit: &LogisticCredibilityFit,
+    omega: f64,
+) -> (f64, usize) {
+    let rows: Vec<usize> = (0..panel.n_rows())
+        .filter(|&i| panel.is_train()[i] && panel.exposure()[i] > 0.0)
+        .collect();
+    let raw: Vec<f64> = rows.iter().map(|&i| panel.exposure()[i].powf(omega)).collect();
+    let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+    let shape = fit.param("log_shape").unwrap().exp();
+    let rate = &fit.components().rate;
+    let ll = rows
+        .iter()
+        .zip(&raw)
+        .map(|(&i, r)| {
+            let (y, m) = (panel.response()[i], rate[i]);
+            (r / mean)
+                * (shape * (shape / m).ln() + (shape - 1.0) * y.ln() - shape * y / m - ln_gamma(shape))
+        })
+        .sum();
+    (ll, rows.len())
+}
+
+#[test]
+fn logistic_credibility_s1_appendix_f_under_the_gamma() {
+    // The paper's S1 design, with the gamma likelihood on positive outcomes.
+    // #1234's original criterion asked for `a_Z` near `-ln K` and a raw
+    // slope near 1 here; the gamma on the positive rates does not give that
+    // (the positive-count rates are a selected sample, inflated most where
+    // the exposure is small), so this test records what the fit does give
+    // and checks its likelihood independently. Recovery of the paper's
+    // coefficients from the full counts is the Poisson fit of #1235.
+    let (panel, mu0, k_true) = s1_panel(1, 1000);
+    let pre: Vec<usize> = (0..panel.n_rows()).filter(|&i| panel.periods()[i] < 8).collect();
+    let positive = pre.iter().filter(|&&i| panel.response()[i] > 0.0).count();
+    let estimation: Vec<usize> = (0..panel.n_rows()).filter(|&i| panel.is_train()[i]).collect();
+    let cold = estimation
+        .iter()
+        .filter(|&&i| panel.lookback_exposure()[i] == 0.0)
+        .count();
+    let test_rows: Vec<usize> = (0..panel.n_rows()).filter(|&i| panel.periods()[i] == 8).collect();
+    let test_cold = test_rows
+        .iter()
+        .filter(|&&i| panel.lookback_exposure()[i] == 0.0)
+        .count();
+    eprintln!(
+        "S1 (Appendix F): {} rows before year 8, {positive} positive, {} zero; {} estimation rows, \
+         {cold} without history; {} year-8 rows, {test_cold} without history",
+        pre.len(),
+        pre.len() - positive,
+        estimation.len(),
+        test_rows.len()
+    );
+    assert_eq!(estimation.len(), positive);
+    let model = LogisticCredibility::new()
+        .complement(Complement::Fixed(vec![mu0; panel.n_rows()]))
+        .decay_features(None);
+    let fit = model.fit(&panel).unwrap();
+    assert!(fit.converged(), "gradient norm {}", fit.gradient_norm());
+    assert!(fit.at_bound().iter().all(|b| !b), "an estimate at a bound: {:?}", fit.params());
+    let (ll, n) = gamma_log_likelihood(&panel, &fit, 1.0);
+    assert_eq!(n, fit.n_obs());
+    assert!(
+        (ll - fit.log_likelihood()).abs() <= 1e-9 * ll.abs(),
+        "density {ll} against the fit's {}",
+        fit.log_likelihood()
+    );
+    let (a_raw, b_raw) = fit.raw_z_coefficients().unwrap();
+    eprintln!(
+        "S1 (Appendix F) gamma fit: a = {a_raw:.5} (-ln K = {:.5}), b = {b_raw:.5} (1), \
+         log-likelihood {:.6}, SEs {:?}",
+        -k_true.ln(),
+        fit.log_likelihood(),
+        fit.standard_errors()
+    );
+    assert!(fit.standard_errors().iter().all(|s| s.is_finite() && *s > 0.0));
+    // The measured estimates (seed 1), far from the unconditional Poisson
+    // coefficients `-ln K = -4.351` and 1: not a recovery.
+    assert!((a_raw - (-6.21005)).abs() < 1e-4, "raw intercept {a_raw}");
+    assert!((b_raw - 1.32869).abs() < 1e-4, "raw slope {b_raw}");
+}
+
+#[test]
+#[ignore = "eight fits of the paper's S1 design (a few seconds); run by hand to see the spread"]
+fn logistic_credibility_s1_appendix_f_over_eight_seeds() {
+    let mut met = 0;
+    for seed in 1..=8 {
+        let (panel, mu0, k_true) = s1_panel(seed, 1000);
+        let fit = LogisticCredibility::new()
+            .complement(Complement::Fixed(vec![mu0; panel.n_rows()]))
+            .decay_features(None)
+            .fit(&panel)
+            .unwrap();
+        let (a, b) = fit.raw_z_coefficients().unwrap();
+        let both = (b - 1.0).abs() < 0.2 && (a + k_true.ln()).abs() < 1.0;
+        met += usize::from(both);
+        eprintln!(
+            "seed {seed}: a = {a:.4}, b = {b:.4}, a + ln K = {:.4}, converged {}, interior {}, \
+             both of #1234's original thresholds {both}",
+            a + k_true.ln(),
+            fit.converged(),
+            fit.at_bound().iter().all(|x| !x)
+        );
+        assert!(fit.converged());
+        assert!(fit.at_bound().iter().all(|x| !x));
+    }
+    eprintln!("{met} of 8 seeds met both thresholds");
+}
+
+/// The eight-account panel of the Python and R tests.
+fn small_panel(order: &[usize]) -> ExperiencePanel {
+    let exposure = [
+        100.0, 110.0, 120.0, 130.0, 140.0, 300.0, 310.0, 320.0, 330.0, 340.0, 900.0, 950.0,
+        1000.0, 1050.0, 1100.0, 150.0, 160.0, 170.0, 180.0, 190.0, 600.0, 620.0, 640.0, 660.0,
+        680.0, 2000.0, 2100.0, 2200.0, 2300.0, 2400.0, 50.0, 55.0, 60.0, 65.0, 70.0, 4000.0,
+        4100.0, 4200.0, 4300.0, 4400.0,
+    ];
+    let ratios = [
+        0.9, 0.8, 1.0, 0.95, 0.85, 0.6, 0.7, 0.65, 0.7, 0.66, 0.75, 0.72, 0.78, 0.74, 0.77, 1.1,
+        1.2, 1.0, 1.15, 1.05, 0.5, 0.55, 0.6, 0.52, 0.58, 0.7, 0.71, 0.69, 0.7, 0.72, 1.4, 0.6,
+        1.1, 0.9, 1.3, 0.65, 0.66, 0.64, 0.67, 0.65,
+    ];
+    let accounts: Vec<String> = order
+        .iter()
+        .map(|&i| ["A", "B", "C", "D", "E", "F", "G", "H"][i / 5].to_string())
+        .collect();
+    let periods: Vec<i64> = order.iter().map(|&i| 2000 + (i % 5) as i64).collect();
+    let is_train: Vec<bool> = periods.iter().map(|&p| p > 2000).collect();
+    ExperiencePanel::new(
+        &accounts,
+        &periods,
+        &order.iter().map(|&i| exposure[i]).collect::<Vec<_>>(),
+        &order.iter().map(|&i| ratios[i]).collect::<Vec<_>>(),
+        ExperienceInput::Ratio,
+        &is_train,
+        ExperiencePanelOptions::new().max_lags(3),
+    )
+    .unwrap()
+}
+
+#[test]
+fn logistic_credibility_likelihood_ratio_test_refuses_what_it_cannot_establish() {
+    let natural: Vec<usize> = (0..40).collect();
+    let panel = small_panel(&natural);
+    let full_model = LogisticCredibility::new().starts(3, 48);
+    let full = full_model.fit(&panel).unwrap();
+    assert!(full.converged());
+    let refused = |restricted: &LogisticCredibilityFit, why: &str| {
+        let err = full.likelihood_ratio_test(restricted).unwrap_err().to_string();
+        assert!(err.contains(why), "expected {why:?} in {err:?}");
+    };
+
+    // Positive control: the B-S slope as a restriction on the same rows.
+    let sd = panel.standardization().log_lookback_exposure.sd;
+    let slope = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&panel).unwrap();
+    let lr = full.likelihood_ratio_test(&slope).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!(
+        (lr.statistic - 2.0 * (full.log_likelihood() - slope.log_likelihood())).abs() <= 1e-12
+            || lr.statistic == 0.0
+    );
+    assert!((0.0..=1.0).contains(&lr.p_value));
+    assert!(lr.weighted, "ω = 1 weights differ from 1");
+
+    // The same rows in another order give the same test.
+    let mut reversed = natural.clone();
+    reversed.reverse();
+    let shuffled = small_panel(&reversed);
+    let slope_shuffled = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&shuffled).unwrap();
+    let lr_shuffled = full.likelihood_ratio_test(&slope_shuffled).unwrap();
+    assert!((lr_shuffled.statistic - lr.statistic).abs() <= 1e-6 * (1.0 + lr.statistic));
+
+    // Different weights (ω = 0 against ω = 1) on the same rows.
+    let unweighted = full_model.clone().weight_exponent(0.0).decay_features(None).fit(&panel).unwrap();
+    refused(&unweighted, "case weights");
+    // A different sample of the same size: account H's ratios replaced.
+    let other = {
+        let exposure = (0..40).map(|i| panel.exposure()[i]).collect::<Vec<_>>();
+        let mut values = panel.raw_ratios().to_vec();
+        for v in values.iter_mut().skip(35) {
+            *v *= 1.5;
+        }
+        ExperiencePanel::new(
+            panel.accounts(),
+            panel.periods(),
+            &exposure,
+            &values,
+            ExperienceInput::Ratio,
+            panel.is_train(),
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap()
+    };
+    let other_fit = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&other).unwrap();
+    refused(&other_fit, "different responses");
+    // MAP fits and unconverged fits give no χ² inference.
+    let map = full_model
+        .clone()
+        .fix("z.log_lookback_exposure", sd)
+        .priors(LogisticCredibilityPriors::listing_4())
+        .fit(&panel)
+        .unwrap();
+    refused(&map, "priors");
+    let stopped = LogisticCredibility {
+        max_iterations: 0,
+        ..full_model.clone().fix("z.log_lookback_exposure", sd)
+    }
+    .fit(&panel)
+    .unwrap();
+    assert!(!stopped.converged());
+    refused(&stopped, "did not converge");
+    // No decay (λ = 1) is outside a scalar decay bounded by logit λ ≤ 6.
+    let no_decay = full_model.clone().decay_features(None).fit(&panel).unwrap();
+    refused(&no_decay, "cannot reach");
+    // A restricted model that is richer, or not a sub-model, is refused.
+    let richer = full_model
+        .clone()
+        .z_features(FeatureDesign::new(
+            true,
+            vec![CredibilityFeature::LogLookbackExposure, CredibilityFeature::LagCount],
+        ))
+        .fit(&panel)
+        .unwrap();
+    refused(&richer, "LagCount");
+    refused(&full, "not fewer");
+
+    // With the decay unbounded above, λ = 1 is a boundary limit: the test
+    // runs and says so.
+    let mut bounds = LogisticCredibilityBounds::default();
+    bounds.set("decay_level", (-6.0, f64::INFINITY)).unwrap();
+    let open = LogisticCredibility::new().starts(3, 48).bounds(bounds);
+    let open_full = open.fit(&panel).unwrap();
+    let open_none = open.clone().decay_features(None).fit(&panel).unwrap();
+    let lr = open_full.likelihood_ratio_test(&open_none).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!(lr.boundary);
 }
 
 // ---------------------------------------------------------------------------
@@ -447,6 +712,8 @@ fn logistic_credibility_comauto_reproduces_morris_table_13() {
     assert_eq!(lr.statistic.round(), 48.0);
     assert!(lr.statistic >= want - 1e-5, "LR {} below the companion code's {want}", lr.statistic);
     assert!(lr.p_value < 1e-7);
+    assert!(lr.weighted);
+    assert!(lr.boundary, "Mid's decay is at its bound");
     // Mid's decay ran to its upper bound, as the paper reports, so it has no
     // sandwich standard error.
     let mid = full.names().iter().position(|n| n == "decay.band:Mid").unwrap();

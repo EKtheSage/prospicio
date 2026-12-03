@@ -1014,14 +1014,18 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
     d.set_item("statistic", t.statistic)?;
     d.set_item("df", t.df)?;
     d.set_item("p_value", t.p_value)?;
+    d.set_item("weighted", t.weighted)?;
+    d.set_item("boundary", t.boundary)?;
     Ok(d)
 }
 
 /// Logistic credibility with temporal decay (Morris 2026): the joint gamma fit
 /// of the credibility weight ``Z = logistic(z · x)``, the decayed experience
 /// with ``logit(λ) = d · x`` and a fixed or log-linear complement, blended
-/// arithmetically ``(1 - Z) μ + Z f`` or geometrically, as the mean of an
-/// exposure-weighted gamma likelihood with one ``log_shape``. Case weights are
+/// arithmetically ``(1 - Z) μ + Z f`` or geometrically ``μ**(1 - Z) f**Z``
+/// (the same decayed rate ``f``, floored at ``1e-8`` before its logarithm),
+/// as the mean of an exposure-weighted gamma likelihood with one
+/// ``log_shape``. Case weights are
 /// ``E**weight_exponent`` normalised to mean 1 on the training rows. Without
 /// priors the fit is maximum likelihood; with priors it is the posterior mode
 /// (MAP). Rolling Bühlmann-Straub is nested (``decay_features=None``, a flat
@@ -1438,8 +1442,15 @@ impl PyLogisticCredibilityFit {
     }
 
     /// Likelihood-ratio test against a restricted fit of a nested model on
-    /// the same rows: a dict with ``statistic``, ``df`` and ``p_value``
-    /// (approximate under case weights and at bounds).
+    /// the same estimation rows: a dict with ``statistic``, ``df``,
+    /// ``p_value``, ``weighted`` and ``boundary`` (the p-value is approximate
+    /// when either flag is set).
+    ///
+    /// Raises ``ValueError`` unless both fits converged without priors, use
+    /// the same rows (in any order), responses, case weights, histories and
+    /// features, and the restricted model maps into the full one within its
+    /// bounds: no decay (``λ = 1``) against a decay bounded above, as under
+    /// the default bounds, is refused.
     fn likelihood_ratio_test<'py>(
         &self,
         py: Python<'py>,

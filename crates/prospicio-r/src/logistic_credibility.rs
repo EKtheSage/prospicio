@@ -582,7 +582,9 @@ fn lr_list(t: LikelihoodRatioTest) -> List {
     list!(
         statistic = t.statistic,
         df = t.df as f64,
-        p_value = t.p_value
+        p_value = t.p_value,
+        weighted = t.weighted,
+        boundary = t.boundary
     )
 }
 

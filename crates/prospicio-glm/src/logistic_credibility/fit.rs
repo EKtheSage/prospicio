@@ -13,7 +13,8 @@
 //!   with `logit(λ_it) = d · x^λ_it` (or `λ = 1` without a decay design).
 //!
 //! The rate is the arithmetic blend `(1 - Z) μ + Z f` or the geometric blend
-//! `μ^(1 - Z) g` with `ln g` the decayed mean of the log lag responses, and is
+//! `μ^(1 - Z) f^Z` of the same decayed rate `f` (floored at `1e-8` before its
+//! logarithm), and is
 //! the mean of a gamma likelihood with one common `log_shape`. The objective
 //! is `Σ w_it ln Gamma(y_it; shape, shape / rate_it) + ln p(θ)` with case
 //! weights `w_it = E_it^ω / mean_train(E^ω)`, normalised to mean 1 on the
@@ -29,11 +30,15 @@ use prospicio_math::special::{digamma, gamma_inc, ln_gamma};
 
 use super::{CalendarNormalization, ExperiencePanel, PanelStandardization};
 
-/// Floor on the predicted mean, as in the companion code (`1e-8`).
+/// Floor on the mean inside the gamma likelihood and its gradient only, as in
+/// the companion code (`1e-8`); the reported rates and components are never
+/// floored.
 const MEAN_FLOOR: f64 = 1e-8;
-/// Floor on a lag response before its logarithm in the geometric blend, as in
-/// the companion code (`1e-8`): an explicit zero-loss year would otherwise
-/// give `ln 0`.
+/// Floor on the decayed historical rate `R` before its logarithm in the
+/// geometric blend (`1e-8`, the companion code's floor): an account whose
+/// lookback years all have zero losses has `R = 0` and would otherwise give
+/// `ln 0` (Morris 2026, Section 2.1: the geometric form fails when every
+/// lookback year has zero losses, and the experience must be floored).
 const LOG_FLOOR: f64 = 1e-8;
 /// Share of the decay weight that [`CredibilityComponents::effective_lookback`]
 /// covers (Morris 2026, Section 2.3: `τ = 0.90`).
@@ -46,9 +51,12 @@ pub enum Blend {
     /// of the lag responses (Morris 2026, equation 1).
     #[default]
     Arithmetic,
-    /// `rate = exp((1 - Z) ln μ + Z ln g)`, with `ln g` the decayed
-    /// exposure-weighted mean of `ln(max(y, 1e-8))` over the lags (the
-    /// companion code's geometric blend).
+    /// `rate = exp((1 - Z) ln μ + Z ln R) = μ^(1 - Z) R^Z`, with `R` the same
+    /// decayed exposure-weighted arithmetic rate as the arithmetic blend's
+    /// (Morris 2026, Sections 2.1 and 2.4, equation 7), the logarithm taken
+    /// after averaging, and `R` floored at `1e-8` before it. The pinned
+    /// companion code instead averages the logarithms of the floored lag rates
+    /// (a geometric mean of the lags), which is not the paper's definition.
     Geometric,
 }
 
@@ -692,8 +700,8 @@ pub struct CredibilityComponents {
     pub z: Vec<f64>,
     /// Complement `μ`.
     pub complement: Vec<f64>,
-    /// Decayed experience: `f` for the arithmetic blend, `g = exp(ln g)` for
-    /// the geometric blend (`NaN` without history).
+    /// Decayed experience `f`, the exposure- and decay-weighted arithmetic
+    /// rate of the lags, for either blend (unfloored; `NaN` without history).
     pub experience: Vec<f64>,
     /// Decay rate `λ` (`1` without a decay design).
     pub decay: Vec<f64>,
@@ -730,17 +738,26 @@ pub struct FitStart {
     pub iterations: usize,
 }
 
-/// A likelihood-ratio comparison of two nested fits.
+/// A likelihood-ratio comparison of two nested maximum-likelihood fits on the
+/// same estimation rows ([`LogisticCredibilityFit::likelihood_ratio_test`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LikelihoodRatioTest {
-    /// `2 (ℓ_full - ℓ_restricted)` on the weighted log-likelihoods.
+    /// `2 (ℓ_full - ℓ_restricted)` on the weighted log-likelihoods (a
+    /// negative value within the numerical tolerance is reported as 0).
     pub statistic: f64,
     /// Difference in the number of estimated parameters.
     pub df: usize,
-    /// Upper tail of `χ²(df)` at the statistic (approximate: with case
-    /// weights the objective is a pseudo-likelihood, and a parameter on a
-    /// boundary breaks the `χ²` limit).
+    /// Upper tail of `χ²(df)` at the statistic. Approximate when `weighted`
+    /// (the weighted objective is a pseudo-likelihood) or `boundary` (the
+    /// `χ²` limit does not hold on a boundary; the test is then conservative
+    /// for a restriction on the boundary).
     pub p_value: f64,
+    /// Whether the case weights differ from 1 (`ω ≠ 0`).
+    pub weighted: bool,
+    /// Whether an estimated parameter of either fit is at a bound, the
+    /// restricted model lies on the full model's bounds, or the restriction
+    /// is a limit of the full model (`λ = 1` against a decay unbounded above).
+    pub boundary: bool,
 }
 
 /// A fitted [`LogisticCredibility`] model.
@@ -766,6 +783,119 @@ pub struct LogisticCredibilityFit {
     standardization: PanelStandardization,
     max_lags: usize,
     calendar_normalization: CalendarNormalization,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    estimation: Vec<EstimationRow>,
+}
+
+/// What a likelihood-ratio test compares of one estimation row: its identity,
+/// response, case weight, history and the panel features the designs read.
+#[derive(Debug, Clone, PartialEq)]
+struct EstimationRow {
+    account: String,
+    period: i64,
+    response: f64,
+    weight: f64,
+    complement: f64,
+    lag_exposures: Vec<f64>,
+    lag_responses: Vec<f64>,
+    features: [f64; 7],
+    band: Option<usize>,
+}
+
+/// Relative tolerance of the likelihood-ratio test's row comparison: the same
+/// data in another row order differs only by the rounding of sums.
+const ROW_TOLERANCE: f64 = 1e-9;
+
+fn close(x: f64, y: f64) -> bool {
+    x == y || (x.is_nan() && y.is_nan()) || (x - y).abs() <= ROW_TOLERANCE * x.abs().max(y.abs())
+}
+
+fn estimation_rows(panel: &ExperiencePanel, obj: &Objective<'_>) -> Vec<EstimationRow> {
+    let mut rows: Vec<EstimationRow> = obj
+        .rows
+        .iter()
+        .zip(&obj.weights)
+        .map(|(&i, &weight)| EstimationRow {
+            account: panel.accounts()[i].clone(),
+            period: panel.periods()[i],
+            response: obj.prep.response[i],
+            weight,
+            complement: obj
+                .prep
+                .fixed_complement
+                .as_ref()
+                .map_or(f64::NAN, |v| v[i]),
+            lag_exposures: panel.lag_exposures(i).to_vec(),
+            lag_responses: panel.lag_responses(i).to_vec(),
+            features: [
+                panel.log_exposure_std()[i],
+                panel.log_lookback_exposure_std()[i],
+                panel.lag_count_std()[i],
+                panel.prior_periods_std()[i],
+                panel.cv_std()[i],
+                panel.period_std()[i],
+                panel.log_account_mean_exposure_std()[i],
+            ],
+            band: panel.exposure_band_indices()[i],
+        })
+        .collect();
+    rows.sort_by(|a, b| (&a.account, a.period).cmp(&(&b.account, b.period)));
+    rows
+}
+
+/// Why two fits' estimation rows differ, if they do.
+fn row_mismatch(a: &[EstimationRow], b: &[EstimationRow]) -> Option<String> {
+    if a.len() != b.len() {
+        return Some(format!(
+            "the fits have {} and {} estimation rows",
+            a.len(),
+            b.len()
+        ));
+    }
+    for (x, y) in a.iter().zip(b) {
+        let at = format!("row ({}, {})", x.account, x.period);
+        if x.account != y.account || x.period != y.period {
+            return Some(format!(
+                "{at} of one fit is ({}, {}) in the other: the estimation rows differ",
+                y.account, y.period
+            ));
+        }
+        let what = if !close(x.response, y.response) {
+            Some("responses")
+        } else if !close(x.weight, y.weight) {
+            Some("case weights")
+        } else if !close(x.complement, y.complement) {
+            Some("fixed complements")
+        } else if x.lag_exposures.len() != y.lag_exposures.len()
+            || !x
+                .lag_exposures
+                .iter()
+                .zip(&y.lag_exposures)
+                .all(|(p, q)| close(*p, *q))
+            || !x
+                .lag_responses
+                .iter()
+                .zip(&y.lag_responses)
+                .all(|(p, q)| close(*p, *q))
+        {
+            Some("histories")
+        } else if !x
+            .features
+            .iter()
+            .zip(&y.features)
+            .all(|(p, q)| close(*p, *q))
+            || x.band != y.band
+        {
+            Some("standardised features")
+        } else {
+            None
+        };
+        if let Some(what) = what {
+            return Some(format!("{at}: the fits use different {what}"));
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,10 +1270,7 @@ impl LogisticCredibility {
             for (k, (&e, &r)) in lags.enumerate() {
                 if e > 0.0 && r.is_finite() {
                     lag_exposure[i * w + k] = e;
-                    lag_value[i * w + k] = match self.blend {
-                        Blend::Arithmetic => r,
-                        Blend::Geometric => r.max(LOG_FLOOR).ln(),
-                    };
+                    lag_value[i * w + k] = r;
                     has_history[i] = true;
                 }
             }
@@ -1240,13 +1367,12 @@ impl LogisticCredibility {
             0.0
         };
         let dz = z * (1.0 - z);
+        // Derivatives of the rate with respect to the complement's, `Z`'s and
+        // the decay's linear predictors.
         let (mu, dmu_dc, dmu_dz, dmu_dd) = if !prep.has_history[i] {
-            // `Z = 0`: the rate is the complement (by a branch, not `ln 0`).
-            let dc = match self.blend {
-                Blend::Arithmetic => c,
-                Blend::Geometric => c,
-            };
-            (c, dc, 0.0, 0.0)
+            // `Z = 0`: the rate is the complement exactly (by a branch, not
+            // `ln 0`), whatever the blend.
+            (c, c, 0.0, 0.0)
         } else {
             match self.blend {
                 Blend::Arithmetic => {
@@ -1254,22 +1380,31 @@ impl LogisticCredibility {
                     (mu, (1.0 - z) * c, (f - c) * dz, z * df_deta)
                 }
                 Blend::Geometric => {
-                    let ln_mu = (1.0 - z) * ln_c + z * f;
-                    let mu = ln_mu.exp();
-                    (mu, mu * (1.0 - z), mu * (f - ln_c) * dz, mu * z * df_deta)
+                    // `ln rate = (1 - Z) ln μ + Z ln R`, `R` floored before its
+                    // logarithm; at the floor `R` no longer moves with `λ`.
+                    let (ln_f, dlnf_deta) = if f > LOG_FLOOR {
+                        (f.ln(), df_deta / f)
+                    } else {
+                        (LOG_FLOOR.ln(), 0.0)
+                    };
+                    let mu = ((1.0 - z) * ln_c + z * ln_f).exp();
+                    (
+                        mu,
+                        mu * (1.0 - z),
+                        mu * (ln_f - ln_c) * dz,
+                        mu * z * dlnf_deta,
+                    )
                 }
             }
         };
+        // The likelihood floors the mean; the row's rate stays as computed.
         let floored = mu.is_nan() || mu < MEAN_FLOOR;
         RowEval {
             z,
             c,
-            f: match self.blend {
-                Blend::Arithmetic => f,
-                Blend::Geometric => f.exp(),
-            },
+            f,
             lambda,
-            mu: if floored { MEAN_FLOOR } else { mu },
+            mu,
             floored,
             dmu_dc,
             dmu_dz,
@@ -1323,7 +1458,8 @@ impl Objective<'_> {
             let w = self.weights[r];
             let y = self.prep.response[i];
             let e = self.model.eval_row(&self.prep, layout, theta, i);
-            let mu = e.mu;
+            // The floor is local to the likelihood and its gradient.
+            let mu = if e.floored { MEAN_FLOOR } else { e.mu };
             let ln_y = y.ln();
             let ll =
                 shape * ln_shape - shape * mu.ln() + (shape - 1.0) * ln_y - shape * y / mu - lg;
@@ -1947,6 +2083,9 @@ impl LogisticCredibility {
             standardization: panel.standardization().clone(),
             max_lags: panel.max_lags(),
             calendar_normalization: panel.calendar_normalization(),
+            lower: obj.lo.clone(),
+            upper: obj.hi.clone(),
+            estimation: estimation_rows(panel, &obj),
         })
     }
 
@@ -2373,42 +2512,239 @@ impl LogisticCredibilityFit {
     }
 
     /// Likelihood-ratio test of this fit against a `restricted` fit of a
-    /// nested model on the same estimation rows: `2 (ℓ - ℓ_restricted)` on the
-    /// weighted log-likelihoods, with `df` the difference in estimated
-    /// parameters. Approximate: with case weights the objective is a
-    /// pseudo-likelihood, a parameter on a bound breaks the `χ²` limit, and
-    /// with priors the statistic compares posterior modes. Nesting itself is
-    /// the caller's claim; the test checks the rows and weights agree.
+    /// nested model: `2 (ℓ - ℓ_restricted)` on the weighted log-likelihoods,
+    /// with `df` the difference in estimated parameters and the `χ²(df)`
+    /// upper tail as the p-value.
+    ///
+    /// Before it returns any inference it checks what it can establish and
+    /// fails otherwise:
+    ///
+    /// - both fits converged and are maximum-likelihood fits (no priors: a
+    ///   difference of posterior modes is not a likelihood ratio);
+    /// - the same estimation rows, matched by account and period in any
+    ///   order, with the same responses, case weights (so the same `ω`),
+    ///   fixed complements, histories and standardised features (to a
+    ///   relative `1e-9`);
+    /// - the same blend and complement kind; each restricted design column
+    ///   is a column of the full design (an intercept counts as spanned by a
+    ///   complete set of exposure-band columns); each restricted parameter
+    ///   maps onto the full model's parameters, inside the full model's
+    ///   bounds and at its fixed values; `λ = 1` (no decay) is accepted
+    ///   against a decay design only as a limit, when the full model can
+    ///   reach it (an intercept or complete bands, unbounded above), and is
+    ///   refused under finite bounds such as the default `logit λ ≤ 6`;
+    /// - fewer estimated parameters in the restricted fit, and a restricted
+    ///   log-likelihood not above the full one beyond `1e-6 (1 + |ℓ|)`.
+    ///
+    /// The caller remains responsible for the rest: that the restricted model
+    /// is the hypothesis of interest, and that `df` counts the restrictions
+    /// (a reparametrisation with collinear columns is not detected). The
+    /// p-value is approximate with case weights (`weighted`) and on a
+    /// boundary (`boundary`).
     pub fn likelihood_ratio_test(
         &self,
         restricted: &LogisticCredibilityFit,
     ) -> Result<LikelihoodRatioTest> {
-        if self.n_obs != restricted.n_obs
-            || (self.weight_total - restricted.weight_total).abs() > 1e-9 * self.weight_total
+        let refuse = |why: String| -> Result<LikelihoodRatioTest> {
+            Err(Error::Data(format!("likelihood-ratio test: {why}")))
+        };
+        for (fit, label) in [(self, "full"), (restricted, "restricted")] {
+            if !fit.converged {
+                return refuse(format!(
+                    "the {label} fit did not converge (gradient norm {:.3e}); its log-likelihood is not a maximum",
+                    fit.gradient_norm
+                ));
+            }
+            if !fit.model.priors.is_empty() {
+                return refuse(format!(
+                    "the {label} fit has priors; the test compares maximum-likelihood fits, not posterior modes"
+                ));
+            }
+        }
+        if let Some(why) = row_mismatch(&self.estimation, &restricted.estimation) {
+            return refuse(why);
+        }
+        let (full_model, sub_model) = (&self.model, &restricted.model);
+        if full_model.blend != sub_model.blend {
+            return refuse("the fits blend differently, so the models are not nested".into());
+        }
+        let n_bands = self.standardization.exposure_band_names.len();
+        match (&full_model.complement, &sub_model.complement) {
+            (Complement::Fixed(_), Complement::Fixed(_)) => {}
+            (Complement::LogLinear(full), Complement::LogLinear(sub)) => {
+                if let Some(why) = design_not_spanned(full, sub, n_bands) {
+                    return refuse(format!("complement: {why}"));
+                }
+            }
+            _ => {
+                return refuse(
+                    "one complement is fixed and the other estimated, so the models are not nested"
+                        .into(),
+                );
+            }
+        }
+        if let Some(why) =
+            design_not_spanned(&full_model.z_features, &sub_model.z_features, n_bands)
         {
-            return Err(Error::Data(
-                "the two fits use different estimation rows or case weights".into(),
-            ));
+            return refuse(format!("Z: {why}"));
+        }
+        let mut limit = false;
+        match (&full_model.decay_features, &sub_model.decay_features) {
+            (None, None) => {}
+            (Some(full), Some(sub)) => {
+                if let Some(why) = design_not_spanned(full, sub, n_bands) {
+                    return refuse(format!("decay: {why}"));
+                }
+            }
+            (None, Some(_)) => {
+                return refuse(
+                    "the restricted model estimates a decay that the full model fixes at λ = 1"
+                        .into(),
+                );
+            }
+            (Some(full), None) => {
+                // `λ = 1` is reached only as `logit λ → +∞` on every row.
+                let spans_constant = full.intercept || (n_bands > 0 && band_count(full) == n_bands);
+                // The columns that carry the constant: the intercept, or else
+                // the complete set of band columns.
+                let level: Vec<usize> = self
+                    .names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| {
+                        if full.intercept {
+                            *n == "decay.intercept"
+                        } else {
+                            n.starts_with("decay.band:")
+                        }
+                    })
+                    .map(|(j, _)| j)
+                    .collect();
+                let reaches = spans_constant
+                    && !level.is_empty()
+                    && level
+                        .iter()
+                        .all(|&j| !self.fixed_mask[j] && self.upper[j] == f64::INFINITY);
+                if !reaches {
+                    let hi = level
+                        .iter()
+                        .map(|&j| self.upper[j])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    return refuse(format!(
+                        "the restricted model has no decay (λ = 1), which the full model's decay design cannot reach: \
+                         its decay level is bounded above by {hi} (λ ≤ {:.6}); set an infinite upper bound on \
+                         decay_level to test λ = 1 as a boundary limit",
+                        logistic(hi)
+                    ));
+                }
+                limit = true;
+            }
+        }
+        // Map the restricted parameters onto the full model's.
+        let mut mapped = vec![0.0; self.names.len()];
+        for (name, &value) in restricted.names.iter().zip(&restricted.params) {
+            if let Some(j) = self.names.iter().position(|n| n == name) {
+                mapped[j] += value;
+                continue;
+            }
+            let prefix = name.strip_suffix("intercept").filter(|p| p.ends_with('.'));
+            let bands: Vec<usize> = prefix
+                .map(|p| {
+                    self.names
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, n)| n.starts_with(p) && n[p.len()..].starts_with("band:"))
+                        .map(|(j, _)| j)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if n_bands > 0 && bands.len() == n_bands {
+                for j in bands {
+                    mapped[j] += value;
+                }
+            } else {
+                return refuse(format!(
+                    "the restricted parameter {name:?} has no counterpart in the full model"
+                ));
+            }
+        }
+        let mut on_bound = limit;
+        for (j, name) in self.names.iter().enumerate() {
+            if limit && name.starts_with("decay.") {
+                continue;
+            }
+            let v = mapped[j];
+            let tol = 1e-9 * (1.0 + v.abs());
+            if self.fixed_mask[j] {
+                if (v - self.params[j]).abs() > tol {
+                    return refuse(format!(
+                        "the full model fixes {name:?} at {}, where the restricted model has {v}",
+                        self.params[j]
+                    ));
+                }
+            } else if v < self.lower[j] - tol || v > self.upper[j] + tol {
+                return refuse(format!(
+                    "the restricted model's {name:?} = {v} lies outside the full model's bounds [{}, {}]",
+                    self.lower[j], self.upper[j]
+                ));
+            } else if v <= self.lower[j] + tol || v >= self.upper[j] - tol {
+                on_bound = true;
+            }
         }
         let (a, b) = (self.n_estimated(), restricted.n_estimated());
         if a <= b {
-            return Err(Error::Data(format!(
-                "the restricted fit estimates {b} parameters, not fewer than this fit's {a}"
-            )));
+            return refuse(format!(
+                "the restricted fit estimates {b} parameters, not fewer than the full fit's {a}"
+            ));
         }
         let df = a - b;
-        let statistic = 2.0 * (self.log_likelihood - restricted.log_likelihood);
-        let p_value = if statistic <= 0.0 {
+        let mut statistic = 2.0 * (self.log_likelihood - restricted.log_likelihood);
+        let tol = 1e-6 * (1.0 + self.log_likelihood.abs());
+        if statistic < -2.0 * tol {
+            return refuse(format!(
+                "the restricted fit's log-likelihood {} exceeds the full fit's {}; the full fit is not at its maximum",
+                restricted.log_likelihood, self.log_likelihood
+            ));
+        }
+        statistic = statistic.max(0.0);
+        let p_value = if statistic == 0.0 {
             1.0
         } else {
             gamma_inc(df as f64 / 2.0, statistic / 2.0).1
         };
+        let boundary =
+            on_bound || self.at_bound.iter().any(|b| *b) || restricted.at_bound.iter().any(|b| *b);
         Ok(LikelihoodRatioTest {
             statistic,
             df,
             p_value,
+            weighted: self.estimation.iter().any(|r| r.weight != 1.0),
+            boundary,
         })
     }
+}
+
+fn band_count(design: &FeatureDesign) -> usize {
+    design
+        .features
+        .iter()
+        .filter_map(|f| match f {
+            CredibilityFeature::ExposureBand(k) => Some(*k),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+/// Why the restricted design's columns are not columns of the full design.
+fn design_not_spanned(full: &FeatureDesign, sub: &FeatureDesign, n_bands: usize) -> Option<String> {
+    if sub.intercept && !full.intercept && !(n_bands > 0 && band_count(full) == n_bands) {
+        return Some("the restricted design has an intercept that the full design lacks".into());
+    }
+    sub.features
+        .iter()
+        .find(|f| !full.features.contains(f))
+        .map(|f| format!("the restricted design uses {f:?}, which the full design does not"))
 }
 
 /// Field-by-field equality treating two `NaN`s as equal.
@@ -2474,6 +2810,11 @@ mod tests {
             ("E", 2002, 2700.0, 0.62, true),
             ("E", 2003, 2800.0, 0.7, true),
             ("E", 2004, 2900.0, 0.69, true),
+            // Zero losses in every lookback year of 2002, then one positive.
+            ("F", 2000, 300.0, 0.0, false),
+            ("F", 2001, 320.0, 0.0, false),
+            ("F", 2002, 340.0, 0.5, true),
+            ("F", 2003, 360.0, 0.6, true),
         ];
         let accounts: Vec<String> = rows.iter().map(|r| r.0.to_string()).collect();
         let periods: Vec<i64> = rows.iter().map(|r| r.1).collect();
@@ -2493,13 +2834,19 @@ mod tests {
     }
 
     fn check_gradient(model: &LogisticCredibility, panel: &ExperiencePanel) {
+        check_gradient_step(model, panel, 1e-6);
+    }
+
+    /// Central differences with step `h`; a larger step where a row at the
+    /// geometric floor makes the log-likelihood large (`y / μ` near `1e5`), so
+    /// that rounding does not swamp the difference.
+    fn check_gradient_step(model: &LogisticCredibility, panel: &ExperiencePanel, h: f64) {
         let p = model.parameter_names(panel).len();
         let theta: Vec<f64> = (0..p)
             .map(|j| 0.1 + 0.13 * j as f64 - 0.05 * (j % 3) as f64)
             .collect();
         let g = model.log_likelihood_gradient(panel, &theta).unwrap();
         for j in 0..p {
-            let h = 1e-6;
             let mut tp = theta.clone();
             let mut tm = theta.clone();
             tp[j] += h;
@@ -2570,6 +2917,138 @@ mod tests {
                 assert!(c.experience[i].is_nan());
                 assert!(c.implied_k[i].is_nan());
             }
+        }
+    }
+
+    /// Four accounts with two lags each at equal exposure: lags 1 and 9,
+    /// all-zero lags, mixed zero and positive lags, and no history.
+    fn blend_panel() -> ExperiencePanel {
+        let rows: &[(&str, i64, f64)] = &[
+            ("A", 1, 1.0),
+            ("A", 2, 9.0),
+            ("A", 3, 2.0),
+            ("B", 1, 0.0),
+            ("B", 2, 0.0),
+            ("B", 3, 3.0),
+            ("C", 1, 0.0),
+            ("C", 2, 4.0),
+            ("C", 3, 1.0),
+            ("D", 3, 5.0),
+        ];
+        let accounts: Vec<String> = rows.iter().map(|r| r.0.to_string()).collect();
+        let periods: Vec<i64> = rows.iter().map(|r| r.1).collect();
+        let values: Vec<f64> = rows.iter().map(|r| r.2).collect();
+        let is_train: Vec<bool> = rows.iter().map(|r| r.1 == 3).collect();
+        ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &vec![10.0; rows.len()],
+            &values,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(2).exposure_bands(2),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn geometric_blend_takes_the_log_of_the_decayed_rate() {
+        let panel = blend_panel();
+        let row = |account: &str| {
+            (0..panel.n_rows())
+                .find(|&i| panel.accounts()[i] == account && panel.periods()[i] == 3)
+                .unwrap()
+        };
+        let complement = Complement::Fixed(vec![1.0; panel.n_rows()]);
+        let model = |decay: Option<FeatureDesign>| {
+            LogisticCredibility::new()
+                .blend(Blend::Geometric)
+                .complement(complement.clone())
+                .z_features(FeatureDesign::intercept_only())
+                .decay_features(decay)
+        };
+        // `Z = Λ(0) = 1/2`, complement 1.
+        let flat = model(None).components(&panel, &[0.0, 1.0], None).unwrap();
+        let (a, b, c, d) = (row("A"), row("B"), row("C"), row("D"));
+        // Lags 1 and 9 at equal exposure: `R = 5`, rate `√5` (Morris 2026,
+        // equation 7, the logarithm after averaging; the companion code's
+        // mean of logs would give `√3`).
+        assert_eq!(flat.z[a], 0.5);
+        assert!((flat.experience[a] - 5.0).abs() <= 1e-15);
+        assert!((flat.rate[a] - 5f64.sqrt()).abs() <= 1e-15);
+        // All lookback years zero: `R = 0` is reported, the rate uses the
+        // `1e-8` floor before the logarithm.
+        assert_eq!(flat.experience[b], 0.0);
+        assert!((flat.rate[b] - 1e-4).abs() <= 1e-18);
+        // A zero year and a positive one: `R = 2`.
+        assert!((flat.experience[c] - 2.0).abs() <= 1e-15);
+        assert!((flat.rate[c] - 2f64.sqrt()).abs() <= 1e-15);
+        // No history: the complement exactly.
+        assert_eq!(flat.z[d], 0.0);
+        assert!(flat.experience[d].is_nan());
+        assert_eq!(flat.rate[d], 1.0);
+        // `λ = 1/2`: the earlier lag at half weight.
+        let decayed = model(Some(FeatureDesign::intercept_only()))
+            .components(&panel, &[0.0, 1.0, 0.0], None)
+            .unwrap();
+        let r_a: f64 = (9.0 + 0.5 * 1.0) / 1.5;
+        assert!((decayed.experience[a] - r_a).abs() <= 1e-14);
+        assert!((decayed.rate[a] - r_a.sqrt()).abs() <= 1e-14);
+        let r_c: f64 = 4.0 / 1.5;
+        assert!((decayed.rate[c] - r_c.sqrt()).abs() <= 1e-14);
+        assert!((decayed.rate[b] - 1e-4).abs() <= 1e-18);
+        assert_eq!(decayed.rate[d], 1.0);
+        // The arithmetic blend reads the same `R`.
+        let arithmetic = LogisticCredibility::new()
+            .complement(complement.clone())
+            .z_features(FeatureDesign::intercept_only())
+            .decay_features(None)
+            .components(&panel, &[0.0, 1.0], None)
+            .unwrap();
+        assert_eq!(arithmetic.experience[a], flat.experience[a]);
+        assert!((arithmetic.rate[a] - 3.0).abs() <= 1e-15);
+        // Gradients at the zero, mixed and floored rows, both blends.
+        for blend in [Blend::Geometric, Blend::Arithmetic] {
+            for decay in [None, Some(FeatureDesign::intercept_only())] {
+                // Exposures are equal, so only intercepts are defined here.
+                for complement in [
+                    complement.clone(),
+                    Complement::LogLinear(FeatureDesign::intercept_only()),
+                ] {
+                    check_gradient_step(
+                        &LogisticCredibility::new()
+                            .blend(blend)
+                            .complement(complement)
+                            .z_features(FeatureDesign::intercept_only())
+                            .decay_features(decay.clone()),
+                        &panel,
+                        1e-4,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_without_history_returns_the_supplied_complement_exactly() {
+        let panel = blend_panel();
+        let d = (0..panel.n_rows())
+            .find(|&i| panel.accounts()[i] == "D")
+            .unwrap();
+        let mut values = vec![1.0; panel.n_rows()];
+        values[d] = 1e-10;
+        for blend in [Blend::Arithmetic, Blend::Geometric] {
+            let model = LogisticCredibility::new()
+                .blend(blend)
+                .complement(Complement::Fixed(values.clone()))
+                .z_features(FeatureDesign::intercept_only())
+                .decay_features(None);
+            let c = model.components(&panel, &[0.0, 1.0], None).unwrap();
+            assert_eq!(c.rate[d], 1e-10, "{blend:?}");
+            assert_eq!(c.complement[d], 1e-10);
+            // The likelihood floors the mean at 1e-8 for that row only.
+            let ll = model.log_likelihood(&panel, &[0.0, 1.0]).unwrap();
+            assert!(ll.is_finite());
         }
     }
 
