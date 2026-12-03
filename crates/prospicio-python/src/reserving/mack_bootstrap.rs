@@ -195,7 +195,7 @@ pub(crate) struct PyMackBootstrap {
     ldf_basis: LdfBasis,
 }
 
-fn mack_process(name: &str) -> PyResult<MackProcess> {
+pub(crate) fn mack_process(name: &str) -> PyResult<MackProcess> {
     MackProcess::from_name(name)
         .ok_or_else(|| crate::unknown_name("process", name, MackProcess::NAMES))
 }

@@ -1763,6 +1763,151 @@ S7::method(print, munich_fit) <- function(x, ...) {
   invisible(x)
 }
 
+#' Munich chain ladder bootstrap: a predictive distribution of paid and incurred
+#'
+#' Liu and Verrall's (2010) bootstrap of the Munich chain ladder
+#' (`docs/design/reserving-v02.md`, decision 39): the predictive
+#' distribution of the paid and incurred reserves that [munich_chain_ladder()]
+#' projects, with the two columns' dependence kept. Each link of the
+#' triangle (an origin at an age with the next age observed in both
+#' columns) gives four Pearson residuals, of the paid and incurred link
+#' ratios and of the ratios `I/P` and `P/I`, scaled by Liu and Verrall's
+#' bias factor `sqrt((n - j) / (n - j - 1))`. A simulation draws one whole
+#' quadruple, with replacement, for each link, so the paid and incurred
+#' residuals of one draw come from the same origin and age; backs out
+#' pseudo link ratios and pseudo ratios with the original weights;
+#' re-estimates the factors, sigmas, `q`, `rho` and the two lambdas (the
+#' lambdas from the drawn residuals, as the paper's step 4); and projects
+#' both columns from the latest diagonal by the Munich correction with a
+#' process draw of variance `sigma^2 * C` at each step (Normal by default,
+#' as the paper's step 7, or `process` as [mack_bootstrap()]).
+#'
+#' The point estimate stays the deterministic [munich_fit] in `munich`,
+#' and Mack's separate uncertainty of each column stays in its `mack_paid`
+#' and `mack_incurred`. The simulated reserves are `reserves_paid` (paid
+#' ultimate less latest paid) and `reserves_incurred` (incurred ultimate
+#' less latest paid, the paper's incurred reserve), two
+#' [predictive_distribution] objects over the origins with the same draws
+#' in the same order, so `correlation` is the simulated correlation of
+#' their totals. The bootstrap mean sits above the point estimate on short
+#' triangles (about 4% on Quarg and Mack's paid example), from the
+#' convexity of the resampled `sigma / rho`; the residuals are not centred,
+#' as in the paper.
+#'
+#' [completed()] with `response = "paid"` or `"incurred"` gives each
+#' projected cell's simulated mean, standard deviation and percentiles at
+#' `cell_levels`. A tail, segments and kept cell draws are not supported:
+#' a tail on either column is an error.
+#'
+#' @param triangle A single-segment [triangle] holding both columns.
+#' @param paid,incurred The paid and incurred column names.
+#' @param n_sims The number of simulations.
+#' @param seed The random number generator's seed.
+#' @param process The process distribution of each step: `"normal"` (the
+#'   default, as the paper), `"gamma"`, `"lognormal"`, `"residuals"` or
+#'   `"none"`, as [mack_bootstrap()].
+#' @param sigma_interpolation_paid,sigma_interpolation_incurred As
+#'   [munich_chain_ladder()]: `"log-linear"` (the default) or `"mack"`, used
+#'   for the fit and for each resampled sigma.
+#' @param cell_levels The percentile levels at which each projected cell is
+#'   summarised for [completed()]; `c(0.05, 0.5, 0.95)` by default, none
+#'   with `numeric(0)`.
+#' @param ptr A `MunichBootstrapFit` pointer; used internally.
+#' @returns A `munich_bootstrap_fit` object with `munich` (the
+#'   [munich_fit]), `origins`, `development`, `reserves_paid`,
+#'   `reserves_incurred`, `correlation` and the bias-adjusted residual
+#'   matrices `residuals_paid`, `residuals_q_inverse`, `residuals_incurred`
+#'   and `residuals_q` (origin x development, `NA` where no link). Its
+#'   `resampled(picks)` gives one resample's parameters and ultimates without
+#'   process error, `picks` the 0-based index of the quadruple each link
+#'   draws, the links in the order of the residual matrices' non-missing
+#'   cells by development age, then origin.
+#' @seealso [munich_chain_ladder()], [mack_bootstrap()].
+#' @export
+#' @examples
+#' long <- data.frame(year = rep(2016:2021, 6:1),
+#'                    age = unlist(lapply(6:1, function(n) 12 * seq_len(n))),
+#'                    paid = c(100, 160, 185, 195, 199, 200, 110, 180, 200, 212, 215,
+#'                             120, 185, 215, 225, 125, 200, 230, 130, 210, 140),
+#'                    incurred = c(180, 205, 203, 201, 200, 200, 190, 220, 222, 220, 218,
+#'                                 200, 230, 234, 232, 210, 240, 245, 220, 250, 230))
+#' tri <- triangle(long, "year", "age", c("paid", "incurred"))
+#' boot <- munich_bootstrap(tri, n_sims = 2000, seed = 1)
+#' c(mean = mean(boot@reserves_paid), point = sum(boot@munich@reserve_paid))
+#' sqrt(variance(boot@reserves_paid))
+#' boot@correlation
+#' as.data.frame(boot)
+munich_bootstrap_fit <- S7::new_class(
+  "munich_bootstrap_fit",
+  package = "prospicio",
+  properties = local({
+    residuals <- function(f) {
+      S7::new_property(S7::class_double, getter = function(self) origin_matrix(self, f(self@ptr)))
+    }
+    list(
+      ptr = S7::new_S3_class("MunichBootstrapFit"),
+      munich = S7::new_property(S7::class_any, getter = function(self) {
+        munich_fit(ptr = self@ptr$munich())
+      }),
+      origins = S7::new_property(S7::class_character, getter = function(self) self@ptr$origins()),
+      development = S7::new_property(S7::class_integer, getter = function(self) {
+        self@ptr$development()
+      }),
+      reserves_paid = predictive_distribution,
+      reserves_incurred = predictive_distribution,
+      correlation = S7::new_property(S7::class_double, getter = function(self) {
+        self@ptr$correlation()
+      }),
+      residuals_paid = residuals(function(p) p$residuals_paid()),
+      residuals_q_inverse = residuals(function(p) p$residuals_q_inverse()),
+      residuals_incurred = residuals(function(p) p$residuals_incurred()),
+      residuals_q = residuals(function(p) p$residuals_q()),
+      resampled = S7::new_property(S7::class_function, getter = function(self) {
+        function(picks) reserving_result(self@ptr$resampled(as.double(picks)))
+      })
+    )
+  }),
+  constructor = function(ptr) {
+    S7::new_object(S7::S7_object(), ptr = ptr,
+                   reserves_paid = predictive_distribution(ptr = ptr$reserves_paid()),
+                   reserves_incurred = predictive_distribution(ptr = ptr$reserves_incurred()))
+  }
+)
+
+#' @rdname munich_bootstrap_fit
+#' @export
+munich_bootstrap <- function(triangle, paid = "paid", incurred = "incurred", n_sims = 10000,
+                             seed = 0,
+                             process = c("normal", "gamma", "lognormal", "residuals", "none"),
+                             sigma_interpolation_paid = "log-linear",
+                             sigma_interpolation_incurred = "log-linear",
+                             cell_levels = c(0.05, 0.5, 0.95)) {
+  check_triangle(triangle)
+  process <- match.arg(process)
+  sigma <- c("log-linear", "mack")
+  ptr <- reserving_result(munich_bootstrap_rust(
+    triangle@ptr, as.character(paid), as.character(incurred),
+    single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
+    match.arg(option_alias(sigma_interpolation_paid, log_linear_aliases), sigma),
+    match.arg(option_alias(sigma_interpolation_incurred, log_linear_aliases), sigma),
+    cell_levels_arg(cell_levels)
+  ))
+  munich_bootstrap_fit(ptr = ptr)
+}
+
+S7::method(as.data.frame, munich_bootstrap_fit) <- function(x, ...) {
+  fit_table_frame(x@ptr$long_table())
+}
+
+S7::method(print, munich_bootstrap_fit) <- function(x, ...) {
+  cat(sprintf("<munich_bootstrap_fit> %d simulations, mean reserve paid %s, incurred %s\n",
+              as.integer(x@reserves_paid@n_sims),
+              format(mean(x@reserves_paid), digits = 10),
+              format(mean(x@reserves_incurred), digits = 10)))
+  print(as.data.frame(x), row.names = FALSE)
+  invisible(x)
+}
+
 # Checks that `value` is a single number and returns it as a double.
 single_number <- function(value, arg) {
   if (!is.numeric(value) || length(value) != 1 || is.na(value)) {
@@ -6448,14 +6593,15 @@ check_fit <- function(fit) {
                   bayes_bf_normalised_fit, meyers_fit,
                   meyers_fits, one_year_fit, bayes_one_year_fit, bayes_one_year_fits, clark_fit,
                   compartmental_fit, compartmental_fits, compartmental_one_year_fit,
-                  compartmental_one_year_fits, paid_incurred_fit, munich_fit)
+                  compartmental_one_year_fits, paid_incurred_fit, munich_fit,
+                  munich_bootstrap_fit)
   if (!any(vapply(classes, function(cls) S7::S7_inherits(fit, cls), TRUE))) {
     stop("fit must be a chain_ladder_fit, mack_fit, expected_loss_fit, cape_cod_fit, ",
          "odp_bootstrap_fit, mack_bootstrap_fit, bayes_odp_fit, bayes_odp_fits, bayes_bf_fit, ",
          "bayes_bf_normalised_fit, ",
          "meyers_fit, meyers_fits, one_year_fit, bayes_one_year_fit, bayes_one_year_fits, ",
          "clark_fit, compartmental_fit, compartmental_fits, compartmental_one_year_fit, ",
-         "compartmental_one_year_fits, paid_incurred_fit or munich_fit",
+         "compartmental_one_year_fits, paid_incurred_fit, munich_fit or munich_bootstrap_fit",
          call. = FALSE)
   }
 }

@@ -16,11 +16,11 @@ use prospicio_reserving::{
     DevelopmentCurveFit, DevelopmentPatterns, DiagonalAge, ExpectedLoss, ExpectedLossFit,
     FileLayout, FitTable, GrowthCurve, Label, LatestDiagonals, Long, LongDiagonal, Mack,
     MackBootstrap, MackBootstrapFits, MackBootstrapSegment, MackFit, MackProcess, Monotone,
-    MonthlyBasis, MunichChainLadder, MunichFit, OdpBootstrap, OdpBootstrapFits,
-    OdpBootstrapSegment, OneYearFits, OneYearMethod, OneYearPattern, PastPatternEnd, PatternKind,
-    PatternWeight, ProcessDistribution, ReserveFit, SegmentDependence, SegmentFits, SegmentMap,
-    SelectedPattern, SigmaInterpolation, Tail, TailBondy, TailConstant, TailCurve, Triangle,
-    UnderwritingBasis, view,
+    MonthlyBasis, MunichBootstrap, MunichBootstrapFit, MunichChainLadder, MunichFit,
+    MunichResample, OdpBootstrap, OdpBootstrapFits, OdpBootstrapSegment, OneYearFits,
+    OneYearMethod, OneYearPattern, PastPatternEnd, PatternKind, PatternWeight, ProcessDistribution,
+    ReserveFit, SegmentDependence, SegmentFits, SegmentMap, SelectedPattern, SigmaInterpolation,
+    Tail, TailBondy, TailConstant, TailCurve, Triangle, UnderwritingBasis, view,
 };
 use prospicio_reserving::{
     CALENDAR_YEAR_CI, CalendarYearTest, DEVELOPMENT_CORRELATION_CI, DevelopmentCorrelationTest,

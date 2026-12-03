@@ -1,6 +1,6 @@
 # Design note: Reserving v0.2 (expected-loss methods, tails, Clark, one-year view, dependence between lines)
 
-Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5, 6 and 11 open; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
+Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
 
 ## Goal
 
@@ -5341,8 +5341,9 @@ a closed form. `prospicio_reserving::paid_incurred` builds it.
 ### 33. The Munich chain ladder
 
 Status: **Built** (2026-11-02), issue #559, branch
-`claude/munich-chain-ladder`, in Rust, Python and R; items 5, 6 and 11 are
-open decisions for the user, built with the defaults below. Separate paid
+`claude/munich-chain-ladder`, in Rust, Python and R; items 5 and 6 are
+open decisions for the user, built with the defaults below; item 11 is
+settled by decision 39. Separate paid
 and incurred chain ladders often give different ultimates, because an
 origin's paid-to-incurred ratio carries information neither uses. The
 Munich chain ladder (Quarg and Mack 2004, "Munich Chain Ladder", Blätter
@@ -5457,7 +5458,10 @@ R's `MCLpaid` and `MCLincurred` (`validation/data/mcl.csv`).
     Munich chain ladder a standard error; Liu and Verrall (2010) bootstrap
     it. `MunichFit` carries each column's Mack standard errors (`paid`,
     `incurred`), which are the separate chain ladders', not the Munich
-    projection's. A bootstrap is a later PR if wanted.
+    projection's. A bootstrap is a later PR if wanted. Settled by decision
+    39 (#1275): `MunichBootstrap`, Liu and Verrall's bootstrap, gives the
+    Munich projection a predictive distribution; `MunichFit` and its Mack
+    fits are unchanged.
 12. **Bindings.** Python: `MunichChainLadder(sigma_interpolation_paid=
     "log-linear", sigma_interpolation_incurred="log-linear",
     tail_paid=None, tail_incurred=None).fit(tri, "paid", "incurred")`
@@ -6111,8 +6115,11 @@ fit's own ultimate.
     completed triangle share one function of the steps (`MunichFit::paths`).
     With a tail on either column the grid has the tail age, one development
     period past the oldest, holding the ultimate; a column without a tail
-    keeps its 84-month value there. No standard error per cell: the method
-    gives none. Every projected cell matches R ChainLadder 0.2.21's
+    keeps its 84-month value there. No standard error per cell: the
+    deterministic method gives none; its bootstrap (decision 39,
+    `MunichBootstrapFit::completed_paid` and `completed_incurred`) gives
+    each projected cell a simulated mean, standard deviation and
+    percentiles. Every projected cell matches R ChainLadder 0.2.21's
     `MCLPaid` and `MCLIncurred` to 1e-12 relative on `MCLpaid` and
     `MCLincurred`, without a tail, with R's log-linear tails and with the
     constants 1.05 and 1.02 (130 cells,
@@ -6282,3 +6289,164 @@ fit's own ultimate.
     `python/tests/test_reserving_completed_segments.py` and
     `R/prospicio/tests/test-reserving-completed-segments.R`.
 
+### 39. The Munich chain ladder bootstrapped
+
+Status: **Built** (2026-12-02), issue #1275, branch `t3/munich-bootstrap-1`,
+in Rust, Python and R. It settles decision 33's item 11: the Munich chain
+ladder gets a predictive distribution of its own, Liu and Verrall's
+bootstrap, as a separate model beside `MunichFit`, which is unchanged.
+
+`MunichFit` projects paid and incurred together, but its only standard
+errors are Mack's of each column alone (`paid`, `incurred`), the separate
+chain ladders'. Liu and Verrall (2010), "Bootstrap Estimation of the
+Predictive Distributions of Reserves Using Paid and Incurred Claims",
+Variance 4(2), 121-135, bootstrap the Munich model by resampling the
+residuals of the four regressions it rests on together, so the paid and
+incurred residuals of one draw come from the same cell.
+
+1. **The type.** `MunichBootstrap { munich: MunichChainLadder, n_sims,
+   seed, process: MackProcess, cell_levels }` (10,000 simulations, seed 0,
+   `MackProcess::Normal`, `DEFAULT_LEVELS` by default) and
+   `fit(&triangle, paid, incurred) -> MunichBootstrapFit` with `munich`
+   (the `MunichFit` of the same settings, equal to
+   `MunichChainLadder::fit`'s to the bit), the bias-adjusted residual grids
+   `residuals_paid`, `residuals_q_inverse`, `residuals_incurred` and
+   `residuals_q` (row-major origin x age, NaN where no link starts),
+   `reserves_paid` and `reserves_incurred` (`PredictiveDistribution` over
+   `origin`, the same simulation in the same row of both), and
+   `cell_summary_paid` and `cell_summary_incurred` (`CellSummary`, decision
+   38 item 12). `MunichBootstrapFit::correlation()` is the simulated
+   correlation of the two total reserves, `to_long()` and `totals()` the
+   tables, and `resampled(&picks) -> MunichResample` one simulation's
+   parameters and ultimates without process error for a given vector of
+   picks (the check against the numpy port, item 8).
+2. **The quadruples.** Every link from age `k` to `k + 1` at a factor with
+   two or more link ratios in both columns (the links `MunichFit`'s lambda
+   regressions use) gives four Pearson residuals: the paid and incurred link
+   ratios' `(F - f) / sigma * sqrt(C)` and the ratios' at the link's
+   starting cell, `(I/P - q^-1) / rho_P * sqrt(P)` and `(P/I - q) / rho_I *
+   sqrt(I)`. The paper says the ratio residuals are taken "except the first
+   column"; keying them at the link's start is the reading under which its
+   step 4's lambda over the drawn residuals equals the fit's lambda, which
+   `each_link_drawing_its_own_unadjusted_residuals_gives_the_fit` checks to
+   1e-13. Each residual is multiplied by the paper's bias factor `sqrt((n -
+   j) / (n - j - 1))`, `n - j` the link ratios at the factor, all four by
+   the factor of their link.
+3. **Resampling and pseudo data.** Each link position draws one quadruple
+   with replacement from the whole pool, the four residuals together, and
+   turns it back into pseudo link ratios and pseudo ratios with the
+   original cells as weights: `F* = f + r sigma / sqrt(C)`, `Q*^-1 = q^-1 +
+   r rho_P / sqrt(P)`, and the same for incurred and `Q*`. Links at a
+   factor with one link ratio keep their observed link ratio, and the
+   latest diagonal its observed ratios: they have no residual.
+4. **Re-estimation.** `f*` and `sigma*` from the pseudo link ratios, the
+   unestimable `sigma*` filled by the column's sigma interpolation; `q*^-1`
+   and `q*` over every cell of the age; `rho*` over the cells that drew a
+   residual with divisor one less than their number (the paper's step 5),
+   filled log-linearly; `lambda*` the regressions through the origin of the
+   drawn residuals (step 4).
+5. **Projection.** From each origin's observed latest pair to the oldest
+   age, the next cumulative value has the Munich mean on the current
+   simulated pair and variance `sigma*^2 |C|`, paid and incurred drawn
+   independently (the paper's step 7, normal); `process` takes Mack's
+   bootstrap's other choices (`Gamma`, `Lognormal`, `Residuals`, `None`).
+   A simulation with a non-finite value is an error that counts them
+   (`Error::Munich`), not a silent zero.
+6. **What is reported.** `reserves_paid` is paid ultimate less latest paid.
+   `reserves_incurred` is the incurred ultimate less latest **paid**, the
+   outstanding claims the incurred projection implies, as the paper's
+   Tables 3 and 8; its IBNR is that less the case reserve. The completed
+   triangles (decision 38) are `completed_paid(&triangle, column, levels)`
+   and `completed_incurred(...)`: a projected cell is the simulated mean of
+   that cumulative value with its standard deviation and percentiles, each
+   row ending at the latest plus the mean simulated reserve (for incurred,
+   less the case reserve), so the completed rows end at the bootstrap's
+   mean, not at `MunichFit`'s ultimates. `Observed` and `Missing` follow
+   decision 38.
+7. **No centring, and the bias it leaves.** The paper does not centre the
+   residuals and neither does this bootstrap. The simulated mean sits above
+   the point estimate on short triangles: on Quarg and Mack's example the
+   paid reserve's mean is 7225 against the fit's 6919 (+4.4%), the incurred
+   one's 7167 against 7183; on the Lloyd's example 16382 against 16193 and
+   17294 against 17092 (both +1.2%). Resampling `f*` and the convexity of
+   `sigma* / rho*` (a ratio of two deviations from a few cells) account for
+   it, measured by turning each off in the numpy port (+121 and +143 of the
+   +306 on Quarg and Mack's paid). Centring the pool would take the paid
+   mean to 7165; it is left out, as the paper does (open, item 10).
+8. **Checks.** `validation/tests/reserving_munich_bootstrap.rs` and the
+   module's unit tests:
+   - **A numpy port from the paper** (`scripts/reserving_munich_bootstrap_python.py`,
+     `reference/reserving_munich_bootstrap_python.csv`), written from the
+     paper's Section 4.2, not from prospicio's code: for three fixed
+     vectors of picks on both examples, every resampled factor, sigma, `q`,
+     `q^-1`, `rho`, lambda and ultimate to 1e-10 relative
+     (`MunichBootstrapFit::resampled`); and the mean and standard deviation
+     of each origin's and the total paid and incurred reserves of a
+     50,000-simulation run within four combined Monte Carlo standard errors
+     of the port's 400,000 simulations (the standard deviation's error from
+     the sample kurtosis). This is a cross-implementation check of the
+     conventions above, not an independent one.
+   - **The paper's Table 8** on its Lloyd's data
+     (`data/lloyds_liu_verrall.csv`, Tables 6 and 7): the Munich point
+     reserves by origin and in total, paid and incurred, which the fit
+     reproduces within 5 per paid origin (16 against 19 on 2002, the
+     largest gap 4.6 on 2008's 1318; rounding of the paper's factors is the
+     likeliest cause) and 1.1 on incurred; totals 16193 against 16192 and
+     17092 against 17092.
+   - **Liu and Verrall's chain ladder bootstrap**: with both lambdas set to
+     0 the resampling is the paper's Mack bootstrap, whose standard errors
+     on Quarg and Mack's data are Table 4's Mack columns: totals about 987
+     and 989 against 991 and 980, within four combined Monte Carlo standard
+     errors (unit test
+     `without_the_correction_it_is_liu_and_verralls_chain_ladder_bootstrap`),
+     and the Munich bootstrap's totals below 0.9 times them, as the paper
+     finds. The origins are not asserted: 46, 62 and 66 against the
+     paper's 53, 68 and 72 for origins 3 to 5, 291 and 900 against 289 and
+     897 for 6 and 7.
+   - **The dependence**: over 4,000 resamples the mean `lambda*` is within
+     0.05 of the fit's when the quadruples are drawn whole, and within 0.1
+     of 0 when the ratio residual is taken from another quadruple
+     (`the_quadruples_keep_the_paid_incurred_dependence`); the two total
+     reserves' correlation is above 0.9 on the Lloyd's data and 0.5 on
+     Quarg and Mack's.
+   - Reproducibility by seed, the completed triangles' statuses, ordering
+     and last cells, every process, and the errors.
+9. **What does not match the paper's bootstrap columns.** Against the
+   paper's printed means and prediction errors (Tables 3, 4, 8 and 9,
+   10,000 simulations) the port's 400,000 simulations agree on the Lloyd's
+   example's middle origins (2004 to 2009 within about 6% on the paid
+   prediction error, the totals' means within 0.5%) but not within Monte
+   Carlo error overall: the total paid prediction error is 2191 against
+   1911 on the Lloyd's data and 825 against 776 on Quarg and Mack's, the
+   youngest origin's (2010) 2052 against 1762, and the paper's Quarg and
+   Mack paid mean, 6871, is at its point estimate where ours is 4% above.
+   The paper does not give its sigma and rho extrapolation, its process
+   distribution's details or whether it centres, and its Example 1 point
+   column is not reproduced by the Munich chain ladder of R ChainLadder or
+   chainladder-python either (6846 against 6596 with Mack's sigma rule and
+   6919 with log-linear), while its separate chain ladders match up to
+   rounding (5911 against 5938). These rows are therefore not reference
+   values; this item records the comparison.
+10. **Not built** (open decisions). A tail on either column
+    (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
+    takes a single-segment triangle; R and Python take one triangle), the
+    draws of every cell (`cells`, as the other bootstraps), centring the
+    residuals, and a one-year view.
+11. **Bindings.** Python: `MunichBootstrap(n_sims=10_000, seed=0,
+    process="normal", sigma_interpolation_paid="log-linear",
+    sigma_interpolation_incurred="log-linear", cell_levels=None).fit(tri,
+    "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
+    (`MunichFit`), `origins`, `development`, `reserves_paid`,
+    `reserves_incurred`, `correlation`, the residual grids,
+    `completed(triangle, column=None, levels=None, *, response="paid")`,
+    `resampled(picks)` (a dict), `to_frame()` and `totals_frame()`. R:
+    `munich_bootstrap(triangle, paid = "paid", incurred = "incurred",
+    n_sims = 10000, seed = 0, process = "normal", sigma_interpolation_paid
+    = "log-linear", sigma_interpolation_incurred = "log-linear",
+    cell_levels = c(0.05, 0.5, 0.95))` returning a `munich_bootstrap_fit`
+    with the same properties (residuals as origin x development matrices,
+    `resampled` a function of the picks), `as.data.frame()`, `print`,
+    `totals_frame()` and `completed(fit, triangle, column = NULL, levels =
+    NULL, response = "paid")`. Tests: `python/tests/test_reserving_munich_bootstrap.py`
+    and `R/prospicio/tests/test-reserving-munich-bootstrap.R`, each also
+    checking the port's resampled parameters through the binding.
