@@ -39,7 +39,11 @@ NULL
 #' each factor corrected by the ratio's residual, each row ending at the
 #' Munich ultimate; `column` is the response's column, its name by default.
 #' With a tail on either column the grid has one more age. No standard
-#' error per cell: the method gives none.
+#' error per cell: the method gives none. Its bootstrap, a
+#' [munich_bootstrap_fit] ([munich_bootstrap()]), completes paid or incurred
+#' (`response`) as the bootstraps below, each projected cell the mean of its
+#' simulated value with its standard deviation and percentiles, each row
+#' ending at the latest plus the mean simulated reserve.
 #'
 #' From [odp_bootstrap()], [mack_bootstrap()], [bayes_odp()] (and
 #' [bayes_odp_segments()]), [bayes_bf()], [bayes_bf_normalised()],
@@ -112,7 +116,7 @@ NULL
 #' its last value). Over segments, name the segment by key in `...`, as in
 #' `segment()`.
 #'
-#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [munich_fit], [paid_incurred_fit], [expected_loss_fit],
+#' @param fit A [chain_ladder_fit], [mack_fit], [clark_fit], [munich_fit], [munich_bootstrap_fit], [paid_incurred_fit], [expected_loss_fit],
 #'   [cape_cod_fit], [odp_bootstrap_fit], [mack_bootstrap_fit],
 #'   [bayes_odp_fit], [bayes_odp_fits], [bayes_bf_fit],
 #'   [bayes_bf_normalised_fit], [hierarchical_bf_fit], [meyers_fit],
@@ -127,7 +131,7 @@ NULL
 #'   default the fit's `cell_levels` (`c(0.05, 0.5, 0.95)` from cells kept
 #'   without them).
 #' @param ... For a [hierarchical_bf_fit], `program`: the program's label.
-#'   For a [munich_fit] or [paid_incurred_fit], `response` (`"paid"` or
+#'   For a [munich_fit], [munich_bootstrap_fit] or [paid_incurred_fit], `response` (`"paid"` or
 #'   `"incurred"`). For a
 #'   disposal or case outstanding fit, `response`. For a
 #'   compartmental fit, `response`. Over segments the segment's key values
@@ -329,6 +333,14 @@ S7::method(completed, munich_fit) <- function(fit, triangle, column = NULL, leve
                                               response = "paid", ...) {
   fit <- completed_segment(fit, ...)
   completed_triangle(ptr = completed_munich_all(fit, triangle, column, response, FALSE)$get(1L))
+}
+S7::method(completed, munich_bootstrap_fit) <- function(fit, triangle, column = NULL,
+                                                        levels = NULL, response = "paid", ...) {
+  response <- match.arg(response, c("paid", "incurred"))
+  if (is.null(column)) column <- response
+  levels <- if (is.null(levels)) double() else as.double(levels)
+  completed_triangle(ptr = reserving_result(
+    fit@ptr$completed(triangle@ptr, as.character(column), levels, response)))
 }
 S7::method(completed, expected_loss_fit) <-
   completed_point(completed_expected_loss_rust, completed_diagonal_expected_loss_rust)

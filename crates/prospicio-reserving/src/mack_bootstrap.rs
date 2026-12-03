@@ -202,7 +202,7 @@ impl MackProcess {
 
     /// A draw with the given mean and variance; `pool` holds the residuals
     /// to resample.
-    fn draw(self, mean: f64, variance: f64, pool: &[f64], rng: &mut StreamRng) -> f64 {
+    pub(crate) fn draw(self, mean: f64, variance: f64, pool: &[f64], rng: &mut StreamRng) -> f64 {
         if variance == 0.0 {
             return mean;
         }

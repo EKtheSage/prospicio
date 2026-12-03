@@ -177,7 +177,190 @@ impl MunichFit {
     }
 }
 
+/// The Munich chain ladder bootstrapped after Liu and Verrall (2010)
+/// (`docs/design/reserving-v02.md`, decision 39), one segment.
+#[extendr]
+pub(crate) struct MunichBootstrapFit {
+    pub(crate) inner: MunichBootstrapInner,
+}
+
+#[extendr]
+impl MunichBootstrapFit {
+    /// The Munich chain ladder on the triangle, the point estimate.
+    fn munich(&self) -> MunichFit {
+        MunichFit {
+            inner: SegmentFits {
+                key_names: Vec::new(),
+                labels: vec![Label::new(Vec::<String>::new())],
+                fits: vec![self.inner.munich.clone()],
+            },
+        }
+    }
+
+    fn origins(&self) -> Vec<String> {
+        self.inner
+            .munich
+            .origins
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn development(&self) -> Vec<i32> {
+        self.inner
+            .munich
+            .development
+            .iter()
+            .map(|&a| a as i32)
+            .collect()
+    }
+
+    fn reserves_paid(&self) -> PredictiveDistribution {
+        PredictiveDistribution {
+            inner: self.inner.reserves_paid.clone(),
+        }
+    }
+
+    fn reserves_incurred(&self) -> PredictiveDistribution {
+        PredictiveDistribution {
+            inner: self.inner.reserves_incurred.clone(),
+        }
+    }
+
+    /// The residual grids, row-major over origin x development.
+    fn residuals_paid(&self) -> Vec<f64> {
+        self.inner.residuals_paid.clone()
+    }
+
+    fn residuals_q_inverse(&self) -> Vec<f64> {
+        self.inner.residuals_q_inverse.clone()
+    }
+
+    fn residuals_incurred(&self) -> Vec<f64> {
+        self.inner.residuals_incurred.clone()
+    }
+
+    fn residuals_q(&self) -> Vec<f64> {
+        self.inner.residuals_q.clone()
+    }
+
+    fn correlation(&self) -> f64 {
+        self.inner.correlation()
+    }
+
+    fn long_table(&self) -> List {
+        fit_table(self.inner.to_long())
+    }
+
+    fn totals_table(&self) -> List {
+        fit_table(self.inner.totals())
+    }
+
+    /// The completed triangle of `response` (`"paid"` or `"incurred"`).
+    fn completed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        levels: Vec<f64>,
+        response: &str,
+    ) -> Result<crate::reserving_completed::CompletedTriangle> {
+        let tri = &triangle.inner;
+        crate::reserving_completed::wrap(match response {
+            "paid" => self.inner.completed_paid(tri, column, &levels),
+            "incurred" => self.inner.completed_incurred(tri, column, &levels),
+            other => {
+                return Err(Error::Other(format!(
+                    "response must be \"paid\" or \"incurred\", not {other:?}"
+                )));
+            }
+        })
+    }
+
+    /// The parameters of one resample, `picks` 0-based, as a named list.
+    fn resampled(&self, picks: Vec<f64>) -> Result<List> {
+        let picks = picks
+            .into_iter()
+            .map(|p| crate::whole(p, "picks").map(|p| p as usize))
+            .collect::<Result<Vec<_>>>()?;
+        let MunichResample {
+            ldf_paid,
+            sigma_paid,
+            ldf_incurred,
+            sigma_incurred,
+            q,
+            q_inverse,
+            rho_paid,
+            rho_incurred,
+            lambda_paid,
+            lambda_incurred,
+            ultimate_paid,
+            ultimate_incurred,
+        } = self.inner.resampled(&picks).map_err(to_r)?;
+        Ok(list!(
+            ldf_paid = ldf_paid,
+            sigma_paid = sigma_paid,
+            ldf_incurred = ldf_incurred,
+            sigma_incurred = sigma_incurred,
+            q = q,
+            q_inverse = q_inverse,
+            rho_paid = rho_paid,
+            rho_incurred = rho_incurred,
+            lambda_paid = lambda_paid,
+            lambda_incurred = lambda_incurred,
+            ultimate_paid = ultimate_paid,
+            ultimate_incurred = ultimate_incurred
+        ))
+    }
+}
+
+/// Bootstraps the Munich chain ladder of a single-segment triangle's
+/// `paid` and `incurred` columns.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn munich_bootstrap_rust(
+    triangle: &Triangle,
+    paid: &str,
+    incurred: &str,
+    n_sims: f64,
+    seed: f64,
+    process: &str,
+    sigma_paid: &str,
+    sigma_incurred: &str,
+    cell_levels: Vec<f64>,
+) -> Result<MunichBootstrapFit> {
+    let n_sims = crate::whole(n_sims, "n_sims")? as usize;
+    if n_sims == 0 {
+        return Err(Error::Other("n_sims must be positive".into()));
+    }
+    let process = MackProcess::from_name(process)
+        .ok_or_else(|| crate::unknown_name("process", process, MackProcess::NAMES))?;
+    let dev = |sigma: &str| -> Result<Development> {
+        let sigma_interpolation = SigmaInterpolation::from_name(sigma).ok_or_else(|| {
+            crate::unknown_name("sigma_interpolation", sigma, SigmaInterpolation::NAMES)
+        })?;
+        Ok(Development {
+            sigma_interpolation,
+            ..Default::default()
+        })
+    };
+    let boot = MunichBootstrap {
+        munich: MunichChainLadder {
+            paid: dev(sigma_paid)?,
+            incurred: dev(sigma_incurred)?,
+            ..Default::default()
+        },
+        n_sims,
+        seed: crate::whole(seed, "seed")?,
+        process,
+        cell_levels,
+    };
+    let inner = boot.fit(&triangle.inner, paid, incurred).map_err(to_r)?;
+    Ok(MunichBootstrapFit { inner })
+}
+
 extendr_module! {
     mod munich;
     impl MunichFit;
+    impl MunichBootstrapFit;
+    fn munich_bootstrap_rust;
 }

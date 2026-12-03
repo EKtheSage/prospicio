@@ -13,7 +13,7 @@ completed_triangle(ptr)
 completed_frame(fit, triangle, column = NULL, levels = NULL, ...)
 }
 \arguments{
-\item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{clark_fit}, \link{munich_fit}, \link{paid_incurred_fit}, \link{expected_loss_fit},
+\item{fit}{A \link{chain_ladder_fit}, \link{mack_fit}, \link{clark_fit}, \link{munich_fit}, \link{munich_bootstrap_fit}, \link{paid_incurred_fit}, \link{expected_loss_fit},
 \link{cape_cod_fit}, \link{odp_bootstrap_fit}, \link{mack_bootstrap_fit},
 \link{bayes_odp_fit}, \link{bayes_odp_fits}, \link{bayes_bf_fit},
 \link{bayes_bf_normalised_fit}, \link{hierarchical_bf_fit}, \link{meyers_fit},
@@ -32,7 +32,7 @@ default the fit's \code{cell_levels} (\code{c(0.05, 0.5, 0.95)} from cells kept
 without them).}
 
 \item{...}{For a \link{hierarchical_bf_fit}, \code{program}: the program's label.
-For a \link{munich_fit} or \link{paid_incurred_fit}, \code{response} (\code{"paid"} or
+For a \link{munich_fit}, \link{munich_bootstrap_fit} or \link{paid_incurred_fit}, \code{response} (\code{"paid"} or
 \code{"incurred"}). For a
 disposal or case outstanding fit, \code{response}. For a
 compartmental fit, \code{response}. Over segments the segment's key values
@@ -91,7 +91,11 @@ Munich projection, both columns developed together step by step with
 each factor corrected by the ratio's residual, each row ending at the
 Munich ultimate; \code{column} is the response's column, its name by default.
 With a tail on either column the grid has one more age. No standard
-error per cell: the method gives none.
+error per cell: the method gives none. Its bootstrap, a
+\link{munich_bootstrap_fit} (\code{\link[=munich_bootstrap]{munich_bootstrap()}}), completes paid or incurred
+(\code{response}) as the bootstraps below, each projected cell the mean of its
+simulated value with its standard deviation and percentiles, each row
+ending at the latest plus the mean simulated reserve.
 
 From \code{\link[=odp_bootstrap]{odp_bootstrap()}}, \code{\link[=mack_bootstrap]{mack_bootstrap()}}, \code{\link[=bayes_odp]{bayes_odp()}} (and
 \code{\link[=bayes_odp_segments]{bayes_odp_segments()}}), \code{\link[=bayes_bf]{bayes_bf()}}, \code{\link[=bayes_bf_normalised]{bayes_bf_normalised()}},
