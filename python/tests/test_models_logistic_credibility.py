@@ -2,7 +2,9 @@
 panel, held-out scoring, account-level bootstrap intervals and signal check
 (issue #1233)."""
 
+import itertools
 import math
+from fractions import Fraction
 import pytest
 
 from helpers import reference
@@ -426,3 +428,45 @@ def test_degeneracy_leakage_and_constant_feature_regressions():
     ):
         assert math.isfinite(got) and 0.0 <= got <= 1e308
         assert got == pytest.approx(expected_u, rel=1e-15)
+
+    # 11. Exact Fraction.from_float oracle across underflow, subnormal, extreme-weight,
+    # and ordinary power-of-two cases plus permutations (including Astra's counterexample).
+    def exact_weighted_mean(expos: list[float], vals: list[float]) -> float:
+        num = sum(Fraction.from_float(w) * Fraction.from_float(v) for w, v in zip(expos, vals))
+        den = sum(Fraction.from_float(w) for w in expos)
+        return float(num / den)
+
+    extreme_cases = [
+        # Astra underflow counterexample: exact 2^-75 = 2.6469779601696886e-23
+        ([2.0**500, 2.0**500, 2.0**-574], [2.0**-150, 2.0**-150, 2.0**1000]),
+        # Subnormal exposure weight 2^-1074 * 2^1000 / 2^500 = 2^-574
+        ([2.0**500, 2.0**-1074, 2.0**500], [0.0, 2.0**1000, 0.0]),
+        # Subnormal rate with tiny & large weights
+        ([2.0**-1050, 2.0**-1050, 2.0**-1050], [2.0**-1070, 2.0**-1060, 2.0**-1050]),
+        # Overflowing sum of unscaled products (1e308 * 2 / 3)
+        ([0.25, 0.25, 0.25], [0.0, 1e308, 1e308]),
+        # High dynamic range with non-power-of-two weights and rates
+        ([1.0, 2.0**400, 2.0**-400], [0.3, 0.1, 2.0**700]),
+        # Ordinary unequal-weight nearby rates
+        ([1.0, 3.0, 7.0], [0.1, 0.1 + 1e-12, 0.1 + 2e-12]),
+    ]
+    for expos, vals in extreme_cases:
+        expected = exact_weighted_mean(expos, vals)
+        lo, hi = min(vals), max(vals)
+        for perm in itertools.permutations(range(len(vals))):
+            p_ex = [expos[i] for i in perm] + [1.0]
+            p_vl = [vals[i] for i in perm] + [1.0]
+            panel_x = ExperiencePanel(
+                ["A"] * 4,
+                [1, 2, 3, 4],
+                p_ex,
+                p_vl,
+                [False, False, False, True],
+                input="ratio",
+                max_lags=3,
+                exposure_bands=1,
+            )
+            ewma1_x = panel_x.ewma_experience(1.0)
+            for got in (panel_x.past_average[3], panel_x.past_raw_average[3], ewma1_x[3]):
+                assert math.isfinite(got) and lo <= got <= hi
+                assert got == pytest.approx(expected, rel=1e-14, abs=0.0)

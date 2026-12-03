@@ -833,27 +833,37 @@ impl ExperiencePanel {
         }
         let n = self.n_rows();
         let w = self.options.max_lags;
-        let mut weights = Vec::with_capacity(w);
-        let mut p = 1.0;
-        for _ in 0..w {
-            weights.push(p);
-            p *= lambda;
+        let mut decay_factors: Vec<Option<(f64, i64)>> = Vec::with_capacity(w);
+        if lambda == 0.0 {
+            decay_factors.push(Some((1.0, 0)));
+            decay_factors.resize(w, None);
+        } else {
+            let (lam_m, lam_e) = frexp_pos(lambda);
+            let mut cur_m = 1.0_f64;
+            let mut cur_e = 0_i64;
+            for _ in 0..w {
+                decay_factors.push(Some((cur_m, cur_e)));
+                let (nm, extra) = frexp_pos(cur_m * lam_m);
+                cur_m = nm;
+                cur_e = cur_e.saturating_add(lam_e).saturating_add(extra);
+            }
         }
         let mut out = Vec::with_capacity(n);
-        let mut pairs = Vec::with_capacity(w);
+        let mut terms = Vec::with_capacity(w);
         for row in 0..n {
             let ex = self.lag_exposures(row);
             let lr = self.lag_responses(row);
-            pairs.clear();
+            terms.clear();
             for k in 0..w {
-                if ex[k] > 0.0 {
-                    let wt = weights[k] * ex[k];
-                    if wt > 0.0 {
-                        pairs.push((wt, lr[k]));
-                    }
+                if ex[k] > 0.0
+                    && let Some((dm, de)) = decay_factors[k]
+                {
+                    let (em, ee) = frexp_pos(ex[k]);
+                    let (wm, extra) = frexp_pos(dm * em);
+                    terms.push((wm, de.saturating_add(ee).saturating_add(extra), lr[k]));
                 }
             }
-            out.push(weighted_average_exact(&pairs));
+            out.push(weighted_average_scaled(&terms));
         }
         Ok(out)
     }
@@ -1637,66 +1647,143 @@ fn build_lags(
     }
 }
 
-/// Exposure-weighted average `Σ w_k v_k / Σ w_k` over strictly positive weights.
-/// Preserves the observed value exactly whenever all positive-weight terms share
-/// the same value (including a single positive-weight observation), and shifts
-/// and scales by `[min_v, max_v]` otherwise so neither `(w * v) / w` drift on
-/// nearby rates nor intermediate sum overflow on large finite rates (such as
-/// `[0, 1e308, 1e308]`) can occur.
-fn weighted_average_exact(pairs: &[(f64, f64)]) -> f64 {
+/// Exact IEEE-754 decomposition of a positive finite `f64` into `(m, e)` with
+/// `1.0 <= m < 2.0` and `x == m * 2^e`, handling subnormals without precision loss.
+fn frexp_pos(x: f64) -> (f64, i64) {
+    debug_assert!(x.is_finite() && x > 0.0);
+    let bits = x.to_bits();
+    let raw_exp = ((bits >> 52) & 0x7ff) as i64;
+    if raw_exp == 0 {
+        let norm = (x * f64::from_bits((1023u64 + 54) << 52)).to_bits();
+        let norm_exp = ((norm >> 52) & 0x7ff) as i64 - 1023 - 54;
+        let m = f64::from_bits((norm & 0x000f_ffff_ffff_ffff) | (1023u64 << 52));
+        (m, norm_exp)
+    } else {
+        let e = raw_exp - 1023;
+        let m = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | (1023u64 << 52));
+        (m, e)
+    }
+}
+
+/// Computes `x * 2^exp` for a non-negative finite `x` with single rounding,
+/// handling normal and subnormal outputs without intermediate over/underflow.
+fn ldexp_nonneg(x: f64, exp: i64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let (m, me) = frexp_pos(x);
+    let total_e = me.saturating_add(exp);
+    if total_e > 1023 {
+        return f64::INFINITY;
+    }
+    if total_e >= -1022 {
+        let biased = (total_e + 1023) as u64;
+        return f64::from_bits((m.to_bits() & 0x000f_ffff_ffff_ffff) | (biased << 52));
+    }
+    if total_e >= -1075 {
+        let min_norm = f64::from_bits((m.to_bits() & 0x000f_ffff_ffff_ffff) | (1u64 << 52));
+        let shift = total_e + 1022; // in -53..=-1
+        let factor = f64::from_bits(((1023 + shift) as u64) << 52);
+        return min_norm * factor;
+    }
+    0.0
+}
+
+/// Exposure-weighted average `Σ w_k v_k / Σ w_k` over strictly positive weights
+/// represented as `(w_mantissa, w_exp, value)` where `w_k = w_mantissa * 2^w_exp`.
+///
+/// - Preserves `min_v` bit-for-bit whenever all positive-weight observations
+///   share the same value (including single-lag observations).
+/// - Scales numerator products `w_k * (v_k - min_v)` by their actual combined
+///   exponents and scales `Σ w_k` separately, restoring the exponent difference
+///   only at the final quotient so neither intermediate overflow nor
+///   intermediate underflow can erase a representable result.
+fn weighted_average_scaled(terms: &[(f64, i64, f64)]) -> f64 {
+    if terms.is_empty() {
+        return f64::NAN;
+    }
     let mut min_v = f64::INFINITY;
     let mut max_v = f64::NEG_INFINITY;
-    let mut max_w = 0.0_f64;
-    let mut count = 0usize;
+    for &(_, _, v) in terms {
+        if !v.is_finite() {
+            return f64::NAN;
+        }
+        if v < min_v {
+            min_v = v;
+        }
+        if v > max_v {
+            max_v = v;
+        }
+    }
+    if min_v == max_v {
+        return min_v;
+    }
+
+    // Denominator `Σ w_k` scaled to its maximum exponent `max_we`.
+    let max_we = terms.iter().map(|&(_, we, _)| we).max().unwrap();
+    let mut w_scaled: Vec<(i64, f64)> = terms
+        .iter()
+        .map(|&(wm, we, _)| (we.saturating_sub(max_we), wm))
+        .collect();
+    w_scaled.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let sw: f64 = w_scaled
+        .iter()
+        .map(|&(rel_e, wm)| ldexp_nonneg(wm, rel_e))
+        .sum();
+    if !sw.is_finite() || sw <= 0.0 {
+        return f64::NAN;
+    }
+    let (den_m, den_de) = frexp_pos(sw);
+    let den_e = max_we.saturating_add(den_de);
+
+    // Numerator `Σ w_k * (v_k - min_v)` scaled by actual product exponents `we_k + de_k`.
+    let mut prods: Vec<(i64, f64)> = Vec::with_capacity(terms.len());
+    for &(wm, we, v) in terms {
+        if v > min_v {
+            let diff = v - min_v;
+            let (dm, de) = if diff.is_finite() {
+                frexp_pos(diff)
+            } else {
+                let half_diff = v * 0.5 - min_v * 0.5;
+                let (hm, he) = frexp_pos(half_diff);
+                (hm, he + 1)
+            };
+            let (pm, p_extra) = frexp_pos(wm * dm);
+            prods.push((we.saturating_add(de).saturating_add(p_extra), pm));
+        }
+    }
+    if prods.is_empty() {
+        return min_v;
+    }
+    let max_pe = prods.iter().map(|&(pe, _)| pe).max().unwrap();
+    prods.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let sn: f64 = prods
+        .iter()
+        .map(|&(pe, pm)| ldexp_nonneg(pm, pe.saturating_sub(max_pe)))
+        .sum();
+    if !sn.is_finite() || sn <= 0.0 {
+        return min_v;
+    }
+    let (num_m, num_de) = frexp_pos(sn);
+    let num_e = max_pe.saturating_add(num_de);
+
+    // Restore exponent difference only when forming the final quotient.
+    let delta = ldexp_nonneg(num_m / den_m, num_e.saturating_sub(den_e));
+    (min_v + delta).clamp(min_v, max_v)
+}
+
+fn weighted_average_exact(pairs: &[(f64, f64)]) -> f64 {
+    let mut terms = Vec::with_capacity(pairs.len());
     for &(w, v) in pairs {
         if w > 0.0 {
             if !v.is_finite() {
                 return f64::NAN;
             }
-            if v < min_v {
-                min_v = v;
-            }
-            if v > max_v {
-                max_v = v;
-            }
-            if w > max_w {
-                max_w = w;
-            }
-            count += 1;
+            let (wm, we) = frexp_pos(w);
+            terms.push((wm, we, v));
         }
     }
-    if count == 0 || max_w <= 0.0 {
-        return f64::NAN;
-    }
-    if min_v == max_v {
-        return min_v;
-    }
-    let span = max_v - min_v;
-    if span.is_finite() && span > 0.0 {
-        let mut sw = 0.0;
-        let mut sd = 0.0;
-        for &(w, v) in pairs {
-            if w > 0.0 {
-                let wn = w / max_w;
-                sw += wn;
-                sd += wn * ((v - min_v) / span);
-            }
-        }
-        let frac = (sd / sw).clamp(0.0, 1.0);
-        (min_v + frac * span).clamp(min_v, max_v)
-    } else {
-        let scale = max_v.abs().max(min_v.abs());
-        let mut sw = 0.0;
-        let mut sv = 0.0;
-        for &(w, v) in pairs {
-            if w > 0.0 {
-                let wn = w / max_w;
-                sw += wn;
-                sv += wn * (v / scale);
-            }
-        }
-        ((sv / sw) * scale).clamp(min_v, max_v)
-    }
+    weighted_average_scaled(&terms)
 }
 
 fn sample_cv(values: &[f64]) -> f64 {
@@ -3678,5 +3765,66 @@ mod tests {
                 "got {got}, expected {expected_u}"
             );
         }
+
+        // Underflow counterexample: ratios [2^-150, 2^-150, 2^1000] with exposures [2^500, 2^500, 2^-574].
+        // Exact rational mean is (2^350 + 2^350 + 2^426) / (2^500 + 2^500 + 2^-574) -> 2^-75.
+        let r_lo = 2.0_f64.powi(-150);
+        let r_hi = 2.0_f64.powi(1000);
+        let w_hi = 2.0_f64.powi(500);
+        let w_lo = 2.0_f64.powi(-574);
+        let expected_uf = 2.0_f64.powi(-75);
+        for (p_ord, e_ord, r_ord) in [
+            (
+                [1, 2, 3, 4],
+                [w_hi, w_hi, w_lo, 1.0],
+                [r_lo, r_lo, r_hi, 1.0],
+            ),
+            (
+                [3, 1, 2, 4],
+                [w_lo, w_hi, w_hi, 1.0],
+                [r_hi, r_lo, r_lo, 1.0],
+            ),
+        ] {
+            let p_uf = ExperiencePanel::new(
+                &s(&["A", "A", "A", "A"]),
+                &p_ord,
+                &e_ord,
+                &r_ord,
+                ExperienceInput::Ratio,
+                &[false, false, false, true],
+                ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+            )
+            .unwrap();
+            let ewma1_uf = p_uf.ewma_experience(1.0).unwrap();
+            for got in [
+                p_uf.past_average()[3],
+                p_uf.past_raw_average()[3],
+                ewma1_uf[3],
+            ] {
+                assert!(got.is_finite() && (r_lo..=r_hi).contains(&got), "got {got}");
+                assert!(
+                    (got - expected_uf).abs() / expected_uf < 1e-15,
+                    "got {got}, expected {expected_uf}"
+                );
+            }
+        }
+
+        // Subnormal individual weight/rate contributions with representable final average:
+        // ratios [0, 2^1000], exposures [2^500, 2^-1074] -> exact 2^-574.
+        let p_sub = ExperiencePanel::new(
+            &s(&["A", "A", "A"]),
+            &[1, 2, 3],
+            &[2.0_f64.powi(500), f64::from_bits(1), 1.0],
+            &[0.0, 2.0_f64.powi(1000), 1.0],
+            ExperienceInput::Ratio,
+            &[false, false, true],
+            ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+        )
+        .unwrap();
+        let expected_sub = 2.0_f64.powi(-574);
+        assert!((p_sub.past_average()[2] - expected_sub).abs() / expected_sub < 1e-15);
+        assert!(
+            (p_sub.ewma_experience(1.0).unwrap()[2] - expected_sub).abs() / expected_sub < 1e-15
+        );
     }
 }
