@@ -975,7 +975,10 @@ pub struct LogisticCredibilityFit {
 struct EstimationRow {
     account: String,
     period: i64,
+    /// The observed claim count for count families, or the panel response for rate families.
     response: f64,
+    /// Exposure times the calendar normalizer used in the count likelihood.
+    count_offset: Option<f64>,
     weight: f64,
     exposure: f64,
     complement: f64,
@@ -1034,6 +1037,11 @@ fn estimation_rows(
     components: &CredibilityComponents,
 ) -> Vec<EstimationRow> {
     let layout = &obj.layout;
+    let counts = obj
+        .prep
+        .counts
+        .as_deref()
+        .filter(|_| obj.model.family.is_count());
     let mut rows: Vec<EstimationRow> = obj
         .rows
         .iter()
@@ -1041,7 +1049,8 @@ fn estimation_rows(
         .map(|(&i, &weight)| EstimationRow {
             account: panel.accounts()[i].clone(),
             period: panel.periods()[i],
-            response: obj.prep.response[i],
+            response: counts.map_or(obj.prep.response[i], |counts| counts[i]),
+            count_offset: counts.map(|_| obj.prep.exposure[i] * obj.prep.period_mean[i]),
             weight,
             exposure: panel.exposure()[i],
             complement: obj
@@ -1374,8 +1383,16 @@ fn row_mismatch(
                 y.account, y.period
             ));
         }
-        let what = if !close(x.response, y.response) {
+        let what = if x.count_offset.is_some() && x.response != y.response {
+            Some("claim counts")
+        } else if !close(x.response, y.response) {
             Some("responses")
+        } else if x
+            .count_offset
+            .zip(y.count_offset)
+            .is_some_and(|(a, b)| !close(a, b))
+        {
+            Some("count offsets")
         } else if !close(x.weight, y.weight) {
             Some("case weights")
         } else if reads_exposure && !close(x.exposure, y.exposure) {
