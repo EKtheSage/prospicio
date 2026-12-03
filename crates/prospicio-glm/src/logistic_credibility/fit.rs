@@ -959,13 +959,15 @@ impl LogisticCredibilityFit {
                     return true;
                 }
                 let f = r.fitted_experience;
-                let rate = if geometric && !(f > LOG_FLOOR) {
+                let rate = if geometric && (f.is_nan() || f <= LOG_FLOOR) {
                     LOG_FLOOR
                 } else {
                     f
                 };
                 let mu = r.fitted_complement;
-                !((mu - rate).abs() <= 1e-12 * mu.abs().max(rate.abs()))
+                // NaN on either side counts as acting.
+                let same = (mu - rate).abs() <= 1e-12 * mu.abs().max(rate.abs());
+                !same
             }
             _ => rate_varies,
         }
