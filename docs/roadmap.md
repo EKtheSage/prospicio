@@ -823,7 +823,11 @@ what it is aiming for by v1.0.
   #781); laws from their characteristic function (normal, gamma, inverse
   Gaussian, Tweedie at any power, stable, NIG, variance gamma, tempered
   stable) and the stable law's figures and compound-Pareto limit
-  (decision 67, #779, #780).
+  (decision 67, #779, #780); simulated-year towers (`PRO.CAP.TOWER.APPLY`,
+  `PRO.CAP.TOWER.SIM`) and counterparty reinsurer `Panel` default
+  (`PRO.CAP.PANEL.APPLY`, `PRO.CAP.PANEL.REINSURERS`) via spilled
+  year-by-year tables and summary exhibits with explicit `seed` handling
+  (decision 69, #1223).
 - **Next:**
   1. Parity with the Python and R packages where a function has a sheet
      form (`xll.md`, parity plan): all nine groups done (the eighth,

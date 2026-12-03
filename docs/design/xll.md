@@ -492,9 +492,9 @@ real Excel.
     cannot be combined with a sliding scale or a profit commission, which
     the crate refuses. Multi-year terms with carried deficits
     (`Tower::apply_term`) need simulated years and are left out until
-    asked; so is a reinsurer panel's default (`Panel`, which the tower's
-    JSON document can carry since `[reinsurer-default-json]`), applied to
-    simulated years only, and the add-in reads no tower document either.
+    asked; a reinsurer panel's default (`Panel`, which the tower's JSON
+    document can carry since `[reinsurer-default-json]`) and simulated-year
+    towers were left out then and are now exposed in decision 69.
     Against `aggregate` 1.0.1 the 475 values of
     `contract_terms_aggregate.csv` and the expected reinstatement premiums
     of books RI2 and RI10 match at the reference's tolerances.
@@ -1995,6 +1995,117 @@ real Excel.
       functions, 15 asynchronous, checks the ten exports, and calls
       `PRO.RES.CL.COMPLETED` and `PRO.RES.ODP.COMPLETED` (through
       `xlAsyncReturn`, with the nearby levels).
+
+69. **Simulated-year towers and counterparty `Panel` default** (#1223,
+    follow-up to #1217; `prospicio_aggregate::Tower`, `simulate_events`,
+    `Panel`, `Reinsurer` and `DefaultFactor`, `reinsurer-default.md`).
+    Existing grid tower functions (`PRO.PRC.TOWER.PRICE`,
+    `PRO.PRC.LAYER.TERMS`, `PRO.CAP.AGG.LAYERS`, `PRO.CAP.AGG.COVER`) stay
+    unchanged. Four functions in the Capital group expose simulated-year
+    tower application and counterparty default with zero calculation logic
+    in `prospicio-xll` (decision 65):
+    - **Worksheet representation: spilled year-by-year table and summary,
+      no handles.** Consistent with decisions 4, 12, 21, 32 and 48, no
+      in-memory object handle is kept between calls. A simulated-year
+      `PredictiveDistribution` (dims `["kind", "layer"]` for a tower or
+      panel result, `["kind", "reinsurer"]` for `by_reinsurer`) is
+      represented on the sheet in two views selected by `output`:
+      - `"years"`: a spilled table with one header row (`Year`, then one
+        column per component in the crate's exact order: `Gross`,
+        `ceded:<layer>`, ..., `Net`, any annual term components
+        `<kind>:<layer>`, and after a panel `credit_loss:<layer>`,
+        `recovered:<layer>`, `Net after default`, or for `by_reinsurer`
+        `credit_loss:<reinsurer>`, `exposure:<reinsurer>`,
+        `default:<reinsurer>`) and one row per simulated year (`1..=n`).
+        The `kind:name` prefix makes the header round-trip losslessly (preserving
+        the exact layer name after the first colon, including colons or trailing
+        spaces from JSON, and avoiding collisions if a layer is named `"Gross"`
+        or `"Net"`), while keeping a single header row so the full spilled range
+        (e.g. `=PRO.CAP.PANEL.APPLY(A14#, ...)`) feeds `PRO.CAP.PANEL.APPLY` and
+        `PRO.CAP.PANEL.REINSURERS` directly. For downstream functions that sum
+        or price numeric columns without understanding tower metadata, pass the
+        relevant slice: a non-overlapping set of columns with its header row for
+        `PRO.CAP.ALLOCATE` (such as the ceded layers and `Net` in `C14:F18`,
+        omitting `Year` and `Gross` so nothing is double-counted), and a numeric
+        column slice without the header row for `PRO.CAP.DISTORTION.PRICE` (such
+        as `Gross` in `B15:B18`). Capped at 100,000 rows and 2,000,000 cells
+        (as `PRO.RES.ODP.SIMS`, decision 14); actual spill dimensions (including
+        the header row, leading `Year` column, annual-term and deal columns, and
+        post-panel or per-reinsurer report widths) are checked with checked
+        arithmetic before expanding sparse YLT years or allocating dense core
+        results, and again as a final guard when formatting.
+      - `"summary"`: one row per component (`Kind`, `Layer` or
+        `Reinsurer`, `Mean`, `SD`, `CV`, `Min`, `Max`, then `VaR <p>` and
+        `TVaR <p>` at `probabilities`, defaulting to 0.99, 0.995, 0.999,
+        under `quantile` `"inverted_cdf"`, `"linear"` or `"kth_largest"`),
+        computed entirely through `prospicio_prob::statistics::sample_moments`,
+        `QuantileMethod::quantile` and `TvarMethod::tvar`.
+    - **Explicit `seed` handling.** Every function that draws random
+      numbers takes an explicit optional `seed` (whole number in
+      `[0, 2^53)`, default `0`, non-volatile, deterministic under
+      same-build replay using fixed `StreamRng` streams, with same-build
+      bit-for-bit agreement against `prospicio-aggregate`, decision 14):
+      `PRO.CAP.TOWER.SIM` passes `seed` to `simulate_events`
+      (`StreamRng::new(seed, i)`); `PRO.CAP.PANEL.APPLY` and
+      `PRO.CAP.PANEL.REINSURERS` pass `seed` to `Panel::apply` and
+      `Panel::by_reinsurer` (sharing identical streams `3 << 62 + i`, so
+      layer and reinsurer credit losses reconcile in every year).
+      `PRO.CAP.TOWER.APPLY` is deterministic and takes no `seed`.
+    - **Functions.**
+      - `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times],
+        [hours], [output], [probabilities], [quantile])` (synchronous):
+        with `years` omitted, applies `Tower::apply_annual` to plain annual
+        gross losses; with `years` given, builds an `EventSet` via
+        `YearLossTable` (optional `n_years`, `times` and `hours` clause)
+        and calls `Tower::apply`. `output` defaults to `"years"` so its
+        spill feeds `PRO.CAP.PANEL.*` immediately.
+      - `PRO.CAP.TOWER.SIM(count_mean, [dispersion], family, p1, p2, [p3],
+        layers, [sims], [seed], [output], [probabilities], [quantile])`
+        (asynchronous, `jobs::ASYNC`, decision 48): runs
+        `simulate_events` + `Tower::apply`; `sims` defaults to 10,000 (up
+        to 1,000,000 for `"summary"`, 100,000 for `"years"`), `output` to
+        `"summary"`.
+      - `PRO.CAP.PANEL.APPLY(tower_result, reinsurers, [lines], [seed],
+        [output], [probabilities], [quantile], [driver], [factor],
+        [factor_param])` (synchronous): parses the spilled `tower_result`
+        (verifying the leading `Year` column `1..=n` when present, or
+        accepting a hand-built table without it) into a
+        `PredictiveDistribution`, builds `Panel` and calls `Panel::apply`.
+        `output` defaults to `"summary"`.
+      - `PRO.CAP.PANEL.REINSURERS(...)` (synchronous, same arguments):
+        calls `Panel::by_reinsurer` for per-reinsurer credit loss,
+        exposure after collateral and default indicator.
+    - **Table and JSON inputs.** `layers` accepts a header-row table
+      (`name`, `kind` `"xol"` / `"stop_loss"` / `"quota_share"`, `stage`
+      for inuring stages, `limit`, `attachment`, `share`, `agg_deductible`,
+      `agg_limit`, `premium`, `reinstatements`, `commission`,
+      `profit_share`, `profit_allowance`, `brokerage`) or a single-cell
+      `Tower` JSON document (`Tower::from_json`). `reinsurers` accepts a
+      header-row table (`name`, `probability`, `recovery`, `collateral`,
+      `correlation`) paired with a `lines` table (`reinsurer`, `layer`,
+      `line`), or a single-cell `Panel` JSON (`Panel::from_json`,
+      preserving `Setoff` and `DefaultFactor`) or `Tower` JSON carrying an
+      embedded `"panel"` (`Tower::from_json_with_panel`, leaving `lines`
+      blank). Optional `driver` and `factor` (`"gaussian"`, `"student_t"`,
+      `"clayton"` with `factor_param`) apply in both modes.
+    - **Not built here.** Multi-year terms (`Tower::apply_term`,
+      `Panel::apply_term`), payout-period defaults (`Panel::apply_payout`),
+      structural default (`StructuralPanel`) and Solvency II counterparty
+      default helpers (`solvency2`) are left out of this PR and listed as a
+      Next item (`[excel-panel-more]`).
+    - **Parity.** `tests/tower_panel.rs` drives all four functions through
+      the catalogue (and `jobs::submit` for `PRO.CAP.TOWER.SIM`), checking
+      bit-for-bit parity with `Tower::apply`, `Tower::apply_annual`,
+      `simulate_events`, `Panel::apply` and `Panel::by_reinsurer` across
+      multi-year, multi-layer towers with and without defaults, collateral
+      netting, unnamed layers, wrong-way factors (`gaussian`, `student_t`,
+      `clayton`), custom drivers, JSON documents with `Setoff`,
+      repeatability by `seed`, invalid inputs, and unchanged
+      `PRO.PRC.TOWER.PRICE`. The fake Excel registers 167 functions (16
+      asynchronous), checks the four exports, and calls all four through
+      real XLOPER12 values (`PRO.CAP.TOWER.SIM` via `xlAsyncReturn`).
+      `harness/make_workbook.py` adds a `"Tower & Panel"` sheet with a
+      runnable example and formula checks.
 
 ## Parity plan
 

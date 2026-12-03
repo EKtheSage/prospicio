@@ -153,6 +153,10 @@ const ADDED_AFTER_THE_RENAME: &[&str] = &[
     "PRO.PRC.LR.CUMULATIVE",
     "PRO.CAP.NESTED.CDF",
     "PRO.CAP.NESTED.SIM",
+    "PRO.CAP.TOWER.APPLY",
+    "PRO.CAP.TOWER.SIM",
+    "PRO.CAP.PANEL.APPLY",
+    "PRO.CAP.PANEL.REINSURERS",
 ];
 
 /// The table of old and new names in `docs/design/xll.md` (decision 47),
