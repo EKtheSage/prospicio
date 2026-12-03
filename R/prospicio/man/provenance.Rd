@@ -7,6 +7,8 @@
 provenance(dist, ...)
 }
 \arguments{
+\item{dist}{A predictive distribution: a \link{predictive_distribution} or a fit that holds one.}
+
 \item{...}{Unused; for methods.}
 }
 \value{

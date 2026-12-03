@@ -17,18 +17,17 @@ future cells, drawn jointly; no \code{newdata}).}
 
 \item{seed}{Generator seed.}
 
-\item{...}{Unused; for methods.}
-
-\item{offset}{Optional offset added to any \code{offset()} terms.}
-
-\item{weights}{Optional prior weights.}
-
-\item{parameters}{For a \link{glm_model}, how the coefficients are drawn:
-\code{"normal"} (\code{beta ~ N(beta_hat, Sigma)}; through a log link the draws'
-mean is \verb{mu_hat * exp(x' Sigma x / 2)}), \code{"mean_preserving"} (the same,
-with each row's linear predictor shifted so its draws average the
-fitted mean exactly; log or identity link) or \code{"fixed"} (process
-uncertainty only).}
+\item{...}{Arguments of the methods:
+\itemize{
+\item \code{offset}: an optional offset added to any \code{offset()} terms;
+\item \code{weights}: optional prior weights;
+\item \code{parameters}: for a \link{glm_model}, how the coefficients are drawn:
+\code{"normal"} (\code{beta ~ N(beta_hat, Sigma)}; through a log link the
+draws' mean is \verb{mu_hat * exp(x' Sigma x / 2)}), \code{"mean_preserving"}
+(the same, with each row's linear predictor shifted so its draws
+average the fitted mean exactly; log or identity link) or \code{"fixed"}
+(process uncertainty only).
+}}
 }
 \value{
 A \link{predictive_distribution}.

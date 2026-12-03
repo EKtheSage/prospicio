@@ -1,0 +1,215 @@
+---
+type: Environment Fact
+title: The R package's CRAN tarball and its vendored Rust crates
+description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources; with every crate's licence files kept, 15.6 MB as vendor.tar.xz and a 19.0 MB source tarball, over CRAN's 10 MB guideline. 82 of 105 test files read validation/ or are slow and stay out of the tarball.
+tags: [environment, r, release, cran, rust]
+status: stable
+generated: { by: claude-code/local-session, at: 2026-12-03T12:00:00Z }
+stale_after: 2027-06-03T00:00:00Z
+sources:
+  - id: rust-policy
+    resource: https://cran.r-project.org/web/packages/using_rust.html
+    title: Using Rust in CRAN packages (revision 6279, simplified 2023-07-13)
+  - id: policy
+    resource: https://cran.r-project.org/web/packages/policies.html
+    title: CRAN Repository Policy (revision 6985)
+  - id: rextendr
+    resource: https://github.com/extendr/rextendr/tree/main/inst/templates
+    title: rextendr 0.5.0's CRAN templates (Makevars.in, msrv.R, config.R)
+  - id: script
+    resource: ../../validation/scripts/cran_tarball.py
+    title: The script that builds and checks the tarball
+---
+
+# What CRAN asks of a package with Rust
+
+From CRAN's Rust note and repository policy, as read on 2026-12-03:
+
+- The Rust sources go in the package (`cargo vendor`, tarred with xz), or
+  are downloaded from a reliable site with a checksum embedded; github.com
+  does not count as reliable. The build must not need the Internet.
+- `SystemRequirements: Cargo (Rust's package manager), rustc`, with any
+  version stated. `configure` checks for `cargo` and `rustc`, on the PATH
+  and in `~/.cargo/bin`, and asks the user to install them; the package
+  never installs Rust itself.
+- `cargo build -j N` defaults to every logical CPU; CRAN allows two.
+- The installation log reports the rustc version, before compiling.
+- The authors and copyright of every bundled crate are credited
+  (`Authors@R` with `ctb`/`cph` roles, or a `Copyright` field pointing to a
+  file).
+- A source tarball should if possible stay under 10 MB; examples run a few
+  seconds each; a package uses at most two cores while checked; nothing is
+  written outside the session's temporary directory (so not `~/.cargo`).
+
+rextendr 0.5.0's templates do the same things: they unpack
+`src/rust/vendor.tar.xz` and copy `vendor-config.toml` into a
+`CARGO_HOME` under `src/`, build with `-j 2 --offline`, print the cargo
+and rustc versions from `configure`, and delete the unpacked crates and
+the build directory after linking. `src/Makevars*` here follow them
+without the configure-time templating.
+
+# The numbers for prospicio 0.5.0
+
+- `cargo metadata` in the bootstrapped `src/rust` cuts the root lock
+  file's 645 packages to 623; every one keeps its workspace version and
+  checksum.
+- `cargo vendor --locked` writes 611 crates, about 800 MB: `windows`
+  (111 MB), `tch` (80 MB), `winapi-*-pc-windows-gnu` (55 MB each) and
+  other crates of optional Burn backends and other systems. It took about
+  seven minutes on the local Windows machine.
+- Neither cargo view alone says which crates a build compiles.
+  `cargo metadata --filter-platform <triple>` holds every optional
+  dependency some feature could turn on (559 crates).
+  `cargo tree --target <triple>` applies the feature resolver but judges
+  build dependencies and proc macros by the host of the machine running it:
+  a tarball built on Linux that way lacked `windows_x86_64_msvc` (needed by
+  build scripts on rustup's default Windows host) and failed to install on
+  CI's Windows runner, and lacked macOS's `errno` backend and failed on
+  macOS. The script intersects `cargo tree --target all` (feature-resolved,
+  every platform) with the packages each target in its list reaches in
+  `cargo metadata --filter-platform` (build dependencies included): 252
+  crates, the same set from Linux and Windows.
+- The other 359 crates keep their `Cargo.toml` and licence files, so cargo
+  still reads the lock file offline. A kept crate loses `tests/`,
+  `benches/` and `examples/` unless its other files name them (`winnow`
+  includes `../examples/css/parser.rs` in its documentation).
+- Licence and notice files come in many names, and the first version kept
+  only `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` and `COPYING` in the
+  manifest-only crates: 141 files of 88 crates were missing, among them
+  arrow's `LICENSE.txt` and `NOTICE.txt`, naga's and wgpu's
+  `LICENSE.APACHE` and `LICENSE.MIT`, the windows crates'
+  `license-apache-2.0` and `license-mit`, `COPYRIGHT`, `UNLICENSE`,
+  `LICENSE-ZLIB`, `AUTHORS` and nested ones (`liblzma-sys/xz/COPYING.*`,
+  `ring/third_party/fiat/LICENSE`, `zstd-sys/zstd/COPYING`). No crate of
+  this lock file names a `license-file`. The script now keeps any file
+  whose name starts with license or licence, unlicense,
+  copying, copyright, notice, authors or patents (any case, followed by
+  nothing or by `.`, `-`, `_` or a space), anywhere in the crate, and any
+  file under a `LICENSES/` directory, unless it is source code (objc2's
+  `copying.rs`): 999 files over the 611 crates, all present and byte for
+  byte upstream's in the archive.
+- `cargo vendor` writes each crate's `.cargo-checksum.json` with every
+  file's SHA-256; cargo checks the listed files when it builds. The
+  script lists the files it keeps with upstream's checksums (all but a
+  manifest-only crate's empty `lib.rs`), and reads the archive back to
+  check every file against the vendored crate.
+- The archive unpacks to 215 MB in about 14,900 files and compresses to
+  15.6 MB; the source tarball is 19.0 MB (15.1 and 18.5 MB before the
+  licence files). The largest crates left are `windows-sys`
+  0.59 and 0.61 (17 to 18 MB each unpacked), `faer`, `libc`, `encoding_rs`
+  and `windows_x86_64_msvc`.
+- Two builds of the archive on one machine from the same lock file gave the
+  same SHA-256 (CI's Linux runner and the local Windows machine each); the
+  script writes entries in sorted order with fixed owners, modes and times.
+  Before the licence files were kept, a Linux and a Windows build differed
+  by about 20 entries (14,777 against 14,797; the cause was not
+  established). From f8aacedb on, CI's Linux build and a local Windows
+  build give the same archive: 14,929 entries, SHA-256 `74284718...`.
+- Installing from the tarball offline, with two jobs, took 418 to 513 s
+  (Linux), 456 s to 12 min (macOS) and 10 min (Windows) on CI's runners,
+  and 17 to 40 minutes on the local Windows machine.
+- On Windows, `configure.win` found rustup's cargo in
+  `%USERPROFILE%` `.cargo/bin` when the PATH lacked it, but
+  `src/Makevars.win` ran plain `cargo`, so such an install would fail at
+  the build. Rtools' make runs the recipe in its MSYS `sh`, where a PATH
+  entry is an MSYS path (`/c/Users/...`): the recipe turns `USERPROFILE`
+  into one and appends it to the PATH, after what is there. Tested with
+  Rtools' make started from R and a profile path with a space; a shell
+  started from Git Bash does not pass `USERPROFILE` on to Rtools' make,
+  so such a test has to start make from R. CI's CRAN checks take
+  the rustup directories (`.cargo/bin`, and Homebrew's `rustup/bin` on
+  macOS, whose proxies the macOS runner links into `~/.cargo/bin` first)
+  off the PATH on all three systems and fail if `cargo` or `rustc` is
+  still found there.
+- `R CMD build` on Windows corrects `configure`'s missing execute bit and
+  CRLF line endings, but `.gitattributes` keeps `configure` and
+  `src/Makevars*` LF in every checkout anyway.
+
+# Tests and threads under R CMD check
+
+23 of the package's 105 test files run from the tarball, in about 33 to
+38 s. The other 82 read the checkout (`helper.R`'s `validation()` and
+`reference()`, or paths built from `"validation"`, relative to the
+repository root where `validation/scripts/run_r_tests.py` runs them), or
+the guides, or took five seconds or more in CI's nightly `r` job (most of
+it NUTS sampling); the script leaves them out of the tarball and CI still
+runs them all. `R CMD check` runs each test file without `--file`, so the
+files' own lookup of `helper.R` falls back to `R/prospicio/tests/`; the
+script rewrites that line to `source("helper.R")` in the shipped copies,
+and also the shorter `source("R/prospicio/tests/helper.R")` that some
+files use (the logistic credibility tests of #1284).
+
+Rayon starts one thread per core and reads `RAYON_NUM_THREADS` once, when
+its pool starts. When the user has not set it, `.onLoad` sets it to 2
+under `_R_CHECK_LIMIT_CORES_` (set by `R CMD check --as-cran`), or fewer
+if `OMP_THREAD_LIMIT` (set on CRAN's machines) says so, and otherwise to
+`OMP_THREAD_LIMIT`'s value when that is set. Under `R CMD check --as-cran`
+the slowest examples then ran at a CPU to elapsed ratio of about 1.9
+(16.5 s user, 8.7 s elapsed).
+
+# The examples under R CMD check --as-cran
+
+`--as-cran` runs the `\donttest` examples too, so every example has to
+run. The first checks of the tarball (#1285 at 6ad01da9) failed on two
+examples and warned on the help pages:
+
+- `compartmental_fit`: model 2 has 55 parameters, more than the 30 cells
+  of the six-year triangle the example used, and cannot be fitted on fewer
+  than nine origin years. The example now builds a nine-year triangle with
+  smooth paid and incurred patterns, and fits with 2 chains of 100 draws
+  (about 1.4 s).
+- `zeroinfl_fit`: the hurdle negative binomial did not converge on
+  positive counts with no overdispersion; the example's counts are now
+  overdispersed.
+- `bayes_new_year` took 7.3 s under `\donttest`; with 500 simulations it
+  runs as a plain example in about 1.2 s.
+- The usage-and-arguments WARNING: the help pages it listed had arguments
+  in their usage but not in their `@param`s (S7 constructors' `ptr`,
+  properties of fitted objects, method arguments). They are documented,
+  a method's own arguments under `...`, and four usage or example lines
+  over 100 characters are wrapped.
+
+At e6a1bea8 the 432 help topics' examples run in 5.9 s (Linux), 8.6 s
+(macOS) and 15.1 s (Windows) in total; the slowest topic,
+`fit_vine_copula`, takes 0.75 s on Linux and 2.4 s on Windows.
+
+# Check results at e6a1bea8
+
+`R CMD check --as-cran --no-manual` of the tarball, offline with an empty
+`CARGO_HOME` (cargo wrote no file there): 0 ERRORs and 0 WARNINGs on
+Linux, macOS and Windows. The NOTEs:
+
+- CRAN incoming feasibility: the source tarball was 18.5 MB (19.0 MB
+  with every licence file), over the
+  10 MB guideline (the vendored crates). A check with CRAN's network
+  access would also say "New submission".
+- Future file timestamps ("unable to verify current time"), on CI's
+  Linux check, which runs with no network, and on one of two local
+  Windows checks; not on CI's Windows and macOS runners. The check could not read
+  the time from a server; the NOTE is the check machine's, not the
+  package's.
+
+A local offline check on Windows 11 (R 4.5.3) of a tarball built there at
+e6a1bea8, with an explicit `--run-donttest`, gave the same: 0 ERRORs,
+0 WARNINGs and those two NOTEs, the install taking 25 min, the 432
+examples 21.9 s in total and the 23 test files 47 s.
+
+The installed size, 69.2 MB on Linux, 56.5 MB on macOS (51.6 MB of it
+the compiled library) and 43.8 MB on Windows, is reported as INFO, not as
+a NOTE. The install took 418 s (793 s CPU) on Linux, 12 min (21 min CPU)
+on macOS and 10 min on Windows, within the two-job limit.
+
+# Check results at 4d7b1ac1
+
+With every licence file kept and the checks run with `cargo` and `rustc`
+off the PATH (CRAN tarball run 47178682938): the build's self-test and
+archive audit pass, two builds give the same `vendor.tar.xz` (15.59 MB),
+and the tarball is 18.98 MB. `R CMD check --as-cran --no-manual` gives
+0 ERRORs and 0 WARNINGs on Linux (2 NOTEs: size, clock), macOS and
+Windows (1 NOTE each: size); the install took 342 s on Linux, 10 min on
+macOS and 15 min on Windows, and cargo wrote nothing in the empty
+`CARGO_HOME`. A local Windows 11 check of a tarball built there, with
+`cargo` and `rustc` off the PATH and an explicit `--run-donttest`, ends
+the same way with 1 NOTE (size); its installation log shows configure
+and `Makevars.win` both using cargo and rustc 1.98.1 from
+`%USERPROFILE%` `.cargo/bin`.

@@ -11,10 +11,9 @@ ceded(layer, losses, ...)
 
 \item{losses}{Numeric vector of one year's losses.}
 
-\item{...}{Unused; for methods.}
-
-\item{sums_insured}{For a \code{\link[=surplus_treaty]{surplus_treaty()}}, the sum insured of the
-risk each loss hit, one per loss.}
+\item{...}{Arguments of a method: \code{sums_insured}, for a
+\code{\link[=surplus_treaty]{surplus_treaty()}}, the sum insured of the risk each loss hit, one per
+loss.}
 }
 \value{
 A single number.

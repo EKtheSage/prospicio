@@ -122,7 +122,8 @@ with several, a single-basis one is \verb{<basis> expense} and a mixed one
 a technical premium, \code{(T + F) / (1 - r)} (\code{aggregate}'s \verb{derive premium}).
 }
 \examples{
-cover <- with_ceding_commission(with_deposit_premium(aggregate_stop_loss("agg 3 xs 5", 3, 5), 1), 0.1)
+cover <- with_ceding_commission(
+  with_deposit_premium(aggregate_stop_loss("agg 3 xs 5", 3, 5), 1), 0.1)
 book <- pnl_book("Ex3", 10, list(pnl_expense("premium", 0.1)))
 gross <- list(c(2, 3, 4, 5, 6, 8), c(0.25, 0.3, 0.09, 0.2, 0.12, 0.04))
 walk <- book_ledger(book, gross, reinsurance_tower(list(cover)), "walk")

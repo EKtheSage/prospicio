@@ -18,6 +18,8 @@ odp_glm(
 )
 }
 \arguments{
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{triangle}{A single-segment \link{triangle} of cumulative values.}
 
 \item{column}{The column to fit, by default the triangle's only one.}

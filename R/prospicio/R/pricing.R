@@ -513,6 +513,7 @@ pricing_arg <- function(d) if (is.null(d)) NULL else d@ptr
 NULL
 
 #' @rdname mbbefd
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 mbbefd <- S7::new_class(
   "mbbefd",

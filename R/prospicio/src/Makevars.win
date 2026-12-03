@@ -1,13 +1,18 @@
 # Windows build (R >= 4.2 with Rtools). R links packages with the MinGW
 # toolchain from Rtools, so the Rust library is built for the GNU target.
-# One-time setup: rustup target add x86_64-pc-windows-gnu
+# One-time setup with rustup: rustup target add x86_64-pc-windows-gnu
 #
 # Paths are relative (from this src/ directory): Windows cargo does not
 # understand the /c/... paths that $(CURDIR) gives under Rtools' make.
 #
 # A source tarball made by pkgbuild carries the Rust sources in src/rust/
 # (bootstrap.R); `R CMD INSTALL R/prospicio` in a repository checkout builds
-# from the surrounding workspace instead.
+# from the surrounding workspace instead. configure.win
+# (tools/rust-check.R) has checked cargo and rustc and printed their
+# versions, looking on the PATH and then in %USERPROFILE%\.cargo\bin,
+# where rustup puts them; the recipe below appends that directory to the
+# PATH (as an MSYS path, which Rtools' sh needs), so it finds the same
+# tools, and a cargo already on the PATH still comes first.
 TARGET = x86_64-pc-windows-gnu
 ifneq ($(wildcard rust/Cargo.toml),)
 CARGO_WORKSPACE = rust
@@ -23,12 +28,42 @@ STATLIB = $(LIBDIR)/libprospicio_r.a
 # WakeByAddressAll), and without it the link fails with undefined references.
 PKG_LIBS = -L$(LIBDIR) -lprospicio_r -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization
 
-all: $(SHLIB)
+# The CRAN tarball (validation/scripts/cran_tarball.py, #1276) carries the
+# third-party crates in rust/vendor.tar.xz: build offline from them, with a
+# CARGO_HOME of its own and two jobs, CRAN's limit (NOT_CRAN=true lifts
+# it), as src/Makevars does.
+ifneq ($(wildcard rust/vendor.tar.xz),)
+VENDORED = yes
+CARGO_TMP = .cargo
+ifeq ($(NOT_CRAN),true)
+CARGO_FLAGS = --offline --locked
+else
+CARGO_FLAGS = --offline --locked -j 2
+endif
+endif
+
+all: $(SHLIB) rust_clean
 
 $(SHLIB): $(STATLIB)
 
-.PHONY: $(STATLIB)
+.PHONY: $(STATLIB) rust_clean
 $(STATLIB):
-	@rustup target list --installed | grep -q "^$(TARGET)" || \
-		{ echo "Rust target $(TARGET) missing: run 'rustup target add $(TARGET)'"; exit 1; }
-	cargo build --lib --release --target $(TARGET) --manifest-path=$(CARGO_WORKSPACE)/crates/prospicio-r/Cargo.toml
+	@if [ -n "$$USERPROFILE" ]; then \
+		cargo_bin="$$(printf '%s' "$$USERPROFILE" | sed -e 's|\\|/|g' -e 's|^\([A-Za-z]\):|/\1|')/.cargo/bin"; \
+		PATH="$$PATH:$$cargo_bin"; export PATH; \
+	fi; \
+	if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed | grep -q "^$(TARGET)"; then \
+		echo "Rust target $(TARGET) missing: run 'rustup target add $(TARGET)'"; exit 1; \
+	fi; \
+	if [ "$(VENDORED)" = yes ]; then \
+		echo "prospicio: building offline from the vendored crates in src/rust/vendor.tar.xz"; \
+		rm -Rf "$(CARGO_TMP)" vendor && mkdir -p "$(CARGO_TMP)" && \
+		tar xf rust/vendor.tar.xz && \
+		cp rust/vendor-config.toml "$(CARGO_TMP)/config.toml" || exit 1; \
+		CARGO_HOME="$(CARGO_TMP)"; export CARGO_HOME; \
+	fi; \
+	echo "prospicio: using `cargo --version` and `rustc --version`"; \
+	cargo build $(CARGO_FLAGS) --lib --release --target $(TARGET) --manifest-path=$(CARGO_WORKSPACE)/crates/prospicio-r/Cargo.toml
+
+rust_clean: $(SHLIB)
+	@if [ "$(VENDORED)" = yes ]; then rm -Rf "$(CARGO_TMP)" vendor "$(CARGO_WORKSPACE)/target"; fi

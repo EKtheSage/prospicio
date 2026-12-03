@@ -1,6 +1,8 @@
 # Builds the Rust library prospicio-r. A source tarball made by pkgbuild
 # carries it in src/rust/ (bootstrap.R); `R CMD INSTALL R/prospicio` in a
 # repository checkout builds it from the surrounding workspace instead.
+# configure (tools/rust-check.R) has checked cargo and rustc and printed
+# their versions.
 ifneq ($(wildcard $(CURDIR)/rust/Cargo.toml),)
 CARGO_WORKSPACE = $(CURDIR)/rust
 else
@@ -10,10 +12,38 @@ LIBDIR = $(CARGO_WORKSPACE)/target/release
 STATLIB = $(LIBDIR)/libprospicio_r.a
 PKG_LIBS = -L$(LIBDIR) -lprospicio_r
 
-all: $(SHLIB)
+# The CRAN tarball (validation/scripts/cran_tarball.py, #1276) carries the
+# third-party crates in rust/vendor.tar.xz. From it the build runs offline,
+# on the lock file's versions, with a CARGO_HOME of its own so nothing is
+# written to ~/.cargo, and with two jobs, CRAN's limit (NOT_CRAN=true lifts
+# it). The unpacked crates, that CARGO_HOME and the build directory are
+# removed once the package's library is linked.
+ifneq ($(wildcard $(CURDIR)/rust/vendor.tar.xz),)
+VENDORED = yes
+CARGO_TMP = $(CURDIR)/.cargo
+ifeq ($(NOT_CRAN),true)
+CARGO_FLAGS = --offline --locked
+else
+CARGO_FLAGS = --offline --locked -j 2
+endif
+endif
+
+all: $(SHLIB) rust_clean
 
 $(SHLIB): $(STATLIB)
 
-.PHONY: $(STATLIB)
+.PHONY: $(STATLIB) rust_clean
 $(STATLIB):
-	cargo build --lib --release --manifest-path=$(CARGO_WORKSPACE)/crates/prospicio-r/Cargo.toml
+	@PATH="$$PATH:$$HOME/.cargo/bin"; export PATH; \
+	if [ "$(VENDORED)" = yes ]; then \
+		echo "prospicio: building offline from the vendored crates in src/rust/vendor.tar.xz"; \
+		rm -Rf "$(CARGO_TMP)" vendor && mkdir -p "$(CARGO_TMP)" && \
+		tar xf rust/vendor.tar.xz && \
+		cp rust/vendor-config.toml "$(CARGO_TMP)/config.toml" || exit 1; \
+		CARGO_HOME="$(CARGO_TMP)"; export CARGO_HOME; \
+	fi; \
+	echo "prospicio: using `cargo --version` and `rustc --version`"; \
+	cargo build $(CARGO_FLAGS) --lib --release --manifest-path=$(CARGO_WORKSPACE)/crates/prospicio-r/Cargo.toml
+
+rust_clean: $(SHLIB)
+	@if [ "$(VENDORED)" = yes ]; then rm -Rf "$(CARGO_TMP)" vendor "$(CARGO_WORKSPACE)/target"; fi

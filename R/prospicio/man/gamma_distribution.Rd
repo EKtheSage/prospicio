@@ -15,6 +15,8 @@ gamma_from_mean_dispersion(mean, dispersion)
 \arguments{
 \item{shape, scale}{Finite and positive.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{mean}{Mean; finite and positive.}
 
 \item{cv}{Coefficient of variation; finite and positive.}

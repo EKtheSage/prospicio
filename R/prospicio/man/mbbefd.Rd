@@ -30,6 +30,8 @@ rate_quantile(curve, u)
 \arguments{
 \item{b, g}{MBBEFD parameters, \code{b >= 0}, \code{g >= 1}.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{c}{Swiss Re curve parameter, non-negative (0 is the straight line).}
 
 \item{rate}{A mean destruction rate, between the curves' at \code{c = 10}

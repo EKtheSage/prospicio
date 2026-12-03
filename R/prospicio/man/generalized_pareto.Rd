@@ -16,6 +16,8 @@ generalized_pareto_riegel(t, alpha_ini, alpha_tail)
 
 \item{location}{Start of the support.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{t}{Threshold; finite and positive.}
 
 \item{alpha_ini}{Local alpha at \code{t}; positive.}

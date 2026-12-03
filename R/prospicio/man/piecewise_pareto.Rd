@@ -22,6 +22,8 @@ must be positive.}
 
 \item{truncation_type}{\code{"lp"} to truncate the last piece only, \code{"wd"} to
 truncate the whole distribution.}
+
+\item{ptr}{Internal: an existing object to wrap.}
 }
 \value{
 A \code{piecewise_pareto} object, which inherits from \link{distribution}.

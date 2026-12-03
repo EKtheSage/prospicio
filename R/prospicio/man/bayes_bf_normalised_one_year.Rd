@@ -89,6 +89,13 @@ default) for the model's one-year default: \code{n_sims} for
 at 2,000 for \code{meyers_one_year()}. The lifetime reserves keep \code{n_sims}.
 A smaller count gives the first simulations of a larger one.}
 
+\item{common_cv}{The coefficient of variation of one multiplier \code{s},
+\verb{Gamma(1 / common_cv^2, mean 1)}, common to every origin's prior
+ultimate and sampled with the other parameters, so the data update it
+for all origins at once (\code{reserving-bayes.md}, decision 25). 0, the
+default, has no such multiplier and leaves the origins' priors
+independent; it needs a finite \code{cv}.}
+
 \item{pattern_prior}{A \code{\link[=pattern_prior]{pattern_prior()}} on the triangle's ages, a normal
 prior on each \code{beta[d]} with its own mean and standard deviation in
 place of \code{development_sd} (decision 29; \code{\link[=industry_prior]{industry_prior()}} estimates
@@ -140,7 +147,8 @@ long <- data.frame(year = rep(2018:2021, 4:1),
                    premium = rep(c(200, 220, 240, 260), 4:1))
 tri <- triangle(long, "year", "age", c("paid", "premium"))
 view <- bayes_bf_normalised_one_year(tri, "paid", "premium", apriori = 0.85, cv = 0.1,
-                          n_sims = 1000, seed = 1, refit = "reweight_only")
+                          tune = 500, draws = 500, n_sims = 1000, seed = 1,
+                          refit = "reweight_only")
 view@fit@prior_ultimate
 c(one_year = sqrt(variance(view@cdr)), lifetime = sqrt(variance(view@fit@reserves)))
 as.data.frame(view)

@@ -77,6 +77,7 @@ layer_second_moment <- S7::new_generic("layer_second_moment", "dist",
 #' @param truncation Truncation point above `t`, or `NULL` for none.
 #' @returns A `pareto` object, which inherits from [distribution].
 #' @seealso [pareto_fit()] to estimate `alpha` from large losses.
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' p <- pareto(500, 2)
@@ -236,6 +237,7 @@ local_pareto_to_piecewise <- function(t, alpha, rel_tolerance = 1e-4, stop_survi
 #' @param truncation_type `"lp"` to truncate the last piece only, `"wd"` to
 #'   truncate the whole distribution.
 #' @returns A `piecewise_pareto` object, which inherits from [distribution].
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' pp <- piecewise_pareto(c(1000, 2000), c(1, 2))
@@ -342,6 +344,7 @@ S7::method(local_alpha, log_affine_pareto) <- function(dist, x, ...) {
 #' @param location Start of the support.
 #' @returns A `generalized_pareto` object, which inherits from
 #'   [distribution].
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' g <- generalized_pareto_riegel(1000, 2, 1.5)
@@ -387,6 +390,7 @@ generalized_pareto_riegel <- function(t, alpha_ini, alpha_tail) {
 #'
 #' @param shape,scale Finite and positive.
 #' @returns A `gamma_distribution` object, which inherits from [distribution].
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' g <- gamma_from_mean_cv(1000, 0.5)
@@ -444,6 +448,7 @@ gamma_from_mean_dispersion <- function(mean, dispersion) {
 #' @param dispersion Finite and positive.
 #' @param power In `(1, 2)`.
 #' @returns A `tweedie` object, which inherits from [distribution].
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' y <- tweedie(500, 40, 1.6)

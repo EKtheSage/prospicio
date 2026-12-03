@@ -311,13 +311,22 @@ fit <- suppressWarnings(compartmental(tri, "paid", "premium", gesmann_morris_pri
                                       draws = 150, target_accept = 0.9, n_sims = 1000))
 head(fit@summary)
 as.data.frame(fit)
-# Model 2, with short chains for the example (the defaults take about a
-# minute on company 337).
-fit2 <- suppressWarnings(compartmental_model_2(tri, "paid", "premium",
+# Model 2 has more parameters than this triangle has cells, so it needs a
+# larger one: nine made-up years with an expected loss ratio of 0.7. Short
+# chains for the example (the defaults take about a minute on company 337).
+cells <- expand.grid(age = 12 * 1:9, year = 1988:1996)
+cells <- cells[cells$year * 12 + cells$age <= 1997 * 12, ]
+cells$premium <- 100 + 4 * (cells$year - 1988)
+level <- 0.7 * (1 + 0.05 * sin(3 * cells$year))
+cells$paid <- cells$premium * level * (1 - exp(-cells$age / 30))
+cells$incurred <- cells$premium * level * (1 - 0.4 * exp(-cells$age / 15))
+tri9 <- triangle(cells, "year", "age", c("paid", "incurred", "premium"))
+fit2 <- suppressWarnings(compartmental_model_2(tri9, "paid", "premium",
                                                gesmann_morris_2_priors(),
                                                incurred = "incurred", chains = 2,
-                                               tune = 150, draws = 150,
-                                               target_accept = 0.9, n_sims = 1000))
+                                               tune = 100, draws = 100,
+                                               target_accept = 0.8, max_depth = 6,
+                                               n_sims = 500))
 fit2@cell_rate_swaps
 as.data.frame(fit2)
 }
