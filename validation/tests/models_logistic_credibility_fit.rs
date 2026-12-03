@@ -1088,6 +1088,142 @@ fn logistic_credibility_likelihood_ratio_test_judges_inertness_row_by_row() {
     assert_eq!(extra.likelihood_ratio_test(&null).unwrap().df, 2);
 }
 
+/// Sixty accounts in three exposure bands (`Small`, `Mid`, `Large`), each
+/// training in one year with the history `history(j)` (oldest first) in
+/// the years before it: the Mid accounts (21 to 40) in `mid_year(j)`, the
+/// others alternately in 2002 and 2004, so the training mean period is 2003.
+fn period_panel(mid_year: impl Fn(usize) -> i64, history: impl Fn(usize) -> Vec<f64>) -> ExperiencePanel {
+    let (mut accounts, mut periods, mut exposure, mut values, mut train) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for j in 1..=60usize {
+        let mid = (21..=40).contains(&j);
+        let year = if mid { mid_year(j) } else { 2002 + 2 * (j % 2) as i64 };
+        let e = if j <= 20 { 10.0 } else if mid { 100.0 } else { 1000.0 };
+        let lags = history(j);
+        let last = *lags.last().unwrap();
+        let y = if mid { 0.3 * 1.55 + 0.7 * last } else { 1.0 } + 0.04 * (j as f64 * 1.74).sin();
+        let n = lags.len();
+        for (k, v) in lags.into_iter().chain([y]).enumerate() {
+            accounts.push(format!("acc{j:02}"));
+            periods.push(year - (n - k) as i64);
+            exposure.push(e);
+            values.push(v);
+            train.push(k == n);
+        }
+    }
+    ExperiencePanel::new(
+        &accounts,
+        &periods,
+        &exposure,
+        &values,
+        ExperienceInput::Ratio,
+        &train,
+        ExperiencePanelOptions::new().max_lags(2).exposure_bands(3),
+    )
+    .unwrap()
+}
+
+/// A free column whose design entry, as the fit evaluates it, is exactly 0
+/// on every row its part acts on is an exact null direction of the
+/// likelihood: it is refused in either fit, whatever kind of column it is,
+/// while the same column with nonzero entries there is estimated.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_refuses_null_directions() {
+    let mut bounds = LogisticCredibilityBounds::default();
+    bounds.set("log_shape", (-5.0, 12.0)).unwrap();
+    let base = LogisticCredibility::new()
+        .starts(3, 48)
+        .weight_exponent(0.0)
+        .bounds(bounds)
+        .z_features(FeatureDesign::intercept_only())
+        .decay_features(None);
+    let err_of = |full: &LogisticCredibilityFit, restricted: &LogisticCredibilityFit| {
+        full.likelihood_ratio_test(restricted).unwrap_err().to_string()
+    };
+    let mid = |j: usize| (21..=40).contains(&j);
+    let one_lag = |j: usize| vec![if mid(j) { 0.55 + (j % 9) as f64 * 0.13 } else { 1.0 }];
+    let at_2003 = |_: usize| 2003;
+    let either_side = |j: usize| 2002 + 2 * (j % 2) as i64;
+
+    // `Z`: the complement has its intercept fixed at 0 and a free Mid
+    // column, and every other account's one lag is 1, so `Z` acts on the
+    // Mid rows alone, where the standardised period is 0. A free z.period
+    // then moves no mean; it is refused in either fit, while a fixed offset
+    // on the inert Small band keeps the valid test.
+    let panel = period_panel(at_2003, one_lag);
+    let training: Vec<usize> = (0..panel.n_rows()).filter(|&i| panel.is_train()[i]).collect();
+    for &i in &training {
+        assert_eq!(panel.period_std()[i] == 0.0, panel.exposure_band_indices()[i] == Some(1), "row {i}");
+    }
+    let model = base
+        .clone()
+        .complement(Complement::LogLinear(FeatureDesign::new(true, vec![CredibilityFeature::ExposureBand(1)])))
+        .fix("complement.intercept", 0.0);
+    let period_z = FeatureDesign::new(true, vec![CredibilityFeature::Period]);
+    let full = model.fit(&panel).unwrap();
+    let null = model.clone().fix("z.intercept", 0.0).fit(&panel).unwrap();
+    let lr = full.likelihood_ratio_test(&null).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!((lr.statistic - 51.736022779101).abs() < 1e-6, "{}", lr.statistic);
+    assert!((lr.p_value - 6.3487178172104e-13).abs() < 1e-6 * 6.3487178172104e-13, "{}", lr.p_value);
+    assert!(!lr.boundary);
+    let extra = model.clone().z_features(period_z.clone()).fit(&panel).unwrap();
+    assert!((extra.log_likelihood() - full.log_likelihood()).abs() < 1e-8);
+    let null_direction = "z.period is free but its design entry is 0 on every estimation row that the z part acts on";
+    for (a, b, which) in [(&extra, &null, "full"), (&extra, &full, "full"), (&full, &extra, "restricted")] {
+        let err = err_of(a, b);
+        assert!(err.contains(&format!("{which} fit is aliased ({null_direction}")), "{err}");
+    }
+    let offset = model
+        .clone()
+        .z_features(FeatureDesign::new(true, vec![CredibilityFeature::ExposureBand(0)]))
+        .fix("z.intercept", 0.0)
+        .fix("z.band:Small", 1.0)
+        .fit(&panel)
+        .unwrap();
+    assert!((offset.log_likelihood() - null.log_likelihood()).abs() < 1e-9);
+    let lr = full.likelihood_ratio_test(&offset).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!((lr.statistic - 51.736022779101).abs() < 1e-6, "{}", lr.statistic);
+    // Control: the Mid accounts train on either side of 2003, so their
+    // periods are not 0 and z.period is estimated.
+    let panel = period_panel(either_side, one_lag);
+    let lr = model
+        .clone()
+        .z_features(period_z.clone())
+        .fit(&panel)
+        .unwrap()
+        .likelihood_ratio_test(&model.clone().fix("z.intercept", 0.0).fit(&panel).unwrap())
+        .unwrap();
+    assert_eq!(lr.df, 2);
+    assert!((lr.statistic - 52.260797429755).abs() < 1e-6, "{}", lr.statistic);
+
+    // The decay through the same path: two lags that differ on the Mid
+    // accounts alone (the others' are 1 and 1), so the decay acts on the
+    // Mid rows only, and a free decay.period is refused there; with the Mid
+    // accounts on either side of 2003 it is estimated.
+    let two_lags = |j: usize| {
+        if mid(j) {
+            vec![1.6 - (j % 7) as f64 * 0.1, 0.55 + (j % 9) as f64 * 0.13]
+        } else {
+            vec![1.0, 1.0]
+        }
+    };
+    let scalar = base.clone().decay_features(Some(FeatureDesign::intercept_only()));
+    let sloped = base
+        .clone()
+        .decay_features(Some(FeatureDesign::new(true, vec![CredibilityFeature::Period])));
+    let panel = period_panel(at_2003, two_lags);
+    let err = err_of(&sloped.fit(&panel).unwrap(), &scalar.fit(&panel).unwrap());
+    assert!(
+        err.contains("full fit is aliased (decay.period is free but its design entry is 0 on every estimation row that the decay part acts on"),
+        "{err}"
+    );
+    let panel = period_panel(either_side, two_lags);
+    let lr = sloped.fit(&panel).unwrap().likelihood_ratio_test(&scalar.fit(&panel).unwrap()).unwrap();
+    assert_eq!(lr.df, 1);
+}
+
 /// What defines the two likelihoods is compared, not metadata the models do
 /// not read; and equal case weights are not flagged as weighted.
 #[test]

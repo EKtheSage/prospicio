@@ -295,6 +295,48 @@ expect_error_like(logistic_credibility_lrt(
 stopifnot(logistic_credibility_lrt(
   dfit(decay = mid_decay, comp = matched3, z = c("intercept", "band:Small")),
   dfit(decay = mid_decay, comp = matched3, fixed = c(z.intercept = 0)))$df == 2)
+# A free column whose design entry is exactly 0 on every row its part acts on
+# is a null direction: `Z` acts on the Mid rows alone (the others' complement
+# is exp(0) = 1 and their one lag 1), where the standardised period is 0, so a
+# free z.period is refused in either fit; with the Mid accounts training on
+# either side of 2003 it is estimated.
+period_fixture <- function(mid_year) {
+  j <- 1:60
+  mid <- j > 20 & j <= 40
+  year <- ifelse(mid, mid_year(j), 2002 + 2 * (j %% 2))
+  e <- ifelse(j <= 20, 10, ifelse(mid, 100, 1000))
+  lag <- ifelse(mid, 0.55 + (j %% 9) * 0.13, 1)
+  y <- ifelse(mid, 0.3 * 1.55 + 0.7 * lag, 1) + 0.04 * sin(j * 1.74)
+  experience_panel(rep(sprintf("acc%02d", j), each = 2), c(rbind(year - 1, year)), rep(e, each = 2),
+                   c(rbind(lag, y)), is_train = rep(c(FALSE, TRUE), 60), max_lags = 1, exposure_bands = 3)
+}
+pfit <- function(q, z = "intercept", fix = NULL) {
+  logistic_credibility(q, n_starts = 3, weight_exponent = 0, bounds = list(log_shape = c(-5, 12)),
+    complement_features = c("intercept", "band:Mid"), decay_features = NULL, z_features = z,
+    fixed = c(complement.intercept = 0, fix))
+}
+pq <- period_fixture(function(j) 2003)
+p_train <- which(pq$is_train)
+stopifnot(all((pq$period_std[p_train] == 0) == (pq$exposure_band_labels[p_train] == "Mid")))
+p_full <- pfit(pq)
+p_null <- pfit(pq, fix = c(z.intercept = 0))
+t <- logistic_credibility_lrt(p_full, p_null)
+stopifnot(t$df == 1, isFALSE(t$boundary))
+near(t$statistic, 51.736022779101, rel = 0, abs = 1e-6)
+near(t$p_value, 6.3487178172104e-13, rel = 1e-6, abs = 0)
+p_extra <- pfit(pq, z = c("intercept", "period"))
+null_direction <- "z.period is free but its design entry is 0 on every estimation row that the z part acts on"
+expect_error_like(logistic_credibility_lrt(p_extra, p_null), paste0("full fit is aliased (", null_direction))
+expect_error_like(logistic_credibility_lrt(p_extra, p_full), paste0("full fit is aliased (", null_direction))
+expect_error_like(logistic_credibility_lrt(p_full, p_extra), paste0("restricted fit is aliased (", null_direction))
+p_offset <- pfit(pq, z = c("intercept", "band:Small"), fix = c(z.intercept = 0, "z.band:Small" = 1))
+t <- logistic_credibility_lrt(p_full, p_offset)
+stopifnot(t$df == 1)
+near(t$statistic, 51.736022779101, rel = 0, abs = 1e-6)
+pq <- period_fixture(function(j) 2002 + 2 * (j %% 2))
+t <- logistic_credibility_lrt(pfit(pq, z = c("intercept", "period")), pfit(pq, fix = c(z.intercept = 0)))
+stopifnot(t$df == 2)
+near(t$statistic, 52.260797429755, rel = 0, abs = 1e-6)
 flat <- function(q, w = 1, fixed = NULL) {
   logistic_credibility(q, complement_features = "intercept", z_features = "intercept",
                        decay_features = NULL, weight_exponent = w, fixed = fixed, n_starts = 3)

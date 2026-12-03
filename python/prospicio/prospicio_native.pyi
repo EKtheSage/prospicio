@@ -25640,7 +25640,9 @@ class LogisticCredibilityFit:
         without history or where the complement and the historical rate are
         one constant on the row, the complement fixed or its free columns all
         0 there (such as another band's indicator), or a decay with one
-        usable lag, or a free intercept
+        usable lag, or a free column whose design entry is exactly 0 on every
+        row its part acts on, such as ``z.period`` when ``Z`` acts only on
+        rows at the training mean period, or a free intercept
         with every band free; a fixed part that moves no row is ignored), and the whole restricted family
         lies in the full one, judged on what the likelihood reads: the levels
         ``intercept + band`` of each band in the rows (and the intercept for

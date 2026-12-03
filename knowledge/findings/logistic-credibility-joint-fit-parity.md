@@ -154,6 +154,18 @@ sources:
   intercept fixed at 0 a free `period` column leaves their complement at 1
   and a free `z.band:Small` beside it is refused, while a free
   `log_exposure` column, not 0 there, keeps it (2 df).[^test]
+* **A free column that is 0 on every acting row is a null direction,
+  whatever its kind.** On sixty accounts in three bands where `Z` acts only
+  on the Mid rows and every Mid account trains in 2003 (the training mean
+  period, so the standardised period is exactly 0 there), a free `z.period`
+  changed no prediction or log-likelihood between -1 and 1 but turned the
+  valid 51.7360228 on 1 df (p 6.35e-13) into 2 df (p 5.83e-12). The test
+  now refuses any free column, intercept, band or continuous feature, whose
+  design entry as the fit evaluates it is exactly 0 on every row its part
+  acts on, in either fit; a free `decay.period` where the decay acts only
+  on such rows is refused the same way, a fixed offset on the inert Small
+  band keeps the valid test, and Mid accounts training on either side of
+  2003 restore 2 df (52.2607974).[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

@@ -530,6 +530,64 @@ def test_likelihood_ratio_test_judges_inertness_row_by_row():
     )["df"] == 2
 
 
+def period_panel(mid_year):
+    """Sixty accounts in three bands, each training in one year after one
+    lag: the Mid accounts (21 to 40) in ``mid_year(j)``, the others
+    alternately in 2002 and 2004, every non-Mid lag 1."""
+    accounts, periods, exposure, values, train = [], [], [], [], []
+    for j in range(1, 61):
+        mid = 21 <= j <= 40
+        year = mid_year(j) if mid else 2002 + 2 * (j % 2)
+        e = 10.0 if j <= 20 else 100.0 if mid else 1000.0
+        lag = 0.55 + (j % 9) * 0.13 if mid else 1.0
+        y = (0.3 * 1.55 + 0.7 * lag if mid else 1.0) + 0.04 * math.sin(j * 1.74)
+        accounts += [f"acc{j:02d}"] * 2
+        periods += [year - 1, year]
+        exposure += [e, e]
+        values += [lag, y]
+        train += [False, True]
+    return ExperiencePanel(accounts, periods, exposure, values, train, max_lags=1, exposure_bands=3)
+
+
+def test_likelihood_ratio_test_refuses_null_directions():
+    opts = dict(
+        n_starts=3, weight_exponent=0.0, bounds={"log_shape": (-5.0, 12.0)},
+        complement_features=["intercept", "band:Mid"], decay_features=None,
+    )
+
+    def fit(q, z=("intercept",), **fixed):
+        return LogisticCredibility(**dict(
+            opts, z_features=list(z), fixed={"complement.intercept": 0.0, **fixed},
+        )).fit(q)
+
+    # `Z` acts on the Mid rows alone, where the standardised period is
+    # exactly 0, so a free z.period moves no mean: refused in either fit.
+    q = period_panel(lambda j: 2003)
+    train = [i for i in range(q.n_rows) if q.is_train[i]]
+    assert all((q.period_std[i] == 0.0) == (q.exposure_band_labels[i] == "Mid") for i in train)
+    full, null = fit(q), fit(q, **{"z.intercept": 0.0})
+    lr = full.likelihood_ratio_test(null)
+    assert lr["df"] == 1 and lr["boundary"] is False
+    assert lr["statistic"] == pytest.approx(51.736022779101, abs=1e-6)
+    assert lr["p_value"] == pytest.approx(6.3487178172104e-13, rel=1e-6)
+    extra = fit(q, z=("intercept", "period"))
+    assert extra.log_likelihood == pytest.approx(full.log_likelihood, abs=1e-8)
+    why = "z.period is free but its design entry is 0 on every estimation row that the z part acts on"
+    for a, b, which in ((extra, null, "full"), (extra, full, "full"), (full, extra, "restricted")):
+        with pytest.raises(ValueError, match=rf"{which} fit is aliased \({why}"):
+            a.likelihood_ratio_test(b)
+    # A fixed offset on the inert Small band keeps the valid test.
+    offset = fit(q, z=("intercept", "band:Small"), **{"z.intercept": 0.0, "z.band:Small": 1.0})
+    lr = full.likelihood_ratio_test(offset)
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(51.736022779101, abs=1e-6)
+    # Control: the Mid accounts train on either side of 2003.
+    q = period_panel(lambda j: 2002 + 2 * (j % 2))
+    lr = fit(q, z=("intercept", "period")).likelihood_ratio_test(fit(q, **{"z.intercept": 0.0}))
+    assert lr["df"] == 2
+    assert lr["statistic"] == pytest.approx(52.260797429755, abs=1e-6)
+
+
 def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
     # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
     rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),

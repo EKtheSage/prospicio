@@ -805,23 +805,37 @@ struct EstimationRow {
     /// `NaN` without history).
     fitted_complement: f64,
     fitted_experience: f64,
-    /// Whether the complement's and the decay's linear predictors can move
-    /// on this row within the fit's family ([`predictor_varies`]).
-    complement_varies: bool,
-    decay_varies: bool,
+    /// The row's design entries of the complement, `Z` and the decay, in
+    /// coefficient order, as the fit evaluates them (empty for a fixed
+    /// complement or no decay).
+    design: [Vec<f64>; 3],
 }
 
 /// Whether a linear predictor can take more than one value on a row within
 /// a fit's family: whether a free coefficient has a design entry other than
 /// exactly 0 there (an undefined entry counts as one). `x` is the row's
 /// design entries as the fit evaluates them, in coefficient order, and
-/// `fixed` the fixed values of the same coefficients. Fixed coefficients are
-/// offsets, so with every free entry 0 the predictor is one constant
-/// whatever the free coefficients are.
-fn predictor_varies(x: &[f64], fixed: &[Option<f64>]) -> bool {
-    x.iter()
-        .zip(fixed)
-        .any(|(v, f)| f.is_none() && (*v != 0.0 || v.is_nan()))
+/// `free` whether each of the same coefficients is estimated. Fixed
+/// coefficients are offsets, so with every free entry 0 the predictor is
+/// one constant whatever the free coefficients are.
+fn predictor_varies(x: &[f64], free: &[bool]) -> bool {
+    x.iter().zip(free).any(|(v, f)| *f && moves(*v))
+}
+
+/// Whether a design entry moves its linear predictor with its coefficient:
+/// any entry but exactly 0 (an undefined one included). A small nonzero
+/// entry still moves it; only an exact 0 is a null direction.
+fn moves(entry: f64) -> bool {
+    entry != 0.0 || entry.is_nan()
+}
+
+/// The index of a part in [`EstimationRow::design`].
+fn part_index(part: &str) -> usize {
+    match part {
+        "complement" => 0,
+        "z" => 1,
+        _ => 2,
+    }
 }
 
 /// Relative tolerance of the likelihood-ratio test's row comparison: the same
@@ -866,14 +880,11 @@ fn estimation_rows(
             band: panel.exposure_band_indices()[i],
             fitted_complement: components.complement[i],
             fitted_experience: components.experience[i],
-            complement_varies: predictor_varies(
-                &obj.prep.xc[i * layout.n_c..(i + 1) * layout.n_c],
-                &obj.fixed_values[..layout.n_c],
-            ),
-            decay_varies: predictor_varies(
-                &obj.prep.xd[i * layout.n_d..(i + 1) * layout.n_d],
-                &obj.fixed_values[layout.d_offset()..layout.d_offset() + layout.n_d],
-            ),
+            design: [
+                obj.prep.xc[i * layout.n_c..(i + 1) * layout.n_c].to_vec(),
+                obj.prep.xz[i * layout.n_z..(i + 1) * layout.n_z].to_vec(),
+                obj.prep.xd[i * layout.n_d..(i + 1) * layout.n_d].to_vec(),
+            ],
         })
         .collect();
     rows.sort_by(|a, b| (&a.account, a.period).cmp(&(&b.account, b.period)));
@@ -975,8 +986,10 @@ impl LogisticCredibilityFit {
                 if values.is_empty() {
                     return false;
                 }
-                let complement_constant = !r.complement_varies;
-                let rate_constant = !rate_varies || !r.decay_varies;
+                let complement_constant =
+                    !predictor_varies(&r.design[0], &self.free_columns("complement"));
+                let rate_constant =
+                    !rate_varies || !predictor_varies(&r.design[2], &self.free_columns("decay"));
                 if !(complement_constant && rate_constant) {
                     return true;
                 }
@@ -993,6 +1006,18 @@ impl LogisticCredibilityFit {
             }
             _ => rate_varies,
         }
+    }
+
+    /// Whether each coefficient of a part is estimated, in its design's
+    /// column order (the order of [`EstimationRow::design`]).
+    fn free_columns(&self, part: &str) -> Vec<bool> {
+        let prefix = format!("{part}.");
+        self.names
+            .iter()
+            .zip(&self.fixed_mask)
+            .filter(|(n, _)| n.starts_with(&prefix))
+            .map(|(_, fixed)| !*fixed)
+            .collect()
     }
 
     /// The exposure bands (`None` for a row without a band) of the
@@ -1053,18 +1078,26 @@ impl LogisticCredibilityFit {
     }
 
     /// Why a design of this fit is aliased or not identified, if it is, on
-    /// the estimation rows each part acts on ([`Self::level_groups`]): a
-    /// repeated column; a free coefficient of a part that acts on no row; a
-    /// free band column of a band none of those rows has; or a free
-    /// intercept with a free column for every band of those rows, when each
-    /// of them has a band. A column fixed at any value is an offset, not a
-    /// direction of the fit, so it does not alias. Collinearity between
-    /// distinct continuous features is not detected.
+    /// the estimation rows each part acts on ([`Self::acts`]): a repeated
+    /// column; a free coefficient of a part that acts on no row; a free band
+    /// column of a band none of those rows has; a free column whose design
+    /// entry, as the fit evaluates it, is exactly 0 on every one of those
+    /// rows (an intercept, a band or a continuous feature alike: an exact
+    /// null direction of the likelihood); or a free intercept with a free
+    /// column for every band of those rows, when each of them has a band. A
+    /// column fixed at any value is an offset, not a direction of the fit,
+    /// so it does not alias. A small nonzero entry is a direction, and
+    /// collinearity between distinct columns is not detected.
     fn aliased(&self) -> Option<String> {
         let band_names = &self.standardization.exposure_band_names;
         for (prefix, design) in designs(&self.model) {
             let Some(design) = design else { continue };
-            let groups = self.level_groups(prefix);
+            let acting: Vec<&EstimationRow> = self
+                .estimation
+                .iter()
+                .filter(|r| self.acts(prefix, r))
+                .collect();
+            let groups: BTreeSet<Option<usize>> = acting.iter().map(|r| r.band).collect();
             let distinct: BTreeSet<String> =
                 design.features.iter().map(|f| f.name(band_names)).collect();
             if distinct.len() != design.features.len() {
@@ -1091,6 +1124,15 @@ impl LogisticCredibilityFit {
                         }
                         free_bands.insert(*k);
                     }
+                }
+            }
+            let index = part_index(prefix);
+            let free_columns = self.free_columns(prefix);
+            for (c, column) in design.names(band_names).iter().enumerate() {
+                if free_columns[c] && !acting.iter().any(|r| moves(r.design[index][c])) {
+                    return Some(format!(
+                        "{prefix}.{column} is free but its design entry is 0 on every estimation row that the {prefix} part acts on, so it moves no mean"
+                    ));
                 }
             }
             if design.intercept
@@ -2810,10 +2852,13 @@ impl LogisticCredibilityFit {
     ///   0 there cannot move it; the decay a row whose usable lags take two
     ///   or more values): a repeated column, a free coefficient of
     ///   a part that acts on no row, a free band column of a band none of
-    ///   those rows has, or a free intercept with a free column for every
-    ///   band of those rows. A column fixed at any value is an offset and
-    ///   does not alias; collinearity between distinct continuous features
-    ///   is not detected;
+    ///   those rows has, a free column (intercept, band or continuous
+    ///   feature) whose design entry as the fit evaluates it is exactly 0
+    ///   on every one of those rows, an exact null direction, or a free
+    ///   intercept with a free column for every band of those rows. A column
+    ///   fixed at any value is an offset and does not alias; a small nonzero
+    ///   entry is a direction, and collinearity between distinct columns is
+    ///   not detected;
     /// - the whole restricted family lies in the full family, judged on
     ///   what the likelihood reads rather than on one parametrisation. In
     ///   each part (complement, `Z`, decay) the intercept `I` and band
@@ -3446,21 +3491,19 @@ mod tests {
     #[test]
     fn a_predictor_varies_only_through_a_free_nonzero_entry() {
         // The intercept fixed, band Mid free, on a Small row: [1, 0].
-        assert!(!predictor_varies(&[1.0, 0.0], &[Some(0.0), None]));
+        assert!(!predictor_varies(&[1.0, 0.0], &[false, true]));
         // The same design on a Mid row.
-        assert!(predictor_varies(&[1.0, 1.0], &[Some(0.0), None]));
+        assert!(predictor_varies(&[1.0, 1.0], &[false, true]));
         // A free continuous feature at exactly 0 (the training mean) cannot
         // move the row; one a step away can, and so can a free intercept.
-        assert!(!predictor_varies(&[1.0, 0.0], &[Some(0.3), None]));
-        assert!(predictor_varies(&[1.0, -1e-300], &[Some(0.3), None]));
-        assert!(predictor_varies(&[1.0, 0.0], &[None, Some(0.0)]));
+        assert!(!predictor_varies(&[1.0, 0.0], &[false, true]));
+        assert!(predictor_varies(&[1.0, -1e-300], &[false, true]));
+        assert!(predictor_varies(&[1.0, 0.0], &[true, false]));
+        assert!(!predictor_varies(&[1.0, -0.0], &[false, true]));
         // An undefined entry is not taken for 0; fixed entries are offsets
         // whatever their values; an empty design is a constant.
-        assert!(predictor_varies(&[f64::NAN], &[None]));
-        assert!(!predictor_varies(
-            &[f64::NAN, 2.0],
-            &[Some(1.0), Some(-1.0)]
-        ));
+        assert!(predictor_varies(&[f64::NAN], &[true]));
+        assert!(!predictor_varies(&[f64::NAN, 2.0], &[false, false]));
         assert!(!predictor_varies(&[], &[]));
     }
 
