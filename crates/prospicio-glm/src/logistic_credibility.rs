@@ -24,6 +24,10 @@
 //!   exposures without loss/rate round-trip distortion), calibration slope and
 //!   optional relative `wMSE` change against a comparator, overall and by band,
 //!   with seeded account-level pairs bootstrap percentile intervals.
+//! - [`LogisticCredibility`] fits the joint gamma model (complement, `Z` and
+//!   decayed experience; #1234) by maximum likelihood or MAP, with
+//!   account-clustered sandwich standard errors, likelihood-ratio tests and
+//!   per-row components; [`LogisticCredibilityFit::predict`] scores new rows.
 //! - [`signal_check`] runs the pre-modelling diagnostic of Morris (2026,
 //!   Section 3.2): exposure-weighted OLS slope and `R²` of next-period ratio
 //!   on the flat (`λ = 1`) exposure-weighted past average, overall and by
@@ -32,6 +36,14 @@
 use std::collections::{BTreeMap, HashMap};
 
 use prospicio_core::{Error, Result, StreamRng};
+
+mod fit;
+
+pub use fit::{
+    Blend, Complement, CredibilityComponents, CredibilityFeature, FeatureDesign, FitStart,
+    LikelihoodRatioTest, LogisticCredibility, LogisticCredibilityBounds, LogisticCredibilityFit,
+    LogisticCredibilityPriors, NormalPrior,
+};
 
 /// Semantic kind of the observed response values passed to [`ExperiencePanel`].
 ///

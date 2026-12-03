@@ -157,8 +157,8 @@ mod prospicio_native {
     };
     #[pymodule_export]
     use super::logistic_credibility::{
-        PyExperiencePanel, PyPanelStandardization, calibration_slope, score_predictions,
-        signal_check, weighted_mse,
+        PyExperiencePanel, PyLogisticCredibility, PyLogisticCredibilityFit, PyPanelStandardization,
+        calibration_slope, score_predictions, signal_check, weighted_mse,
     };
     #[pymodule_export]
     use super::models::{
