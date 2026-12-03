@@ -120,13 +120,22 @@ jobs:
       - name: R CMD check --as-cran, offline
         run: |
           tarball=$(ls tarball/prospicio_*.tar.gz)
-          # rustup's ~/.cargo/bin (%USERPROFILE%\.cargo\bin on Windows)
-          # leaves the PATH, as on a machine where rustup did not add it:
-          # configure and src/Makevars* must find cargo and rustc there
-          # themselves.
-          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/\.cargo/bin$' | paste -sd: -)
+          # Homebrew can supply the rustup proxies on macOS. Give the check
+          # the user installation layout that configure and Makevars support.
+          if [ "$RUNNER_OS" = macOS ]; then
+            mkdir -p "$HOME/.cargo/bin"
+            for tool in cargo rustc; do
+              if [ ! -x "$HOME/.cargo/bin/$tool" ]; then
+                ln -s "$(command -v "$tool")" "$HOME/.cargo/bin/$tool"
+              fi
+            done
+          fi
+          # Hide both proxy directories but keep other Homebrew tools on PATH.
+          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -Ev '/(\.cargo|rustup)/bin/?$' | paste -sd: -)
           export PATH
-          if command -v cargo; then echo "cargo is still on the PATH"; exit 1; fi
+          for tool in cargo rustc; do
+            if command -v "$tool"; then echo "$tool is still on the PATH"; exit 1; fi
+          done
           cmd=(python validation/scripts/cran_tarball.py check "$tarball" "$RUNNER_TEMP/check" --lib "$RLIB" -- --no-manual)
           if [ "$RUNNER_OS" = Linux ]; then
             # A network namespace with no network: the install cannot
