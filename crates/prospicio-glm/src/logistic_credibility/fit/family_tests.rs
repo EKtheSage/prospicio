@@ -96,6 +96,59 @@ fn check_gradient(model: &LogisticCredibility, panel: &ExperiencePanel) {
 }
 
 #[test]
+fn count_lrt_compares_raw_counts_and_calendar_offsets() {
+    let accounts: Vec<_> = (0..8).map(|i| format!("A{i}")).collect();
+    let periods = [1, 1, 1, 1, 1, 1, 1, 2];
+    let exposure = [10.0, 12.0, 18.0, 26.0, 15.0, 36.0, 45.0, 19.0];
+    let counts = [1.0, 4.0, 2.0, 6.0, 2.0, 9.0, 12.0, 0.0];
+    let panel = |multiplier: f64, last_mean: f64| {
+        ExperiencePanel::new_with_period_means(
+            &accounts,
+            &periods,
+            &exposure,
+            &counts.map(|c| c * multiplier),
+            ExperienceInput::Count,
+            &[true; 8],
+            ExperiencePanelOptions::new().calendar_normalization(
+                crate::logistic_credibility::CalendarNormalization::Retrospective,
+            ),
+            Some(&BTreeMap::from([(2, last_mean)])),
+        )
+        .unwrap()
+    };
+    let original = panel(1.0, 1.0);
+    let doubled = panel(2.0, 1.0);
+    let changed_offset = panel(1.0, 2.0);
+    assert_eq!(original.response(), doubled.response());
+    assert_eq!(original.response(), changed_offset.response());
+    for family in [
+        LikelihoodFamily::Poisson,
+        LikelihoodFamily::NegativeBinomial,
+    ] {
+        let mut model = LogisticCredibility::new()
+            .family(family)
+            .z_features(FeatureDesign::intercept_only())
+            .fix("z.intercept", 0.0)
+            .decay_features(None);
+        if family == LikelihoodFamily::NegativeBinomial {
+            model = model.fix("log_shape", 1.0);
+        }
+        let full = model.fit(&original).unwrap();
+        let restricted = model.fix("complement.log_exposure", 0.0);
+        let same = restricted.fit(&original).unwrap();
+        assert_eq!(full.likelihood_ratio_test(&same).unwrap().df, 1);
+        for (other, why) in [(&doubled, "counts"), (&changed_offset, "count offsets")] {
+            let different = restricted.fit(other).unwrap();
+            let error = full
+                .likelihood_ratio_test(&different)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(why), "{family:?}: {error}");
+        }
+    }
+}
+
+#[test]
 fn gradients_match_finite_differences_for_every_family_and_dispersion() {
     let ratio = ratio_panel();
     let counts = count_panel();
