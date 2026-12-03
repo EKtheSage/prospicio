@@ -101,8 +101,10 @@ without the configure-time templating.
 - Two builds of the archive on one machine from the same lock file gave the
   same SHA-256 (CI's Linux runner and the local Windows machine each); the
   script writes entries in sorted order with fixed owners, modes and times.
-  A Linux and a Windows build differ by about 20 entries, so the bytes are
-  reproducible per host, not across hosts.
+  Before the licence files were kept, a Linux and a Windows build differed
+  by about 20 entries (14,777 against 14,797; the cause was not
+  established). From f8aacedb on, CI's Linux build and a local Windows
+  build give the same archive: 14,929 entries, SHA-256 `74284718...`.
 - Installing from the tarball offline, with two jobs, took 418 to 513 s
   (Linux), 456 s to 12 min (macOS) and 10 min (Windows) on CI's runners,
   and 17 to 40 minutes on the local Windows machine.
@@ -182,8 +184,8 @@ Linux, macOS and Windows. The NOTEs:
   10 MB guideline (the vendored crates). A check with CRAN's network
   access would also say "New submission".
 - Future file timestamps ("unable to verify current time"), on CI's
-  Linux check, which runs with no network, and on the local Windows
-  check; not on CI's Windows and macOS runners. The check could not read
+  Linux check, which runs with no network, and on one of two local
+  Windows checks; not on CI's Windows and macOS runners. The check could not read
   the time from a server; the NOTE is the check machine's, not the
   package's.
 
@@ -196,3 +198,18 @@ The installed size, 69.2 MB on Linux, 56.5 MB on macOS (51.6 MB of it
 the compiled library) and 43.8 MB on Windows, is reported as INFO, not as
 a NOTE. The install took 418 s (793 s CPU) on Linux, 12 min (21 min CPU)
 on macOS and 10 min on Windows, within the two-job limit.
+
+# Check results at 4d7b1ac1
+
+With every licence file kept and the checks run with `cargo` and `rustc`
+off the PATH (CRAN tarball run 47178682938): the build's self-test and
+archive audit pass, two builds give the same `vendor.tar.xz` (15.59 MB),
+and the tarball is 18.98 MB. `R CMD check --as-cran --no-manual` gives
+0 ERRORs and 0 WARNINGs on Linux (2 NOTEs: size, clock), macOS and
+Windows (1 NOTE each: size); the install took 342 s on Linux, 10 min on
+macOS and 15 min on Windows, and cargo wrote nothing in the empty
+`CARGO_HOME`. A local Windows 11 check of a tarball built there, with
+`cargo` and `rustc` off the PATH and an explicit `--run-donttest`, ends
+the same way with 1 NOTE (size); its installation log shows configure
+and `Makevars.win` both using cargo and rustc 1.98.1 from
+`%USERPROFILE%` `.cargo/bin`.
