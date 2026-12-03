@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use prospicio_core::StreamRng;
 use prospicio_glm::logistic_credibility::{
-    CalendarNormalization, Complement, CredibilityFeature, ExperienceInput, ExperiencePanel,
+    Blend, CalendarNormalization, Complement, CredibilityFeature, ExperienceInput, ExperiencePanel,
     ExperiencePanelOptions, FeatureDesign, LogisticCredibility, LogisticCredibilityBounds,
     LogisticCredibilityFit, LogisticCredibilityPriors, MseScale, weighted_mse,
 };
@@ -333,6 +333,11 @@ fn small_panel(order: &[usize]) -> ExperiencePanel {
 /// The eight-account panel with another training mask (by account and
 /// period) and band count.
 fn small_panel_trained(train: impl Fn(&str, i64) -> bool, bands: usize) -> ExperiencePanel {
+    small_panel_lags(train, bands, 3)
+}
+
+/// As [`small_panel_trained`], with `lags` lags of history.
+fn small_panel_lags(train: impl Fn(&str, i64) -> bool, bands: usize, lags: usize) -> ExperiencePanel {
     let accounts: Vec<String> = (0..40)
         .map(|i| ["A", "B", "C", "D", "E", "F", "G", "H"][i / 5].to_string())
         .collect();
@@ -345,7 +350,7 @@ fn small_panel_trained(train: impl Fn(&str, i64) -> bool, bands: usize) -> Exper
         &SMALL_RATIOS,
         ExperienceInput::Ratio,
         &is_train,
-        ExperiencePanelOptions::new().max_lags(3).exposure_bands(bands),
+        ExperiencePanelOptions::new().max_lags(lags).exposure_bands(bands),
     )
     .unwrap()
 }
@@ -806,6 +811,114 @@ fn logistic_credibility_likelihood_ratio_test_judges_identification_and_edges() 
         let edge = scalar_z.clone().fix("z.intercept", -6.0).fit(&p).unwrap();
         assert!(a.likelihood_ratio_test(&edge).unwrap().boundary, "{bands} bands");
     }
+}
+
+/// `Z` and the decay are judged inert on a row only where that holds over
+/// the whole family: a fixed complement equal to a constant historical rate
+/// leaves every `Z` with the same mean; a decay that acts on no row is the
+/// same model as no decay.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_judges_inertness_over_the_family() {
+    let mut bounds = LogisticCredibilityBounds::default();
+    bounds.set("log_shape", (-5.0, 12.0)).unwrap();
+    bounds.set("decay_level", (-6.0, f64::INFINITY)).unwrap();
+    let base = LogisticCredibility::new()
+        .starts(3, 48)
+        .weight_exponent(0.0)
+        .bounds(bounds)
+        .complement(Complement::LogLinear(FeatureDesign::intercept_only()))
+        .z_features(FeatureDesign::intercept_only())
+        .decay_features(None);
+    let small_z = FeatureDesign::new(true, vec![CredibilityFeature::ExposureBand(0)]);
+    let one_lag = small_panel_lags(|_, p| p > 2000, 3, 1);
+    let bands = one_lag.exposure_band_indices().to_vec();
+
+    // Each Small row's fixed complement is its one lag's rate, so its mean
+    // is that rate whatever `Z`: a free z.band:Small is refused, in either
+    // blend. The identified test is 1.47906503698 on 1 df.
+    let mut matched = vec![0.75; 40];
+    for i in 0..40 {
+        if bands[i] == Some(0) && one_lag.is_train()[i] {
+            matched[i] = SMALL_RATIOS[i - 1];
+        }
+    }
+    let fixed = |c: &[f64]| base.clone().complement(Complement::Fixed(c.to_vec()));
+    let null = fixed(&matched).fix("z.intercept", 0.0).fit(&one_lag).unwrap();
+    let identified = fixed(&matched).fit(&one_lag).unwrap();
+    for i in (0..40).filter(|&i| bands[i] == Some(0) && one_lag.is_train()[i]) {
+        assert_eq!(identified.components().experience[i], matched[i], "row {i}");
+    }
+    let lr = identified.likelihood_ratio_test(&null).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!((lr.statistic - 1.47906503698).abs() < 1e-8, "{}", lr.statistic);
+    assert!((lr.p_value - 0.2239208632).abs() < 1e-9, "{}", lr.p_value);
+    for blend in [Blend::Arithmetic, Blend::Geometric] {
+        let inert = fixed(&matched).blend(blend).z_features(small_z.clone()).fit(&one_lag).unwrap();
+        let null = fixed(&matched).blend(blend).fix("z.intercept", 0.0).fit(&one_lag).unwrap();
+        let err = inert.likelihood_ratio_test(&null).unwrap_err().to_string();
+        assert!(err.contains("full fit is aliased (z.band:Small is free"), "{blend:?}: {err}");
+    }
+    // Control: a complement that differs from the history on Small rows
+    // makes the Small column act.
+    let mut shifted = matched.clone();
+    for i in (0..40).filter(|&i| bands[i] == Some(0)) {
+        shifted[i] *= 1.25;
+    }
+    let acting = fixed(&shifted).z_features(small_z.clone()).fit(&one_lag).unwrap();
+    let lr = acting.likelihood_ratio_test(&fixed(&shifted).fix("z.intercept", 0.0).fit(&one_lag).unwrap());
+    assert_eq!(lr.unwrap().df, 2);
+    // Control: an estimated complement can differ from the history, so the
+    // Small column acts even where the fitted values were to agree.
+    let estimated = base.clone().z_features(small_z.clone()).fit(&one_lag).unwrap();
+    assert_eq!(
+        estimated.likelihood_ratio_test(&base.clone().fix("z.intercept", 0.0).fit(&one_lag).unwrap()).unwrap().df,
+        2
+    );
+
+    // With one lag the decay acts on no row: a fixed decay is the model
+    // without one, in the full or the restricted fit, and no boundary.
+    let scalar = base.clone().decay_features(Some(FeatureDesign::intercept_only()));
+    let decay_fixed = scalar.clone().fix("decay.intercept", 0.0);
+    let no_decay = base.clone();
+    for (full, restricted) in [
+        (decay_fixed.fit(&one_lag).unwrap(), no_decay.clone().fix("z.intercept", 0.0).fit(&one_lag).unwrap()),
+        (no_decay.fit(&one_lag).unwrap(), decay_fixed.clone().fix("z.intercept", 0.0).fit(&one_lag).unwrap()),
+        (decay_fixed.fit(&one_lag).unwrap(), decay_fixed.clone().fix("z.intercept", 0.0).fit(&one_lag).unwrap()),
+    ] {
+        let lr = full.likelihood_ratio_test(&restricted).unwrap();
+        assert_eq!(lr.df, 1);
+        assert!((lr.statistic - 0.523700181487).abs() < 1e-8, "{}", lr.statistic);
+        assert!((lr.p_value - 0.4692675437).abs() < 1e-9, "{}", lr.p_value);
+        assert!(!lr.boundary);
+    }
+    // A free decay that acts on no row is refused first.
+    let err = scalar
+        .fit(&one_lag)
+        .unwrap()
+        .likelihood_ratio_test(&no_decay.fit(&one_lag).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("full fit is aliased (decay.intercept is free"), "{err}");
+    // Control: with three lags the decay acts. A fixed decay then differs
+    // from none, in either direction; a free unbounded one reaches λ = 1 as a
+    // boundary limit.
+    let three_lags = small_panel_lags(|_, p| p > 2001, 3, 3);
+    let err = decay_fixed
+        .fit(&three_lags)
+        .unwrap()
+        .likelihood_ratio_test(&no_decay.clone().fix("z.intercept", 0.0).fit(&three_lags).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot reach"), "{err}");
+    let err = no_decay
+        .fit(&three_lags)
+        .unwrap()
+        .likelihood_ratio_test(&decay_fixed.clone().fix("z.intercept", 0.0).fit(&three_lags).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("fixes at λ = 1"), "{err}");
+    let lr = scalar.fit(&three_lags).unwrap().likelihood_ratio_test(&no_decay.fit(&three_lags).unwrap()).unwrap();
+    assert!(lr.boundary && lr.df == 1);
 }
 
 /// What defines the two likelihoods is compared, not metadata the models do

@@ -415,6 +415,53 @@ def test_likelihood_ratio_test_judges_identification_and_edges():
         assert full.likelihood_ratio_test(edge)["boundary"] is True
 
 
+def test_likelihood_ratio_test_judges_inertness_over_the_family():
+    q = ExperiencePanel(ACCOUNTS, PERIODS, EXPOSURE, RATIOS, [y > 2000 for y in PERIODS], max_lags=1)
+    opts = dict(
+        n_starts=3, weight_exponent=0.0, bounds={"log_shape": (-5.0, 12.0), "decay_level": (-6.0, math.inf)},
+        complement_features=["intercept"], z_features=["intercept"], decay_features=None,
+    )
+    small = [i for i in range(40) if q.exposure_band_labels[i] == "Small" and PERIODS[i] > 2000]
+    matched = [0.75] * 40
+    for i in small:
+        matched[i] = RATIOS[i - 1]
+
+    def fixed(comp, **kw):
+        return LogisticCredibility(**dict(opts, complement="fixed", **kw)).fit(q, fixed_complement=comp)
+
+    null = fixed(matched, fixed={"z.intercept": 0.0})
+    lr = fixed(matched).likelihood_ratio_test(null)
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(1.47906503698, abs=1e-8)
+    assert lr["p_value"] == pytest.approx(0.2239208632, abs=1e-9)
+    for blend in ("arithmetic", "geometric"):
+        with pytest.raises(ValueError, match="z.band:Small is free"):
+            fixed(matched, blend=blend, z_features=["intercept", "band:Small"]).likelihood_ratio_test(
+                fixed(matched, blend=blend, fixed={"z.intercept": 0.0})
+            )
+    shifted = [c * 1.25 if q.exposure_band_labels[i] == "Small" else c for i, c in enumerate(matched)]
+    assert fixed(shifted, z_features=["intercept", "band:Small"]).likelihood_ratio_test(
+        fixed(shifted, fixed={"z.intercept": 0.0})
+    )["df"] == 2
+    # With one lag a fixed decay is no decay, on either side, and no boundary.
+    decay = dict(decay_features=["intercept"], fixed={"decay.intercept": 0.0})
+    none_null = LogisticCredibility(**dict(opts, fixed={"z.intercept": 0.0})).fit(q)
+    decay_null = LogisticCredibility(**dict(opts, decay_features=["intercept"],
+                                            fixed={"decay.intercept": 0.0, "z.intercept": 0.0})).fit(q)
+    for full, restricted in (
+        (LogisticCredibility(**dict(opts, **decay)).fit(q), none_null),
+        (LogisticCredibility(**opts).fit(q), decay_null),
+    ):
+        lr = full.likelihood_ratio_test(restricted)
+        assert lr["df"] == 1 and lr["boundary"] is False
+        assert lr["statistic"] == pytest.approx(0.523700181487, abs=1e-8)
+        assert lr["p_value"] == pytest.approx(0.4692675437, abs=1e-9)
+    with pytest.raises(ValueError, match="decay.intercept is free"):
+        LogisticCredibility(**dict(opts, decay_features=["intercept"])).fit(q).likelihood_ratio_test(
+            LogisticCredibility(**opts).fit(q)
+        )
+
+
 def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
     # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
     rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),

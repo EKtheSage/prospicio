@@ -129,6 +129,14 @@ sources:
   full family because no column reads the bands are a structural equality,
   not a boundary: one and three bands both give 4.2809463 on 1 df with
   `boundary` false.[^test]
+* **Inertness must hold over the whole family.** `Z` cannot move a row's
+  mean where the complement and the historical rate are the same constant
+  throughout the family (a fixed complement equal to a single lag's rate):
+  there a free `z.band:Small` kept the identified LR 1.4790650 but counted
+  2 df (p 0.477 instead of 0.224); it is refused, in both blends, while a
+  complement 25% off the history, or an estimated complement, keeps the
+  column. With one usable lag a fixed decay at logit 0 is the model without
+  decay: 0.5237002 on 1 df, no boundary, whichever fit carries it.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

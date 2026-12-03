@@ -801,6 +801,10 @@ struct EstimationRow {
     lag_responses: Vec<f64>,
     features: [f64; 7],
     band: Option<usize>,
+    /// The complement and the decayed historical rate at the fit (the rate
+    /// `NaN` without history).
+    fitted_complement: f64,
+    fitted_experience: f64,
 }
 
 /// Relative tolerance of the likelihood-ratio test's row comparison: the same
@@ -811,7 +815,11 @@ fn close(x: f64, y: f64) -> bool {
     x == y || (x.is_nan() && y.is_nan()) || (x - y).abs() <= ROW_TOLERANCE * x.abs().max(y.abs())
 }
 
-fn estimation_rows(panel: &ExperiencePanel, obj: &Objective<'_>) -> Vec<EstimationRow> {
+fn estimation_rows(
+    panel: &ExperiencePanel,
+    obj: &Objective<'_>,
+    components: &CredibilityComponents,
+) -> Vec<EstimationRow> {
     let mut rows: Vec<EstimationRow> = obj
         .rows
         .iter()
@@ -838,6 +846,8 @@ fn estimation_rows(panel: &ExperiencePanel, obj: &Objective<'_>) -> Vec<Estimati
                 panel.log_account_mean_exposure_std()[i],
             ],
             band: panel.exposure_band_indices()[i],
+            fitted_complement: components.complement[i],
+            fitted_experience: components.experience[i],
         })
         .collect();
     rows.sort_by(|a, b| (&a.account, a.period).cmp(&(&b.account, b.period)));
@@ -903,33 +913,71 @@ impl LogisticCredibilityFit {
         (used, bands)
     }
 
+    /// Whether every coefficient of a part is fixed, so the part is the
+    /// same throughout the fit's family (a fixed complement, or no decay,
+    /// counts as fixed).
+    fn part_fixed(&self, part: &str) -> bool {
+        let prefix = format!("{part}.");
+        self.names
+            .iter()
+            .zip(&self.fixed_mask)
+            .filter(|(n, _)| n.starts_with(&prefix))
+            .all(|(_, fixed)| *fixed)
+    }
+
+    /// Whether a part's coefficients can move the mean of an estimation row
+    /// somewhere in the fit's family. The complement moves every row
+    /// (`Z < 1`). `Z` moves a row with a usable lag (positive exposure and a
+    /// finite value), unless the complement and the historical rate are the
+    /// same constant throughout the family: then every `Z` gives that mean
+    /// (`(1 - Z) μ + Z R` or `μ^(1 - Z) R^Z`, with `R` floored at `1e-8` in
+    /// the geometric blend). The decay moves a row whose usable lags take
+    /// two or more values (in the geometric blend, one of them above the
+    /// floor), since otherwise the decayed rate is the same whatever `λ`.
+    /// Equality at the fit is used only where both sides are constants of
+    /// the family, so it holds throughout it.
+    fn acts(&self, part: &str, r: &EstimationRow) -> bool {
+        let values: Vec<f64> = r
+            .lag_exposures
+            .iter()
+            .zip(&r.lag_responses)
+            .filter(|(e, v)| **e > 0.0 && v.is_finite())
+            .map(|(_, v)| *v)
+            .collect();
+        let geometric = self.model.blend == Blend::Geometric;
+        let rate_varies = values.iter().any(|v| *v != values[0])
+            && !(geometric && values.iter().all(|v| *v <= LOG_FLOOR));
+        match part {
+            "complement" => true,
+            "z" => {
+                if values.is_empty() {
+                    return false;
+                }
+                let complement_constant = self.part_fixed("complement");
+                let rate_constant = !rate_varies || self.part_fixed("decay");
+                if !(complement_constant && rate_constant) {
+                    return true;
+                }
+                let f = r.fitted_experience;
+                let rate = if geometric && !(f > LOG_FLOOR) {
+                    LOG_FLOOR
+                } else {
+                    f
+                };
+                let mu = r.fitted_complement;
+                !((mu - rate).abs() <= 1e-12 * mu.abs().max(rate.abs()))
+            }
+            _ => rate_varies,
+        }
+    }
+
     /// The exposure bands (`None` for a row without a band) of the
-    /// estimation rows whose mean a part's coefficients can move: the groups
-    /// whose levels of that part the likelihood reads. The complement acts
-    /// on every row (`Z < 1`); `Z` only on a row with a usable lag (positive
-    /// exposure and a finite value), since a row without one has `Z = 0`;
-    /// the decay only on a row whose usable lags take at least two values,
-    /// since with one usable lag, or equal lag values, the decayed rate is
-    /// that value whatever `λ`.
+    /// estimation rows a part acts on ([`Self::acts`]): the groups whose
+    /// levels of that part the likelihood reads.
     fn level_groups(&self, part: &str) -> BTreeSet<Option<usize>> {
         self.estimation
             .iter()
-            .filter(|r| {
-                let mut values = r
-                    .lag_exposures
-                    .iter()
-                    .zip(&r.lag_responses)
-                    .filter(|(e, v)| **e > 0.0 && v.is_finite())
-                    .map(|(_, v)| *v);
-                match part {
-                    "complement" => true,
-                    "z" => values.next().is_some(),
-                    _ => match values.next() {
-                        Some(first) => values.any(|v| v != first),
-                        None => false,
-                    },
-                }
-            })
+            .filter(|r| self.acts(part, r))
             .map(|r| r.band)
             .collect()
     }
@@ -2262,6 +2310,7 @@ impl LogisticCredibility {
         let (covariance, model_covariance) = sandwich(&obj, &theta, &at_bound);
         let n_obs = obj.rows.len();
         let components = self.components_with(panel, &theta, None)?;
+        let estimation = estimation_rows(panel, &obj, &components);
         Ok(LogisticCredibilityFit {
             model: self.clone(),
             names: layout.names.clone(),
@@ -2285,7 +2334,7 @@ impl LogisticCredibility {
             calendar_normalization: panel.calendar_normalization(),
             lower: obj.lo.clone(),
             upper: obj.hi.clone(),
-            estimation: estimation_rows(panel, &obj),
+            estimation,
         })
     }
 
@@ -2729,9 +2778,11 @@ impl LogisticCredibilityFit {
     ///   reads may differ; a column whose coefficient is fixed at 0 is not
     ///   read, one fixed elsewhere is an offset and is);
     /// - the same blend and complement kind, and no aliased or unidentified
-    ///   design, judged on the rows each part acts on (the complement every
-    ///   row; `Z` a row with a usable lag; the decay a row whose usable lags
-    ///   take two or more values): a repeated column, a free coefficient of
+    ///   design, judged on the rows each part can move somewhere in the fit's
+    ///   family (the complement every row; `Z` a row with a usable lag,
+    ///   unless the complement and the historical rate are the same constant
+    ///   throughout the family; the decay a row whose usable lags take two or
+    ///   more values): a repeated column, a free coefficient of
     ///   a part that acts on no row, a free band column of a band none of
     ///   those rows has, or a free intercept with a free column for every
     ///   band of those rows. A column fixed at any value is an offset and
@@ -2755,6 +2806,10 @@ impl LogisticCredibilityFit {
     ///   family must lie inside the full bounds or equal the fixed value.
     ///   This is containment of the families, not a check at the fitted
     ///   point;
+    /// - a part that acts on no row in either family (all its coefficients
+    ///   fixed) enters neither likelihood, so its design and values need not
+    ///   correspond: a fixed decay with one usable lag per row is the model
+    ///   without one;
     /// - `λ = 1` (no decay) against a decay design is a limit, accepted only
     ///   when every group's decay level can grow without bound at once (the
     ///   intercept unbounded above, or every group's band when every row has
@@ -2825,8 +2880,16 @@ impl LogisticCredibilityFit {
         // Levels: a part's intercept `I` and band coefficients `B_b` enter
         // the likelihood only as `η_g = I + B_g` for each group `g` of the
         // estimation rows (a band, or rows without one, where `B = 0`).
-        let groups_of =
-            |part: &str| -> Vec<Option<usize>> { self.level_groups(part).into_iter().collect() };
+        // The groups a part acts on in either family.
+        let groups_of = |part: &str| -> Vec<Option<usize>> {
+            let mut g = self.level_groups(part);
+            g.extend(restricted.level_groups(part));
+            g.into_iter().collect()
+        };
+        // A part that acts on no row in either family (its coefficients all
+        // fixed, since a free one was refused above) does not enter either
+        // likelihood: its design and values need not correspond.
+        let inert = |part: &str| part != "complement" && groups_of(part).is_empty();
         let n_bands = self
             .standardization
             .exposure_band_names
@@ -2848,6 +2911,7 @@ impl LogisticCredibilityFit {
         // every group at once, so the intercept unbounded above, or every
         // group's band (and no row without one).
         let limit = match (&full_model.decay_features, &sub_model.decay_features) {
+            _ if inert("decay") => false,
             (None, Some(_)) => {
                 return refuse(
                     "the restricted model estimates a decay that the full model fixes at λ = 1"
@@ -2887,7 +2951,7 @@ impl LogisticCredibilityFit {
         // band's ranges, and `η_g - η_h` over the difference of the bands'
         // ranges, the common intercept cancelling.
         for (part, design) in designs(full_model) {
-            if design.is_none() || (limit && part == "decay") {
+            if design.is_none() || (limit && part == "decay") || inert(part) {
                 continue;
             }
             let (full_levels, _) = self.level_box(part, n_bands);
@@ -2944,8 +3008,13 @@ impl LogisticCredibilityFit {
         let mut lo = vec![0.0; p_full];
         let mut hi = vec![0.0; p_full];
         let mut at_fit = vec![0.0; p_full];
+        let inert_name = |name: &str| {
+            ["z", "decay"]
+                .iter()
+                .any(|part| name.starts_with(&format!("{part}.")) && inert(part))
+        };
         for (j, name) in restricted.names.iter().enumerate() {
-            if restricted.level_of(name).is_some() {
+            if restricted.level_of(name).is_some() || inert_name(name) {
                 continue;
             }
             let (a, b) = if restricted.fixed_mask[j] {
@@ -2971,7 +3040,10 @@ impl LogisticCredibilityFit {
             at_fit[k] += restricted.params[j];
         }
         for (k, name) in self.names.iter().enumerate() {
-            if (limit && name.starts_with("decay.")) || self.level_of(name).is_some() {
+            if (limit && name.starts_with("decay."))
+                || self.level_of(name).is_some()
+                || inert_name(name)
+            {
                 continue;
             }
             let (a, b) = (lo[k], hi[k]);

@@ -124,8 +124,10 @@ converged without priors, use the same rows (in any order), responses,
 case weights, histories and values of the features and bands either model
 reads (a column fixed at 0 is not read), neither design is aliased or
 unidentified on the rows each part acts on (a repeated column, a free
-coefficient that moves no row's mean, such as \code{Z} on rows without history
-or a decay with one usable lag, or a free intercept with every band free), and the whole
+coefficient that moves no row's mean anywhere in the family, such as \code{Z} on
+rows without history or where a fixed complement equals a constant
+historical rate, or a decay with one usable lag, or a free intercept with
+every band free; a fixed part that moves no row is ignored), and the whole
 restricted family lies in the full one, judged on what the likelihood
 reads: the levels \code{intercept + band} of each band in the rows (and the
 intercept for rows without a band), and their differences, must stay

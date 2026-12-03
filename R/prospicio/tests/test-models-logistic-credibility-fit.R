@@ -203,6 +203,43 @@ for (b in c(1L, 3L)) {
   edge <- rfit(q, complement_features = "intercept", z_features = "intercept", fixed = c(z.intercept = -6))
   stopifnot(isTRUE(logistic_credibility_lrt(a, edge)$boundary))
 }
+# Inert only over the whole family: a fixed complement equal to the one lag's
+# rate on the Small rows, and a fixed decay with one lag.
+one <- experience_panel(accounts, periods, exposure, ratios, is_train = periods > 2000, max_lags = 1)
+ofit <- function(..., z_features = "intercept", decay_features = NULL) {
+  logistic_credibility(one, n_starts = 3, weight_exponent = 0,
+    bounds = list(log_shape = c(-5, 12), decay_level = c(-6, Inf)),
+    complement_features = "intercept", z_features = z_features, decay_features = decay_features, ...)
+}
+small_rows <- which(one$exposure_band_labels == "Small" & periods > 2000)
+matched <- rep(0.75, 40)
+matched[small_rows] <- ratios[small_rows - 1]
+mfit <- function(comp, ...) ofit(complement = "fixed", fixed_complement = comp, ...)
+lr_m <- logistic_credibility_lrt(mfit(matched), mfit(matched, fixed = c(z.intercept = 0)))
+stopifnot(lr_m$df == 1)
+near(lr_m$statistic, 1.47906503698, rel = 0, abs = 1e-8)
+near(lr_m$p_value, 0.2239208632, rel = 0, abs = 1e-9)
+for (blend in c("arithmetic", "geometric")) {
+  expect_error_like(logistic_credibility_lrt(
+    mfit(matched, blend = blend, z_features = c("intercept", "band:Small")),
+    mfit(matched, blend = blend, fixed = c(z.intercept = 0))
+  ), "z.band:Small is free")
+}
+shifted <- matched
+shifted[one$exposure_band_labels == "Small"] <- 1.25 * shifted[one$exposure_band_labels == "Small"]
+stopifnot(logistic_credibility_lrt(mfit(shifted, z_features = c("intercept", "band:Small")),
+                                   mfit(shifted, fixed = c(z.intercept = 0)))$df == 2)
+dfix <- function(...) ofit(decay_features = "intercept", ...)
+for (pair in list(
+  list(dfix(fixed = c(decay.intercept = 0)), ofit(fixed = c(z.intercept = 0))),
+  list(ofit(), dfix(fixed = c(decay.intercept = 0, z.intercept = 0)))
+)) {
+  t <- logistic_credibility_lrt(pair[[1]], pair[[2]])
+  stopifnot(t$df == 1, isFALSE(t$boundary))
+  near(t$statistic, 0.523700181487, rel = 0, abs = 1e-8)
+  near(t$p_value, 0.4692675437, rel = 0, abs = 1e-9)
+}
+expect_error_like(logistic_credibility_lrt(dfix(), ofit()), "decay.intercept is free")
 flat <- function(q, w = 1, fixed = NULL) {
   logistic_credibility(q, complement_features = "intercept", z_features = "intercept",
                        decay_features = NULL, weight_exponent = w, fixed = fixed, n_starts = 3)
