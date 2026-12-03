@@ -16,6 +16,8 @@ bayes_new_year(
 )
 }
 \arguments{
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{fit}{A \link{bayes_bf_normalised_fit} or a \link{meyers_fit}.}
 
 \item{premium}{The new year's premium (its exposure for the normalised
@@ -62,7 +64,6 @@ and give the new year's emergence, row \code{i} simulation \code{i} of
 \code{loss_ratio}.
 }
 \examples{
-\donttest{
 long <- data.frame(
   year = c(2020, 2020, 2020, 2020, 2021, 2021, 2021, 2022, 2022, 2023),
   age = c(12, 24, 36, 48, 12, 24, 36, 12, 24, 12),
@@ -71,9 +72,8 @@ long <- data.frame(
 tri <- triangle(long, "year", "age", c("paid", "premium"))
 fit <- bayes_bf_normalised(tri, "paid", "premium", apriori = 0.85, cv = 0.1,
                            common_cv = 10, tune = 300, draws = 300, n_sims = 500)
-year <- bayes_new_year(fit, premium = 280, n_sims = 2000, seed = 7)
+year <- bayes_new_year(fit, premium = 280, n_sims = 500, seed = 7)
 year@origin
 mean(year@loss_ratio)
 dim(monthly_pattern_draws(year, 48))
-}
 }

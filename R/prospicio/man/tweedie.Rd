@@ -25,6 +25,8 @@ tweedie_from_compound(frequency, severity_mean, severity_cv)
 
 \item{power}{In \verb{(1, 2)}.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{lambda}{Expected number of losses; finite and positive.}
 
 \item{shape, scale}{Gamma shape and scale of each loss.}

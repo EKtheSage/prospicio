@@ -67,6 +67,13 @@ adaptation.}
 
 \item{max_depth}{Largest NUTS tree depth.}
 
+\item{common_cv}{The coefficient of variation of one multiplier \code{s},
+\verb{Gamma(1 / common_cv^2, mean 1)}, common to every origin's prior
+ultimate and sampled with the other parameters, so the data update it
+for all origins at once (\code{reserving-bayes.md}, decision 25). 0, the
+default, has no such multiplier and leaves the origins' priors
+independent; it needs a finite \code{cv}.}
+
 \item{pattern_prior}{A \code{\link[=pattern_prior]{pattern_prior()}} on the triangle's ages, a normal
 prior on each \code{beta[d]} with its own mean and standard deviation in
 place of \code{development_sd} (decision 29; \code{\link[=industry_prior]{industry_prior()}} estimates

@@ -47,6 +47,24 @@ or \code{NULL} for equal weights.}
 periods.}
 
 \item{tol, max_iter}{Tolerance and iteration limit of the iterations.}
+
+\item{collective}{The collective coefficients, named by the design's columns.}
+
+\item{coefficients, individual}{The credibility-weighted and the individual coefficients, one row per risk.}
+
+\item{credibility}{The credibility matrices, a \verb{p x p x risks} array in the basis fitted.}
+
+\item{between}{The between-risk covariance matrix.}
+
+\item{within_variance}{The within-risk variance.}
+
+\item{risk_weights}{Each risk's total weight.}
+
+\item{transition}{\code{R} with the design \verb{Y = Q R} when the intercept is adjusted, else \code{NULL}.}
+
+\item{iterations}{The number of iterations of the iterative estimator.}
+
+\item{terms}{Internal: the formula's terms, kept for \code{predict()}.}
 }
 \value{
 A \code{hachemeister_fit} with properties \code{collective} (named by the

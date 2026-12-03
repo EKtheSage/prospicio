@@ -11,10 +11,9 @@ reinstatement_premium(layer, losses, ...)
 
 \item{losses}{Numeric vector of one year's losses, in time order.}
 
-\item{...}{Unused; for methods.}
-
-\item{times}{For a layer pro rata as to time, each loss's time as the
-fraction of the year elapsed; without them its premium is \code{NaN}.}
+\item{...}{Arguments of a method: \code{times}, for a layer pro rata as to
+time, each loss's time as the fraction of the year elapsed; without them
+its premium is \code{NaN}.}
 }
 \value{
 A single number.

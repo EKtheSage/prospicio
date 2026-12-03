@@ -142,6 +142,15 @@ hachemeister <- function(ratios, weights = NULL, formula = ~time,
 }
 
 #' @rdname hachemeister
+#' @param collective The collective coefficients, named by the design's columns.
+#' @param coefficients,individual The credibility-weighted and the individual coefficients, one row per risk.
+#' @param credibility The credibility matrices, a `p x p x risks` array in the basis fitted.
+#' @param between The between-risk covariance matrix.
+#' @param within_variance The within-risk variance.
+#' @param risk_weights Each risk's total weight.
+#' @param transition `R` with the design `Y = Q R` when the intercept is adjusted, else `NULL`.
+#' @param iterations The number of iterations of the iterative estimator.
+#' @param terms Internal: the formula's terms, kept for `predict()`.
 #' @export
 hachemeister_fit <- S7::new_class(
   "hachemeister_fit",

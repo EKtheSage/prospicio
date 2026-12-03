@@ -34,6 +34,8 @@ feller(model)
 
 \item{r0}{The rate today (non-negative for \code{cir()}).}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{maturities, rates}{The initial curve as annually compounded spot
 rates by maturity.}
 

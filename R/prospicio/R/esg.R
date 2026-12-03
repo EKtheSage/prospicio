@@ -46,6 +46,7 @@ esg_param <- function(i) {
 #' @returns `vasicek()`, `cir()`, `hull_white()`: the model, with its
 #'   parameters as properties. `bond_price()`: one price per `tau`.
 #'   `feller()`: `TRUE` or `FALSE`.
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' v <- vasicek(0.3, 0.04, 0.01, 0.02)
@@ -136,6 +137,7 @@ feller <- function(model) esg_check(model, cir, "model")@ptr$feller()
 #' @param tau `tau1` and `tau2`, positive.
 #' @param maturities,yields Spot yields by maturity, for `svensson_fit()`.
 #' @returns A `svensson`, with properties `beta` and `tau`.
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' s <- svensson(c(0.04, -0.02, 0.01, 0), c(2, 8))

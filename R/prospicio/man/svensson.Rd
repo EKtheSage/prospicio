@@ -14,6 +14,8 @@ svensson_fit(maturities, yields)
 
 \item{tau}{\code{tau1} and \code{tau2}, positive.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{maturities, yields}{Spot yields by maturity, for \code{svensson_fit()}.}
 }
 \value{

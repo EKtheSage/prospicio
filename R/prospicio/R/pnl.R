@@ -302,7 +302,8 @@ pnl_flat_expenses <- function(expenses) {
 #'   [pnl_ledger()], `derive_premium()` a number.
 #' @export
 #' @examples
-#' cover <- with_ceding_commission(with_deposit_premium(aggregate_stop_loss("agg 3 xs 5", 3, 5), 1), 0.1)
+#' cover <- with_ceding_commission(
+#'   with_deposit_premium(aggregate_stop_loss("agg 3 xs 5", 3, 5), 1), 0.1)
 #' book <- pnl_book("Ex3", 10, list(pnl_expense("premium", 0.1)))
 #' gross <- list(c(2, 3, 4, 5, 6, 8), c(0.25, 0.3, 0.09, 0.2, 0.12, 0.04))
 #' walk <- book_ledger(book, gross, reinsurance_tower(list(cover)), "walk")

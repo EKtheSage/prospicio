@@ -397,6 +397,7 @@ S7::method(print, negative_binomial_count) <- function(x, ...) {
 #'   property is `NULL` for a grid built from probabilities, or a list with
 #'   `method`, `step`, `points`, `tail_mass`, `source_mean`, `grid_mean` and
 #'   `mean_error`.
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' g <- grid_distribution(1, c(0.5, 0.25, 0.25))
@@ -651,6 +652,7 @@ grid_points <- function(g) (seq_along(g@probs) - 1) * g@step
 #'
 #' @param draws Non-empty numeric vector of finite values.
 #' @returns A `sampled` object, which inherits from [distribution].
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' s <- sampled(c(10, 20, 30, 40))
@@ -707,6 +709,7 @@ S7::method(print, sampled) <- function(x, ...) {
 #'   numbers) and one row per component.
 #' @returns A `predictive_distribution` object, which inherits from
 #'   [distribution].
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' pd <- predictive_distribution(
@@ -745,6 +748,7 @@ predictive_distribution <- S7::new_class(
 #'   period is named by its label (`"2021"`, `2021`, `"2021Q3"`).
 #' @param ... Unused; for methods.
 #' @returns A [sampled] object, or `NULL` when no component has this key.
+#' @param dist A predictive distribution: a [predictive_distribution] or a fit that holds one.
 #' @export
 #' @examples
 #' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
@@ -929,7 +933,8 @@ select_components <- function(dist, dim, keys) {
 #' @returns A [predictive_distribution].
 #' @export
 #' @examples
-#' pd <- predictive_distribution(matrix(c(6, 3, 9, 1), ncol = 2), data.frame(class = c("motor", "home")))
+#' pd <- predictive_distribution(matrix(c(6, 3, 9, 1), ncol = 2),
+#'                               data.frame(class = c("motor", "home")))
 #' draw_matrix(scale_to_totals(pd, pmin(rowSums(draw_matrix(pd)), 10)))
 scale_to_totals <- function(dist, totals) {
   predictive_distribution(ptr = rust_result(dist@ptr$scale_to_totals(as.double(totals))))

@@ -67,6 +67,7 @@ NULL
 #' @param family The error: `"poisson"` (the ODP), `"gamma"` or `"tweedie"`.
 #' @param power The Tweedie power, in (1, 2); only for `family = "tweedie"`.
 #' @returns An `odp_glm_fit` object.
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
 #' long <- data.frame(year = c(2020, 2020, 2020, 2021, 2021, 2022),

@@ -93,13 +93,12 @@ draws per chain.}
 \code{adapt_delta}, 0.99).}
 
 \item{max_depth}{Largest NUTS tree depth.}
-
-\item{name}{The candidate's name in the backtest.}
 }
 \value{
 A \code{compartmental_backtest_model} object for the \code{models} of
 \code{\link[=diagonal_backtest]{diagonal_backtest()}} and \code{\link[=compartmental_outstanding_backtest]{compartmental_outstanding_backtest()}}, with
-properties \code{name}, \code{paid} and \code{premium}.
+properties \code{name} (the candidate's name in the backtest), \code{paid} and
+\code{premium}.
 }
 \description{
 \code{\link[=compartmental]{compartmental()}}'s model as a model of \code{\link[=diagonal_backtest]{diagonal_backtest()}}. Unlike the

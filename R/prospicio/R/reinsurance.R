@@ -720,9 +720,9 @@ aggregate_stop_loss <- function(name, limit, retention) {
 #'
 #' @param layer An [xol_layer].
 #' @param losses Numeric vector of one year's losses.
-#' @param sums_insured For a [surplus_treaty()], the sum insured of the
-#'   risk each loss hit, one per loss.
-#' @param ... Unused; for methods.
+#' @param ... Arguments of a method: `sums_insured`, for a
+#'   [surplus_treaty()], the sum insured of the risk each loss hit, one per
+#'   loss.
 #' @returns A single number.
 #' @export
 #' @examples
@@ -795,9 +795,9 @@ layer_trial_statistics <- function(layer, events) {
 #'
 #' @param layer An [xol_layer].
 #' @param losses Numeric vector of one year's losses, in time order.
-#' @param times For a layer pro rata as to time, each loss's time as the
-#'   fraction of the year elapsed; without them its premium is `NaN`.
-#' @param ... Unused; for methods.
+#' @param ... Arguments of a method: `times`, for a layer pro rata as to
+#'   time, each loss's time as the fraction of the year elapsed; without them
+#'   its premium is `NaN`.
 #' @returns A single number.
 #' @export
 #' @examples

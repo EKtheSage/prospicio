@@ -185,6 +185,7 @@ component_names <- function(pd) {
 }
 
 #' @rdname discounted_reserves
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 discounted_reserves_class <- S7::new_class(
   "discounted_reserves",

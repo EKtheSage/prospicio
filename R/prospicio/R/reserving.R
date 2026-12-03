@@ -4668,6 +4668,12 @@ bayes_bf_one_year <- function(triangle, column, exposure, apriori = 1, cv = 0.1,
 #' @param ptr A `BayesBfNormalisedFit` pointer; used internally.
 #' @returns A `bayes_bf_normalised_fit` object.
 #' @seealso [bayes_bf()], [bayes_odp()], [bornhuetter_ferguson()], [bayes_loo()].
+#' @param common_cv The coefficient of variation of one multiplier `s`,
+#'   `Gamma(1 / common_cv^2, mean 1)`, common to every origin's prior
+#'   ultimate and sampled with the other parameters, so the data update it
+#'   for all origins at once (`reserving-bayes.md`, decision 25). 0, the
+#'   default, has no such multiplier and leaves the origins' priors
+#'   independent; it needs a finite `cv`.
 #' @export
 #' @examples
 #' long <- data.frame(year = rep(2018:2021, 4:1),
@@ -5286,7 +5292,8 @@ S7::method(print, hierarchical_bf_one_year_fit) <- function(x, ...) {
 #'                    premium = rep(c(200, 220, 240, 260), 4:1))
 #' tri <- triangle(long, "year", "age", c("paid", "premium"))
 #' view <- bayes_bf_normalised_one_year(tri, "paid", "premium", apriori = 0.85, cv = 0.1,
-#'                           n_sims = 1000, seed = 1, refit = "reweight_only")
+#'                           tune = 500, draws = 500, n_sims = 1000, seed = 1,
+#'                           refit = "reweight_only")
 #' view@fit@prior_ultimate
 #' c(one_year = sqrt(variance(view@cdr)), lifetime = sqrt(variance(view@fit@reserves)))
 #' as.data.frame(view)
@@ -6684,7 +6691,8 @@ check_fit <- function(fit) {
 #' @returns A data.frame, or for `segment()` a fit of the same class.
 #' @name fit_frames
 #' @examples
-#' long <- data.frame(lob = rep(c("auto", "home"), each = 6), year = c(2020, 2020, 2020, 2021, 2021, 2022),
+#' long <- data.frame(lob = rep(c("auto", "home"), each = 6),
+#'                    year = c(2020, 2020, 2020, 2021, 2021, 2022),
 #'                    age = c(12, 24, 36, 12, 24, 12),
 #'                    paid = c(100, 150, 165, 110, 170, 120, 50, 80, 85, 60, 90, 70))
 #' fits <- chain_ladder(triangle(long, "year", "age", "paid", keys = "lob"))
@@ -7472,13 +7480,22 @@ compartmental_prior_values <- function(priors, call) {
 #'                                       draws = 150, target_accept = 0.9, n_sims = 1000))
 #' head(fit@summary)
 #' as.data.frame(fit)
-#' # Model 2, with short chains for the example (the defaults take about a
-#' # minute on company 337).
-#' fit2 <- suppressWarnings(compartmental_model_2(tri, "paid", "premium",
+#' # Model 2 has more parameters than this triangle has cells, so it needs a
+#' # larger one: nine made-up years with an expected loss ratio of 0.7. Short
+#' # chains for the example (the defaults take about a minute on company 337).
+#' cells <- expand.grid(age = 12 * 1:9, year = 1988:1996)
+#' cells <- cells[cells$year * 12 + cells$age <= 1997 * 12, ]
+#' cells$premium <- 100 + 4 * (cells$year - 1988)
+#' level <- 0.7 * (1 + 0.05 * sin(3 * cells$year))
+#' cells$paid <- cells$premium * level * (1 - exp(-cells$age / 30))
+#' cells$incurred <- cells$premium * level * (1 - 0.4 * exp(-cells$age / 15))
+#' tri9 <- triangle(cells, "year", "age", c("paid", "incurred", "premium"))
+#' fit2 <- suppressWarnings(compartmental_model_2(tri9, "paid", "premium",
 #'                                                gesmann_morris_2_priors(),
 #'                                                incurred = "incurred", chains = 2,
-#'                                                tune = 150, draws = 150,
-#'                                                target_accept = 0.9, n_sims = 1000))
+#'                                                tune = 100, draws = 100,
+#'                                                target_accept = 0.8, max_depth = 6,
+#'                                                n_sims = 500))
 #' fit2@cell_rate_swaps
 #' as.data.frame(fit2)
 compartmental_fit <- S7::new_class(
@@ -8531,11 +8548,11 @@ S7::method(print, meyers_spec) <- function(x, ...) {
 #' `"compartmental"` for other settings.
 #'
 #' @inheritParams compartmental_fit
-#' @param name The candidate's name in the backtest.
 #' @param ptr A `CompartmentalBacktestModel` pointer; used internally.
 #' @returns A `compartmental_backtest_model` object for the `models` of
 #'   [diagonal_backtest()] and [compartmental_outstanding_backtest()], with
-#'   properties `name`, `paid` and `premium`.
+#'   properties `name` (the candidate's name in the backtest), `paid` and
+#'   `premium`.
 #' @seealso [diagonal_backtest()], [compartmental()].
 #' @export
 #' @examples
@@ -9608,9 +9625,9 @@ selected_frame <- function(s, total) {
 #' @returns A `new_year_fit` with `origin` (the new origin's label),
 #'   `premium`, and `loss_ratio` and `ultimate`, each a
 #'   [predictive_distribution] with one component.
+#' @param ptr Internal: an existing object to wrap.
 #' @name bayes_new_year
 #' @examples
-#' \donttest{
 #' long <- data.frame(
 #'   year = c(2020, 2020, 2020, 2020, 2021, 2021, 2021, 2022, 2022, 2023),
 #'   age = c(12, 24, 36, 48, 12, 24, 36, 12, 24, 12),
@@ -9619,11 +9636,10 @@ selected_frame <- function(s, total) {
 #' tri <- triangle(long, "year", "age", c("paid", "premium"))
 #' fit <- bayes_bf_normalised(tri, "paid", "premium", apriori = 0.85, cv = 0.1,
 #'                            common_cv = 10, tune = 300, draws = 300, n_sims = 500)
-#' year <- bayes_new_year(fit, premium = 280, n_sims = 2000, seed = 7)
+#' year <- bayes_new_year(fit, premium = 280, n_sims = 500, seed = 7)
 #' year@origin
 #' mean(year@loss_ratio)
 #' dim(monthly_pattern_draws(year, 48))
-#' }
 NULL
 
 #' @rdname bayes_new_year

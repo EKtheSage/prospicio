@@ -11,6 +11,8 @@ predictive_distribution(draws, keys, ptr = NULL)
 
 \item{keys}{Data frame with one column per dimension (character or whole
 numbers) and one row per component.}
+
+\item{ptr}{Internal: an existing object to wrap.}
 }
 \value{
 A \code{predictive_distribution} object, which inherits from

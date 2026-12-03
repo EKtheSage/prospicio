@@ -38,6 +38,8 @@ disposal or case outstanding fit, \code{response}. For a
 compartmental fit, \code{response}. Over segments the segment's key values
 (\code{lob = "A"}). For an \link{odp_glm_fit} or \link{apc_glm_fit}, \code{n_sims} and
 \code{seed}. Otherwise unused.}
+
+\item{ptr}{Internal: an existing object to wrap.}
 }
 \value{
 A \code{completed_triangle} with the properties \code{column}, \code{origins},

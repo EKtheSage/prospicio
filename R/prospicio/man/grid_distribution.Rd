@@ -13,6 +13,8 @@ grid_distribution(step, probs, normalize = FALSE, ptr = NULL)
 
 \item{normalize}{Divide \code{probs} by their sum first, for hand-built or
 rounded probabilities; the sum must be positive.}
+
+\item{ptr}{Internal: an existing object to wrap.}
 }
 \value{
 A \code{grid_distribution} object, which inherits from \link{distribution}. Its \code{report}
