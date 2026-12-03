@@ -10,7 +10,7 @@
 
 use prospicio_prob::Distribution;
 use prospicio_reserving::{
-    Average, Development, DevelopmentColumn, Grain, Long, MackProcess, Month, MunichBootstrap,
+    Average, Development, DevelopmentColumn, Grain, Long, Mack, MackProcess, Month, MunichBootstrap,
     MunichBootstrapFit, MunichChainLadder, SigmaInterpolation, Triangle,
 };
 
@@ -158,10 +158,12 @@ fn nearly_equal_link_ratios_keep_their_sigma() {
     }
 }
 
-/// An origin starting at 0 says nothing about the variance and stays out
-/// of the comparison: the other origins' equal ratios still give 0.
+/// An origin starting at 0 and moving to 4 adds its 4 to the volume
+/// factor, 34/22, without a ratio: the other origins' ratios, both 15/11,
+/// are off it (residuals of -2), so their sigma is the formula's,
+/// `sqrt(8/11)`, not 0. Its second link, 2 from every origin, is flat.
 #[test]
-fn a_zero_start_stays_out_of_the_equal_ratios() {
+fn a_zero_start_in_the_volume_factor_keeps_the_formula() {
     let paid: [&[f64]; 4] = [
         &[11.0, 15.0, 30.0, 33.0],
         &[0.0, 4.0, 8.0],
@@ -171,8 +173,53 @@ fn a_zero_start_stays_out_of_the_equal_ratios() {
     let fit = development(Average::Volume)
         .fit(&rows(&paid, &paid), "paid")
         .unwrap();
-    assert_eq!(fit.sigma[0], 0.0);
+    assert_eq!(fit.ldf[0], 34.0 / 22.0);
+    assert!((fit.sigma[0] - (8.0_f64 / 11.0).sqrt()).abs() < 1e-15, "{}", fit.sigma[0]);
     assert_eq!(fit.sigma[1], 0.0);
+}
+
+/// The volume-weighted Mack through its public standard errors: 0 to 30,
+/// 10 to 20 and 20 to 40 give the factor 3 from ratios of 2, the
+/// residuals -10 and -20, the sigma `sqrt(30)` and the youngest origin's
+/// standard error 59.142952994324595, as before the equal-ratio rule.
+/// From 0 to 0 the origin adds nothing: the factor is 2, the ratios are on
+/// it, and the sigma is 0 with the standard error 8. Under the regression
+/// weights the zero start adds nothing either, and the sigma is 0.
+#[test]
+fn a_zero_start_counts_in_the_factor_and_the_standard_error() {
+    let rows_of = |first: &'static [f64]| -> [&'static [f64]; 4] {
+        [first, &[10.0, 20.0, 26.0], &[20.0, 40.0, 60.0], &[30.0]]
+    };
+    let mack = |average| Mack {
+        development: Development {
+            average,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let moved = rows_of(&[0.0, 30.0, 37.5]);
+    let fit = mack(Average::Volume)
+        .fit(&rows(&moved, &moved), "paid")
+        .unwrap();
+    let d = &fit.chain_ladder.development;
+    assert_eq!(d.ldf[0], 3.0);
+    assert!((d.sigma[0] - 30.0_f64.sqrt()).abs() < 1e-14, "{}", d.sigma[0]);
+    let se = fit.standard_error[3];
+    assert!((se - 59.142_952_994_324_595).abs() < 1e-11, "{se}");
+
+    let stayed = rows_of(&[0.0, 0.0, 0.0]);
+    let fit = mack(Average::Volume)
+        .fit(&rows(&stayed, &stayed), "paid")
+        .unwrap();
+    let d = &fit.chain_ladder.development;
+    assert_eq!((d.ldf[0], d.sigma[0]), (2.0, 0.0));
+    assert!((fit.standard_error[3] - 8.0).abs() < 1e-12, "{}", fit.standard_error[3]);
+
+    let fit = mack(Average::Regression)
+        .fit(&rows(&moved, &moved), "paid")
+        .unwrap();
+    let d = &fit.chain_ladder.development;
+    assert_eq!((d.ldf[0], d.sigma[0]), (2.0, 0.0));
 }
 
 /// Incurred 1.88 times paid in `f64` on different exposures: every `I/P` is

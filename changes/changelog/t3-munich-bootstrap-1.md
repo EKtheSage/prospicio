@@ -12,7 +12,9 @@
 ### Fixes
 
 - Mack's sigma (`Development`, `Mack` and the methods built on them) is
-  exactly 0 at an age whose link ratios are all equal, instead of the
+  exactly 0 at an age whose link ratios are all equal and make up the
+  factor alone (an origin moving from 0 to a positive value adds to the
+  volume factor and keeps the formula), instead of the
   round-off of `y - f x` near 1e-15, and the Munich chain ladder's `rho` is
   exactly 0 at an age whose paid-to-incurred ratios are all equal; ratios
   that differ, by however little, are unchanged. Incurred proportional to

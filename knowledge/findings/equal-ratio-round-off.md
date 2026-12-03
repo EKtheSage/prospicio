@@ -47,7 +47,13 @@ incurred exactly twice paid gives the chain ladders[^design].
 `f64`, with no tolerance: ratios a unit in the last place apart (15 and
 15.000000000000002 over 11) keep the formula's sigma near 1e-16, a resampled
 sigma, a residual pool and varying reserves; `P/I` a unit in the last place
-apart keep a positive rho[^test].
+apart keep a positive rho[^test]. Mack's rule needs the factor to be made
+of the compared ratios alone: an origin moving from 0 to a positive value
+adds its next value to the volume-weighted factor without a ratio (0 to 30,
+10 to 20 and 20 to 40 give the factor 3 from ratios of 2), so the equal
+ratios are off the factor and keep the formula's sigma, `sqrt(30)`, with
+the youngest standard error 59.14; an origin staying at 0, or the
+regression weights, add nothing, and the sigma is 0[^test].
 
 [^triangle]: `docs/design/triangle.md`, development factors.
 [^design]: `reserving-v02.md` decision 33 item 2 and decision 39 item 5.
