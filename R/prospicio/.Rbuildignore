@@ -5,3 +5,6 @@
 ^bootstrap\.R$
 ^vignettes/articles$
 ^src/rust/target$
+^src/\.cargo$
+^src/vendor$
+^src/rust/vendor$

@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# Checks for cargo and rustc and prints their versions (tools/rust-check.R).
+: "${R_HOME=`R RHOME`}"
+"${R_HOME}/bin/Rscript" tools/rust-check.R

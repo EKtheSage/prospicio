@@ -21,12 +21,14 @@ reviews and publishes (`docs/design/xll.md`, decision 15).
 
 `prospicio-python`, `prospicio-r`, `prospicio-xll`, `prospicio-wasm`,
 `validation` and `xtask` set `publish = false` (the JavaScript package
-goes to npm, not crates.io). CRAN is separate and not set up yet. The R package
+goes to npm, not crates.io). The R package
 installs from GitHub with `remotes::install_github("EKtheSage/prospicio",
 subdir = "R/prospicio")`: `R/prospicio/bootstrap.R`, which pkgbuild runs
 before `R CMD build`, copies `prospicio-r` and the workspace crates it
-depends on into the tarball's `src/rust/`. CRAN will also need the
-third-party crates vendored for an offline build.
+depends on into the tarball's `src/rust/`. For CRAN the release workflow
+also builds a source tarball with the third-party crates vendored, for an
+offline build, and checks it; the maintainer submits it by hand ("The CRAN
+submission" below).
 
 Every crate, the Python package and the npm package take their version
 from `workspace.package.version` in the root `Cargo.toml` (`cargo xtask
@@ -356,6 +358,10 @@ crates.io, moved to 0.2.19 (#1277) so that `cargo deny` passes.
    and tests again, then publishes to PyPI and crates.io, and to npm once
    `NPM_PUBLISH` is set (one-time setup, step 4).
 
+   The same run builds and checks the R package's CRAN tarball (its
+   `cran` job); submitting it is a separate, manual step ("The CRAN
+   submission" below).
+
    The **XLL** workflow builds the Excel add-in for the same tag and
    attaches it to a draft GitHub release; publish the draft (*Releases*)
    when the add-in is to go out with the version.
@@ -371,6 +377,84 @@ in the next version.
 partway, the crates already uploaded stay published, and rerunning it fails
 on them; publish the remaining crates with `cargo publish -p <crate>`, in
 dependency order.
+
+## The CRAN submission (the maintainer)
+
+CRAN takes a source tarball through its web form, sent by the maintainer
+named in `DESCRIPTION`; no workflow uploads it, and nothing here sends
+anything to CRAN or to win-builder. The release workflow prepares and
+checks the file (#1276):
+
+- Its `cran` job (`.github/workflows/cran.yml`, which a pull request that
+  changes the R package's build files also runs) builds
+  `prospicio_<version>.tar.gz` with
+  `python3 validation/scripts/cran_tarball.py build <new dir>`, builds it a
+  second time to show that the vendored crates come out byte for byte the
+  same, and runs `R CMD check --as-cran --no-manual` on it on Linux (in a
+  network namespace with no network), Windows and macOS, each in a
+  directory outside the checkout with an empty `CARGO_HOME`. A WARNING or
+  an ERROR fails the job; the NOTEs are in each check's `00check.log`.
+- Its artifacts are the tarball with `inst/AUTHORS` (`cran-tarball`) and
+  each platform's check logs and example timings (`cran-check-<os>`), kept
+  30 days.
+
+What the tarball holds, beyond `R/prospicio`:
+
+- `src/rust/`: the workspace crates `prospicio-r` needs, copied by
+  `bootstrap.R` and compared byte for byte with the checkout, and the root
+  `Cargo.lock` cut down by cargo to their graph, every entry at the
+  workspace's version and checksum.
+- `src/rust/vendor.tar.xz`: every third-party crate of that lock file, from
+  `cargo vendor --locked`. Crates that none of the targets in the script's
+  `PLATFORMS` builds with `prospicio-r`'s default features (optional
+  backends such as `tch` and `cudarc`, other systems' `winapi-*`) keep only
+  their manifest and licence files, which cargo needs to read the lock file
+  offline. Tests, benches and examples of the other crates are left out.
+  `src/Makevars` and `src/Makevars.win` unpack it and build with
+  `cargo build --offline --locked -j 2` (CRAN's two-core limit;
+  `NOT_CRAN=true` lifts it) and a `CARGO_HOME` of their own under `src/`,
+  then remove the unpacked crates and the build directory.
+- `configure` and `configure.win` run `tools/rust-check.R`, which finds
+  `cargo` and `rustc` on the PATH or in `~/.cargo/bin`, prints their
+  versions in the installation log, and stops with install instructions
+  when either is missing or `rustc` is older than `SystemRequirements`
+  says (1.92, Burn's minimum).
+- `inst/AUTHORS`: each vendored crate's authors, licence and repository;
+  `DESCRIPTION`'s `Authors@R` gains a `ctb`/`cph` entry for the crates'
+  authors that points to it. `cargo deny` keeps their licences on CRAN's
+  list (`deny.toml`).
+- The test files that read the checkout (`validation/reference/`, the
+  guides) or run five seconds or more (the NUTS-heavy files, listed in
+  the script's `SLOW_TESTS`) are left out of the tarball; CI runs every
+  file from the checkout as before. Under `R CMD check`, `.onLoad` gives
+  rayon two threads (`R/zzz.R`) unless `RAYON_NUM_THREADS` is set.
+
+To submit a release:
+
+1. After the tag's run of the Release workflow, download the
+   `cran-tarball` artifact and read the three `cran-check-*` logs. Each
+   should end `Status: OK` or with NOTEs only.
+2. Optionally run the same checks on CRAN's own builders: upload the
+   tarball to win-builder (https://win-builder.r-project.org/upload.aspx,
+   R-devel) and the macOS builder (https://mac.r-project.org/macbuilder/).
+   Both e-mail the maintainer.
+3. Submit the tarball at https://cran.r-project.org/submit.html, with a
+   comment that names the NOTEs and why they stay. For a first submission:
+   "New submission"; the installed size (Burn and the other crates make
+   the compiled library large); and the source tarball's size, if it is
+   over CRAN's 10 MB guideline (the vendored crates; CRAN's Rust policy
+   asks that they be included).
+4. Confirm the e-mail CRAN sends the maintainer, and answer the reviewers'
+   comments in a new version if they ask for changes.
+
+To build and check the tarball on a laptop: `python3
+validation/scripts/cran_tarball.py build <new dir>` (R, Rust and Python
+3.11 or later; `--offline` vendors from cargo's cache), then
+`python3 validation/scripts/cran_tarball.py check <tarball> <new dir
+outside the checkout> -- --no-manual`, which installs S7 into a library
+of its own in that directory. On Windows, check out with the
+`.gitattributes` rules in place, so `configure` and `src/Makevars*` keep
+LF line endings.
 
 ## Publishing from a laptop instead
 

@@ -12,8 +12,9 @@
 # src/rust/ holds a workspace of its own: the root Cargo.toml with its
 # members cut down to prospicio-r, the root Cargo.lock, and crates/ with
 # prospicio-r and the workspace crates it depends on. Third-party crates still
-# come from crates.io at build time; vendoring them for offline builds is
-# CRAN's step, not this one.
+# come from crates.io at build time. The CRAN tarball vendors them for an
+# offline build (validation/scripts/cran_tarball.py, #1276), which sets
+# PROSPICIO_BOOTSTRAP_OUT to write these sources outside the checkout.
 
 root <- normalizePath(file.path("..", ".."), mustWork = FALSE)
 manifest <- file.path(root, "Cargo.toml")
@@ -21,7 +22,7 @@ if (!file.exists(file.path(root, "crates", "prospicio-r", "Cargo.toml"))) {
   stop("bootstrap.R must run in R/prospicio of a prospicio checkout")
 }
 
-out <- file.path("src", "rust")
+out <- Sys.getenv("PROSPICIO_BOOTSTRAP_OUT", file.path("src", "rust"))
 unlink(out, recursive = TRUE)
 dir.create(file.path(out, "crates"), recursive = TRUE)
 

@@ -1,0 +1,130 @@
+name: CRAN tarball
+
+# Builds the R package's CRAN source tarball
+# (validation/scripts/cran_tarball.py, #1276): the workspace crates the
+# package needs and the third-party crates vendored in
+# src/rust/vendor.tar.xz, so it installs offline. Then checks the tarball
+# with `R CMD check --as-cran` on Linux, Windows and macOS, each in a
+# directory of its own outside the checkout with an empty CARGO_HOME, and
+# on Linux without a network. The tarball and the check logs are this
+# run's artifacts and go nowhere else: the CRAN submission is the
+# maintainer's (docs/release.md, "The CRAN submission").
+#
+# The Release workflow calls it on a tag, by hand and in its weekly dry run;
+# a pull request that changes how the package is built or packaged runs it
+# too.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "R/prospicio/src/**"
+      - "R/prospicio/tools/**"
+      - "R/prospicio/configure"
+      - "R/prospicio/configure.win"
+      - "R/prospicio/bootstrap.R"
+      - "R/prospicio/DESCRIPTION"
+      - "R/prospicio/.Rbuildignore"
+      - "R/prospicio/R/zzz.R"
+      - "validation/scripts/cran_tarball.py"
+      - ".github/workflows/cran.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cran-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      # bootstrap.R and R CMD build need base R only.
+      - name: Build the CRAN tarball
+        run: python3 validation/scripts/cran_tarball.py build "$RUNNER_TEMP/cran"
+      # The same lock file gives the same vendored archive, byte for byte:
+      # build it again from cargo's cache and compare.
+      - name: Build it again and compare the vendored crates
+        run: |
+          python3 validation/scripts/cran_tarball.py build "$RUNNER_TEMP/cran-again" --offline > /dev/null
+          a=$(sha256sum "$RUNNER_TEMP/cran/stage/prospicio/src/rust/vendor.tar.xz" | cut -d' ' -f1)
+          b=$(sha256sum "$RUNNER_TEMP/cran-again/stage/prospicio/src/rust/vendor.tar.xz" | cut -d' ' -f1)
+          echo "vendor.tar.xz: $a and $b"
+          [ "$a" = "$b" ]
+      - name: Sizes
+        run: |
+          ls -l "$RUNNER_TEMP"/cran/prospicio_*.tar.gz "$RUNNER_TEMP/cran/stage/prospicio/src/rust/vendor.tar.xz"
+          tar tzf "$RUNNER_TEMP"/cran/prospicio_*.tar.gz | awk 'length($0) > 100 { print "path over 100 bytes: " $0; n++ } END { exit n > 0 }'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cran-tarball
+          path: |
+            ${{ runner.temp }}/cran/prospicio_*.tar.gz
+            ${{ runner.temp }}/cran/stage/prospicio/inst/AUTHORS
+          if-no-files-found: error
+          retention-days: 30
+
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The checkout is for the script only: the check runs on the tarball,
+      # in a directory outside it.
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-gnu' || '' }}
+      - uses: r-lib/actions/setup-r@v2  # installs Rtools on Windows
+        with:
+          use-public-rspm: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: cran-tarball
+          path: tarball
+      # S7, the package's one import outside base R, into a library of the
+      # check's own, before the network goes.
+      - name: Private R library
+        run: |
+          lib="$RUNNER_TEMP/rlib"
+          mkdir -p "$lib"
+          Rscript -e 'install.packages("S7", lib = commandArgs(TRUE)[1], repos = "https://cloud.r-project.org")' "$lib"
+          echo "RLIB=$lib" >> "$GITHUB_ENV"
+      - name: R CMD check --as-cran, offline
+        run: |
+          tarball=$(ls tarball/prospicio_*.tar.gz)
+          cmd=(python validation/scripts/cran_tarball.py check "$tarball" "$RUNNER_TEMP/check" --lib "$RLIB" -- --no-manual)
+          if [ "$RUNNER_OS" = Linux ]; then
+            # A network namespace with no network: the install cannot
+            # reach crates.io or anything else.
+            sudo unshare --net -- sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "${cmd[@]}"
+          else
+            "${cmd[@]}"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cran-check-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/check/prospicio.Rcheck/00check.log
+            ${{ runner.temp }}/check/prospicio.Rcheck/00install.out
+            ${{ runner.temp }}/check/prospicio.Rcheck/tests/*.Rout*
+            ${{ runner.temp }}/check/prospicio.Rcheck/prospicio-Ex.timings
+            ${{ runner.temp }}/check/prospicio.Rcheck/prospicio-Ex.Rout
+          if-no-files-found: warn
+          retention-days: 30
