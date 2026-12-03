@@ -447,16 +447,43 @@ impl Development {
         let f = num / den;
         // An origin at zero says nothing about the variance given a
         // positive value, and its weight C^(alpha - 2) is infinite, so it
-        // does not enter sigma.
+        // does not enter sigma, though under the volume weights its next
+        // value enters the factor.
         let informative: Vec<(f64, f64)> = pairs
             .iter()
             .filter(|&&(_, x, _)| x != 0.0)
             .map(|&(_, x, y)| (x, y))
             .collect();
         let sigma = if informative.len() > 1 {
+            // Every link ratio the same, and the factor made of them alone:
+            // each lies on the factor, and the deviation is 0. `y - f x`
+            // would leave the round-off of `f x` (the rounded 45/33 times
+            // 11 is 14.999999999999998, not 15), a sigma near 1e-15 where
+            // the ratios carry no variation. An origin at zero that moves
+            // to a nonzero value adds `0^(alpha - 1) y` to the factor's
+            // numerator (its `y` under the volume weights, nothing under
+            // the regression weights), and then the equal ratios are not
+            // on the factor: they keep the formula, as do ratios that
+            // differ by however little.
+            let (x0, y0) = informative[0];
+            let only_informative = pairs
+                .iter()
+                .all(|&(_, x, y)| x != 0.0 || x.powf(alpha - 1.0) * y == 0.0);
+            if only_informative && informative.iter().all(|&(x, y)| y / x == y0 / x0) {
+                return Ok((f, Some(0.0), den));
+            }
+            // `y - f x` cancels where a ratio is within round-off of the
+            // factor: `f x` can round to `y` itself though the ratios differ
+            // (1.3 and 1.3000000000000003 over 1 and 26). There the residual
+            // is taken fused, `y - f x` with one rounding, so a true
+            // difference is not lost; every other residual is as before.
+            let residual = |x: f64, y: f64| {
+                let r = y - f * x;
+                if r == 0.0 { (-f).mul_add(x, y) } else { r }
+            };
             let ss: f64 = informative
                 .iter()
-                .map(|&(x, y)| x.powf(alpha - 2.0) * (y - f * x).powi(2))
+                .map(|&(x, y)| x.powf(alpha - 2.0) * residual(x, y).powi(2))
                 .sum();
             Some((ss / (informative.len() - 1) as f64).sqrt())
         } else {

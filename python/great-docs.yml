@@ -473,6 +473,8 @@ reference:
       - reserving.OdpBootstrapFit
       - reserving.MackBootstrap
       - reserving.MackBootstrapFit
+      - reserving.MunichBootstrap
+      - reserving.MunichBootstrapFit
       - reserving.OneYearFit
       - reserving.ClarkLdf
       - reserving.ClarkCapeCod

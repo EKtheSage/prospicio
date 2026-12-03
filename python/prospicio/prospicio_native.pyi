@@ -29508,6 +29508,277 @@ class MultivariateNormal:
         """
 
 @final
+class MunichBootstrap:
+    """
+    The Munich chain ladder bootstrapped after Liu and Verrall (2010): the
+    predictive distribution of the paid and incurred projections' reserves
+    and of every future cell (``docs/design/reserving-v02.md``, decision 39).
+    
+    Each simulation resamples the four Pearson residuals of a link (paid and
+    incurred link ratios, and the incurred-to-paid and paid-to-incurred
+    ratios at its start) together, as one quadruple, so that the paid-incurred
+    dependence the Munich correction rests on is kept; re-estimates the
+    factors, sigmas, ratios, their deviations and the slopes ``lambda`` from
+    the pseudo data; and projects paid and incurred together from the latest
+    diagonal with the Munich correction and process error, paid and incurred
+    drawn independently given the past. The point estimate stays the
+    ``MunichChainLadder`` fit's (``munich``); its ``mack_paid`` and
+    ``mack_incurred`` standard errors are the separate chain ladders', not
+    this distribution's. Single segment; no tail.
+    
+    Parameters
+    ----------
+    n_sims : int, default 10000
+        Number of simulations.
+    seed : int, default 0
+        Seed; simulation ``i`` uses stream ``i``.
+    process : str, default "normal"
+        Process error on each next cumulative value, mean the Munich
+        projection and variance ``sigma*^2 C``: ``"normal"`` (Liu and
+        Verrall's), ``"gamma"``, ``"lognormal"``, ``"residuals"`` (the
+        column's link-ratio residuals standardised to mean 0 and variance 1;
+        a column with variance 0 at every step needs none, and a positive
+        variance with fewer than two different residuals is an error) or
+        ``"none"``.
+    sigma_interpolation_paid : str, default "log-linear"
+        As ``MunichChainLadder``; it also fills each simulation's
+        unestimable paid sigmas.
+    sigma_interpolation_incurred : str, default "log-linear"
+        The same for incurred.
+    cell_levels : list of float, optional
+        The percentile levels, each in ``[0, 1]``, at which each projected
+        cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
+        none with an empty list.
+    
+    Raises
+    ------
+    ValueError
+        If ``n_sims`` is zero, ``process`` or a sigma interpolation is
+        unknown, or a level is outside ``[0, 1]``.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import MunichBootstrap, Triangle
+    >>> tri = Triangle.from_long(
+    ...     [2020] * 4 + [2021] * 3 + [2022] * 2 + [2023],
+    ...     [12, 24, 36, 48, 12, 24, 36, 12, 24, 12],
+    ...     {
+    ...         "paid": [100.0, 150.0, 165.0, 170.0, 110.0, 170.0, 180.0, 120.0, 175.0, 130.0],
+    ...         "incurred": [160.0, 175.0, 172.0, 171.0, 150.0, 190.0, 185.0, 200.0, 185.0, 210.0],
+    ...     },
+    ... )
+    >>> fit = MunichBootstrap(n_sims=2000, seed=1).fit(tri, "paid", "incurred")
+    >>> fit.reserves_paid.dims
+    ['origin']
+    >>> fit.completed(tri).std_dev[3][3] > 0
+    True
+    """
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None) -> MunichBootstrap: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def cell_levels(self, /) -> list[float]:
+        """
+        The percentile levels at which each projected cell is summarised.
+        """
+    def fit(self, /, triangle: Triangle, paid: str, incurred: str) -> MunichBootstrapFit:
+        """
+        Bootstraps the Munich chain ladder of the paid and incurred columns
+        of a single-segment triangle.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            Holds both columns, observed at the same cells, one segment.
+        paid : str
+            The paid column.
+        incurred : str
+            The incurred column.
+        
+        Returns
+        -------
+        MunichBootstrapFit
+        
+        Raises
+        ------
+        ValueError
+            As ``MunichChainLadder.fit``; if the triangle has several
+            segments or no factor with two link ratios; or if a simulation
+            is not finite (a value drawn at zero under the normal process).
+        """
+    @property
+    def n_sims(self, /) -> int:
+        """
+        Number of simulations.
+        """
+    @property
+    def process(self, /) -> str:
+        """
+        Process error on each next cumulative value.
+        """
+    @property
+    def seed(self, /) -> int:
+        """
+        Seed of the simulation streams.
+        """
+
+@final
+class MunichBootstrapFit:
+    """
+    A fitted bootstrap of the Munich chain ladder (``MunichBootstrap.fit``).
+    
+    ``reserves_paid`` and ``reserves_incurred`` are joint distributions by
+    origin whose row ``i`` is the same simulation: the paid reserve and the
+    incurred projection's reserve, incurred ultimate less latest **paid**
+    (Liu and Verrall's Table 3), whose IBNR is it less the case reserve.
+    """
+    def __repr__(self, /) -> str: ...
+    def completed(self, /, triangle: Triangle, column: str |None = None, levels: Sequence[float] |None = None, *, response: str = "paid") -> CompletedTriangle:
+        """
+        The completed triangle (``CompletedTriangle``) of paid or incurred:
+        each projected cell the mean of its simulated cumulative value, with
+        its standard deviation and percentiles. Each row ends at the latest
+        value plus the mean simulated development, not at the point fit's
+        ultimate. No tail age.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+            The triangle the fit was made on.
+        column : str, optional
+            The column of ``response``, by default its name.
+        levels : list of float, optional
+            Percentile levels among the bootstrap's ``cell_levels``; all of
+            them by default.
+        response : str
+            ``"paid"`` (the default) or ``"incurred"``.
+        
+        Returns
+        -------
+        CompletedTriangle
+        
+        Raises
+        ------
+        NotSupportedError
+            If the bootstrap kept no summary (empty ``cell_levels``).
+        ValueError
+            If ``response`` is neither, a level was not kept, or the
+            triangle's column is not the one the fit was made on.
+        """
+    @property
+    def correlation(self, /) -> float:
+        """
+        The correlation of the paid and incurred projections' simulated
+        total reserves.
+        """
+    @property
+    def development(self, /) -> list[int]:
+        """
+        Development ages in months.
+        """
+    @property
+    def munich(self, /) -> MunichFit:
+        """
+        The Munich chain ladder fitted to the triangle: the point estimate,
+        whose ``mack_paid`` and ``mack_incurred`` standard errors are the
+        separate chain ladders'.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin period of each reserve component.
+        """
+    def resampled(self, /, picks: Sequence[int]) -> dict:
+        """
+        The parameters one simulation estimates when link position ``s``
+        draws quadruple ``picks[s]`` (link by link, within a link by
+        origin), and its projection without process error.
+        
+        Parameters
+        ----------
+        picks : list of int
+            One index into the pool of quadruples per quadruple (per link at
+            a factor with two or more link ratios in both columns). A
+            quadruple that is NaN in a residual some link needs (one from a
+            link whose sigma or rho is 0) cannot be picked.
+        
+        Returns
+        -------
+        dict
+            ``ldf_paid``, ``sigma_paid``, ``ldf_incurred``,
+            ``sigma_incurred`` (per link), ``q``, ``q_inverse``,
+            ``rho_paid``, ``rho_incurred`` (per age), ``lambda_paid``,
+            ``lambda_incurred``, ``ultimate_paid`` and ``ultimate_incurred``
+            (per origin).
+        """
+    @property
+    def reserves_incurred(self, /) -> PredictiveDistribution:
+        """
+        Joint distribution of the incurred projection's reserve by origin,
+        incurred ultimate less latest paid, row ``i`` the same simulation as
+        in ``reserves_paid``.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        """
+    @property
+    def reserves_paid(self, /) -> PredictiveDistribution:
+        """
+        Joint distribution of the paid reserve by origin (dimension
+        ``origin``).
+        
+        Returns
+        -------
+        PredictiveDistribution
+        """
+    @property
+    def residuals_incurred(self, /) -> list[list[float]]:
+        """
+        The incurred link-ratio residuals, laid out as ``residuals_paid``.
+        """
+    @property
+    def residuals_paid(self, /) -> list[list[float]]:
+        """
+        The bias-adjusted paid link-ratio residuals, ``[origin][age]``, the
+        link from that age to the next; NaN where the link gives no
+        quadruple.
+        """
+    @property
+    def residuals_q(self, /) -> list[list[float]]:
+        """
+        The paid-to-incurred ratio residuals at each link's start, laid out
+        as ``residuals_paid``.
+        """
+    @property
+    def residuals_q_inverse(self, /) -> list[list[float]]:
+        """
+        The incurred-to-paid ratio residuals at each link's start, laid out
+        as ``residuals_paid``.
+        """
+    def to_frame(self, /) -> Any:
+        """
+        One row per origin: the point fit's ``latest_paid``,
+        ``latest_incurred``, ``ultimate_paid``, ``ultimate_incurred``,
+        ``reserve_paid`` and ``reserve_incurred`` (incurred ultimate less
+        latest paid), and the bootstrap's ``mean_paid``, ``std_dev_paid``,
+        ``mean_incurred`` and ``std_dev_incurred``. Needs pandas.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    def totals_frame(self, /) -> Any:
+        """
+        One row: the totals of ``to_frame()``'s point columns, the mean and
+        standard deviation of the total reserves, and their
+        ``correlation``. Needs pandas.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+
+@final
 class MunichChainLadder:
     """
     The Munich chain ladder (Quarg and Mack 2004): paid and incurred

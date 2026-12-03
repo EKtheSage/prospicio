@@ -405,6 +405,8 @@ mes_rust <- function(pd, p) rust_native_result(.Call(wrap__mes_rust, pd, p))
 
 monotone_violations_rust <- function(means, direction, tol) rust_native_result(.Call(wrap__monotone_violations_rust, means, direction, tol))
 
+munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels))
+
 murphy_rust <- function(y, pred, family_name, weights, theta, power) rust_native_result(.Call(wrap__murphy_rust, y, pred, family_name, weights, theta, power))
 
 mvn_cdf_rust <- function(lower, upper, correlation, abs_tol, max_points, scrambles, seed) rust_native_result(.Call(wrap__mvn_cdf_rust, lower, upper, correlation, abs_tol, max_points, scrambles, seed))
@@ -3728,6 +3730,42 @@ MixtureDist$weights <- function() .Call(wrap__MixtureDist__weights, self)
 
 #' @export
 `[[.MixtureDist` <- `$.MixtureDist`
+
+MunichBootstrapFit <- new.env(parent = emptyenv())
+
+MunichBootstrapFit$completed <- function(triangle, column, levels, response) rust_native_result(.Call(wrap__MunichBootstrapFit__completed, self, triangle, column, levels, response))
+
+MunichBootstrapFit$correlation <- function() .Call(wrap__MunichBootstrapFit__correlation, self)
+
+MunichBootstrapFit$development <- function() .Call(wrap__MunichBootstrapFit__development, self)
+
+MunichBootstrapFit$long_table <- function() .Call(wrap__MunichBootstrapFit__long_table, self)
+
+MunichBootstrapFit$munich <- function() .Call(wrap__MunichBootstrapFit__munich, self)
+
+MunichBootstrapFit$origins <- function() .Call(wrap__MunichBootstrapFit__origins, self)
+
+MunichBootstrapFit$resampled <- function(picks) rust_native_result(.Call(wrap__MunichBootstrapFit__resampled, self, picks))
+
+MunichBootstrapFit$reserves_incurred <- function() .Call(wrap__MunichBootstrapFit__reserves_incurred, self)
+
+MunichBootstrapFit$reserves_paid <- function() .Call(wrap__MunichBootstrapFit__reserves_paid, self)
+
+MunichBootstrapFit$residuals_incurred <- function() .Call(wrap__MunichBootstrapFit__residuals_incurred, self)
+
+MunichBootstrapFit$residuals_paid <- function() .Call(wrap__MunichBootstrapFit__residuals_paid, self)
+
+MunichBootstrapFit$residuals_q <- function() .Call(wrap__MunichBootstrapFit__residuals_q, self)
+
+MunichBootstrapFit$residuals_q_inverse <- function() .Call(wrap__MunichBootstrapFit__residuals_q_inverse, self)
+
+MunichBootstrapFit$totals_table <- function() .Call(wrap__MunichBootstrapFit__totals_table, self)
+
+#' @export
+`$.MunichBootstrapFit` <- function (self, name) { func <- MunichBootstrapFit[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.MunichBootstrapFit` <- `$.MunichBootstrapFit`
 
 MunichFit <- new.env(parent = emptyenv())
 

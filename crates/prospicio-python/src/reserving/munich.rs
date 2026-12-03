@@ -1,6 +1,7 @@
 //! The Munich chain ladder, `MunichChainLadder`.
 
 use super::*;
+use prospicio_prob::Distribution as _;
 
 /// The Munich chain ladder (Quarg and Mack 2004): paid and incurred
 /// developed together, each factor corrected by how far the origin's
@@ -539,5 +540,447 @@ fn munich_response(response: &str) -> PyResult<bool> {
         other => Err(PyValueError::new_err(format!(
             "response must be \"paid\" or \"incurred\", not {other:?}"
         ))),
+    }
+}
+
+/// The Munich chain ladder bootstrapped after Liu and Verrall (2010): the
+/// predictive distribution of the paid and incurred projections' reserves
+/// and of every future cell (``docs/design/reserving-v02.md``, decision 39).
+///
+/// Each simulation resamples the four Pearson residuals of a link (paid and
+/// incurred link ratios, and the incurred-to-paid and paid-to-incurred
+/// ratios at its start) together, as one quadruple, so that the paid-incurred
+/// dependence the Munich correction rests on is kept; re-estimates the
+/// factors, sigmas, ratios, their deviations and the slopes ``lambda`` from
+/// the pseudo data; and projects paid and incurred together from the latest
+/// diagonal with the Munich correction and process error, paid and incurred
+/// drawn independently given the past. The point estimate stays the
+/// ``MunichChainLadder`` fit's (``munich``); its ``mack_paid`` and
+/// ``mack_incurred`` standard errors are the separate chain ladders', not
+/// this distribution's. Single segment; no tail.
+///
+/// Parameters
+/// ----------
+/// n_sims : int, default 10000
+///     Number of simulations.
+/// seed : int, default 0
+///     Seed; simulation ``i`` uses stream ``i``.
+/// process : str, default "normal"
+///     Process error on each next cumulative value, mean the Munich
+///     projection and variance ``sigma*^2 C``: ``"normal"`` (Liu and
+///     Verrall's), ``"gamma"``, ``"lognormal"``, ``"residuals"`` (the
+///     column's link-ratio residuals standardised to mean 0 and variance 1;
+///     a column with variance 0 at every step needs none, and a positive
+///     variance with fewer than two different residuals is an error) or
+///     ``"none"``.
+/// sigma_interpolation_paid : str, default "log-linear"
+///     As ``MunichChainLadder``; it also fills each simulation's
+///     unestimable paid sigmas.
+/// sigma_interpolation_incurred : str, default "log-linear"
+///     The same for incurred.
+/// cell_levels : list of float, optional
+///     The percentile levels, each in ``[0, 1]``, at which each projected
+///     cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
+///     none with an empty list.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If ``n_sims`` is zero, ``process`` or a sigma interpolation is
+///     unknown, or a level is outside ``[0, 1]``.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.reserving import MunichBootstrap, Triangle
+/// >>> tri = Triangle.from_long(
+/// ...     [2020] * 4 + [2021] * 3 + [2022] * 2 + [2023],
+/// ...     [12, 24, 36, 48, 12, 24, 36, 12, 24, 12],
+/// ...     {
+/// ...         "paid": [100.0, 150.0, 165.0, 170.0, 110.0, 170.0, 180.0, 120.0, 175.0, 130.0],
+/// ...         "incurred": [160.0, 175.0, 172.0, 171.0, 150.0, 190.0, 185.0, 200.0, 185.0, 210.0],
+/// ...     },
+/// ... )
+/// >>> fit = MunichBootstrap(n_sims=2000, seed=1).fit(tri, "paid", "incurred")
+/// >>> fit.reserves_paid.dims
+/// ['origin']
+/// >>> fit.completed(tri).std_dev[3][3] > 0
+/// True
+#[pyclass(name = "MunichBootstrap", module = "prospicio.reserving", frozen)]
+pub(crate) struct PyMunichBootstrap {
+    inner: MunichBootstrap,
+}
+
+#[pymethods]
+impl PyMunichBootstrap {
+    #[new]
+    #[pyo3(signature = (
+        n_sims = 10_000,
+        seed = 0,
+        process = "normal",
+        sigma_interpolation_paid = "log-linear",
+        sigma_interpolation_incurred = "log-linear",
+        cell_levels = None,
+    ))]
+    fn new(
+        n_sims: usize,
+        seed: u64,
+        process: &str,
+        sigma_interpolation_paid: &str,
+        sigma_interpolation_incurred: &str,
+        cell_levels: Option<Vec<f64>>,
+    ) -> PyResult<Self> {
+        if n_sims == 0 {
+            return Err(PyValueError::new_err("n_sims must be positive"));
+        }
+        let dev = |name: &str| -> PyResult<Development> {
+            Ok(Development {
+                sigma_interpolation: sigma_interpolation(name)?,
+                ..Default::default()
+            })
+        };
+        Ok(Self {
+            inner: MunichBootstrap {
+                munich: MunichChainLadder {
+                    paid: dev(sigma_interpolation_paid)?,
+                    incurred: dev(sigma_interpolation_incurred)?,
+                    ..Default::default()
+                },
+                n_sims,
+                seed,
+                process: mack_process(process)?,
+                cell_levels: cell_levels_arg(cell_levels)?,
+            },
+        })
+    }
+
+    /// Number of simulations.
+    #[getter]
+    fn n_sims(&self) -> usize {
+        self.inner.n_sims
+    }
+
+    /// Seed of the simulation streams.
+    #[getter]
+    fn seed(&self) -> u64 {
+        self.inner.seed
+    }
+
+    /// Process error on each next cumulative value.
+    #[getter]
+    fn process(&self) -> &'static str {
+        self.inner.process.name()
+    }
+
+    /// The percentile levels at which each projected cell is summarised.
+    #[getter]
+    fn cell_levels(&self) -> Vec<f64> {
+        self.inner.cell_levels.clone()
+    }
+
+    /// Bootstraps the Munich chain ladder of the paid and incurred columns
+    /// of a single-segment triangle.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     Holds both columns, observed at the same cells, one segment.
+    /// paid : str
+    ///     The paid column.
+    /// incurred : str
+    ///     The incurred column.
+    ///
+    /// Returns
+    /// -------
+    /// MunichBootstrapFit
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As ``MunichChainLadder.fit``; if the triangle has several
+    ///     segments or no factor with two link ratios; or if a simulation
+    ///     is not finite (a value drawn at zero under the normal process).
+    fn fit(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        paid: &str,
+        incurred: &str,
+    ) -> PyResult<PyMunichBootstrapFit> {
+        let tri = &triangle.inner;
+        let inner = py
+            .detach(|| self.inner.fit(tri, paid, incurred))
+            .map_err(err)?;
+        Ok(PyMunichBootstrapFit { inner })
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "MunichBootstrap(n_sims={}, seed={}, process={:?}, sigma_interpolation_paid={:?}, \
+             sigma_interpolation_incurred={:?}, cell_levels={:?})",
+            self.inner.n_sims,
+            self.inner.seed,
+            self.process(),
+            sigma_interpolation_name(self.inner.munich.paid.sigma_interpolation),
+            sigma_interpolation_name(self.inner.munich.incurred.sigma_interpolation),
+            self.inner.cell_levels,
+        )
+    }
+}
+
+/// A fitted bootstrap of the Munich chain ladder (``MunichBootstrap.fit``).
+///
+/// ``reserves_paid`` and ``reserves_incurred`` are joint distributions by
+/// origin whose row ``i`` is the same simulation: the paid reserve and the
+/// incurred projection's reserve, incurred ultimate less latest **paid**
+/// (Liu and Verrall's Table 3), whose IBNR is it less the case reserve.
+#[pyclass(name = "MunichBootstrapFit", module = "prospicio.reserving", frozen)]
+pub(crate) struct PyMunichBootstrapFit {
+    inner: MunichBootstrapFit,
+}
+
+impl PyMunichBootstrapFit {
+    /// A residual grid as nested lists, ``[origin][development]``.
+    fn grid(&self, values: &[f64]) -> Vec<Vec<f64>> {
+        let nd = self.inner.munich.development.len();
+        values.chunks(nd).map(<[f64]>::to_vec).collect()
+    }
+}
+
+#[pymethods]
+impl PyMunichBootstrapFit {
+    /// The Munich chain ladder fitted to the triangle: the point estimate,
+    /// whose ``mack_paid`` and ``mack_incurred`` standard errors are the
+    /// separate chain ladders'.
+    #[getter]
+    fn munich(&self) -> PyMunichFit {
+        PyMunichFit {
+            inner: SegmentFits {
+                key_names: Vec::new(),
+                labels: vec![Label::new(Vec::<String>::new())],
+                fits: vec![self.inner.munich.clone()],
+            },
+        }
+    }
+
+    /// Origin period of each reserve component.
+    #[getter]
+    fn origins(&self) -> Vec<String> {
+        self.inner
+            .munich
+            .origins
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// Development ages in months.
+    #[getter]
+    fn development(&self) -> Vec<Lag> {
+        self.inner.munich.development.clone()
+    }
+
+    /// Joint distribution of the paid reserve by origin (dimension
+    /// ``origin``).
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    #[getter]
+    fn reserves_paid(&self) -> PyPredictiveDistribution {
+        PyPredictiveDistribution {
+            inner: self.inner.reserves_paid.clone(),
+        }
+    }
+
+    /// Joint distribution of the incurred projection's reserve by origin,
+    /// incurred ultimate less latest paid, row ``i`` the same simulation as
+    /// in ``reserves_paid``.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    #[getter]
+    fn reserves_incurred(&self) -> PyPredictiveDistribution {
+        PyPredictiveDistribution {
+            inner: self.inner.reserves_incurred.clone(),
+        }
+    }
+
+    /// The bias-adjusted paid link-ratio residuals, ``[origin][age]``, the
+    /// link from that age to the next; NaN where the link gives no
+    /// quadruple.
+    #[getter]
+    fn residuals_paid(&self) -> Vec<Vec<f64>> {
+        self.grid(&self.inner.residuals_paid)
+    }
+
+    /// The incurred-to-paid ratio residuals at each link's start, laid out
+    /// as ``residuals_paid``.
+    #[getter]
+    fn residuals_q_inverse(&self) -> Vec<Vec<f64>> {
+        self.grid(&self.inner.residuals_q_inverse)
+    }
+
+    /// The incurred link-ratio residuals, laid out as ``residuals_paid``.
+    #[getter]
+    fn residuals_incurred(&self) -> Vec<Vec<f64>> {
+        self.grid(&self.inner.residuals_incurred)
+    }
+
+    /// The paid-to-incurred ratio residuals at each link's start, laid out
+    /// as ``residuals_paid``.
+    #[getter]
+    fn residuals_q(&self) -> Vec<Vec<f64>> {
+        self.grid(&self.inner.residuals_q)
+    }
+
+    /// The correlation of the paid and incurred projections' simulated
+    /// total reserves.
+    #[getter]
+    fn correlation(&self) -> f64 {
+        self.inner.correlation()
+    }
+
+    /// The completed triangle (``CompletedTriangle``) of paid or incurred:
+    /// each projected cell the mean of its simulated cumulative value, with
+    /// its standard deviation and percentiles. Each row ends at the latest
+    /// value plus the mean simulated development, not at the point fit's
+    /// ultimate. No tail age.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    ///     The triangle the fit was made on.
+    /// column : str, optional
+    ///     The column of ``response``, by default its name.
+    /// levels : list of float, optional
+    ///     Percentile levels among the bootstrap's ``cell_levels``; all of
+    ///     them by default.
+    /// response : str
+    ///     ``"paid"`` (the default) or ``"incurred"``.
+    ///
+    /// Returns
+    /// -------
+    /// CompletedTriangle
+    ///
+    /// Raises
+    /// ------
+    /// NotSupportedError
+    ///     If the bootstrap kept no summary (empty ``cell_levels``).
+    /// ValueError
+    ///     If ``response`` is neither, a level was not kept, or the
+    ///     triangle's column is not the one the fit was made on.
+    #[pyo3(signature = (triangle, column=None, levels=None, *, response="paid"))]
+    fn completed(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: Option<&str>,
+        levels: Option<Vec<f64>>,
+        response: &str,
+    ) -> PyResult<PyCompletedTriangle> {
+        let tri = &triangle.inner;
+        let column = column.unwrap_or(response);
+        let paid = munich_response(response)?;
+        let levels = levels_or_default(levels);
+        let inner = py
+            .detach(|| {
+                if paid {
+                    self.inner.completed_paid(tri, column, &levels)
+                } else {
+                    self.inner.completed_incurred(tri, column, &levels)
+                }
+            })
+            .map_err(err)?;
+        Ok(PyCompletedTriangle { inner })
+    }
+
+    /// The parameters one simulation estimates when link position ``s``
+    /// draws quadruple ``picks[s]`` (link by link, within a link by
+    /// origin), and its projection without process error.
+    ///
+    /// Parameters
+    /// ----------
+    /// picks : list of int
+    ///     One index into the pool of quadruples per quadruple (per link at
+    ///     a factor with two or more link ratios in both columns). A
+    ///     quadruple that is NaN in a residual some link needs (one from a
+    ///     link whose sigma or rho is 0) cannot be picked.
+    ///
+    /// Returns
+    /// -------
+    /// dict
+    ///     ``ldf_paid``, ``sigma_paid``, ``ldf_incurred``,
+    ///     ``sigma_incurred`` (per link), ``q``, ``q_inverse``,
+    ///     ``rho_paid``, ``rho_incurred`` (per age), ``lambda_paid``,
+    ///     ``lambda_incurred``, ``ultimate_paid`` and ``ultimate_incurred``
+    ///     (per origin).
+    fn resampled<'py>(&self, py: Python<'py>, picks: Vec<usize>) -> PyResult<Bound<'py, PyDict>> {
+        let MunichResample {
+            ldf_paid,
+            sigma_paid,
+            ldf_incurred,
+            sigma_incurred,
+            q,
+            q_inverse,
+            rho_paid,
+            rho_incurred,
+            lambda_paid,
+            lambda_incurred,
+            ultimate_paid,
+            ultimate_incurred,
+        } = self.inner.resampled(&picks).map_err(err)?;
+        let out = PyDict::new(py);
+        for (name, v) in [
+            ("ldf_paid", ldf_paid),
+            ("sigma_paid", sigma_paid),
+            ("ldf_incurred", ldf_incurred),
+            ("sigma_incurred", sigma_incurred),
+            ("q", q),
+            ("q_inverse", q_inverse),
+            ("rho_paid", rho_paid),
+            ("rho_incurred", rho_incurred),
+            ("ultimate_paid", ultimate_paid),
+            ("ultimate_incurred", ultimate_incurred),
+        ] {
+            out.set_item(name, v)?;
+        }
+        out.set_item("lambda_paid", lambda_paid)?;
+        out.set_item("lambda_incurred", lambda_incurred)?;
+        Ok(out)
+    }
+
+    /// One row per origin: the point fit's ``latest_paid``,
+    /// ``latest_incurred``, ``ultimate_paid``, ``ultimate_incurred``,
+    /// ``reserve_paid`` and ``reserve_incurred`` (incurred ultimate less
+    /// latest paid), and the bootstrap's ``mean_paid``, ``std_dev_paid``,
+    /// ``mean_incurred`` and ``std_dev_incurred``. Needs pandas.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    fn to_frame<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        table_frame(py, self.inner.to_long())
+    }
+
+    /// One row: the totals of ``to_frame()``'s point columns, the mean and
+    /// standard deviation of the total reserves, and their
+    /// ``correlation``. Needs pandas.
+    ///
+    /// Returns
+    /// -------
+    /// pandas.DataFrame
+    fn totals_frame<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        table_frame(py, self.inner.totals())
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "MunichBootstrapFit(origins={}, n_sims={}, mean_paid={:?}, mean_incurred={:?})",
+            self.inner.munich.origins.len(),
+            self.inner.reserves_paid.n_sims(),
+            self.inner.reserves_paid.total().mean(),
+            self.inner.reserves_incurred.total().mean(),
+        )
     }
 }

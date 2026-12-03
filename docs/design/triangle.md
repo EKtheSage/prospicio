@@ -269,11 +269,33 @@ R ChainLadder and chainladder-python do:
   - R falls back to Mack's rule when the log-linear slope's p-value is
     above 0.05; chainladder-python never does, and neither do we.
 - An origin whose value is zero at an age informs that age's factor (its
-  weight is `C^(alpha-1)`) but not its sigma, where its weight would be
-  infinite. This is our choice, not a reference behaviour: R ChainLadder
+  weight is `C^(alpha-1)`: under the volume weights its next value is added
+  to the numerator, under the regression weights nothing) but not its
+  sigma, where its weight would be infinite; the other origins' deviations
+  are still measured around that factor. This is our choice, not a reference behaviour: R ChainLadder
   fails on such a triangle.
 - A sigma that cannot be filled either is NaN: the chain ladder does not
   need it, and Mack rejects it.
+- Where every link ratio `y/x` an age's sigma uses is the same `f64`, the
+  sigma is exactly 0 (#1283): each ratio lies on the factor, but
+  `y - f x` leaves the round-off of `f x` (the rounded 45/33 times 11 is
+  14.999999999999998), a sigma near 1e-15 that made links with no
+  variation look as if they had some. The test is equality of the ratios,
+  with no tolerance: ratios a unit in the last place apart keep the
+  formula's small positive sigma. Every average and every sigma estimated
+  from two or more ratios takes it; ratios that differ are unchanged. It
+  needs the factor to be made of those ratios alone: an origin at zero
+  that moves to a nonzero value adds to the volume-weighted factor without
+  a ratio (0 to 30, 10 to 20 and 20 to 40 give the factor 3 from ratios of
+  2), so the others' equal ratios are off the factor and keep the
+  formula's sigma, `sqrt(30)` there; at zero to zero, or under the
+  regression weights, the origin adds nothing and the rule applies.
+- Where ratios differ but `f x` rounds to `y` itself (1.3 and
+  1.3000000000000003 over 1 and 26, factor 1.3), the plain residual is 0
+  and would hide the difference. A residual that comes out 0 is taken
+  fused instead, `y - f x` with a single rounding (`mul_add`): the sigma
+  there is 6.096514164465497e-16, its exact value on the `f64` inputs.
+  Every other residual is as before, so ordinary fits do not move.
 
 `Mack` uses R's `mse.method = "Mack"` recursions: per-origin process and
 parameter risk, and a total parameter risk that carries the covariance

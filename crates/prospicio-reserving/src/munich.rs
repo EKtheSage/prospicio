@@ -197,14 +197,29 @@ impl MunichChainLadder {
                 .fold((0.0, 0.0), |(a, b), (x, y)| (a + x, b + y));
             let (qs, qi) = (sp / si, si / sp);
             let df = cells.len() as f64 - 1.0;
-            let deviation = |dev: fn(f64, f64, f64, f64) -> f64| {
+            // Every cell's ratio the same: the deviation is 0, though the
+            // ratio of the sums can round a unit in the last place away
+            // from it (paid 969.07, 30 and 763.9 with incurred 1.88 times
+            // each: every `I/P` is 1.88, their sums' ratio
+            // 1.8799999999999997). Ratios that differ keep the formula.
+            let deviation = |ratio: fn(f64, f64) -> f64, dev: fn(f64, f64, f64, f64) -> f64| {
                 (cells.len() >= 2).then(|| {
+                    let (x0, y0) = cells[0];
+                    if cells.iter().all(|&(x, y)| ratio(x, y) == ratio(x0, y0)) {
+                        return 0.0;
+                    }
                     let ss: f64 = cells.iter().map(|&(x, y)| dev(x, y, qs, qi)).sum();
                     (ss / df).sqrt()
                 })
             };
-            rho_i.push(deviation(|x, y, qs, _| y * (x / y - qs).powi(2)));
-            rho_p.push(deviation(|x, y, _, qi| x * (y / x - qi).powi(2)));
+            rho_i.push(deviation(
+                |x, y| x / y,
+                |x, y, qs, _| y * (x / y - qs).powi(2),
+            ));
+            rho_p.push(deviation(
+                |x, y| y / x,
+                |x, y, _, qi| x * (y / x - qi).powi(2),
+            ));
             q.push(qs);
             q_inverse.push(qi);
         }
