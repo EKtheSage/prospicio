@@ -1185,6 +1185,22 @@ fn logistic_credibility_likelihood_ratio_test_refuses_null_directions() {
     let lr = full.likelihood_ratio_test(&offset).unwrap();
     assert_eq!(lr.df, 1);
     assert!((lr.statistic - 51.736022779101).abs() < 1e-6, "{}", lr.statistic);
+    let with_period_offset = model.clone().z_features(period_z.clone()).fix("z.period", 1.0);
+    let full_offset = with_period_offset.fit(&panel).unwrap();
+    let restricted_offset = with_period_offset.fix("z.intercept", 0.0).fit(&panel).unwrap();
+    for (a, b) in [(&full_offset, &null), (&full, &restricted_offset), (&full_offset, &restricted_offset)] {
+        let test = a.likelihood_ratio_test(b).unwrap();
+        assert_eq!(test.df, lr.df);
+        assert_eq!(test.boundary, lr.boundary);
+        assert!((test.statistic - lr.statistic).abs() < 1e-7);
+        assert!((test.p_value - lr.p_value).abs() < 1e-6 * lr.p_value);
+    }
+    // With a free complement intercept, the full family also acts outside Mid.
+    // A nonzero period entry on those rows still needs a counterpart.
+    let broader = base.clone()
+        .complement(Complement::LogLinear(FeatureDesign::new(true, vec![CredibilityFeature::ExposureBand(1)])))
+        .fit(&panel).unwrap();
+    assert!(err_of(&broader, &restricted_offset).contains("no counterpart"));
     // Control: the Mid accounts train on either side of 2003, so their
     // periods are not 0 and z.period is estimated.
     let panel = period_panel(either_side, one_lag);
@@ -1197,6 +1213,15 @@ fn logistic_credibility_likelihood_ratio_test_refuses_null_directions() {
         .unwrap();
     assert_eq!(lr.df, 2);
     assert!((lr.statistic - 52.260797429755).abs() < 1e-6, "{}", lr.statistic);
+
+    // Once Mid periods vary, the same fixed offset constrains the family.
+    let with_period_offset = model.clone().z_features(period_z).fix("z.period", 1.0);
+    let full_offset = with_period_offset.fit(&panel).unwrap();
+    let restricted_offset = with_period_offset.fix("z.intercept", 0.0).fit(&panel).unwrap();
+    let full = model.fit(&panel).unwrap();
+    let null = model.fix("z.intercept", 0.0).fit(&panel).unwrap();
+    assert!(err_of(&full_offset, &null).contains("not nested"));
+    assert!(err_of(&full, &restricted_offset).contains("no counterpart"));
 
     // The decay through the same path: two lags that differ on the Mid
     // accounts alone (the others' are 1 and 1), so the decay acts on the

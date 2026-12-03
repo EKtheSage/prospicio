@@ -432,8 +432,9 @@ signal_check <- function(panel, training_only = TRUE) {
 #' intercept for rows without a band), and their differences, must stay
 #' within what the full model's bounds and fixed values allow (fixed values
 #' as points, free ones over their bounds, infinite ones included); other
-#' coefficients map by name, and a column the full design lacks must be fixed
-#' at 0. No decay (`lambda = 1`) against a decay bounded above, as
+#' coefficients map by name. An absent column takes zero. A fixed continuous
+#' offset also takes zero when its design entry is exactly zero on every row
+#' where the component acts in either fit. No decay (`lambda = 1`) against a decay bounded above, as
 #' under the default bounds, is refused. The p-value is approximate under
 #' unequal case weights (a relative spread above `1e-12`) and on a boundary.
 #' `logistic_credibility_evaluate()` gives the weighted

@@ -581,6 +581,12 @@ def test_likelihood_ratio_test_refuses_null_directions():
     lr = full.likelihood_ratio_test(offset)
     assert lr["df"] == 1
     assert lr["statistic"] == pytest.approx(51.736022779101, abs=1e-6)
+    offset_full = fit(q, z=("intercept", "period"), **{"z.period": 1.0})
+    offset_null = fit(q, z=("intercept", "period"), **{"z.intercept": 0.0, "z.period": 1.0})
+    for a, b in [(full, offset_null), (offset_full, null)]:
+        result = a.likelihood_ratio_test(b)
+        assert result["df"] == 1 and result["boundary"] is False
+        assert result["statistic"] == pytest.approx(51.736022779101, abs=1e-6)
     # Control: the Mid accounts train on either side of 2003.
     q = period_panel(lambda j: 2002 + 2 * (j % 2))
     lr = fit(q, z=("intercept", "period")).likelihood_ratio_test(fit(q, **{"z.intercept": 0.0}))

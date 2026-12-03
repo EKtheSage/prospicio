@@ -165,7 +165,10 @@ sources:
   acts on, in either fit; a free `decay.period` where the decay acts only
   on such rows is refused the same way, a fixed offset on the inert Small
   band keeps the valid test, and Mid accounts training on either side of
-  2003 restore 2 df (52.2607974).[^test]
+  2003 restore 2 df (52.2607974). Fixing the period coefficient at 1 in
+  either fit leaves the original 1-df comparison unchanged when all Mid
+  accounts train in 2003. With Mid periods on either side of 2003, that
+  same offset changes predictions and requires a counterpart.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

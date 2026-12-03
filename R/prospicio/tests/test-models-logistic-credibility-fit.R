@@ -333,6 +333,13 @@ p_offset <- pfit(pq, z = c("intercept", "band:Small"), fix = c(z.intercept = 0, 
 t <- logistic_credibility_lrt(p_full, p_offset)
 stopifnot(t$df == 1)
 near(t$statistic, 51.736022779101, rel = 0, abs = 1e-6)
+p_period_full <- pfit(pq, z = c("intercept", "period"), fix = c(z.period = 1))
+p_period_null <- pfit(pq, z = c("intercept", "period"), fix = c(z.intercept = 0, z.period = 1))
+for (pair in list(list(p_full, p_period_null), list(p_period_full, p_null))) {
+  t <- logistic_credibility_lrt(pair[[1]], pair[[2]])
+  stopifnot(t$df == 1, isFALSE(t$boundary))
+  near(t$statistic, 51.736022779101, rel = 0, abs = 1e-6)
+}
 pq <- period_fixture(function(j) 2002 + 2 * (j %% 2))
 t <- logistic_credibility_lrt(pfit(pq, z = c("intercept", "period")), pfit(pq, fix = c(z.intercept = 0)))
 stopifnot(t$df == 2)

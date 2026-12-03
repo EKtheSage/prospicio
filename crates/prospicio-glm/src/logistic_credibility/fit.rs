@@ -916,20 +916,36 @@ impl LogisticCredibilityFit {
             .map(|j| self.params[j])
     }
 
-    /// Which standardised features (in `EstimationRow::features` order) and
-    /// whether the exposure bands this fit's likelihood reads: a column
-    /// whose coefficient is fixed at exactly 0 contributes nothing and is
-    /// not read; a free column, or one fixed elsewhere (an offset), is.
-    fn used_inputs(&self) -> ([bool; 7], bool) {
+    /// Inputs this fit reads and its continuous offsets that contribute zero
+    /// on every row where the component acts in either likelihood.
+    fn used_inputs(&self, other: &Self) -> ([bool; 7], bool, BTreeSet<String>) {
         let band_names = &self.standardization.exposure_band_names;
         let mut used = [false; 7];
         let mut bands = false;
+        let mut zero_offsets = BTreeSet::new();
         for (prefix, design) in designs(&self.model) {
             let Some(design) = design else { continue };
-            for feature in &design.features {
+            for (i, feature) in design.features.iter().enumerate() {
                 let name = format!("{prefix}.{}", feature.name(band_names));
-                if self.fixed_at(&name) == Some(0.0) {
-                    continue;
+                if let Some(value) = self.fixed_at(&name) {
+                    if value == 0.0 {
+                        continue;
+                    }
+                    if !matches!(feature, CredibilityFeature::ExposureBand(_)) {
+                        let col = i + usize::from(design.intercept);
+                        let part = part_index(prefix);
+                        // Both fits sort estimation rows by account and period.
+                        // row_mismatch checks that their keys are identical.
+                        let contributes =
+                            self.estimation.iter().zip(&other.estimation).any(|(a, b)| {
+                                moves(a.design[part][col])
+                                    && (self.acts(prefix, a) || other.acts(prefix, b))
+                            });
+                        if !contributes {
+                            zero_offsets.insert(name);
+                            continue;
+                        }
+                    }
                 }
                 let slot = match feature {
                     CredibilityFeature::LogExposure => 0,
@@ -947,7 +963,7 @@ impl LogisticCredibilityFit {
                 used[slot] = true;
             }
         }
-        (used, bands)
+        (used, bands, zero_offsets)
     }
 
     /// Whether a part's coefficients can move the mean of an estimation row
@@ -2871,10 +2887,10 @@ impl LogisticCredibilityFit {
     ///   is at most `U_g - L_h`, so the restricted family nests when the
     ///   ranges of its `η_g` (sums of ranges) and of its `η_g - η_h` (the
     ///   intercept cancels) meet these bounds. Every other coefficient maps
-    ///   to the full coefficient of the same column; a column the full
-    ///   design lacks is allowed only when fixed at 0, and a full column the
-    ///   restricted design lacks takes 0; its range over the restricted
-    ///   family must lie inside the full bounds or equal the fixed value.
+    ///   to the full coefficient of the same column. A fixed continuous offset
+    ///   is equivalent to zero if its design entry is zero on every row where
+    ///   either family's part acts. An absent column takes zero. The restricted
+    ///   range must lie inside the full bounds or equal the full fixed value.
     ///   This is containment of the families, not a check at the fitted
     ///   point;
     /// - a part that acts on no row in either family (all its coefficients
@@ -2919,8 +2935,8 @@ impl LogisticCredibilityFit {
             }
         }
         let (full_model, sub_model) = (&self.model, &restricted.model);
-        let (mut used, mut bands) = self.used_inputs();
-        let (sub_used, sub_bands) = restricted.used_inputs();
+        let (mut used, mut bands, full_zero_offsets) = self.used_inputs(restricted);
+        let (sub_used, sub_bands, sub_zero_offsets) = restricted.used_inputs(self);
         for (u, v) in used.iter_mut().zip(sub_used) {
             *u |= v;
         }
@@ -3085,7 +3101,10 @@ impl LogisticCredibilityFit {
                 .any(|part| name.starts_with(&format!("{part}.")) && inert(part))
         };
         for (j, name) in restricted.names.iter().enumerate() {
-            if restricted.level_of(name).is_some() || inert_name(name) {
+            if restricted.level_of(name).is_some()
+                || inert_name(name)
+                || sub_zero_offsets.contains(name)
+            {
                 continue;
             }
             let (a, b) = if restricted.fixed_mask[j] {
@@ -3119,7 +3138,11 @@ impl LogisticCredibilityFit {
             }
             let (a, b) = (lo[k], hi[k]);
             if self.fixed_mask[k] {
-                let c = self.params[k];
+                let c = if full_zero_offsets.contains(name) {
+                    0.0
+                } else {
+                    self.params[k]
+                };
                 if (a - c).abs() > tol(c) || (b - c).abs() > tol(c) {
                     return refuse(format!(
                         "the full model fixes {name:?} at {c}, where the restricted family ranges over [{a}, {b}]; \
