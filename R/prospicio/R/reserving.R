@@ -1803,9 +1803,11 @@ S7::method(print, munich_fit) <- function(x, ...) {
 #' @param paid,incurred The paid and incurred column names.
 #' @param n_sims The number of simulations.
 #' @param seed The random number generator's seed.
-#' @param process The process distribution of each step: `"normal"` (the
-#'   default, as the paper), `"gamma"`, `"lognormal"`, `"residuals"` or
-#'   `"none"`, as [mack_bootstrap()].
+#' @param process The process distribution of each step, with the Munich
+#'   mean and variance `sigma*^2 C`: `"normal"` (the default, as the
+#'   paper), `"gamma"`, `"lognormal"`, `"residuals"` (the column's
+#'   link-ratio residuals standardised to mean 0 and variance 1, an error
+#'   when fewer than two of them differ) or `"none"`.
 #' @param sigma_interpolation_paid,sigma_interpolation_incurred As
 #'   [munich_chain_ladder()]: `"log-linear"` (the default) or `"mack"`, used
 #'   for the fit and for each resampled sigma.

@@ -19,11 +19,16 @@
 //!    the paid link ratio is correlated with the incurred-to-paid ratio at
 //!    its start, which the quadruple keeps, so the paid-incurred dependence
 //!    the model rests on survives the resampling.
-//! 2. **Resampling.** Each link position draws a quadruple from the pool
-//!    with replacement (the same quadruple for all four of its residuals)
-//!    and turns it back into pseudo data: `F* = f + r sigma / sqrt(C)` and
-//!    `Q*^-1 = q^-1 + r rho_P / sqrt(P)` (and the same for incurred and
-//!    `Q*`), with the observed cells as weights. A link at a factor with a
+//! 2. **Resampling.** Each link position draws a quadruple with
+//!    replacement (the same quadruple for all four of its residuals) from
+//!    the donors, the quadruples finite in every residual whose deviation is
+//!    positive at some link, and turns it back into pseudo data: `F* = f + r
+//!    sigma / sqrt(C)` and `Q*^-1 = q^-1 + r rho_P / sqrt(P)` (and the same
+//!    for incurred and `Q*`), with the observed cells as weights. Where a
+//!    deviation is 0 (a link whose ratios are all equal, an age whose
+//!    ratios are) every observation is at its centre: that residual is NaN,
+//!    the position keeps its observed value, and a quadruple missing a
+//!    residual another link needs is no donor. A link at a factor with a
 //!    single link ratio keeps its observed link ratio, and the latest
 //!    diagonal its observed ratios: they have no residual (the paper leaves
 //!    out the zero residuals and the last diagonal of the ratios).
@@ -131,7 +136,10 @@ pub struct MunichBootstrap {
     /// Liu and Verrall draw it; [`MackProcess::Gamma`] and
     /// [`MackProcess::Lognormal`] keep the values positive,
     /// [`MackProcess::Residuals`] resamples the column's own link-ratio
-    /// residuals, and [`MackProcess::None`] leaves the parameter error only.
+    /// residuals standardised to mean 0 and variance 1 over the pool, so
+    /// that each draw has the Munich mean and variance (the fit returns
+    /// [`Error::Munich`] when fewer than two of them differ), and
+    /// [`MackProcess::None`] leaves the parameter error only.
     pub process: MackProcess,
     /// The percentile levels at which each projected cell's simulated
     /// cumulative value is summarised, for
@@ -265,11 +273,21 @@ struct Model {
     cells: Vec<Vec<Cell>>,
     /// The bias-adjusted quadruples `[paid, q_inverse, incurred, q]`, link
     /// by link and within a link by origin; quadruple `s` is the one of the
-    /// links and cells whose `slot` is `s`.
+    /// links and cells whose `slot` is `s`. A residual is NaN where its
+    /// deviation is 0 (every observation at its centre).
     pool: Vec<[f64; 4]>,
-    /// The finite paid and incurred link-ratio residuals, for the
-    /// [`MackProcess::Residuals`] process.
-    process_pool: [Vec<f64>; 2],
+    /// The link `k` of each slot, whose deviations decide which of the
+    /// slot's four pseudo values a drawn quadruple moves.
+    link_of: Vec<usize>,
+    /// The slots whose quadruples can be drawn: finite in each of the four
+    /// residuals whose deviation is positive at some slot. The destinations
+    /// are every slot; the donors only these.
+    donors: Vec<usize>,
+    /// The finite paid and incurred link-ratio residuals standardised to
+    /// mean 0 and variance 1 over the pool (population moments), for the
+    /// [`MackProcess::Residuals`] process, so that its draw has the Munich
+    /// mean and variance exactly; `None` when fewer than two values differ.
+    process_pool: [Option<Vec<f64>>; 2],
     ldf: [Vec<f64>; 2],
     sigma: [Vec<f64>; 2],
     q: Vec<f64>,
@@ -305,6 +323,7 @@ impl Model {
         let n_dev = p.n_dev;
         let n_origins = p.n_origins;
         let mut pool = Vec::new();
+        let mut link_of = Vec::new();
         let mut links = Vec::with_capacity(n_dev.saturating_sub(1));
         let mut starts = vec![None; n_origins * n_dev];
         for k in 0..n_dev.saturating_sub(1) {
@@ -326,6 +345,7 @@ impl Model {
                         (p0 / i0 - fit.q[k]) / fit.rho_incurred[k] * i0.sqrt(),
                     ];
                     pool.push(quad.map(|r| r * adjust));
+                    link_of.push(k);
                     pool.len() - 1
                 });
                 starts[o * n_dev + k] = slot;
@@ -358,12 +378,14 @@ impl Model {
                 .filter(|r| r.is_finite())
                 .collect()
         };
-        let process_pool = [finite(0), finite(2)];
-        Self {
+        let process_pool = [standardised(finite(0)), standardised(finite(2))];
+        let mut model = Self {
             links,
             cells,
             process_pool,
             pool,
+            link_of,
+            donors: Vec::new(),
             ldf: [cp.ldf().to_vec(), ci.ldf().to_vec()],
             sigma: [dp.sigma.clone(), di.sigma.clone()],
             q: fit.q.clone(),
@@ -376,7 +398,36 @@ impl Model {
             latest_position: fit.latest_position.clone(),
             latest: [fit.latest_paid.clone(), fit.latest_incurred.clone()],
             starts,
-        }
+        };
+        // A residual is needed where some destination's deviation is
+        // positive; a quadruple missing a needed one cannot be drawn whole.
+        let needed = model.needed();
+        model.donors = (0..model.pool.len())
+            .filter(|&s| needed.iter().all(|&j| model.pool[s][j].is_finite()))
+            .collect();
+        model
+    }
+
+    /// Whether residual `j` of a quadruple drawn into slot `s` moves its
+    /// pseudo value: the slot's deviation for it is positive. Where it is 0
+    /// every observation sits at the centre, and the pseudo value is the
+    /// observed one whatever is drawn.
+    fn varies(&self, s: usize, j: usize) -> bool {
+        let k = self.link_of[s];
+        let dev = match j {
+            0 => self.sigma[PAID][k],
+            1 => self.rho[PAID][k],
+            2 => self.sigma[INCURRED][k],
+            _ => self.rho[INCURRED][k],
+        };
+        dev > 0.0
+    }
+
+    /// The residuals (0 to 3) whose deviation is positive at some slot.
+    fn needed(&self) -> Vec<usize> {
+        (0..4)
+            .filter(|&j| (0..self.pool.len()).any(|s| self.varies(s, j)))
+            .collect()
     }
 
     /// The parameters estimated from the quadruple `quad(s)` drawn for each
@@ -384,11 +435,25 @@ impl Model {
     fn params(&self, quad: impl Fn(usize) -> [f64; 4]) -> Params {
         let n_dev = self.cells.len();
         let n_links = self.links.len();
-        let drawn: Vec<[f64; 4]> = (0..self.pool.len()).map(&quad).collect();
+        // The quadruple drawn into each slot, all four residuals from the
+        // same donor, except those whose deviation is 0 at the slot: they
+        // are known to be at their centre, are NaN as in the fit's own
+        // residuals, and leave the observed value.
+        let drawn: Vec<[f64; 4]> = (0..self.pool.len())
+            .map(|s| {
+                let mut d = quad(s);
+                for (j, r) in d.iter_mut().enumerate() {
+                    if !self.varies(s, j) {
+                        *r = f64::NAN;
+                    }
+                }
+                d
+            })
+            .collect();
 
         // A pseudo value: the centre plus the drawn residual times the
         // deviation over the root of the weight, or the observed value
-        // where there is no residual (or it is not finite: a zero sigma).
+        // where there is no residual (no slot, or a deviation of 0 there).
         let pseudo =
             |slot: Option<usize>, j: usize, centre: f64, dev: f64, w: f64, seen: f64| match slot
                 .map(|s| drawn[s][j])
@@ -532,6 +597,9 @@ impl Model {
             // As the fit: a missing correction is 0.
             if v.is_nan() { 0.0 } else { v }
         };
+        // `fit` refuses a degenerate pool for the residual process, and a
+        // zero variance never reaches the pool.
+        let pool = |c: usize| self.process_pool[c].as_deref().unwrap_or(&[]);
         for o in 0..n_origins {
             let (mut pv, mut iv) = (self.latest[PAID][o], self.latest[INCURRED][o]);
             for k in self.latest_position[o]..n_dev - 1 {
@@ -541,8 +609,8 @@ impl Model {
                     iv * (params.ldf[INCURRED][k] + correction(INCURRED, k, pv / iv, params.q[k]));
                 let vp = params.sigma[PAID][k].powi(2) * pv.abs();
                 let vi = params.sigma[INCURRED][k].powi(2) * iv.abs();
-                pv = process.draw(mp, vp, &self.process_pool[PAID], rng);
-                iv = process.draw(mi, vi, &self.process_pool[INCURRED], rng);
+                pv = process.draw(mp, vp, pool(PAID), rng);
+                iv = process.draw(mi, vi, pool(INCURRED), rng);
                 keep(o, k + 1, pv, iv);
             }
             (last_paid[o], last_incurred[o]) = (pv, iv);
@@ -557,7 +625,8 @@ impl MunichBootstrap {
     /// documentation](crate::munich_bootstrap). The triangle must fit
     /// [`MunichChainLadder::fit`] with [`munich`](Self::munich), whose
     /// tails must be none ([`Error::NotSupported`]), and give at least one
-    /// quadruple of residuals (a factor with two link ratios), or the call
+    /// quadruple of residuals (a factor with two link ratios) and, when a
+    /// residual varies somewhere, one finite in each that does, or the call
     /// returns [`Error::Bootstrap`]. A simulation whose projection is not
     /// finite (a value drawn at zero under a normal process, from which a
     /// ratio is taken) fails, and the call returns [`Error::Munich`] with
@@ -589,6 +658,22 @@ impl MunichBootstrap {
                 "the Munich bootstrap has no residuals to resample: no factor has two link ratios",
             ));
         }
+        if model.donors.is_empty() && !model.needed().is_empty() {
+            return Err(Error::Bootstrap(
+                "the Munich bootstrap has no quadruple to draw: none is finite in each of the four \
+                 residuals whose deviation is positive at some link",
+            ));
+        }
+        if self.process == MackProcess::Residuals {
+            for (c, name) in [(PAID, "paid"), (INCURRED, "incurred")] {
+                if model.process_pool[c].is_none() {
+                    return Err(Error::Munich(format!(
+                        "the residual process needs two different finite {name} link-ratio \
+                         residuals to standardise; choose another process"
+                    )));
+                }
+            }
+        }
         let n_origins = p.n_origins;
         let n_dev = p.n_dev;
         // The projected cells, origin by origin and age by age.
@@ -614,7 +699,7 @@ impl MunichBootstrap {
             (0..width).map(|j| vec![KeyValue::Int(j as i64)]).collect();
         let provenance = self.provenance(&p, &i, paid, incurred);
         let failed = Mutex::new(0usize);
-        let n_pool = model.pool.len();
+        let (n_pool, n_donors) = (model.pool.len(), model.donors.len());
         let wide = PredictiveDistribution::simulate(
             vec!["output".into()],
             components,
@@ -622,7 +707,15 @@ impl MunichBootstrap {
             self.seed,
             provenance,
             |rng, row| {
-                let picks: Vec<usize> = (0..n_pool).map(|_| pick(n_pool, rng)).collect();
+                // Every slot draws a donor; with none, nothing varies and
+                // every slot keeps its observed values.
+                let picks: Vec<usize> = if n_donors == 0 {
+                    (0..n_pool).collect()
+                } else {
+                    (0..n_pool)
+                        .map(|_| model.donors[pick(n_donors, rng)])
+                        .collect()
+                };
                 let params = model.params(|s| model.pool[picks[s]]);
                 let (head, cells) = row.split_at_mut(2 * n_origins);
                 let (paid_cells, incurred_cells) = cells.split_at_mut(n_cells);
@@ -738,6 +831,17 @@ impl MunichBootstrap {
     }
 }
 
+/// The values standardised to mean 0 and variance 1 (population moments,
+/// over the values themselves), or `None` when fewer than two differ.
+fn standardised(values: Vec<f64>) -> Option<Vec<f64>> {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let sd = (values.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / n).sqrt();
+    // Equal values give a mean off them by round-off, and a tiny sd.
+    let differ = values.iter().any(|&r| r != values[0]);
+    (differ && sd > 0.0).then(|| values.iter().map(|r| (r - mean) / sd).collect())
+}
+
 /// An index into a pool of `n` drawn uniformly from `rng`.
 fn pick(n: usize, rng: &mut StreamRng) -> usize {
     ((rng.next_open01() * n as f64) as usize).min(n - 1)
@@ -749,13 +853,23 @@ impl MunichBootstrapFit {
     /// within a link by origin) draws quadruple `picks[s]` of the pool, and
     /// the projection they give with no process error: Liu and Verrall's
     /// steps 2 to 6 for one resample. Fails with [`Error::Bootstrap`]
-    /// unless there is one pick per quadruple, each one of the pool's.
+    /// unless there is one pick per quadruple, each one of the pool's that
+    /// can be drawn: finite in every residual whose deviation is positive
+    /// at some link. A quadruple from a link whose sigma or rho is 0 is NaN
+    /// in that residual, and cannot be drawn when another link needs it.
     pub fn resampled(&self, picks: &[usize]) -> Result<MunichResample> {
         let model = &self.model;
         let n = model.pool.len();
         if picks.len() != n || picks.iter().any(|&k| k >= n) {
             return Err(Error::Bootstrap(
                 "resampled takes one pick per quadruple of residuals, each below their number",
+            ));
+        }
+        if !model.donors.is_empty() && picks.iter().any(|k| model.donors.binary_search(k).is_err())
+        {
+            return Err(Error::Bootstrap(
+                "resampled cannot draw a quadruple that is not finite in a residual whose \
+                 deviation is positive at some link",
             ));
         }
         let params = model.params(|s| model.pool[picks[s]]);
@@ -1116,16 +1230,16 @@ mod tests {
     }
 
     #[test]
-    fn without_the_correction_it_is_liu_and_verralls_chain_ladder_bootstrap() {
-        // Liu and Verrall's Table 4, the Mack columns: their bootstrap of
-        // the separate chain ladders, whose resampling, sigma* and bias
-        // adjustment this bootstrap shares, paid 991 and incurred 980 in
-        // total. The totals agree within four combined Monte Carlo standard
-        // errors of a standard deviation (the paper's 10,000 simulations
-        // and these 20,000, about 0.7% and 0.5%). The origins do not, so
-        // they are not asserted: measured 0, 3, 46, 62, 66, 291, 900 paid
-        // against the paper's 0, 15, 53, 68, 72, 289, 897 (decision 39 item
-        // 8 lists them).
+    fn without_the_correction_the_totals_are_near_table_4s_mack_columns() {
+        // Liu and Verrall's Table 4, the Mack columns, paid 991 and incurred
+        // 980 in total: the totals of this resampling with both lambdas 0
+        // agree within four combined Monte Carlo standard errors of a
+        // standard deviation (the paper's 10,000 simulations and these
+        // 20,000, about 0.7% and 0.5%). The origins do not (0, 3, 46, 62,
+        // 66, 291, 900 paid against the paper's 0, 15, 53, 68, 72, 289,
+        // 897), so this is no validation of Table 4 by origin, and they are
+        // not asserted: decision 39 item 9 records them and the conventions
+        // that may explain them.
         let (_, model) = model();
         let (paid, incurred) = spread(&model, 20_000, true);
         let tol = 4.0 * (0.5f64 / 10_000.0 + 0.5 / 20_000.0).sqrt();
@@ -1207,5 +1321,55 @@ mod tests {
         let (together, apart) = (together / sims as f64, apart / sims as f64);
         assert!((together - fit.lambda_paid).abs() < 0.05, "{together}");
         assert!(apart.abs() < 0.1, "{apart}");
+    }
+
+    #[test]
+    fn the_residual_process_draws_have_the_munich_moments() {
+        // Unequal exposures: the bias-adjusted paid and incurred link-ratio
+        // residuals have pool means of -0.29 and -0.49 and population
+        // standard deviations of 0.96 and 0.87, so drawing them raw missed
+        // the Munich mean and variance. Standardised, a uniform draw from
+        // the pool has exactly the conditional mean and variance.
+        let tri = paid_incurred(
+            &[
+                &[1000.0, 1900.0, 2350.0, 2550.0, 2620.0],
+                &[100.0, 175.0, 210.0, 230.0],
+                &[110.0, 190.0, 230.0],
+                &[95.0, 165.0],
+                &[105.0],
+            ],
+            &[
+                &[1400.0, 2050.0, 2450.0, 2600.0, 2640.0],
+                &[150.0, 205.0, 235.0, 245.0],
+                &[165.0, 215.0, 245.0],
+                &[140.0, 190.0],
+                &[155.0],
+            ],
+        );
+        let boot = MunichBootstrap {
+            n_sims: 10,
+            process: MackProcess::Residuals,
+            ..Default::default()
+        };
+        let fit = boot.fit(&tri, "paid", "incurred").unwrap();
+        for (c, j) in [(PAID, 0), (INCURRED, 2)] {
+            let raw: Vec<f64> = fit.model.pool.iter().map(|q| q[j]).collect();
+            let m = raw.iter().sum::<f64>() / raw.len() as f64;
+            assert!(m < -0.25, "{m}");
+            let pool = fit.model.process_pool[c].as_deref().unwrap();
+            assert_eq!(pool.len(), raw.len());
+            let (mean, variance) = (150.0, 40.0_f64);
+            let n = pool.len() as f64;
+            let draws: Vec<f64> = pool.iter().map(|z| mean + variance.sqrt() * z).collect();
+            let got_mean = draws.iter().sum::<f64>() / n;
+            let got_var = draws.iter().map(|x| (x - got_mean).powi(2)).sum::<f64>() / n;
+            assert!((got_mean - mean).abs() < 1e-12, "{got_mean}");
+            assert!((got_var - variance).abs() < 1e-11, "{got_var}");
+        }
+        // Too few values to standardise.
+        assert!(standardised(vec![]).is_none());
+        assert!(standardised(vec![0.7]).is_none());
+        assert!(standardised(vec![0.7, 0.7, 0.7]).is_none());
+        assert_eq!(standardised(vec![1.0, 3.0]), Some(vec![-1.0, 1.0]));
     }
 }

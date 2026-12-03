@@ -29290,8 +29290,9 @@ class MunichBootstrap:
     process : str, default "normal"
         Process error on each next cumulative value, mean the Munich
         projection and variance ``sigma*^2 C``: ``"normal"`` (Liu and
-        Verrall's), ``"gamma"``, ``"lognormal"``, ``"residuals"`` or
-        ``"none"``.
+        Verrall's), ``"gamma"``, ``"lognormal"``, ``"residuals"`` (the
+        column's link-ratio residuals standardised to mean 0 and variance 1,
+        an error when fewer than two of them differ) or ``"none"``.
     sigma_interpolation_paid : str, default "log-linear"
         As ``MunichChainLadder``; it also fills each simulation's
         unestimable paid sigmas.

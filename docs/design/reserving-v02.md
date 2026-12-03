@@ -6332,13 +6332,29 @@ incurred residuals of one draw come from the same cell.
    1e-13. Each residual is multiplied by the paper's bias factor `sqrt((n -
    j) / (n - j - 1))`, `n - j` the link ratios at the factor, all four by
    the factor of their link.
-3. **Resampling and pseudo data.** Each link position draws one quadruple
-   with replacement from the whole pool, the four residuals together, and
-   turns it back into pseudo link ratios and pseudo ratios with the
-   original cells as weights: `F* = f + r sigma / sqrt(C)`, `Q*^-1 = q^-1 +
-   r rho_P / sqrt(P)`, and the same for incurred and `Q*`. Links at a
+3. **Resampling and pseudo data.** Every link position that gives a
+   quadruple is a destination; the donors are the quadruples finite in each
+   of the four residuals whose deviation (`sigma` of the link, `rho` of its
+   start cell) is positive at some destination. A residual is NaN where its
+   own deviation is 0, every observation at its centre (a link whose ratios
+   are all equal, or an age whose `I/P` are), so such a quadruple is no
+   donor while another link needs that residual. Each destination draws one
+   donor with replacement, the four residuals together, and turns it back
+   into pseudo link ratios and pseudo ratios with the original cells as
+   weights: `F* = f + r sigma / sqrt(C)`, `Q*^-1 = q^-1 + r rho_P /
+   sqrt(P)`, and the same for incurred and `Q*`. A residual whose deviation
+   is 0 at the destination leaves its observed value there, as the fit
+   leaves its residual out (it is known, not drawn); a missing donor
+   residual is never replaced by the destination's observation. Links at a
    factor with one link ratio keep their observed link ratio, and the
-   latest diagonal its observed ratios: they have no residual.
+   latest diagonal its observed ratios: they have no residual. When no
+   residual varies anywhere every simulation is the point estimate; when
+   one varies but no quadruple is finite in all that vary,
+   `MunichBootstrap::fit` returns `Error::Bootstrap`, and
+   `MunichBootstrapFit::resampled` refuses a pick that is no donor. Paid
+   identical to incurred is the limit where both ratios' deviations are 0:
+   the correction vanishes and the link residuals are still drawn whole
+   (#1283 review).
 4. **Re-estimation.** `f*` and `sigma*` from the pseudo link ratios, the
    unestimable `sigma*` filled by the column's sigma interpolation; `q*^-1`
    and `q*` over every cell of the age; `rho*` over the cells that drew a
@@ -6354,6 +6370,14 @@ incurred residuals of one draw come from the same cell.
    simulated pair and variance `sigma*^2 |C|`, paid and incurred drawn
    independently (the paper's step 7, normal); `process` takes Mack's
    bootstrap's other choices (`Gamma`, `Lognormal`, `Residuals`, `None`).
+   `Residuals` draws from each column's finite link-ratio residuals
+   standardised to mean 0 and variance 1 over the pool (population
+   moments), so each draw has exactly the Munich mean and variance
+   `sigma*^2 |C|` (#1283 review: drawn raw, the unequal-exposure pools'
+   means of -0.29 and -0.49 standard deviations pulled the first step's mean
+   down by 2.2% and 3.7%, and the two-step example's paid mean was 178.97
+   against 177.37). A pool with fewer than two different values cannot be
+   standardised: the fit returns `Error::Munich` for that process.
    A simulation with a non-finite value is an error that counts them
    (`Error::Munich`), not a silent zero.
 6. **What is reported.** `reserves_paid` is paid ultimate less latest paid.
@@ -6377,8 +6401,28 @@ incurred residuals of one draw come from the same cell.
    it, measured by turning each off in the numpy port (+121 and +143 of the
    +306 on Quarg and Mack's paid). Centring the pool would take the paid
    mean to 7165; it is left out, as the paper does (open, item 10).
-8. **Checks.** `validation/tests/reserving_munich_bootstrap.rs` and the
-   module's unit tests:
+8. **Checks.** `validation/tests/reserving_munich_bootstrap.rs`,
+   `reserving_munich_bootstrap_exact.rs`, `reserving_munich_terminal_sigma.rs`
+   and the module's unit tests:
+   - **Exact answers by enumeration** (`scripts/reserving_munich_bootstrap_enumeration.py`,
+     `reference/reserving_munich_bootstrap_enumeration.csv`), written from
+     the paper independently of prospicio's code and of the numpy port, and
+     agreeing with the reviewer's own enumeration to 1e-14: on paid [80,
+     100, 120], [75, 100, 180], [90, 100] and incurred [100, 100, 130],
+     [170, 200, 240], [165, 180] (five links, 5^5 = 3125 equiprobable
+     resamples) the one future cell's paid and incurred reserve means 53.047
+     and 121.878, standard deviations 51.797 and 13.697, covariance -35.065,
+     P(paid <= 65) 0.5406 and P(incurred <= 110) 0.1983; with a fourth
+     origin, paid [95] and incurred [250], two steps from the oldest age, the
+     totals' means 177.371 and 439.524 (the incurred total including the
+     developed origins' case reserves, 70), standard deviations 102.918 and
+     36.831, covariance 530.808. The public simulation (100,000 draws each)
+     matches every number within four Monte Carlo standard errors estimated
+     from its draws. This verifies, on a well-conditioned example, the
+     parameter step, one normal step and the two-step recursion (the second
+     step's mean linear in the first step's pair, its variance through
+     `E|P1|`, parameters shared across origins and columns); it does not
+     reach three or more steps, a sigma or rho fill, or the paper's tables.
    - **A numpy port from the paper** (`scripts/reserving_munich_bootstrap_python.py`,
      `reference/reserving_munich_bootstrap_python.csv`), written from the
      paper's Section 4.2, not from prospicio's code: for three fixed
@@ -6389,7 +6433,10 @@ incurred residuals of one draw come from the same cell.
      50,000-simulation run within four combined Monte Carlo standard errors
      of the port's 400,000 simulations (the standard deviation's error from
      the sample kurtosis). This is a cross-implementation check of the
-     conventions above, not an independent one.
+     conventions above, not an independent one. A second, recursive oracle
+     written for the review from the paper alone agrees with the public
+     `resampled` to 1e-12 on both examples, and with prospicio's simulation
+     on the Lloyd's totals (item 9).
    - **The paper's Table 8** on its Lloyd's data
      (`data/lloyds_liu_verrall.csv`, Tables 6 and 7): the Munich point
      reserves by origin and in total, paid and incurred, which the fit
@@ -6397,16 +6444,43 @@ incurred residuals of one draw come from the same cell.
      largest gap 4.6 on 2008's 1318; rounding of the paper's factors is the
      likeliest cause) and 1.1 on incurred; totals 16193 against 16192 and
      17092 against 17092.
-   - **Liu and Verrall's chain ladder bootstrap**: with both lambdas set to
-     0 the resampling is the paper's Mack bootstrap, whose standard errors
-     on Quarg and Mack's data are Table 4's Mack columns: totals about 987
-     and 989 against 991 and 980, within four combined Monte Carlo standard
-     errors (unit test
-     `without_the_correction_it_is_liu_and_verralls_chain_ladder_bootstrap`),
-     and the Munich bootstrap's totals below 0.9 times them, as the paper
-     finds. The origins are not asserted: 46, 62 and 66 against the
-     paper's 53, 68 and 72 for origins 3 to 5, 291 and 900 against 289 and
-     897 for 6 and 7.
+   - **The last link's sigma against R** (`scripts/reserving_munich_terminal_sigma_r.R`,
+     `reference/reserving_munich_terminal_sigma_r.csv`, R 4.5.3 and
+     ChainLadder 0.2.21, item 9): `est.sigma = "Mack"` and R's default
+     `"log-linear"` (which falls back to Mack's rule here, with two
+     warnings) are prospicio's `SigmaInterpolation::Mack` to round-off; `0.1`
+     changes the last link's sigma alone, and gives the paper's Table 3
+     point column.
+   - **The chain ladder control**: with both lambdas set to 0 the resampling
+     is a bootstrap of the separate chain ladders. On Quarg and Mack's data
+     its total standard errors, about 987 and 989, are near Table 4's Mack
+     columns, 991 and 980, but its origins are not (paid origins 2 to 5: 3,
+     46, 62, 66 against 15, 53, 68, 72), so the totals' agreement does not
+     validate Table 4 by origin (unit test
+     `without_the_correction_the_totals_are_near_table_4s_mack_columns`;
+     item 9). The Munich bootstrap's totals are below 0.9 times these, as
+     the paper finds.
+   - **Flat links and ages** (`reserving_munich_bootstrap_exact.rs`): a paid
+     link whose ratios are all equal, and the reviewer's 5x5 triangle with
+     both columns flat from age 2 to 3, each refuse the three quadruples
+     missing a needed residual as picks; moving any one destination from
+     one donor to another moves its age's `f*`, `q*^-1`, `f*_I` and `q*`
+     by exactly its weight times the change in each of that donor's
+     residuals, and not at all where the deviation is 0, which stays 0;
+     every output is finite. A column flat at every link is deterministic
+     while the other varies (with Mack's sigma rule: the default log-linear
+     fill has no positive sigma, and the Munich fit refuses it), a
+     triangle flat everywhere gives the point estimate in every
+     simulation, and paid equal to incurred gives lambda 0, `q` 1 and the
+     same factors in both columns.
+   - **The residual process**: standardised, a uniform draw from the pool
+     has the Munich mean and variance to round-off on an unequal-exposure
+     triangle; simulation by simulation (the same seed, so the same
+     parameter draws) its reserves' mean is the no-process one within four
+     standard errors on that triangle and the two-step example, whose paid
+     mean is also the exact 177.37. The default normal, gamma and
+     no-process draws on both reference examples are bit for bit those
+     before the change.
    - **The dependence**: over 4,000 resamples the mean `lambda*` is within
      0.05 of the fit's when the quadruples are drawn whole, and within 0.1
      of 0 when the ratio residual is taken from another quadruple
@@ -6415,22 +6489,75 @@ incurred residuals of one draw come from the same cell.
      Quarg and Mack's.
    - Reproducibility by seed, the completed triangles' statuses, ordering
      and last cells, every process, and the errors.
-9. **What does not match the paper's bootstrap columns.** Against the
-   paper's printed means and prediction errors (Tables 3, 4, 8 and 9,
-   10,000 simulations) the port's 400,000 simulations agree on the Lloyd's
-   example's middle origins (2004 to 2009 within about 6% on the paid
-   prediction error, the totals' means within 0.5%) but not within Monte
-   Carlo error overall: the total paid prediction error is 2191 against
-   1911 on the Lloyd's data and 825 against 776 on Quarg and Mack's, the
-   youngest origin's (2010) 2052 against 1762, and the paper's Quarg and
-   Mack paid mean, 6871, is at its point estimate where ours is 4% above.
-   The paper does not give its sigma and rho extrapolation, its process
-   distribution's details or whether it centres, and its Example 1 point
-   column is not reproduced by the Munich chain ladder of R ChainLadder or
-   chainladder-python either (6846 against 6596 with Mack's sigma rule and
-   6919 with log-linear), while its separate chain ladders match up to
-   rounding (5911 against 5938). These rows are therefore not reference
-   values; this item records the comparison.
+9. **What does not match the paper's bootstrap columns.** The paper's
+   printed means and prediction errors (Tables 3, 4, 8 and 9, 10,000
+   simulations each) are not reproduced within Monte Carlo error, and
+   these rows are therefore not reference values. What is and is not
+   established:
+   - **The point columns are reproduced.** Lloyd's Table 8 by prospicio's
+     default (item 8). Quarg and Mack's Table 3 MCL column, paid 6846 and
+     incurred 7163, is R ChainLadder's `MunichChainLadder(MCLpaid,
+     MCLincurred, est.sigmaP = 0.1, est.sigmaI = 0.1)`, the example of its
+     help page: 6846.320 and 7162.567. An earlier version of this item said
+     no R or Python Munich chain ladder gave it; that was wrong. Mack's rule
+     gives 6596.497 and 7194.513, and prospicio's default (log-linear,
+     which R replaces by Mack's rule on this data) 6918.531 and 7182.824;
+     the rhos, lambdas and other sigmas are the same under all three.
+     prospicio has no fixed sigma, so the paper's convention cannot be set
+     on `MunichBootstrap`; it is not added here.
+   - **Its effect on the bootstrap** (numpy port, Quarg and Mack's data,
+     normal process, 100,000 simulations, the last link's sigma held at the
+     convention's value in every resample): paid and incurred total
+     prediction errors 820.8 and 847.9 with log-linear, 823.1 and 844.0
+     with Mack's rule, 811.5 and 841.5 at 0.1, against the paper's 776 and
+     782; the paid origin 2 (only the last link to go) 3.1, 8.6 and 4.9
+     against 5, and the paid mean 7220, 7123 and 7160 against the paper's
+     6871. The convention moves the totals by about 1%, so it does not
+     explain the gap, and the mean's +4.6% above the point at 0.1 remains
+     (item 7). The reviewer's independent port at 0.1 gave 815.66 and 854.70
+     with 64,000 draws.
+   - **Table 4's Mack columns by origin.** Fitting the public bootstrap to
+     two copies of the paid history (which forces both lambdas to 0; the
+     flat-ratio rule of item 3 leaves it unchanged), 50 runs of 10,000 on
+     the published head 1da7fa22 gave paid origin 2 3.05 (between-run
+     standard deviation 0.03) against 15, origins 3 to 5 46.45 (0.30),
+     61.67 (0.36) and 66.19 (0.42) against 53, 68 and 72, and the total
+     987.16 (6.58) against 991; two copies of the incurred history gave
+     995.29 (6.42) against 980. The internal control of item 8 gives the
+     same within error. R's analytic Mack with Mack's rule gives paid
+     origins 2 to 5 14.8, 52.9, 69.6 and 71.7. A delta-method estimate (not
+     a simulation of the paper) of Mack's rule for the last sigma plus a
+     parameter error on the single-ratio last factor, which this bootstrap
+     keeps at its observed ratio, gives about 13.8, 52.2, 69.0 and 71.4:
+     the paper may resample that link too, reading its "zero residuals ...
+     left out" as leaving them out of the pool only. This is a hypothesis,
+     not built: it would widen, not narrow, the Munich columns below.
+   - **Lloyd's Munich prediction errors.** On the published head 1da7fa22
+     (default normal process, log-linear sigma, 10,000 simulations), 100
+     independent public runs gave mean within-run standard deviations
+     (between-run standard deviation) of 2191.86 (18.99) for the total paid
+     reserve, 2048.88 (18.06) for the youngest origin's paid and 2282.84
+     (20.41) for the total incurred, against the paper's 1911, 1762 and 1994:
+     14.8, 15.9 and 14.2 between-run standard deviations off. This is the
+     default normal process and is unrelated to the residual process of item
+     5. The means agree within 0.5%, and origins 2004 to 2009 within about 6%.
+     Localized so far: an independent recursive oracle reproduces the
+     simulation (2182 against 2192 with 20,000 simulations); with lambda 0
+     it gives 1941 and 2290 for the youngest and total paid against the
+     paper's chain ladder 1940 and 2277 (Table 9), so the multi-step
+     machinery without the correction matches, and the gap appears only
+     with the correction. At fixed parameters the correction narrows the
+     process spread (the fit's parameters: total paid 2077 without, 1885
+     with it), and resampling widens it again (youngest paid 1796, 1965
+     with `lambda*` fixed at the fit's, 2049 as built). Fixing `sigma*`,
+     `rho*` or `lambda*` at the fit's, or using the fit's sigma for the
+     process, moves the total by 70 at most, none to 1911. Not localized:
+     the paper is silent on the diagonal's pseudo ratio, the fill of the
+     last sigma and rho, which age the ratio residuals are keyed to ("except
+     the first column") and its process details; its chain ladder incurred
+     column (Table 9, 1963 and 2305 against the oracle's 2328 and 2512) is
+     not reproduced under either reserve definition either. Nothing was
+     tuned to the published values.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the

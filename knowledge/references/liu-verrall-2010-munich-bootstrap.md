@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Liu and Verrall (2010), the bootstrap of the Munich chain ladder, and its Lloyd's example
-description: "Liu and Verrall's Section 4.2 bootstrap of the Munich chain ladder (residual quadruples at a link's start, bias factor sqrt((n-j)/(n-j-1)), lambda from the drawn residuals, rho re-estimated over the drawn cells, Normal process); the Lloyd's paid and incurred triangles of Tables 6 and 7 and the Munich point reserves of Table 8, which prospicio reproduces; the bootstrap means and prediction errors of Tables 3, 4, 8 and 9, which no reading of the paper reproduced within Monte Carlo error; and the uncentred bootstrap's upward bias (#1275)."
+description: "Liu and Verrall's Section 4.2 bootstrap of the Munich chain ladder (residual quadruples at a link's start, bias factor sqrt((n-j)/(n-j-1)), lambda from the drawn residuals, rho re-estimated over the drawn cells, Normal process); the Lloyd's paid and incurred triangles of Tables 6 and 7 and the Munich point reserves of Table 8, which prospicio reproduces, and of Table 3, which R's Munich chain ladder with a last sigma of 0.1 gives; exact predictive moments on small triangles by enumeration; flat links and the residual process; the bootstrap means and prediction errors of Tables 3, 4, 8 and 9, which no reading of the paper reproduced within Monte Carlo error; and the uncentred bootstrap's upward bias (#1275, #1283)."
 resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
@@ -22,6 +22,12 @@ sources:
   - id: design
     resource: ../docs/design/reserving-v02.md
     title: reserving-v02.md decision 39
+  - id: r
+    resource: ../validation/scripts/reserving_munich_terminal_sigma_r.R
+    title: R ChainLadder 0.2.21's Munich chain ladder under three conventions for the last sigma, reference/reserving_munich_terminal_sigma_r.csv
+  - id: enum
+    resource: ../validation/scripts/reserving_munich_bootstrap_enumeration.py
+    title: The exact enumeration of the bootstrap's normal-process moments on two small triangles, reference/reserving_munich_bootstrap_enumeration.csv
 ---
 
 # Liu and Verrall (2010): the Munich chain ladder bootstrapped
@@ -48,13 +54,28 @@ against 16192 and incurred (ultimate less latest paid) 17092 against 17092,
 each origin within 5 on paid (16 against 19 on 2002, 1322.6 against 1318 on
 2008) and 1.1 on incurred[^tests].
 
-**Quarg and Mack's data does not give the paper's point column.** On
-`validation/data/mcl.csv` the paper's Table 3 MCL column is paid 6846 and
-incurred 7163 in total; R ChainLadder's `MunichChainLadder` with Mack's sigma
-rule gives 6596 and 7195, and with log-linear sigma (prospicio) 6919 and
-7183. Its separate chain ladders match up to rounding (5911 against 5938 paid,
-7540 against 7546 incurred). The paper does not say how it extrapolated sigma
-and rho.
+**Quarg and Mack's point column is R's with a last sigma of 0.1.** On
+`validation/data/mcl.csv` the paper's Table 3 MCL column, paid 6846 and
+incurred 7163 in total, is R ChainLadder 0.2.21's
+`MunichChainLadder(MCLpaid, MCLincurred, est.sigmaP = 0.1, est.sigmaI =
+0.1)`, the example of its help page: 6846.320 and 7162.567. A number for
+`est.sigma` replaces only the last link's sigma (a vector of length k the
+last k); the rhos are still filled log-linearly. Mack's rule gives 6596.497
+and 7194.513, and R's default, log-linear, falls back to Mack's rule on this
+data with a warning (p-value above 5%); prospicio's log-linear, without the
+fallback, gives 6918.531 and 7182.824[^r]. prospicio has no fixed sigma. In
+the numpy port the last sigma's convention moves the bootstrap's total
+prediction errors by about 1% (paid 820.8, 823.1 and 811.5 for log-linear,
+Mack's rule and 0.1, against the paper's 776), so it does not explain the
+bootstrap gap.
+
+**Exact answers on small triangles.** Five links give 5^5 = 3125
+equiprobable resamples, few enough to enumerate: with one future cell the
+normal process's predictive distribution is a mixture of 3125 pairs of
+normals, and with two steps its moments follow from the second step's mean
+being linear in the first step's pair[^enum]. prospicio's simulation
+matches both within Monte Carlo error. This settles the parameter step and
+a two-step recursion, not the paper's tables.
 
 **The bootstrap columns are not reproduced within Monte Carlo error.** A
 400,000-simulation run of the numpy port[^port] against the paper's
@@ -62,14 +83,37 @@ and rho.
 and 17218 (within 0.5%), the prediction errors of origins 2004 to 2009 within
 about 6%, but the total prediction errors 2191 and 2283 against 1911 and 1994
 and the youngest origin's 2052 against 1762; on Quarg and Mack's data the
-totals 825 and 849 against 776 and 782. With both lambdas zero the same
-resampling gives Liu and Verrall's chain ladder bootstrap, whose total
-standard errors, about 987 and 989, match Table 4's Mack columns, 991 and
-980, while the origins differ (46 against 53 on origin 3). Variants tried in
-the port (rho kept at the fit's, rho over every cell, no bias factor, centred
-residuals, a Gamma process) moved the paid total between 732 and 827 on Quarg
-and Mack's paid without reproducing the table, so no single convention
-explains the gap.
+totals 825 and 849 against 776 and 782. 100 independent 10,000-simulation
+runs of prospicio put the Lloyd's gaps at about 15 between-run standard
+deviations. A recursive oracle written from the paper alone reproduces
+prospicio, and with both lambdas 0 gives the paper's chain ladder paid
+column (1941 and 2290 against Table 9's 1940 and 2277), so the gap arises
+with the Munich correction, whose resampled slope widens the spread the
+correction narrows at fixed parameters. With both lambdas zero the total
+standard errors on Quarg and Mack's data, about 987 and 989, match Table 4's
+Mack columns, 991 and 980, but the origins do not (paid origin 2 at 3
+against 15, origins 3 to 5 at 46, 62 and 66 against 53, 68 and 72), so the
+totals do not validate the table by origin. Mack's rule for the last sigma
+together with a parameter error on the single-ratio last factor, which the
+paper may resample, would give about 14, 52, 69 and 71 by a delta-method
+estimate, near R's analytic Mack (14.8, 52.9, 69.6, 71.7); that is a
+hypothesis, not tested. Variants tried in the port (rho kept at the fit's,
+rho over every cell, no bias factor, centred residuals, a Gamma process)
+moved the paid total between 732 and 827 on Quarg and Mack's paid without
+reproducing the table, so no single convention explains the gap.
+
+**Constant ratios and flat links.** Where every link ratio of a link, or
+every ratio of an age, is equal, its deviation is 0 and its residuals are
+0/0. The pseudo value there is the observation, and a quadruple missing a
+residual that another link needs cannot be drawn whole, so it is no donor.
+Paid equal to incurred is the limit where both ratios are constant: the
+correction vanishes and the link residuals are still drawn whole[^tests].
+
+**The residual process.** Drawing the raw bias-adjusted residuals as
+innovations gives the pool's mean and variance, not 0 and 1: on unequal
+exposures the pool means were -0.29 and -0.49 standard deviations, biasing
+the first step's mean by 2 to 4%. Standardised to population mean 0 and
+variance 1, each draw has the Munich mean and variance[^tests].
 
 **The uncentred bootstrap's bias.** The paper does not centre the residuals.
 The simulated mean then sits above the point estimate: on Quarg and Mack's
@@ -83,4 +127,6 @@ mean, 6871, sits at its point estimate.
 [^qm]: Quarg and Mack (2004), the Munich chain ladder.
 [^port]: The numpy port and its reference file.
 [^tests]: `validation/tests/reserving_munich_bootstrap.rs` and the module's unit tests.
-[^design]: `reserving-v02.md` decision 39, items 2 and 9.
+[^design]: `reserving-v02.md` decision 39, items 2, 3, 5, 8 and 9.
+[^r]: `validation/scripts/reserving_munich_terminal_sigma_r.R` and its reference file, checked by `validation/tests/reserving_munich_terminal_sigma.rs`.
+[^enum]: `validation/scripts/reserving_munich_bootstrap_enumeration.py` and its reference file, checked by `validation/tests/reserving_munich_bootstrap_exact.rs`.
