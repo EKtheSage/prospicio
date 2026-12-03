@@ -64,9 +64,9 @@ def test_the_fit_keeps_the_munich_point_estimate():
     assert fit.munich.ultimate_paid == point.ultimate_paid
     assert fit.munich.ultimate_incurred == point.ultimate_incurred
     assert fit.origins == point.origins
-    assert fit.reserves_paid.dims() == ["origin"]
-    assert fit.reserves_paid.n_sims() == 1_000
-    assert fit.reserves_incurred.n_components() == len(fit.origins)
+    assert fit.reserves_paid.dims == ["origin"]
+    assert fit.reserves_paid.n_sims == 1_000
+    assert fit.reserves_incurred.n_components == len(fit.origins)
     assert -1.0 <= fit.correlation <= 1.0
     assert "MunichBootstrapFit(origins=7" in repr(fit)
 

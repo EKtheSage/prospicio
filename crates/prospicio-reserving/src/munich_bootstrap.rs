@@ -422,7 +422,18 @@ impl Model {
                 }));
             }
         }
-        let sigma = [0, 1].map(|c| interpolate_sigma(&sigma[c], self.sigma_interpolation[c]));
+        // A sigma* the resample cannot fill (fewer than two positive values
+        // to fit the log-linear line, as when every pseudo link ratio of a
+        // short column drew a zero residual) is the fit's.
+        let sigma = [0, 1].map(|c| {
+            let mut filled = interpolate_sigma(&sigma[c], self.sigma_interpolation[c]);
+            for (v, &fit) in filled.iter_mut().zip(&self.sigma[c]) {
+                if !v.is_finite() {
+                    *v = fit;
+                }
+            }
+            filled
+        });
 
         let mut q = Vec::with_capacity(n_dev);
         let mut q_inverse = Vec::with_capacity(n_dev);
@@ -466,7 +477,15 @@ impl Model {
             q_inverse.push(centres[PAID]);
             q.push(centres[INCURRED]);
         }
-        let rho = [0, 1].map(|c| interpolate_sigma(&rho[c], SigmaInterpolation::LogLinear));
+        let rho = [0, 1].map(|c| {
+            let mut filled = interpolate_sigma(&rho[c], SigmaInterpolation::LogLinear);
+            for (v, &fit) in filled.iter_mut().zip(&self.rho[c]) {
+                if !v.is_finite() {
+                    *v = fit;
+                }
+            }
+            filled
+        });
 
         // Step 4: the slopes of the drawn residuals.
         let slope = |y: usize, x: usize| {
@@ -559,7 +578,7 @@ impl MunichBootstrap {
                 return Err(Error::NotSupported {
                     setting: name,
                     method: "the Munich chain ladder bootstrap",
-                    reason: "Liu and Verrall's bootstrap develops to the oldest age; a tail is a                              later item",
+                    reason: "Liu and Verrall's bootstrap develops to the oldest age",
                 });
             }
         }
@@ -969,8 +988,13 @@ mod tests {
     ];
 
     fn mcl() -> Triangle {
+        paid_incurred(&MCL_PAID, &MCL_INCURRED)
+    }
+
+    /// A triangle of rows of paid and incurred from 2001, ages 12, 24, ...
+    fn paid_incurred(paid: &[&[f64]], incurred: &[&[f64]]) -> Triangle {
         let (mut origin, mut ages, mut p, mut i) = (vec![], vec![], vec![], vec![]);
-        for (k, (rp, ri)) in MCL_PAID.iter().zip(&MCL_INCURRED).enumerate() {
+        for (k, (rp, ri)) in paid.iter().zip(incurred).enumerate() {
             for d in 0..rp.len() {
                 origin.push(Month::january(2001 + k as i32));
                 ages.push(12 * (d as Lag + 1));
@@ -1114,6 +1138,45 @@ mod tests {
         // and 782).
         let (munich_paid, munich_incurred) = spread(&model, 20_000, false);
         assert!(munich_paid[7] < 0.9 * paid[7] && munich_incurred[7] < 0.9 * incurred[7]);
+    }
+
+    #[test]
+    fn a_sigma_the_resample_cannot_fill_is_the_fits() {
+        // On four origins two factors have two or more link ratios. Drawing
+        // the residual of 2001's first link (exactly 0) everywhere leaves
+        // both resampled paid sigmas 0, with no positive value to fit the
+        // log-linear line to: the unestimable one is the fit's, not NaN,
+        // and a normal-process bootstrap of the triangle succeeds.
+        let tri = paid_incurred(
+            &[
+                &[100.0, 150.0, 165.0, 170.0],
+                &[110.0, 170.0, 180.0],
+                &[120.0, 175.0],
+                &[130.0],
+            ],
+            &[
+                &[160.0, 175.0, 172.0, 171.0],
+                &[150.0, 190.0, 185.0],
+                &[200.0, 185.0],
+                &[210.0],
+            ],
+        );
+        let boot = MunichBootstrap {
+            n_sims: 2_000,
+            seed: 1,
+            ..Default::default()
+        };
+        let fit = boot.fit(&tri, "paid", "incurred").unwrap();
+        assert_eq!(fit.residuals_paid[0], 0.0);
+        let n = fit.residuals_paid.iter().filter(|r| !r.is_nan()).count();
+        let r = fit.resampled(&vec![0; n]).unwrap();
+        assert_eq!(&r.sigma_paid[..2], &[0.0, 0.0]);
+        assert_eq!(
+            r.sigma_paid[2],
+            fit.munich.paid.chain_ladder.development.sigma[2]
+        );
+        assert!(r.ultimate_paid.iter().all(|u| u.is_finite()));
+        assert!(fit.reserves_paid.std_dev() > 0.0);
     }
 
     #[test]

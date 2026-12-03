@@ -598,7 +598,7 @@ fn munich_response(response: &str) -> PyResult<bool> {
 /// ...     },
 /// ... )
 /// >>> fit = MunichBootstrap(n_sims=2000, seed=1).fit(tri, "paid", "incurred")
-/// >>> fit.reserves_paid.dims()
+/// >>> fit.reserves_paid.dims
 /// ['origin']
 /// >>> fit.completed(tri).std_dev[3][3] > 0
 /// True

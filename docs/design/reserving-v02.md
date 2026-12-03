@@ -6344,7 +6344,11 @@ incurred residuals of one draw come from the same cell.
    and `q*` over every cell of the age; `rho*` over the cells that drew a
    residual with divisor one less than their number (the paper's step 5),
    filled log-linearly; `lambda*` the regressions through the origin of the
-   drawn residuals (step 4).
+   drawn residuals (step 4). An unestimable `sigma*` or `rho*` the resample
+   cannot fill (fewer than two positive values for the log-linear line, as
+   when a short column's pseudo link ratios all drew a zero residual) takes
+   the fit's value rather than NaN; it does not arise on the two reference
+   data sets, where the numpy port has no such rule.
 5. **Projection.** From each origin's observed latest pair to the oldest
    age, the next cumulative value has the Munich mean on the current
    simulated pair and variance `sigma*^2 |C|`, paid and incurred drawn
