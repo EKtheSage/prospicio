@@ -47,7 +47,7 @@ SYNTHETIC_ROWS = [
 ]
 
 
-def _make_panel(calendar_normalization: bool = False) -> ExperiencePanel:
+def _make_panel(calendar_normalization: bool | str = False) -> ExperiencePanel:
     return ExperiencePanel(
         [r[0] for r in SYNTHETIC_ROWS],
         [r[1] for r in SYNTHETIC_ROWS],
@@ -68,7 +68,7 @@ def test_panel_lags_standardization_and_unseen_scoring():
     assert panel.input == "amount"
     assert panel.counts is None
     assert panel.max_lags == 4
-    assert not panel.calendar_normalization
+    assert panel.calendar_normalization == "none"
 
     # Row 2 is (A, 2003): lag 1 missing, lag 2 explicit zero, lag 3 = 2000.
     assert panel.lag_present[2] == [False, True, True, False]
@@ -93,8 +93,10 @@ def test_panel_lags_standardization_and_unseen_scoring():
     assert panel.lookback_exposure[5] == 0.0
     assert math.isnan(panel.log_lookback_exposure_std[5])
 
-    # One-lag observation (C, 2003) retained.
+    # One-lag observation (C, 2003) retained with cv = NaN (ddof=1 undefined for <2 lags).
     assert panel.lag_count[10] == 1
+    assert math.isnan(panel.cv[10])
+    assert math.isnan(panel.cv_std[10])
     assert panel.past_average[10] == pytest.approx(
         ref(case="synthetic_raw", quantity="past_average", arg="C:2003"), rel=1e-11
     )
@@ -116,7 +118,7 @@ def test_panel_lags_standardization_and_unseen_scoring():
     )
     assert std.exposure_band_names == ["Small", "Mid", "Large"]
 
-    # Score unseen account Z_NEW using frozen training standardization.
+    # Score unseen account Z_NEW using frozen training standardization (as-of each period).
     unseen = panel.score_new(["Z_NEW", "Z_NEW"], [2003, 2004], [800.0, 820.0], [560.0, 615.0])
     assert unseen.is_train == [False, False]
     assert unseen.log_exposure_std[1] == pytest.approx(
@@ -127,6 +129,10 @@ def test_panel_lags_standardization_and_unseen_scoring():
         ref(case="synthetic_raw", quantity="unseen_log_lookback_std", arg="Z_NEW:2004"),
         rel=1e-11,
     )
+    assert unseen.log_account_mean_exposure_std[0] == pytest.approx(
+        ref(case="synthetic_raw", quantity="unseen_log_ame_std", arg="Z_NEW:2003"),
+        rel=1e-11,
+    )
     assert unseen.log_account_mean_exposure_std[1] == pytest.approx(
         ref(case="synthetic_raw", quantity="unseen_log_ame_std", arg="Z_NEW:2004"),
         rel=1e-11,
@@ -135,14 +141,19 @@ def test_panel_lags_standardization_and_unseen_scoring():
 
 def test_calendar_normalization_and_signal_check():
     ref = lambda **k: reference("logistic_credibility_reference.csv", **k)
-    cal = _make_panel(calendar_normalization=True)
-    assert cal.calendar_normalization
+    cal = _make_panel(calendar_normalization="retrospective")
+    assert cal.calendar_normalization == "retrospective"
     assert cal.period_means[2003] == pytest.approx(
         ref(case="synthetic_cal", quantity="period_mean", arg="2003"), rel=1e-11
     )
     assert cal.past_average[2] == pytest.approx(
         ref(case="synthetic_cal", quantity="past_average", arg="A:2003"), rel=1e-11
     )
+
+    # Default calendar_normalization=True is training-only and refuses non-training periods
+    # when no explicit period_means are given.
+    with pytest.raises(ValueError, match="missing period mean"):
+        _make_panel(calendar_normalization=True)
 
     sig = signal_check(cal, training_only=True)
     assert sig["overall"]["slope"] == pytest.approx(
@@ -233,3 +244,83 @@ def test_count_semantics_and_error_validation():
         weighted_mse([0.5, 0.6], [0.5, 0.6], [1.0, 1.0], scale="bad")
     with pytest.raises(ValueError, match="positive"):
         weighted_mse([0.0, 0.6], [0.5, 0.6], [1.0, 1.0], scale="log")
+
+
+def test_degeneracy_leakage_and_constant_feature_regressions():
+    # 1. Constant predictor 0.1 -> NaN slope/intercept/R^2, zero valid bootstrap draws.
+    cal = calibration_slope([1.0, 2.0, 4.0], [0.1] * 3, [1.0] * 3)
+    assert math.isnan(cal["overall"]["slope"])
+    assert math.isnan(cal["overall"]["intercept"])
+    assert math.isnan(cal["overall"]["r_squared"])
+
+    cal_zw = calibration_slope([1.0, 2.0, 4.0, 9.0], [0.1, 0.1, 0.1, 9.0], [1.0, 1.0, 1.0, 0.0])
+    assert math.isnan(cal_zw["overall"]["slope"])
+
+    sc_p = score_predictions(["A", "B", "C"], [1.0, 2.0, 4.0], [0.1] * 3, [1.0] * 3, n_draws=100, seed=42)
+    assert math.isnan(sc_p["overall"]["calibration_slope"]["estimate"])
+    assert sc_p["overall"]["calibration_slope"]["valid_draws"] == 0
+    assert math.isnan(sc_p["overall"]["calibration_slope"]["lower"])
+    assert math.isnan(sc_p["overall"]["calibration_slope"]["upper"])
+    assert sc_p["overall"]["wmse"]["valid_draws"] == 100
+    assert sc_p["overall"]["normalized_gini"]["estimate"] == 0.0
+
+    # 2. Constant actual [0.7]*3 with [10, 3, 20] -> NaN Gini, 0 valid draws in both row orders.
+    sc_g1 = score_predictions(["A", "A", "B"], [0.7] * 3, [1.0, 2.0, 3.0], [10.0, 3.0, 20.0], n_draws=200, seed=48)
+    sc_g2 = score_predictions(["A", "A", "B"], [0.7] * 3, [2.0, 1.0, 3.0], [3.0, 10.0, 20.0], n_draws=200, seed=48)
+    for sc in (sc_g1, sc_g2):
+        assert math.isnan(sc["overall"]["normalized_gini"]["estimate"])
+        assert sc["overall"]["normalized_gini"]["valid_draws"] == 0
+        assert math.isnan(sc["overall"]["normalized_gini"]["lower"])
+        assert math.isnan(sc["overall"]["normalized_gini"]["upper"])
+        assert sc["overall"]["wmse"]["valid_draws"] == 200
+        assert sc["overall"]["calibration_slope"]["estimate"] == 0.0
+
+    # Genuine tiny variation in actual rates preserves normalized Gini = 1.0.
+    sc_tiny = score_predictions(
+        ["A", "B", "C"], [0.7, 0.7 + 1e-12, 0.7 + 2e-12], [1.0, 2.0, 3.0], [10.0, 3.0, 20.0], n_draws=0
+    )
+    assert sc_tiny["overall"]["normalized_gini"]["estimate"] == pytest.approx(1.0, rel=1e-12)
+
+    # 3. Unseen-account as-of fallback: appending future period does not leak into period 1.
+    tr = ExperiencePanel(["A", "B", "C"], [1, 1, 1], [1.0, 10.0, 100.0], [0.5, 0.6, 0.7], [True, True, True])
+    z1 = tr.score_new(["Z"], [1], [2.0], [0.5])
+    z12 = tr.score_new(["Z", "Z"], [1, 2], [2.0, 200.0], [0.5, 0.6])
+    z21 = tr.score_new(["Z", "Z"], [2, 1], [200.0, 2.0], [0.6, 0.5])
+    assert z1.account_mean_exposure == [2.0]
+    assert z1.exposure_band_labels == ["Small"]
+    assert z12.account_mean_exposure == [2.0, 101.0]
+    assert z12.exposure_band_labels == ["Small", "Large"]
+    assert z21.account_mean_exposure == [101.0, 2.0]
+    assert z21.exposure_band_labels == ["Large", "Small"]
+
+    # 4. Calendar normalization: training-only mixed mask, known-period reuse, explicit future means.
+    p_mix1 = ExperiencePanel(["T", "H"], [2020, 2020], [100.0, 100.0], [0.2, 0.8], [True, False], calendar_normalization=True)
+    p_mix2 = ExperiencePanel(["T", "H"], [2020, 2020], [100.0, 100.0], [0.2, 8.0], [True, False], calendar_normalization=True)
+    assert p_mix1.calendar_normalization == "training_only"
+    assert p_mix1.period_means == {2020: pytest.approx(0.2)}
+    assert p_mix2.period_means == {2020: pytest.approx(0.2)}
+    assert p_mix1.response[0] == pytest.approx(1.0)
+    assert p_mix2.response[0] == pytest.approx(1.0)
+
+    known = ExperiencePanel(["T1", "T2"], [2020, 2020], [100.0, 100.0], [0.4, 0.6], [True, True], calendar_normalization=True)
+    assert known.standardization.period_means == {2020: pytest.approx(0.5)}
+    s_one = known.score_new(["Z1"], [2020], [50.0], [0.2])
+    s_two = known.score_new(["Z2"], [2020], [50.0], [0.8])
+    s_bat = known.score_new(["Z1", "Z2"], [2020, 2020], [50.0, 50.0], [0.2, 0.8])
+    assert s_one.response == pytest.approx([0.4])
+    assert s_two.response == pytest.approx([1.6])
+    assert s_bat.response == pytest.approx([0.4, 1.6])
+    with pytest.raises(ValueError, match="missing period mean"):
+        known.score_new(["Z1"], [2021], [50.0], [0.6])
+    fut = known.score_new(["Z1", "Z1"], [2020, 2021], [50.0, 50.0], [0.2, 0.6], period_means={2021: 0.75})
+    assert fut.response == pytest.approx([0.4, 0.8])
+
+    # 5. Constant training feature (exposure = 6 three times) -> sd == 0.0, z == NaN in train and score_new.
+    cpanel = ExperiencePanel(["A", "B", "C"], [2020, 2020, 2020], [6.0, 6.0, 6.0], [0.5, 0.6, 0.7], [True, True, True])
+    assert cpanel.standardization.log_exposure["sd"] == 0.0
+    assert cpanel.standardization.period["sd"] == 0.0
+    assert all(math.isnan(z) for z in cpanel.log_exposure_std)
+    assert all(math.isnan(z) for z in cpanel.period_std)
+    cscored = cpanel.score_new(["Z"], [2021], [12.0], [0.5])
+    assert math.isnan(cscored.log_exposure_std[0])
+    assert math.isnan(cscored.period_std[0])

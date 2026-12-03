@@ -19,10 +19,11 @@
 //! - [`calibration_slope`] computes the exposure-weighted OLS regression of
 //!   actual on predicted ratios overall and by band.
 //! - [`score_predictions`] evaluates held-out predictions on `wMSE`,
-//!   `log-wMSE`, normalised Gini (via [`prospicio_models::metrics::normalized_gini`]
-//!   on total losses with exposure weights), calibration slope and optional
-//!   relative `wMSE` change against a comparator, overall and by band, with
-//!   seeded account-level pairs bootstrap percentile intervals.
+//!   `log-wMSE`, tie-grouped normalised Gini (matching
+//!   [`prospicio_models::metrics::normalized_gini`] directly on rates and
+//!   exposures without loss/rate round-trip distortion), calibration slope and
+//!   optional relative `wMSE` change against a comparator, overall and by band,
+//!   with seeded account-level pairs bootstrap percentile intervals.
 //! - [`signal_check`] runs the pre-modelling diagnostic of Morris (2026,
 //!   Section 3.2): exposure-weighted OLS slope and `R²` of next-period ratio
 //!   on the flat (`λ = 1`) exposure-weighted past average, overall and by
@@ -31,7 +32,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use prospicio_core::{Error, Result, StreamRng};
-use prospicio_models::metrics::normalized_gini;
 
 /// Semantic kind of the observed response values passed to [`ExperiencePanel`].
 ///
@@ -95,6 +95,55 @@ impl MseScale {
     }
 }
 
+/// Mode for optional calendar-period portfolio-mean normalisation of loss ratios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CalendarNormalization {
+    /// No calendar-period normalisation (`μ_t = 1` for every period).
+    #[default]
+    None,
+    /// Leak-free training-only calendar normalisation.
+    ///
+    /// Fitted period means `μ_t` are computed strictly from training rows
+    /// (`is_train[i] && exposure[i] > 0`), stored in
+    /// [`PanelStandardization::period_means`], and reused by default when
+    /// scoring rows in known periods. Non-training or future periods are never
+    /// estimated implicitly from their own outcomes: callers must supply
+    /// explicit `period_means` (for example forecast or rate-index normalisers)
+    /// or construction fails.
+    TrainingOnly,
+    /// Explicit retrospective paper convention (Morris 2026, Section 3.1,
+    /// "Option B"): computes each period's `μ_t` from all positive-exposure
+    /// rows of that period in [`ExperiencePanel::new`] (including pre-training
+    /// lookback and held-out benchmark periods). When scoring new rows via
+    /// [`ExperiencePanel::from_standardization`], stored means are still reused
+    /// for known periods and unseen/future periods still require explicit
+    /// `period_means` without using new outcomes.
+    Retrospective,
+}
+
+impl CalendarNormalization {
+    /// Canonical string names used by the bindings.
+    pub const NAMES: &[(&str, Self)] = &[
+        ("none", Self::None),
+        ("training_only", Self::TrainingOnly),
+        ("retrospective", Self::Retrospective),
+    ];
+
+    /// Canonical lowercase name of this mode.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::TrainingOnly => "training_only",
+            Self::Retrospective => "retrospective",
+        }
+    }
+
+    /// Whether calendar-period normalisation is enabled.
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// Training-set location and sample standard deviation (`ddof = 1`) for one
 /// panel feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,7 +151,8 @@ pub struct FeatureScale {
     /// Arithmetic mean over qualifying training rows (`NaN` if none).
     pub mean: f64,
     /// Sample standard deviation (`ddof = 1`, matching R `sd()` and NumPy
-    /// `std(ddof=1)`) over qualifying training rows (`NaN` if fewer than 2).
+    /// `std(ddof=1)`) over qualifying training rows (`NaN` if fewer than 2;
+    /// exact `0.0` when all qualifying values are identical).
     pub sd: f64,
 }
 
@@ -118,8 +168,9 @@ impl FeatureScale {
     }
 }
 
-/// Training-only standardisation constants, exposure-band boundaries and
-/// per-account training mean exposures stored on an [`ExperiencePanel`].
+/// Training-only standardisation constants, exposure-band boundaries,
+/// per-account training mean exposures and fitted calendar-period means stored
+/// on an [`ExperiencePanel`].
 ///
 /// Storing these separately allows a fitted model to transform held-out rows
 /// and unseen accounts on the exact training scale without data leakage.
@@ -153,9 +204,13 @@ pub struct PanelStandardization {
     pub exposure_band_names: Vec<String>,
     /// Mean training exposure per account seen in training rows. When scoring
     /// new rows for an account not present in this map, [`ExperiencePanel`]
-    /// falls back to the mean of that account's positive exposures in the new
-    /// table (which equals current exposure for a single renewal row).
+    /// falls back to the as-of mean of that account's positive exposures with
+    /// `period <= t` (so earlier periods are invariant to future rows).
     pub account_mean_exposures: BTreeMap<String, f64>,
+    /// Fitted calendar-period normalisers `μ_t` (empty when
+    /// [`CalendarNormalization::None`]). Reused by default for known periods
+    /// when scoring new rows via [`ExperiencePanel::from_standardization`].
+    pub period_means: BTreeMap<i64, f64>,
 }
 
 impl PanelStandardization {
@@ -190,14 +245,13 @@ pub struct ExperiencePanelOptions {
     /// Maximum lookback lag `W` in integer period steps (default `7`, as in
     /// Morris 2026).
     pub max_lags: usize,
-    /// When `true`, divide each period's ratio and each lag's ratio by the
-    /// exposure-weighted portfolio mean `μ_t` of its period `t` (Morris 2026,
-    /// Section 3.1, "Option B"). Default `false`: use when no rate-change /
-    /// on-levelling history is available. Note that normalising held-out
-    /// periods by their own realised `μ_t` uses hindsight on the market cycle;
-    /// pass frozen / forecast `period_means` to [`ExperiencePanel::from_standardization`]
-    /// for strictly deployable scoring.
-    pub calendar_normalization: bool,
+    /// Calendar-period portfolio-mean normalisation mode (default
+    /// [`CalendarNormalization::None`]). Use
+    /// [`CalendarNormalization::TrainingOnly`] for leak-free normalisation on
+    /// training rows, or [`CalendarNormalization::Retrospective`] explicitly to
+    /// reproduce Morris (2026, Section 3.1, "Option B") retrospective
+    /// benchmarks.
+    pub calendar_normalization: CalendarNormalization,
     /// Number of equal-count account-size exposure bands computed from unique
     /// training accounts' mean training exposures (default `3`, terciles
     /// `Small` / `Mid` / `Large`).
@@ -208,14 +262,15 @@ impl Default for ExperiencePanelOptions {
     fn default() -> Self {
         Self {
             max_lags: 7,
-            calendar_normalization: false,
+            calendar_normalization: CalendarNormalization::None,
             exposure_bands: 3,
         }
     }
 }
 
 impl ExperiencePanelOptions {
-    /// Default options: `max_lags = 7`, `calendar_normalization = false`,
+    /// Default options: `max_lags = 7`,
+    /// `calendar_normalization = CalendarNormalization::None`,
     /// `exposure_bands = 3`.
     pub fn new() -> Self {
         Self::default()
@@ -227,9 +282,9 @@ impl ExperiencePanelOptions {
         self
     }
 
-    /// Enable or disable calendar-period portfolio-mean normalisation.
-    pub fn calendar_normalization(mut self, enabled: bool) -> Self {
-        self.calendar_normalization = enabled;
+    /// Set the calendar-period portfolio-mean normalisation mode.
+    pub fn calendar_normalization(mut self, mode: CalendarNormalization) -> Self {
+        self.calendar_normalization = mode;
         self
     }
 
@@ -297,6 +352,13 @@ impl ExperiencePanel {
     ///   `lag_exposure > 0` and `lag_ratio = 0.0`.
     /// - Standardisation constants, account mean exposures and exposure-band
     ///   breaks are computed on rows where `is_train[i]` is `true` only.
+    /// - Under [`CalendarNormalization::TrainingOnly`], period means `μ_t` are
+    ///   fitted strictly from training rows (`is_train[i] && exposure[i] > 0`)
+    ///   and stored in [`PanelStandardization::period_means`]. Supply explicit
+    ///   normalisers via [`ExperiencePanel::new_with_period_means`] when
+    ///   non-training periods are present, or opt into
+    ///   [`CalendarNormalization::Retrospective`] explicitly for retrospective
+    ///   benchmarks.
     pub fn new(
         accounts: &[String],
         periods: &[i64],
@@ -305,6 +367,31 @@ impl ExperiencePanel {
         input: ExperienceInput,
         is_train: &[bool],
         options: ExperiencePanelOptions,
+    ) -> Result<Self> {
+        Self::new_with_period_means(
+            accounts, periods, exposure, values, input, is_train, options, None,
+        )
+    }
+
+    /// Builds an [`ExperiencePanel`] as [`ExperiencePanel::new`], with optional
+    /// caller-supplied `period_means` when calendar normalisation is active.
+    ///
+    /// Any entry in `period_means` must be finite and strictly positive and
+    /// overrides or extends the fitted period means (for example, supplying
+    /// historical rate-index normalisers for pre-training lookback periods or
+    /// forecast normalisers for future periods under
+    /// [`CalendarNormalization::TrainingOnly`]). Ignored when
+    /// `options.calendar_normalization` is [`CalendarNormalization::None`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_period_means(
+        accounts: &[String],
+        periods: &[i64],
+        exposure: &[f64],
+        values: &[f64],
+        input: ExperienceInput,
+        is_train: &[bool],
+        options: ExperiencePanelOptions,
+        explicit_period_means: Option<&BTreeMap<i64, f64>>,
     ) -> Result<Self> {
         validate_options(options)?;
         let n = accounts.len();
@@ -318,10 +405,19 @@ impl ExperiencePanel {
         }
 
         let (raw_losses, raw_ratios) = derive_losses_and_ratios(exposure, values, input);
-        let period_means = if options.calendar_normalization {
-            compute_period_means(periods, exposure, &raw_losses)?
-        } else {
-            BTreeMap::new()
+        let period_means = match options.calendar_normalization {
+            CalendarNormalization::None => BTreeMap::new(),
+            CalendarNormalization::TrainingOnly => {
+                let mut map =
+                    compute_period_means_training(periods, exposure, &raw_losses, is_train)?;
+                overlay_period_means(&mut map, explicit_period_means)?;
+                map
+            }
+            CalendarNormalization::Retrospective => {
+                let mut map = compute_period_means_all(periods, exposure, &raw_losses)?;
+                overlay_period_means(&mut map, explicit_period_means)?;
+                map
+            }
         };
         let (row_period_means, response) = apply_period_means(
             periods,
@@ -347,6 +443,7 @@ impl ExperiencePanel {
             is_train,
             &lags,
             options.exposure_bands,
+            period_means.clone(),
         )?;
 
         Ok(assemble_panel(
@@ -374,15 +471,21 @@ impl ExperiencePanel {
     /// during training reuse their stored training mean exposure (and hence
     /// their training exposure band and `log_account_mean_exposure_std`). An
     /// account not present in `standardization.account_mean_exposures` uses the
-    /// mean of its positive exposures in the supplied table (which equals its
-    /// current exposure when scoring a single renewal row).
+    /// as-of mean of its positive exposures with `period <= t` in the supplied
+    /// table, so earlier rows are invariant to appending future periods or
+    /// reordering rows.
     ///
-    /// When `options.calendar_normalization` is `true`:
-    /// - If `period_means` is `Some(map)`, each row and lag looks up its
-    ///   period's normaliser `μ_t` from `map` (failing if a period is absent or
-    ///   non-positive).
-    /// - If `period_means` is `None`, period means are computed from the
-    ///   supplied rows' exposure-weighted loss ratios.
+    /// When `options.calendar_normalization` is enabled
+    /// ([`CalendarNormalization::TrainingOnly`] or
+    /// [`CalendarNormalization::Retrospective`]):
+    /// - Fitted period means in `standardization.period_means` are reused by
+    ///   default for all known periods (never re-estimated from the new rows'
+    ///   outcomes).
+    /// - Any caller-supplied `period_means` entries extend (for unseen/future
+    ///   periods) or override the stored map.
+    /// - Scoring a period absent from both `standardization.period_means` and
+    ///   `period_means` fails with an error rather than implicitly using the
+    ///   new rows' outcomes.
     #[allow(clippy::too_many_arguments)]
     pub fn from_standardization(
         accounts: &[String],
@@ -405,20 +508,11 @@ impl ExperiencePanel {
         }
 
         let (raw_losses, raw_ratios) = derive_losses_and_ratios(exposure, values, input);
-        let period_means_map = if options.calendar_normalization {
-            match period_means {
-                Some(map) => {
-                    for (&p, &m) in map {
-                        if !m.is_finite() || m <= 0.0 {
-                            return Err(Error::Data(format!(
-                                "period mean for period {p} must be finite and positive, got {m}"
-                            )));
-                        }
-                    }
-                    map.clone()
-                }
-                None => compute_period_means(periods, exposure, &raw_losses)?,
-            }
+        let period_means_map = if options.calendar_normalization.is_enabled() {
+            let mut map = BTreeMap::new();
+            overlay_period_means(&mut map, Some(&standardization.period_means))?;
+            overlay_period_means(&mut map, period_means)?;
+            map
         } else {
             BTreeMap::new()
         };
@@ -478,8 +572,8 @@ impl ExperiencePanel {
         self.options
     }
 
-    /// Whether calendar-period portfolio-mean normalisation is active.
-    pub fn calendar_normalization(&self) -> bool {
+    /// Calendar-period portfolio-mean normalisation mode.
+    pub fn calendar_normalization(&self) -> CalendarNormalization {
         self.options.calendar_normalization
     }
 
@@ -679,8 +773,8 @@ impl ExperiencePanel {
         &self.period_std
     }
 
-    /// Account-level mean training exposure (or own mean positive exposure in
-    /// the panel for accounts unseen during training; `NaN` if none).
+    /// Account-level mean training exposure (or as-of mean positive exposure
+    /// over `period <= t` for accounts unseen during training; `NaN` if none).
     pub fn account_mean_exposure(&self) -> &[f64] {
         &self.account_mean_exposure
     }
@@ -884,9 +978,10 @@ pub struct BandScore {
     /// Exposure-weighted MSE on the log-ratio scale (`NaN` if any positive-
     /// exposure row has non-positive `actual` or `predicted`).
     pub log_wmse: BootstrapInterval,
-    /// Normalised Gini (fraction in `[-1, 1]`, via
-    /// [`prospicio_models::metrics::normalized_gini`] on total losses
-    /// `actual * exposure` with `exposure` weights).
+    /// Tie-grouped normalised Gini (fraction in `[-1, 1]`, matching
+    /// [`prospicio_models::metrics::normalized_gini`] directly on rates and
+    /// exposures without loss/rate round-trip distortion; `NaN` when positive-
+    /// weight actual rates are constant or total loss is zero).
     pub normalized_gini: BootstrapInterval,
     /// Exposure-weighted calibration slope (WLS regression of `actual` on
     /// `predicted`).
@@ -1313,7 +1408,7 @@ fn derive_losses_and_ratios(
     (losses, ratios)
 }
 
-fn compute_period_means(
+fn compute_period_means_all(
     periods: &[i64],
     exposure: &[f64],
     raw_losses: &[f64],
@@ -1344,21 +1439,66 @@ fn compute_period_means(
     Ok(means)
 }
 
+fn compute_period_means_training(
+    periods: &[i64],
+    exposure: &[f64],
+    raw_losses: &[f64],
+    is_train: &[bool],
+) -> Result<BTreeMap<i64, f64>> {
+    let mut sums: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for i in 0..periods.len() {
+        if is_train[i] && exposure[i] > 0.0 {
+            let entry = sums.entry(periods[i]).or_insert((0.0, 0.0));
+            entry.0 += raw_losses[i];
+            entry.1 += exposure[i];
+        }
+    }
+    let mut means = BTreeMap::new();
+    for (p, (loss_sum, expo_sum)) in sums {
+        let mu = loss_sum / expo_sum;
+        if !mu.is_finite() || mu <= 0.0 {
+            return Err(Error::Data(format!(
+                "training-only calendar normalization requires a positive training portfolio mean in period {p}, got {mu}"
+            )));
+        }
+        means.insert(p, mu);
+    }
+    Ok(means)
+}
+
+fn overlay_period_means(
+    dst: &mut BTreeMap<i64, f64>,
+    src: Option<&BTreeMap<i64, f64>>,
+) -> Result<()> {
+    if let Some(map) = src {
+        for (&p, &m) in map {
+            if !m.is_finite() || m <= 0.0 {
+                return Err(Error::Data(format!(
+                    "period mean for period {p} must be finite and positive, got {m}"
+                )));
+            }
+            dst.insert(p, m);
+        }
+    }
+    Ok(())
+}
+
 fn apply_period_means(
     periods: &[i64],
     raw_ratios: &[f64],
     period_means: &BTreeMap<i64, f64>,
-    calendar_normalization: bool,
+    mode: CalendarNormalization,
 ) -> Result<(Vec<f64>, Vec<f64>)> {
     let n = periods.len();
     let mut row_means = Vec::with_capacity(n);
     let mut response = Vec::with_capacity(n);
     for i in 0..n {
-        let mu = if calendar_normalization {
+        let mu = if mode.is_enabled() {
             *period_means.get(&periods[i]).ok_or_else(|| {
                 Error::Data(format!(
-                    "missing period mean for period {} under calendar normalization",
-                    periods[i]
+                    "missing period mean for period {} under {} calendar normalization; supply explicit period_means for unseen or non-training periods",
+                    periods[i],
+                    mode.name()
                 ))
             })?
         } else {
@@ -1500,12 +1640,38 @@ fn sample_mean_sd(iter: impl Iterator<Item = f64>) -> FeatureScale {
             sd: f64::NAN,
         };
     }
-    let mean = vals.iter().sum::<f64>() / m as f64;
-    if m < 2 {
-        return FeatureScale { mean, sd: f64::NAN };
+    let mut min_v = vals[0];
+    let mut max_v = vals[0];
+    for &x in &vals[1..] {
+        if x < min_v {
+            min_v = x;
+        }
+        if x > max_v {
+            max_v = x;
+        }
     }
-    let ss: f64 = vals.iter().map(|&x| (x - mean) * (x - mean)).sum();
-    let sd = (ss / (m - 1) as f64).sqrt();
+    if min_v == max_v {
+        return FeatureScale {
+            mean: min_v,
+            sd: if m < 2 { f64::NAN } else { 0.0 },
+        };
+    }
+    let span = max_v - min_v;
+    let (shift, scale) = if span.is_finite() && span > 0.0 {
+        (min_v, span)
+    } else {
+        (0.0, max_v.abs().max(min_v.abs()))
+    };
+    let u_mean: f64 = vals.iter().map(|&x| (x - shift) / scale).sum::<f64>() / m as f64;
+    let mean = shift + u_mean * scale;
+    let ss_u: f64 = vals
+        .iter()
+        .map(|&x| {
+            let d = (x - shift) / scale - u_mean;
+            d * d
+        })
+        .sum();
+    let sd = (ss_u / (m - 1) as f64).sqrt() * scale;
     FeatureScale { mean, sd }
 }
 
@@ -1537,6 +1703,7 @@ fn compute_standardization(
     is_train: &[bool],
     lags: &LagArrays,
     exposure_bands: usize,
+    period_means: BTreeMap<i64, f64>,
 ) -> Result<PanelStandardization> {
     let n = accounts.len();
     let log_exposure = sample_mean_sd(
@@ -1613,6 +1780,7 @@ fn compute_standardization(
         exposure_band_breaks,
         exposure_band_names,
         account_mean_exposures,
+        period_means,
     })
 }
 
@@ -1635,20 +1803,34 @@ fn assemble_panel(
 ) -> ExperiencePanel {
     let n = accounts.len();
 
-    // Fallback mean positive exposure per account for accounts not present in training.
-    let mut fallback_totals: HashMap<&str, (f64, usize)> = HashMap::new();
+    // As-of fallback mean positive exposure per account for accounts not
+    // present in training: sort each unseen account's positive-exposure rows by
+    // ascending period and take prefix averages so row `(account, t)` uses only
+    // periods `<= t` (no future-exposure leakage; invariant to appending future
+    // rows or reordering the table).
+    let mut unseen_history: HashMap<&str, Vec<(i64, f64)>> = HashMap::new();
     for i in 0..n {
         if !standardization
             .account_mean_exposures
             .contains_key(&accounts[i])
             && exposure[i] > 0.0
         {
-            let entry = fallback_totals
+            unseen_history
                 .entry(accounts[i].as_str())
-                .or_insert((0.0, 0));
-            entry.0 += exposure[i];
-            entry.1 += 1;
+                .or_default()
+                .push((periods[i], exposure[i]));
         }
+    }
+    let mut unseen_prefix: HashMap<&str, Vec<(i64, f64)>> =
+        HashMap::with_capacity(unseen_history.len());
+    for (acct, mut rows) in unseen_history {
+        rows.sort_unstable_by_key(|&(p, _)| p);
+        let mut cum = 0.0;
+        for (_, val) in &mut rows {
+            cum += *val;
+            *val = cum;
+        }
+        unseen_prefix.insert(acct, rows);
     }
 
     let mut exposure_weight = Vec::with_capacity(n);
@@ -1694,9 +1876,16 @@ fn assemble_panel(
         let ame = match standardization.account_mean_exposures.get(&accounts[i]) {
             Some(&m) if m > 0.0 => m,
             Some(_) => f64::NAN,
-            None => fallback_totals
+            None => unseen_prefix
                 .get(accounts[i].as_str())
-                .map_or(f64::NAN, |&(s, c)| s / c as f64),
+                .map_or(f64::NAN, |hist| {
+                    let k = hist.partition_point(|&(p, _)| p <= periods[i]);
+                    if k > 0 {
+                        hist[k - 1].1 / k as f64
+                    } else {
+                        f64::NAN
+                    }
+                }),
         };
         account_mean_exposure.push(ame);
         log_account_mean_exposure_std.push(if ame.is_finite() && ame > 0.0 {
@@ -1823,17 +2012,39 @@ fn weighted_ols_band(
 ) -> BandCalibrationSlope {
     let n_obs = indices.len();
     let mut sw = 0.0;
-    let mut sx = 0.0;
-    let mut sy = 0.0;
+    let mut max_w = 0.0f64;
+    let mut pos_count = 0usize;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+
     for &i in indices {
         let wi = w[i];
         if wi > 0.0 {
             sw += wi;
-            sx += wi * x[i];
-            sy += wi * y[i];
+            if wi > max_w {
+                max_w = wi;
+            }
+            let xi = x[i];
+            let yi = y[i];
+            if xi < min_x {
+                min_x = xi;
+            }
+            if xi > max_x {
+                max_x = xi;
+            }
+            if yi < min_y {
+                min_y = yi;
+            }
+            if yi > max_y {
+                max_y = yi;
+            }
+            pos_count += 1;
         }
     }
-    if sw <= 0.0 {
+
+    if pos_count == 0 || sw <= 0.0 || min_x == max_x {
         return BandCalibrationSlope {
             band: band.to_string(),
             slope: f64::NAN,
@@ -1843,22 +2054,62 @@ fn weighted_ols_band(
             total_exposure: sw,
         };
     }
-    let mx = sx / sw;
-    let my = sy / sw;
-    let mut sxx = 0.0;
-    let mut syy = 0.0;
-    let mut sxy = 0.0;
+
+    if min_y == max_y {
+        return BandCalibrationSlope {
+            band: band.to_string(),
+            slope: 0.0,
+            intercept: min_y,
+            r_squared: f64::NAN,
+            n_obs,
+            total_exposure: sw,
+        };
+    }
+
+    let x_span = max_x - min_x;
+    let (x0, scale_x) = if x_span.is_finite() && x_span > 0.0 {
+        (min_x, x_span)
+    } else {
+        (0.0, max_x.abs().max(min_x.abs()))
+    };
+    let y_span = max_y - min_y;
+    let (y0, scale_y) = if y_span.is_finite() && y_span > 0.0 {
+        (min_y, y_span)
+    } else {
+        (0.0, max_y.abs().max(min_y.abs()))
+    };
+
+    let mut sw_norm = 0.0;
+    let mut su = 0.0;
+    let mut sv = 0.0;
     for &i in indices {
         let wi = w[i];
         if wi > 0.0 {
-            let dx = x[i] - mx;
-            let dy = y[i] - my;
-            sxx += wi * dx * dx;
-            syy += wi * dy * dy;
-            sxy += wi * dx * dy;
+            let wn = wi / max_w;
+            sw_norm += wn;
+            su += wn * ((x[i] - x0) / scale_x);
+            sv += wn * ((y[i] - y0) / scale_y);
         }
     }
-    if sxx <= 0.0 {
+    let mu_u = su / sw_norm;
+    let mu_v = sv / sw_norm;
+
+    let mut sxx_u = 0.0;
+    let mut syy_v = 0.0;
+    let mut sxy_uv = 0.0;
+    for &i in indices {
+        let wi = w[i];
+        if wi > 0.0 {
+            let wn = wi / max_w;
+            let du = (x[i] - x0) / scale_x - mu_u;
+            let dv = (y[i] - y0) / scale_y - mu_v;
+            sxx_u += wn * du * du;
+            syy_v += wn * dv * dv;
+            sxy_uv += wn * du * dv;
+        }
+    }
+
+    if !sxx_u.is_finite() || sxx_u <= 0.0 {
         return BandCalibrationSlope {
             band: band.to_string(),
             slope: f64::NAN,
@@ -1868,18 +2119,40 @@ fn weighted_ols_band(
             total_exposure: sw,
         };
     }
-    let slope = sxy / sxx;
+
+    let slope_uv = sxy_uv / sxx_u;
+    let scale_ratio = scale_y / scale_x;
+    let slope = if scale_ratio.is_finite() {
+        slope_uv * scale_ratio
+    } else {
+        (slope_uv * scale_y) / scale_x
+    };
+    if !slope.is_finite() {
+        return BandCalibrationSlope {
+            band: band.to_string(),
+            slope: f64::NAN,
+            intercept: f64::NAN,
+            r_squared: f64::NAN,
+            n_obs,
+            total_exposure: sw,
+        };
+    }
+    let mx = x0 + mu_u * scale_x;
+    let my = y0 + mu_v * scale_y;
     let intercept = my - slope * mx;
-    let r_squared = if syy > 0.0 {
-        let sse: f64 = indices
+    let r_squared = if syy_v.is_finite() && syy_v > 0.0 {
+        let sse_v: f64 = indices
             .iter()
             .filter(|&&i| w[i] > 0.0)
             .map(|&i| {
-                let err = y[i] - (intercept + slope * x[i]);
-                w[i] * err * err
+                let wn = w[i] / max_w;
+                let du = (x[i] - x0) / scale_x - mu_u;
+                let dv = (y[i] - y0) / scale_y - mu_v;
+                let err = dv - slope_uv * du;
+                wn * err * err
             })
             .sum();
-        (1.0 - sse / syy).clamp(0.0, 1.0)
+        (1.0 - sse_v / syy_v).clamp(0.0, 1.0)
     } else {
         f64::NAN
     };
@@ -1891,6 +2164,95 @@ fn weighted_ols_band(
         n_obs,
         total_exposure: sw,
     }
+}
+
+fn rate_normalized_gini(actual: &[f64], predicted: &[f64], exposure: &[f64]) -> f64 {
+    let m = actual.len();
+    if m < 2 {
+        return f64::NAN;
+    }
+    let mut min_a = actual[0];
+    let mut max_a = actual[0];
+    let mut min_p = predicted[0];
+    let mut max_p = predicted[0];
+    let mut max_w = exposure[0];
+    let mut total_loss = 0.0;
+    for i in 0..m {
+        let a = actual[i];
+        let p = predicted[i];
+        let w = exposure[i];
+        if a < min_a {
+            min_a = a;
+        }
+        if a > max_a {
+            max_a = a;
+        }
+        if p < min_p {
+            min_p = p;
+        }
+        if p > max_p {
+            max_p = p;
+        }
+        if w > max_w {
+            max_w = w;
+        }
+        total_loss += a * w;
+    }
+    if min_a == max_a || !total_loss.is_finite() || total_loss == 0.0 || max_w <= 0.0 {
+        return f64::NAN;
+    }
+    if min_p == max_p {
+        return 0.0;
+    }
+
+    let span = max_a - min_a;
+    let (a0, scale_a) = if span.is_finite() && span > 0.0 {
+        (min_a, span)
+    } else {
+        (0.0, max_a.abs().max(min_a.abs()))
+    };
+
+    let mut wn = Vec::with_capacity(m);
+    let mut u = Vec::with_capacity(m);
+    let mut sw = 0.0;
+    let mut su = 0.0;
+    for i in 0..m {
+        let wi = exposure[i] / max_w;
+        let ui = (actual[i] - a0) / scale_a;
+        wn.push(wi);
+        u.push(ui);
+        sw += wi;
+        su += wi * ui;
+    }
+    let mu_u = su / sw;
+    let w_dev: Vec<f64> = (0..m).map(|i| wn[i] * (mu_u - u[i])).collect();
+
+    let gini_num = |keys: &[f64]| -> f64 {
+        let mut order: Vec<usize> = (0..m).collect();
+        order.sort_by(|&i, &j| keys[i].total_cmp(&keys[j]));
+        let mut acc = 0.0;
+        let mut d_prev = 0.0;
+        for group in order.chunk_by(|&i, &j| keys[i] == keys[j]) {
+            let mut de = 0.0;
+            let mut dd = 0.0;
+            for &row in group {
+                de += wn[row];
+                dd += w_dev[row];
+            }
+            let d_curr = d_prev + dd;
+            acc += de * (d_prev + d_curr);
+            d_prev = d_curr;
+        }
+        acc
+    };
+
+    let denom = gini_num(actual);
+    if !denom.is_finite() || denom <= 0.0 {
+        return f64::NAN;
+    }
+    let num = gini_num(predicted);
+    let out = num / denom;
+    if out.is_finite() { out } else { f64::NAN }
 }
 
 #[derive(Clone, Copy)]
@@ -1915,7 +2277,7 @@ fn score_subset(
     let mut log_ok = true;
     let mut ref_se = 0.0;
 
-    let mut pos_losses = Vec::with_capacity(indices.len());
+    let mut pos_actual = Vec::with_capacity(indices.len());
     let mut pos_preds = Vec::with_capacity(indices.len());
     let mut pos_expos = Vec::with_capacity(indices.len());
 
@@ -1937,7 +2299,7 @@ fn score_subset(
                 let dr = r[i] - a;
                 ref_se += w * dr * dr;
             }
-            pos_losses.push(a * w);
+            pos_actual.push(a);
             pos_preds.push(p);
             pos_expos.push(w);
         }
@@ -1955,7 +2317,7 @@ fn score_subset(
 
     let wmse = se / sw;
     let log_wmse = if log_ok { log_se / sw } else { f64::NAN };
-    let gini = normalized_gini(&pos_losses, &pos_preds, Some(&pos_expos)).unwrap_or(f64::NAN);
+    let gini = rate_normalized_gini(&pos_actual, &pos_preds, &pos_expos);
     let slope = weighted_ols_band("", indices, predicted, actual, exposure).slope;
     let rel_change = reference.map(|_| {
         let ref_wmse = ref_se / sw;
@@ -2294,7 +2656,7 @@ mod tests {
     }
 
     #[test]
-    fn calendar_normalization_scales_response_and_lags_by_period_mean() {
+    fn calendar_normalization_training_only_and_retrospective_modes() {
         let accounts = s(&["A", "A", "B", "B"]);
         let periods = [2000, 2001, 2000, 2001];
         let exposure = [100.0, 100.0, 300.0, 300.0];
@@ -2303,7 +2665,8 @@ mod tests {
         let ratios = [0.5, 1.0, 1.0, 0.5];
         let is_train = [false, true, false, true];
 
-        let panel = ExperiencePanel::new(
+        // Retrospective mode reproduces Morris (2026) Option B across all periods.
+        let retro = ExperiencePanel::new(
             &accounts,
             &periods,
             &exposure,
@@ -2312,16 +2675,410 @@ mod tests {
             &is_train,
             ExperiencePanelOptions::new()
                 .max_lags(2)
-                .calendar_normalization(true),
+                .calendar_normalization(CalendarNormalization::Retrospective),
         )
         .unwrap();
 
-        assert!((panel.period_means()[&2000] - 0.875).abs() < 1e-15);
-        assert!((panel.period_means()[&2001] - 0.625).abs() < 1e-15);
-        assert!((panel.response()[1] - 1.0 / 0.625).abs() < 1e-15);
-        assert!((panel.lag_responses(1)[0] - 0.5 / 0.875).abs() < 1e-15);
-        assert!((panel.past_average()[1] - 0.5 / 0.875).abs() < 1e-15);
-        assert!((panel.past_raw_average()[1] - 0.5).abs() < 1e-15);
+        assert_eq!(
+            retro.calendar_normalization(),
+            CalendarNormalization::Retrospective
+        );
+        assert!((retro.period_means()[&2000] - 0.875).abs() < 1e-15);
+        assert!((retro.period_means()[&2001] - 0.625).abs() < 1e-15);
+        assert!((retro.response()[1] - 1.0 / 0.625).abs() < 1e-15);
+        assert!((retro.lag_responses(1)[0] - 0.5 / 0.875).abs() < 1e-15);
+        assert!((retro.past_average()[1] - 0.5 / 0.875).abs() < 1e-15);
+        assert!((retro.past_raw_average()[1] - 0.5).abs() < 1e-15);
+
+        // TrainingOnly refuses non-training periods without explicit period_means.
+        assert!(
+            ExperiencePanel::new(
+                &accounts,
+                &periods,
+                &exposure,
+                &ratios,
+                ExperienceInput::Ratio,
+                &is_train,
+                ExperiencePanelOptions::new()
+                    .max_lags(2)
+                    .calendar_normalization(CalendarNormalization::TrainingOnly),
+            )
+            .is_err()
+        );
+
+        // Mixed-mask year: 0.2 training, 0.8 held-out -> fitted mu = 0.2 (training only!).
+        // Changing held-out 0.8 to 8.0 leaves training mean and training response invariant.
+        let mix_accts = s(&["T1", "H1"]);
+        let mix_periods = [2020, 2020];
+        let mix_expo = [100.0, 100.0];
+        let mix_train = [true, false];
+        let p_a = ExperiencePanel::new(
+            &mix_accts,
+            &mix_periods,
+            &mix_expo,
+            &[0.2, 0.8],
+            ExperienceInput::Ratio,
+            &mix_train,
+            ExperiencePanelOptions::new()
+                .max_lags(2)
+                .calendar_normalization(CalendarNormalization::TrainingOnly),
+        )
+        .unwrap();
+        let p_b = ExperiencePanel::new(
+            &mix_accts,
+            &mix_periods,
+            &mix_expo,
+            &[0.2, 8.0],
+            ExperienceInput::Ratio,
+            &mix_train,
+            ExperiencePanelOptions::new()
+                .max_lags(2)
+                .calendar_normalization(CalendarNormalization::TrainingOnly),
+        )
+        .unwrap();
+        assert!((p_a.period_means()[&2020] - 0.2).abs() < 1e-15);
+        assert!((p_b.period_means()[&2020] - 0.2).abs() < 1e-15);
+        assert!((p_a.response()[0] - 1.0).abs() < 1e-15);
+        assert!((p_b.response()[0] - 1.0).abs() < 1e-15);
+        assert!((p_a.response()[1] - 4.0).abs() < 1e-15);
+        assert!((p_b.response()[1] - 40.0).abs() < 1e-15);
+
+        // Known year with fitted mean 0.5: single vs batched scoring reuse 0.5 by default.
+        let known = ExperiencePanel::new(
+            &s(&["T1", "T2"]),
+            &[2020, 2020],
+            &[100.0, 100.0],
+            &[0.4, 0.6],
+            ExperienceInput::Ratio,
+            &[true, true],
+            ExperiencePanelOptions::new()
+                .max_lags(2)
+                .calendar_normalization(CalendarNormalization::TrainingOnly),
+        )
+        .unwrap();
+        assert!((known.standardization().period_means[&2020] - 0.5).abs() < 1e-15);
+
+        let s1 = ExperiencePanel::from_standardization(
+            &s(&["Z1"]),
+            &[2020],
+            &[50.0],
+            &[0.2],
+            ExperienceInput::Ratio,
+            known.options(),
+            known.standardization().clone(),
+            None,
+        )
+        .unwrap();
+        let s2 = ExperiencePanel::from_standardization(
+            &s(&["Z2"]),
+            &[2020],
+            &[50.0],
+            &[0.8],
+            ExperienceInput::Ratio,
+            known.options(),
+            known.standardization().clone(),
+            None,
+        )
+        .unwrap();
+        let batch = ExperiencePanel::from_standardization(
+            &s(&["Z1", "Z2"]),
+            &[2020, 2020],
+            &[50.0, 50.0],
+            &[0.2, 0.8],
+            ExperienceInput::Ratio,
+            known.options(),
+            known.standardization().clone(),
+            None,
+        )
+        .unwrap();
+        assert!((s1.response()[0] - 0.4).abs() < 1e-15);
+        assert!((s2.response()[0] - 1.6).abs() < 1e-15);
+        assert!((batch.response()[0] - 0.4).abs() < 1e-15);
+        assert!((batch.response()[1] - 1.6).abs() < 1e-15);
+
+        // Future period without explicit period_means must fail (never uses new outcomes).
+        assert!(
+            ExperiencePanel::from_standardization(
+                &s(&["Z1"]),
+                &[2021],
+                &[50.0],
+                &[0.6],
+                ExperienceInput::Ratio,
+                known.options(),
+                known.standardization().clone(),
+                None,
+            )
+            .is_err()
+        );
+        // Supplying explicit period_means for 2021 reuses stored 2020 and applies explicit 2021.
+        let mut explicit = BTreeMap::new();
+        explicit.insert(2021, 0.75);
+        let fut = ExperiencePanel::from_standardization(
+            &s(&["Z1", "Z1"]),
+            &[2020, 2021],
+            &[50.0, 50.0],
+            &[0.2, 0.6],
+            ExperienceInput::Ratio,
+            known.options(),
+            known.standardization().clone(),
+            Some(&explicit),
+        )
+        .unwrap();
+        assert!((fut.response()[0] - 0.4).abs() < 1e-15);
+        assert!((fut.response()[1] - 0.8).abs() < 1e-15);
+        assert!((fut.lag_responses(1)[0] - 0.4).abs() < 1e-15);
+    }
+
+    #[test]
+    fn unseen_account_fallback_is_as_of_each_period_without_future_leakage() {
+        let train = ExperiencePanel::new(
+            &s(&["A", "B", "C"]),
+            &[1, 1, 1],
+            &[1.0, 10.0, 100.0],
+            &[0.5, 0.6, 0.7],
+            ExperienceInput::Ratio,
+            &[true, true, true],
+            ExperiencePanelOptions::new().max_lags(2),
+        )
+        .unwrap();
+        let std = train.standardization().clone();
+
+        // Single period 1 row for unseen Z (exposure 2 -> Small, mean 2).
+        let z1 = ExperiencePanel::from_standardization(
+            &s(&["Z"]),
+            &[1],
+            &[2.0],
+            &[0.5],
+            ExperienceInput::Ratio,
+            train.options(),
+            std.clone(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(z1.account_mean_exposure()[0], 2.0);
+        assert_eq!(z1.exposure_band_labels()[0], "Small");
+
+        // Append period 2 with exposure 200: period 1 MUST stay Small (mean 2), period 2 is Large (mean 101).
+        let z12 = ExperiencePanel::from_standardization(
+            &s(&["Z", "Z"]),
+            &[1, 2],
+            &[2.0, 200.0],
+            &[0.5, 0.6],
+            ExperienceInput::Ratio,
+            train.options(),
+            std.clone(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(z12.account_mean_exposure()[0], 2.0);
+        assert_eq!(z12.exposure_band_labels()[0], "Small");
+        assert!((z12.account_mean_exposure()[1] - 101.0).abs() < 1e-15);
+        assert_eq!(z12.exposure_band_labels()[1], "Large");
+        assert_eq!(
+            z12.log_account_mean_exposure_std()[0],
+            z1.log_account_mean_exposure_std()[0]
+        );
+
+        // Reordered rows produce identical per-period values.
+        let z21 = ExperiencePanel::from_standardization(
+            &s(&["Z", "Z"]),
+            &[2, 1],
+            &[200.0, 2.0],
+            &[0.6, 0.5],
+            ExperienceInput::Ratio,
+            train.options(),
+            std,
+            None,
+        )
+        .unwrap();
+        assert_eq!(z21.account_mean_exposure()[1], 2.0);
+        assert_eq!(z21.exposure_band_labels()[1], "Small");
+        assert!((z21.account_mean_exposure()[0] - 101.0).abs() < 1e-15);
+        assert_eq!(z21.exposure_band_labels()[0], "Large");
+    }
+
+    #[test]
+    fn constant_training_features_have_zero_sd_and_nan_standardization() {
+        // Three training accounts all with exposure 6 -> ln(6) is constant -> sd == 0.0, z == NaN.
+        let panel = ExperiencePanel::new(
+            &s(&["A", "B", "C"]),
+            &[2020, 2020, 2020],
+            &[6.0, 6.0, 6.0],
+            &[0.5, 0.6, 0.7],
+            ExperienceInput::Ratio,
+            &[true, true, true],
+            ExperiencePanelOptions::new().max_lags(2),
+        )
+        .unwrap();
+
+        let std = panel.standardization();
+        assert_eq!(std.log_exposure.sd, 0.0);
+        assert_eq!(std.log_exposure.mean, 6.0_f64.ln());
+        assert_eq!(std.log_account_mean_exposure.sd, 0.0);
+        assert_eq!(std.period.sd, 0.0);
+        assert!(panel.log_exposure_std().iter().all(|v| v.is_nan()));
+        assert!(
+            panel
+                .log_account_mean_exposure_std()
+                .iter()
+                .all(|v| v.is_nan())
+        );
+        assert!(panel.period_std().iter().all(|v| v.is_nan()));
+
+        // Scoring exposure 12 against constant training feature must also yield NaN (not ~2.5e15).
+        let scored = ExperiencePanel::from_standardization(
+            &s(&["Z"]),
+            &[2021],
+            &[12.0],
+            &[0.5],
+            ExperienceInput::Ratio,
+            panel.options(),
+            std.clone(),
+            None,
+        )
+        .unwrap();
+        assert!(scored.log_exposure_std()[0].is_nan());
+        assert!(scored.log_account_mean_exposure_std()[0].is_nan());
+        assert!(scored.period_std()[0].is_nan());
+
+        // Meaningful small differences are retained accurately.
+        let eps = 1e-8;
+        let varying = ExperiencePanel::new(
+            &s(&["A", "B", "C"]),
+            &[2020, 2020, 2020],
+            &[6.0, 6.0 + eps, 6.0 + 2.0 * eps],
+            &[0.5, 0.6, 0.7],
+            ExperienceInput::Ratio,
+            &[true, true, true],
+            ExperiencePanelOptions::new().max_lags(2),
+        )
+        .unwrap();
+        assert!(varying.standardization().log_exposure.sd > 0.0);
+        assert!((varying.log_exposure_std()[0] + 1.0).abs() < 1e-6);
+        assert!(varying.log_exposure_std()[1].abs() < 1e-6);
+        assert!((varying.log_exposure_std()[2] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn constant_predictor_and_constant_actual_degeneracy_in_calibration_and_gini() {
+        // Constant predictor 0.1 (where 0.1+0.1+0.1 != 0.3 in binary float) -> NaN slope/intercept/R^2.
+        let cal =
+            calibration_slope(&[1.0, 2.0, 4.0], &[0.1, 0.1, 0.1], &[1.0, 1.0, 1.0], None).unwrap();
+        assert!(cal.overall.slope.is_nan());
+        assert!(cal.overall.intercept.is_nan());
+        assert!(cal.overall.r_squared.is_nan());
+
+        // Zero-weight row with a different predictor must not fabricate variance.
+        let cal_zw = calibration_slope(
+            &[1.0, 2.0, 4.0, 9.0],
+            &[0.1, 0.1, 0.1, 9.0],
+            &[1.0, 1.0, 1.0, 0.0],
+            None,
+        )
+        .unwrap();
+        assert!(cal_zw.overall.slope.is_nan());
+        assert!(cal_zw.overall.intercept.is_nan());
+        assert!(cal_zw.overall.r_squared.is_nan());
+
+        // Genuinely varying nearby predictions retain exact slope and R^2.
+        let h = 2.0_f64.powi(-30);
+        let cal_near_exact = calibration_slope(
+            &[2.0, 2.0 + 3.0 * h, 2.0 + 6.0 * h],
+            &[0.125, 0.125 + h, 0.125 + 2.0 * h],
+            &[1.0, 2.0, 3.0],
+            None,
+        )
+        .unwrap();
+        assert!((cal_near_exact.overall.slope - 3.0).abs() < 1e-14);
+        assert!((cal_near_exact.overall.r_squared - 1.0).abs() < 1e-14);
+
+        let cal_near_dec = calibration_slope(
+            &[2.0, 2.0 + 3e-9, 2.0 + 6e-9],
+            &[0.1, 0.1 + 1e-9, 0.1 + 2e-9],
+            &[1.0, 2.0, 3.0],
+            None,
+        )
+        .unwrap();
+        assert!((cal_near_dec.overall.slope - 3.0).abs() < 1e-6);
+        assert!((cal_near_dec.overall.r_squared - 1.0).abs() < 1e-12);
+
+        // Constant actual [0.1]*3 with varying predictor -> slope 0.0, intercept 0.1, R^2 NaN.
+        let cal_const_y =
+            calibration_slope(&[0.1, 0.1, 0.1], &[1.0, 2.0, 4.0], &[1.0, 1.0, 1.0], None).unwrap();
+        assert_eq!(cal_const_y.overall.slope, 0.0);
+        assert_eq!(cal_const_y.overall.intercept, 0.1);
+        assert!(cal_const_y.overall.r_squared.is_nan());
+
+        // Bootstrap with constant predictor -> 0 valid slope draws, NaN interval; wMSE valid.
+        let sc_const_p = score_predictions(
+            &["A", "B", "C"],
+            &[1.0, 2.0, 4.0],
+            &[0.1, 0.1, 0.1],
+            &[1.0, 1.0, 1.0],
+            None,
+            None,
+            100,
+            0.90,
+            42,
+        )
+        .unwrap();
+        assert!(sc_const_p.overall.calibration_slope.estimate.is_nan());
+        assert_eq!(sc_const_p.overall.calibration_slope.valid_draws, 0);
+        assert!(sc_const_p.overall.calibration_slope.lower.is_nan());
+        assert!(sc_const_p.overall.calibration_slope.upper.is_nan());
+        assert_eq!(sc_const_p.overall.wmse.valid_draws, 100);
+        assert_eq!(sc_const_p.overall.normalized_gini.estimate, 0.0);
+
+        // Constant actual [0.7]*3 with weights [10,3,20] and predictions [1,2,3]:
+        // normalized Gini MUST be NaN with 0 valid bootstrap draws regardless of row order!
+        let sc_g1 = score_predictions(
+            &["A", "A", "B"],
+            &[0.7, 0.7, 0.7],
+            &[1.0, 2.0, 3.0],
+            &[10.0, 3.0, 20.0],
+            None,
+            None,
+            200,
+            0.90,
+            48,
+        )
+        .unwrap();
+        let sc_g2 = score_predictions(
+            &["A", "A", "B"],
+            &[0.7, 0.7, 0.7],
+            &[2.0, 1.0, 3.0],
+            &[3.0, 10.0, 20.0],
+            None,
+            None,
+            200,
+            0.90,
+            48,
+        )
+        .unwrap();
+        for sc in [&sc_g1, &sc_g2] {
+            assert!(sc.overall.normalized_gini.estimate.is_nan());
+            assert_eq!(sc.overall.normalized_gini.valid_draws, 0);
+            assert!(sc.overall.normalized_gini.lower.is_nan());
+            assert!(sc.overall.normalized_gini.upper.is_nan());
+            assert_eq!(sc.overall.wmse.valid_draws, 200);
+            assert_eq!(sc.overall.log_wmse.valid_draws, 200);
+            assert_eq!(sc.overall.calibration_slope.estimate, 0.0);
+        }
+
+        // Genuine small variation in actual rates preserves normalized Gini = 1.0 accurately.
+        let sc_tiny = score_predictions(
+            &["A", "B", "C"],
+            &[0.7, 0.7 + 1e-12, 0.7 + 2e-12],
+            &[1.0, 2.0, 3.0],
+            &[10.0, 3.0, 20.0],
+            None,
+            None,
+            0,
+            0.90,
+            0,
+        )
+        .unwrap();
+        assert!((sc_tiny.overall.normalized_gini.estimate - 1.0).abs() < 1e-12);
     }
 
     #[test]

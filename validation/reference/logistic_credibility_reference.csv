@@ -18,6 +18,7 @@ synthetic_raw,tercile_break,0,440,1e-12,1e-11,numpy/scipy independent reference 
 synthetic_raw,tercile_break,1,1566.66666666667,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)
 synthetic_raw,unseen_log_exposure_std,Z_NEW:2004,-0.106043904201342,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)
 synthetic_raw,unseen_log_lookback_std,Z_NEW:2004,-0.40983055786621,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)
+synthetic_raw,unseen_log_ame_std,Z_NEW:2003,-0.00407757430154391,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)
 synthetic_raw,unseen_log_ame_std,Z_NEW:2004,0.00431216252477355,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)
 synthetic_cal,period_mean,2000,0.737894736842105,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)
 synthetic_cal,period_mean,2001,0.773833167825223,1e-12,1e-11,numpy/scipy independent reference (synthetic panel)

@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use prospicio_glm::logistic_credibility::{
-    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, MseScale, calibration_slope,
-    score_predictions, signal_check, weighted_mse,
+    CalendarNormalization, ExperienceInput, ExperiencePanel, ExperiencePanelOptions, MseScale,
+    calibration_slope, score_predictions, signal_check, weighted_mse,
 };
 use prospicio_validation::{check, reference};
 
@@ -81,7 +81,7 @@ fn logistic_credibility_matches_independent_python_reference() {
         &is_train,
         ExperiencePanelOptions::new()
             .max_lags(4)
-            .calendar_normalization(true),
+            .calendar_normalization(CalendarNormalization::Retrospective),
     )
     .unwrap();
     let cal_ewma_half = cal.ewma_experience(0.5).unwrap();
@@ -162,7 +162,11 @@ fn logistic_credibility_matches_independent_python_reference() {
                 Some(unseen.log_lookback_exposure_std()[1])
             }
             ("synthetic_raw", "unseen_log_ame_std") => {
-                Some(unseen.log_account_mean_exposure_std()[1])
+                if arg == "Z_NEW:2003" {
+                    Some(unseen.log_account_mean_exposure_std()[0])
+                } else {
+                    Some(unseen.log_account_mean_exposure_std()[1])
+                }
             }
             ("synthetic_raw", "signal_slope") => {
                 if arg == "overall" {
@@ -309,6 +313,41 @@ fn logistic_credibility_bootstrap_is_row_order_invariant() {
     assert!(
         (s1.overall.calibration_slope.upper - s2.overall.calibration_slope.upper).abs() < 1e-14
     );
+
+    // Constant actuals [0.7, 0.7, 0.7] with weights [10, 3, 20] and predictions [1, 2, 3]:
+    // normalized Gini must be NaN with 0 valid draws under both original and swapped row order.
+    let g1 = score_predictions(
+        &["A", "A", "B"],
+        &[0.7, 0.7, 0.7],
+        &[1.0, 2.0, 3.0],
+        &[10.0, 3.0, 20.0],
+        None,
+        None,
+        200,
+        0.90,
+        48,
+    )
+    .unwrap();
+    let g2 = score_predictions(
+        &["A", "A", "B"],
+        &[0.7, 0.7, 0.7],
+        &[2.0, 1.0, 3.0],
+        &[3.0, 10.0, 20.0],
+        None,
+        None,
+        200,
+        0.90,
+        48,
+    )
+    .unwrap();
+    for g in [&g1, &g2] {
+        assert!(g.overall.normalized_gini.estimate.is_nan());
+        assert_eq!(g.overall.normalized_gini.valid_draws, 0);
+        assert!(g.overall.normalized_gini.lower.is_nan());
+        assert!(g.overall.normalized_gini.upper.is_nan());
+        assert_eq!(g.overall.wmse.valid_draws, 200);
+        assert_eq!(g.overall.log_wmse.valid_draws, 200);
+    }
 }
 
 /// Morris (2026) frozen grand-mean Bühlmann–Straub comparator (`R/03_models_ca.R`,
@@ -406,7 +445,7 @@ fn logistic_credibility_comauto_matches_morris_2026() {
         &is_train,
         ExperiencePanelOptions::new()
             .max_lags(7)
-            .calendar_normalization(true)
+            .calendar_normalization(CalendarNormalization::Retrospective)
             .exposure_bands(3),
     )
     .unwrap();
@@ -497,17 +536,20 @@ fn logistic_credibility_comauto_matches_morris_2026() {
     )
     .unwrap();
 
-    // Verify B-S Small calibration slope 90% bootstrap CI matches Morris (2026) ~4.0 [2.5, 4.9].
+    // With StreamRng::new(48, 0), 2,000 draws, level = 0.90 (Type 7 percentiles),
+    // the Small-band calibration slope 90% account-level bootstrap CI is
+    // [2.61402, 4.96291] (rounding [2.6, 5.0]), close to Morris (2026)'s printed
+    // [2.5, 4.9] (from a different RNG stream).
     let bs_small = sc_bs.by_band.iter().find(|b| b.band == "Small").unwrap();
     assert_eq!(bs_small.calibration_slope.valid_draws, 2000);
     assert!((bs_small.calibration_slope.estimate - 4.003).abs() < 0.01);
     assert!(
-        bs_small.calibration_slope.lower > 2.0 && bs_small.calibration_slope.lower < 3.2,
+        (bs_small.calibration_slope.lower - 2.61402).abs() < 1e-4,
         "unexpected Small slope lower CI: {}",
         bs_small.calibration_slope.lower
     );
     assert!(
-        bs_small.calibration_slope.upper > 4.4 && bs_small.calibration_slope.upper < 5.6,
+        (bs_small.calibration_slope.upper - 4.96291).abs() < 1e-4,
         "unexpected Small slope upper CI: {}",
         bs_small.calibration_slope.upper
     );

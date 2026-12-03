@@ -15,7 +15,8 @@ experience_panel(
   input = c("ratio", "amount", "count"),
   max_lags = 7,
   calendar_normalization = FALSE,
-  exposure_bands = 3
+  exposure_bands = 3,
+  period_means = NULL
 )
 
 experience_panel_new(
@@ -47,24 +48,32 @@ claim counts, interpreted according to \code{input}.}
 
 \item{max_lags}{Lookback window \code{W} (default \code{7}).}
 
-\item{calendar_normalization}{Logical; if \code{TRUE}, divide each period's ratio
-and each lag's ratio by the exposure-weighted portfolio mean of its period.}
+\item{calendar_normalization}{Logical (\code{FALSE} / \code{TRUE}) or one of \code{"none"},
+\code{"training_only"}, \code{"retrospective"}. \code{TRUE} / \code{"training_only"} fits
+period means strictly from training rows and reuses them for known periods
+(requiring explicit \code{period_means} for non-training or future periods);
+\code{"retrospective"} explicitly enables Morris (2026, Section 3.1) Option B
+across all rows in the panel.}
 
 \item{exposure_bands}{Number of account-size exposure bands (default \code{3},
 terciles \code{Small}, \code{Mid}, \code{Large}).}
 
-\item{panel}{An \code{experience_panel} returned by \code{experience_panel()}.}
+\item{period_means}{Optional named numeric vector of explicit period
+normalisers (names are integer periods) extending or overriding fitted
+means when \code{calendar_normalization} is active. Required for unseen/future
+periods in \code{experience_panel_new()} and non-training periods in
+\code{"training_only"} mode.}
 
-\item{period_means}{Optional named numeric vector of period normalisers
-(names are periods) when scoring new rows under \code{calendar_normalization}.}
+\item{panel}{An \code{experience_panel} returned by \code{experience_panel()}.}
 
 \item{decay}{Scalar temporal decay parameter in \verb{[0, 1]}.}
 }
 \value{
 \code{experience_panel()} and \code{experience_panel_new()} return an object
 of class \code{experience_panel} containing the aligned lag matrices, lookback
-features, training-standardised covariates, exposure-band labels and
-\code{standardization}. \code{ewma_experience()} returns a numeric vector.
+features (\code{cv} is \code{NaN} for \verb{< 2} positive-exposure lags, including
+retained one-lag rows), training-standardised covariates, exposure-band
+labels and \code{standardization}. \code{ewma_experience()} returns a numeric vector.
 }
 \description{
 Builds an account-period experience panel with time-aligned lookback lags

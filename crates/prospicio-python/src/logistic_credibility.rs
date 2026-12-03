@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, HashMap};
 
 use numpy::PyArray2;
 use prospicio_glm::logistic_credibility::{
-    BandCalibrationSlope, BandScore, BootstrapInterval, CalibrationReport, ExperienceInput,
-    ExperiencePanel, ExperiencePanelOptions, FeatureScale, HeldOutScore, MseScale,
+    BandCalibrationSlope, BandScore, BootstrapInterval, CalendarNormalization, CalibrationReport,
+    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, FeatureScale, HeldOutScore, MseScale,
     PanelStandardization, SignalBand, SignalCheck, calibration_slope as core_calibration_slope,
     score_predictions as core_score_predictions, signal_check as core_signal_check,
     weighted_mse as core_weighted_mse,
 };
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBool, PyDict, PyString};
 
 use crate::arrays::{Vector, view};
 use crate::{to_py, unknown_name};
@@ -24,6 +25,31 @@ fn parse_input(name: &str) -> PyResult<ExperienceInput> {
         .iter()
         .find_map(|&(k, v)| (k == name).then_some(v))
         .ok_or_else(|| unknown_name("input", name, ExperienceInput::NAMES))
+}
+
+fn parse_calendar_normalization(obj: Option<&Bound<'_, PyAny>>) -> PyResult<CalendarNormalization> {
+    let Some(val) = obj else {
+        return Ok(CalendarNormalization::None);
+    };
+    if val.is_instance_of::<PyBool>() {
+        return Ok(if val.extract::<bool>()? {
+            CalendarNormalization::TrainingOnly
+        } else {
+            CalendarNormalization::None
+        });
+    }
+    if val.is_instance_of::<PyString>() {
+        let s: String = val.extract()?;
+        return CalendarNormalization::NAMES
+            .iter()
+            .find_map(|&(k, v)| (k == s.as_str()).then_some(v))
+            .ok_or_else(|| {
+                unknown_name("calendar_normalization", &s, CalendarNormalization::NAMES)
+            });
+    }
+    Err(PyValueError::new_err(
+        "calendar_normalization must be a bool or one of \"none\", \"training_only\", \"retrospective\"",
+    ))
 }
 
 fn parse_scale(name: &str) -> PyResult<MseScale> {
@@ -218,6 +244,12 @@ impl PyPanelStandardization {
         self.inner.account_mean_exposures.clone()
     }
 
+    /// Fitted calendar-period normalisers (empty when ``calendar_normalization`` is ``"none"``).
+    #[getter]
+    fn period_means(&self) -> BTreeMap<i64, f64> {
+        self.inner.period_means.clone()
+    }
+
     /// Exposure band label for an account mean exposure, or ``None``.
     fn exposure_band_name(&self, account_mean_exposure: f64) -> Option<String> {
         self.inner
@@ -261,11 +293,18 @@ impl PyPanelStandardization {
 ///     Semantic kind of ``values``.
 /// max_lags : int, default 7
 ///     Maximum lookback lag ``W``.
-/// calendar_normalization : bool, default False
-///     If ``True``, divide each ratio and lag ratio by the exposure-weighted
-///     portfolio mean of its period.
+/// calendar_normalization : bool or {"none", "training_only", "retrospective"}, default False
+///     Calendar-period normalisation mode. ``False`` / ``"none"`` disables
+///     normalisation; ``True`` / ``"training_only"`` fits period means strictly
+///     from training rows and reuses them for known periods (requiring explicit
+///     ``period_means`` for non-training or future periods); ``"retrospective"``
+///     explicitly enables Morris (2026, Section 3.1) Option B across all rows
+///     in the panel.
 /// exposure_bands : int, default 3
 ///     Number of account-size exposure bands (default 3 = terciles).
+/// period_means : dict of int to float, optional
+///     Optional explicit period normalisers extending or overriding fitted
+///     means when ``calendar_normalization`` is active.
 ///
 /// Examples
 /// --------
@@ -297,8 +336,9 @@ impl PyExperiencePanel {
         is_train,
         input = "ratio",
         max_lags = 7,
-        calendar_normalization = false,
+        calendar_normalization = None,
         exposure_bands = 3,
+        period_means = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -309,18 +349,28 @@ impl PyExperiencePanel {
         is_train: Vec<bool>,
         input: &str,
         max_lags: usize,
-        calendar_normalization: bool,
+        calendar_normalization: Option<&Bound<'_, PyAny>>,
         exposure_bands: usize,
+        period_means: Option<HashMap<i64, f64>>,
     ) -> PyResult<Self> {
         let kind = parse_input(input)?;
+        let cal_mode = parse_calendar_normalization(calendar_normalization)?;
         let opts = ExperiencePanelOptions::new()
             .max_lags(max_lags)
-            .calendar_normalization(calendar_normalization)
+            .calendar_normalization(cal_mode)
             .exposure_bands(exposure_bands);
+        let pm: Option<BTreeMap<i64, f64>> = period_means.map(|m| m.into_iter().collect());
         let exposure = exposure.into_vec();
         let values = values.into_vec();
-        let inner = ExperiencePanel::new(
-            &accounts, &periods, &exposure, &values, kind, &is_train, opts,
+        let inner = ExperiencePanel::new_with_period_means(
+            &accounts,
+            &periods,
+            &exposure,
+            &values,
+            kind,
+            &is_train,
+            opts,
+            pm.as_ref(),
         )
         .map_err(to_py)?;
         Ok(Self { inner })
@@ -344,10 +394,10 @@ impl PyExperiencePanel {
         self.inner.input().name()
     }
 
-    /// Whether calendar-period portfolio-mean normalisation is active.
+    /// Calendar-period normalisation mode (``"none"``, ``"training_only"`` or ``"retrospective"``).
     #[getter]
-    fn calendar_normalization(&self) -> bool {
-        self.inner.calendar_normalization()
+    fn calendar_normalization(&self) -> &'static str {
+        self.inner.calendar_normalization().name()
     }
 
     /// Account identifiers, one per row.
@@ -499,7 +549,8 @@ impl PyExperiencePanel {
         self.inner.past_raw_average().to_vec()
     }
 
-    /// Rolling sample CV of raw lag ratios per row.
+    /// Rolling sample CV of raw lag ratios per row (``NaN`` when fewer than 2
+    /// positive-exposure lags exist or their mean is not positive).
     #[getter]
     fn cv(&self) -> Vec<f64> {
         self.inner.cv().to_vec()
@@ -547,7 +598,8 @@ impl PyExperiencePanel {
         self.inner.period_std().to_vec()
     }
 
-    /// Account-level mean exposure (training mean, or own mean for unseen accounts).
+    /// Account-level mean exposure (training mean, or as-of mean over
+    /// ``period <= t`` for unseen accounts).
     #[getter]
     fn account_mean_exposure(&self) -> Vec<f64> {
         self.inner.account_mean_exposure().to_vec()
@@ -591,8 +643,9 @@ impl PyExperiencePanel {
     /// input : {"ratio", "amount", "count"}, optional
     ///     Defaults to this panel's input kind.
     /// period_means : dict of int to float, optional
-    ///     Optional frozen period normalisers when ``calendar_normalization``
-    ///     is enabled.
+    ///     Optional explicit period normalisers extending or overriding the
+    ///     stored training period means when ``calendar_normalization`` is
+    ///     enabled (required for unseen/future periods).
     ///
     /// Returns
     /// -------
@@ -630,11 +683,11 @@ impl PyExperiencePanel {
 
     fn __repr__(&self) -> String {
         format!(
-            "ExperiencePanel(n_rows={}, input={:?}, max_lags={}, calendar_normalization={})",
+            "ExperiencePanel(n_rows={}, input={:?}, max_lags={}, calendar_normalization={:?})",
             self.inner.n_rows(),
             self.inner.input().name(),
             self.inner.max_lags(),
-            self.inner.calendar_normalization(),
+            self.inner.calendar_normalization().name(),
         )
     }
 }

@@ -17179,11 +17179,18 @@ class ExperiencePanel:
         Semantic kind of ``values``.
     max_lags : int, default 7
         Maximum lookback lag ``W``.
-    calendar_normalization : bool, default False
-        If ``True``, divide each ratio and lag ratio by the exposure-weighted
-        portfolio mean of its period.
+    calendar_normalization : bool or {"none", "training_only", "retrospective"}, default False
+        Calendar-period normalisation mode. ``False`` / ``"none"`` disables
+        normalisation; ``True`` / ``"training_only"`` fits period means strictly
+        from training rows and reuses them for known periods (requiring explicit
+        ``period_means`` for non-training or future periods); ``"retrospective"``
+        explicitly enables Morris (2026, Section 3.1) Option B across all rows
+        in the panel.
     exposure_bands : int, default 3
         Number of account-size exposure bands (default 3 = terciles).
+    period_means : dict of int to float, optional
+        Optional explicit period normalisers extending or overriding fitted
+        means when ``calendar_normalization`` is active.
     
     Examples
     --------
@@ -17200,12 +17207,13 @@ class ExperiencePanel:
     >>> panel.n_rows
     4
     """
-    def __new__(cls, /, accounts: Sequence[str], periods: Sequence[int], exposure: Incomplete |Sequence[float], values: Incomplete |Sequence[float], is_train: Sequence[bool], input: str = "ratio", max_lags: int = 7, calendar_normalization: bool = False, exposure_bands: int = 3) -> ExperiencePanel: ...
+    def __new__(cls, /, accounts: Sequence[str], periods: Sequence[int], exposure: Incomplete |Sequence[float], values: Incomplete |Sequence[float], is_train: Sequence[bool], input: str = "ratio", max_lags: int = 7, calendar_normalization: Any |None = None, exposure_bands: int = 3, period_means: dict[int, float] |None = None) -> ExperiencePanel: ...
     def __repr__(self, /) -> str: ...
     @property
     def account_mean_exposure(self, /) -> list[float]:
         """
-        Account-level mean exposure (training mean, or own mean for unseen accounts).
+        Account-level mean exposure (training mean, or as-of mean over
+        ``period <= t`` for unseen accounts).
         """
     @property
     def accounts(self, /) -> list[str]:
@@ -17213,9 +17221,9 @@ class ExperiencePanel:
         Account identifiers, one per row.
         """
     @property
-    def calendar_normalization(self, /) -> bool:
+    def calendar_normalization(self, /) -> str:
         """
-        Whether calendar-period portfolio-mean normalisation is active.
+        Calendar-period normalisation mode (``"none"``, ``"training_only"`` or ``"retrospective"``).
         """
     @property
     def counts(self, /) -> list[float] |None:
@@ -17225,7 +17233,8 @@ class ExperiencePanel:
     @property
     def cv(self, /) -> list[float]:
         """
-        Rolling sample CV of raw lag ratios per row.
+        Rolling sample CV of raw lag ratios per row (``NaN`` when fewer than 2
+        positive-exposure lags exist or their mean is not positive).
         """
     @property
     def cv_std(self, /) -> list[float]:
@@ -17402,8 +17411,9 @@ class ExperiencePanel:
         input : {"ratio", "amount", "count"}, optional
             Defaults to this panel's input kind.
         period_means : dict of int to float, optional
-            Optional frozen period normalisers when ``calendar_normalization``
-            is enabled.
+            Optional explicit period normalisers extending or overriding the
+            stored training period means when ``calendar_normalization`` is
+            enabled (required for unseen/future periods).
         
         Returns
         -------
@@ -32720,6 +32730,11 @@ class PanelStandardization:
     def period(self, /) -> dict:
         """
         ``{"mean": ..., "sd": ...}`` of period index on training rows.
+        """
+    @property
+    def period_means(self, /) -> dict[int, float]:
+        """
+        Fitted calendar-period normalisers (empty when ``calendar_normalization`` is ``"none"``).
         """
     @property
     def prior_periods(self, /) -> dict:

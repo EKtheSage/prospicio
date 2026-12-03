@@ -2,6 +2,65 @@
 # account-level bootstrap intervals and pre-modelling signal check (Morris 2026,
 # issue #1233), over crates/prospicio-r/src/logistic_credibility.rs.
 
+.check_flag <- function(x, name) {
+  if (!is.logical(x) || length(x) != 1L || is.na(x)) {
+    stop(sprintf("%s must be a single non-missing logical (TRUE or FALSE)", name), call. = FALSE)
+  }
+  x
+}
+
+.check_calendar_normalization <- function(x) {
+  if (is.logical(x)) {
+    if (length(x) != 1L || is.na(x)) {
+      stop(
+        'calendar_normalization must be TRUE, FALSE, or one of "none", "training_only", "retrospective"',
+        call. = FALSE
+      )
+    }
+    return(if (x) "training_only" else "none")
+  }
+  if (is.character(x) && length(x) == 1L && !is.na(x)) {
+    if (x %in% c("none", "training_only", "retrospective")) {
+      return(x)
+    }
+  }
+  stop(
+    'calendar_normalization must be TRUE, FALSE, or one of "none", "training_only", "retrospective"',
+    call. = FALSE
+  )
+}
+
+.check_scalar_num <- function(x, name) {
+  if (!is.numeric(x) || length(x) != 1L || is.na(x)) {
+    stop(sprintf("%s must be a single non-missing numeric value", name), call. = FALSE)
+  }
+  as.double(x)
+}
+
+.check_char_vec <- function(x, name) {
+  if (anyNA(x)) {
+    stop(sprintf("%s must not contain NA", name), call. = FALSE)
+  }
+  as.character(x)
+}
+
+.unpack_period_means <- function(period_means) {
+  if (is.null(period_means)) {
+    return(list(periods = double(), values = double()))
+  }
+  if (!is.numeric(period_means) || is.null(names(period_means))) {
+    stop("period_means must be a named numeric vector keyed by period", call. = FALSE)
+  }
+  if (anyNA(names(period_means)) || anyNA(period_means)) {
+    stop("period_means must not contain NA names or values", call. = FALSE)
+  }
+  pm_periods <- suppressWarnings(as.double(names(period_means)))
+  if (anyNA(pm_periods)) {
+    stop("period_means names must parse as integer periods", call. = FALSE)
+  }
+  list(periods = pm_periods, values = as.double(period_means))
+}
+
 .format_panel_out <- function(ptr) {
   out <- ptr$values()
   out$period_means <- if (length(out$period_mean_periods)) {
@@ -16,6 +75,16 @@
     out$standardization$account_names
   )
   out$standardization$account_names <- NULL
+  out$standardization$period_means <- if (length(out$standardization$period_mean_periods)) {
+    stats::setNames(
+      out$standardization$period_mean_values,
+      as.character(out$standardization$period_mean_periods)
+    )
+  } else {
+    stats::setNames(double(), character())
+  }
+  out$standardization$period_mean_periods <- NULL
+  out$standardization$period_mean_values <- NULL
   out$.ptr <- ptr
   structure(out, class = "experience_panel")
 }
@@ -67,18 +136,26 @@
 #' @param is_train Logical vector naming the training rows.
 #' @param input One of `"ratio"`, `"amount"`, or `"count"`.
 #' @param max_lags Lookback window `W` (default `7`).
-#' @param calendar_normalization Logical; if `TRUE`, divide each period's ratio
-#'   and each lag's ratio by the exposure-weighted portfolio mean of its period.
+#' @param calendar_normalization Logical (`FALSE` / `TRUE`) or one of `"none"`,
+#'   `"training_only"`, `"retrospective"`. `TRUE` / `"training_only"` fits
+#'   period means strictly from training rows and reuses them for known periods
+#'   (requiring explicit `period_means` for non-training or future periods);
+#'   `"retrospective"` explicitly enables Morris (2026, Section 3.1) Option B
+#'   across all rows in the panel.
 #' @param exposure_bands Number of account-size exposure bands (default `3`,
 #'   terciles `Small`, `Mid`, `Large`).
+#' @param period_means Optional named numeric vector of explicit period
+#'   normalisers (names are integer periods) extending or overriding fitted
+#'   means when `calendar_normalization` is active. Required for unseen/future
+#'   periods in `experience_panel_new()` and non-training periods in
+#'   `"training_only"` mode.
 #' @param panel An `experience_panel` returned by `experience_panel()`.
-#' @param period_means Optional named numeric vector of period normalisers
-#'   (names are periods) when scoring new rows under `calendar_normalization`.
 #' @param decay Scalar temporal decay parameter in `[0, 1]`.
 #' @returns `experience_panel()` and `experience_panel_new()` return an object
 #'   of class `experience_panel` containing the aligned lag matrices, lookback
-#'   features, training-standardised covariates, exposure-band labels and
-#'   `standardization`. `ewma_experience()` returns a numeric vector.
+#'   features (`cv` is `NaN` for `< 2` positive-exposure lags, including
+#'   retained one-lag rows), training-standardised covariates, exposure-band
+#'   labels and `standardization`. `ewma_experience()` returns a numeric vector.
 #' @export
 #' @examples
 #' panel <- experience_panel(
@@ -94,18 +171,22 @@
 experience_panel <- function(accounts, periods, exposure, values, is_train,
                              input = c("ratio", "amount", "count"),
                              max_lags = 7, calendar_normalization = FALSE,
-                             exposure_bands = 3) {
+                             exposure_bands = 3, period_means = NULL) {
   input <- match.arg(input)
+  cal_mode <- .check_calendar_normalization(calendar_normalization)
+  pm <- .unpack_period_means(period_means)
   ptr <- rust_result(experience_panel_rust(
-    as.character(accounts),
+    .check_char_vec(accounts, "accounts"),
     as.double(periods),
     as.double(exposure),
     as.double(values),
     as.logical(is_train),
     input,
-    as.double(max_lags),
-    isTRUE(calendar_normalization),
-    as.double(exposure_bands)
+    .check_scalar_num(max_lags, "max_lags"),
+    cal_mode,
+    .check_scalar_num(exposure_bands, "exposure_bands"),
+    pm$periods,
+    pm$values
   ))
   .format_panel_out(ptr)
 }
@@ -118,23 +199,15 @@ experience_panel_new <- function(panel, accounts, periods, exposure, values,
     stop("panel must be an experience_panel from experience_panel()", call. = FALSE)
   }
   input_str <- if (is.null(input)) "" else match.arg(input, c("ratio", "amount", "count"))
-  pm_periods <- double()
-  pm_values <- double()
-  if (!is.null(period_means)) {
-    if (is.null(names(period_means))) {
-      stop("period_means must be a named numeric vector keyed by period", call. = FALSE)
-    }
-    pm_periods <- as.double(names(period_means))
-    pm_values <- as.double(period_means)
-  }
+  pm <- .unpack_period_means(period_means)
   ptr <- rust_result(panel$.ptr$score_new(
-    as.character(accounts),
+    .check_char_vec(accounts, "accounts"),
     as.double(periods),
     as.double(exposure),
     as.double(values),
     input_str,
-    pm_periods,
-    pm_values
+    pm$periods,
+    pm$values
   ))
   .format_panel_out(ptr)
 }
@@ -145,7 +218,7 @@ ewma_experience <- function(panel, decay) {
   if (!inherits(panel, "experience_panel")) {
     stop("panel must be an experience_panel from experience_panel()", call. = FALSE)
   }
-  rust_result(panel$.ptr$ewma_experience(as.double(decay)))
+  rust_result(panel$.ptr$ewma_experience(.check_scalar_num(decay, "decay")))
 }
 
 #' Held-out scoring, calibration slope and historical signal check
@@ -200,7 +273,7 @@ weighted_mse <- function(actual, predicted, exposure, scale = c("ratio", "log"))
 #' @rdname weighted_mse
 #' @export
 calibration_slope <- function(actual, predicted, exposure, bands = NULL) {
-  b <- if (is.null(bands)) character() else as.character(bands)
+  b <- if (is.null(bands)) character() else .check_char_vec(bands, "bands")
   r <- rust_result(calibration_slope_rust(
     as.double(actual),
     as.double(predicted),
@@ -215,18 +288,18 @@ calibration_slope <- function(actual, predicted, exposure, bands = NULL) {
 score_predictions <- function(accounts, actual, predicted, exposure,
                               bands = NULL, reference = NULL,
                               n_draws = 2000, level = 0.90, seed = 0) {
-  b <- if (is.null(bands)) character() else as.character(bands)
+  b <- if (is.null(bands)) character() else .check_char_vec(bands, "bands")
   ref <- if (is.null(reference)) double() else as.double(reference)
   rust_result(score_predictions_rust(
-    as.character(accounts),
+    .check_char_vec(accounts, "accounts"),
     as.double(actual),
     as.double(predicted),
     as.double(exposure),
     b,
     ref,
-    as.double(n_draws),
-    as.double(level),
-    as.double(seed)
+    .check_scalar_num(n_draws, "n_draws"),
+    .check_scalar_num(level, "level"),
+    .check_scalar_num(seed, "seed")
   ))
 }
 
@@ -236,6 +309,6 @@ signal_check <- function(panel, training_only = TRUE) {
   if (!inherits(panel, "experience_panel")) {
     stop("panel must be an experience_panel from experience_panel()", call. = FALSE)
   }
-  r <- rust_result(panel$.ptr$signal_check(isTRUE(training_only)))
+  r <- rust_result(panel$.ptr$signal_check(.check_flag(training_only, "training_only")))
   list(overall = r$overall, by_band = .band_rows_df(r$by_band))
 }

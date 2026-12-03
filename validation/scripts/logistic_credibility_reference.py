@@ -273,7 +273,9 @@ def main() -> None:
     add("synthetic_raw", "tercile_break", "0", float(raw["breaks"][0]))
     add("synthetic_raw", "tercile_break", "1", float(raw["breaks"][1]))
     # Unseen account Z_NEW (2003: E=800, loss=560; 2004: E=820, loss=615)
-    z_mean_e = 0.5 * (800.0 + 820.0)
+    # As-of mean exposure: 800 at 2003 (no future leakage), (800 + 820)/2 at 2004.
+    z_mean_e_2003 = 800.0
+    z_mean_e_2004 = 0.5 * (800.0 + 820.0)
     add(
         "synthetic_raw",
         "unseen_log_exposure_std",
@@ -289,8 +291,14 @@ def main() -> None:
     add(
         "synthetic_raw",
         "unseen_log_ame_std",
+        "Z_NEW:2003",
+        (math.log(z_mean_e_2003) - raw["log_ame_mean"]) / raw["log_ame_sd"],
+    )
+    add(
+        "synthetic_raw",
+        "unseen_log_ame_std",
         "Z_NEW:2004",
-        (math.log(z_mean_e) - raw["log_ame_mean"]) / raw["log_ame_sd"],
+        (math.log(z_mean_e_2004) - raw["log_ame_mean"]) / raw["log_ame_sd"],
     )
 
     # Calendar-normalized checks

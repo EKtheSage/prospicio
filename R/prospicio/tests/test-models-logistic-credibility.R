@@ -68,8 +68,9 @@ stopifnot(is.nan(panel$log_exposure_std[5]))
 stopifnot(panel$lookback_exposure[6] == 0)
 stopifnot(is.nan(panel$log_lookback_exposure_std[6]))
 
-# One-lag observation (C, 2003) at row 11.
+# One-lag observation (C, 2003) at row 11 is retained with cv = NaN (<2 lags).
 stopifnot(panel$lag_count[11] == 1)
+stopifnot(is.nan(panel$cv[11]), is.nan(panel$cv_std[11]))
 near(panel$past_average[11], ref(case = "synthetic_raw", quantity = "past_average", arg = "C:2003"), rel = 1e-11)
 
 # Training-only standardization & tercile breaks.
@@ -78,20 +79,31 @@ near(panel$standardization$log_lookback_exposure$sd, ref(case = "synthetic_raw",
 near(panel$standardization$exposure_band_breaks[1], ref(case = "synthetic_raw", quantity = "tercile_break", arg = "0"), rel = 1e-11)
 near(panel$standardization$exposure_band_breaks[2], ref(case = "synthetic_raw", quantity = "tercile_break", arg = "1"), rel = 1e-11)
 
-# Unseen account scoring using frozen training standardization.
+# Unseen account scoring using frozen training standardization (as-of each period).
 unseen <- experience_panel_new(panel, c("Z_NEW", "Z_NEW"), c(2003, 2004), c(800, 820), c(560, 615))
 stopifnot(all(!unseen$is_train))
 near(unseen$log_exposure_std[2], ref(case = "synthetic_raw", quantity = "unseen_log_exposure_std", arg = "Z_NEW:2004"), rel = 1e-11)
 near(unseen$log_lookback_exposure_std[2], ref(case = "synthetic_raw", quantity = "unseen_log_lookback_std", arg = "Z_NEW:2004"), rel = 1e-11)
+near(unseen$log_account_mean_exposure_std[1], ref(case = "synthetic_raw", quantity = "unseen_log_ame_std", arg = "Z_NEW:2003"), rel = 1e-11)
 near(unseen$log_account_mean_exposure_std[2], ref(case = "synthetic_raw", quantity = "unseen_log_ame_std", arg = "Z_NEW:2004"), rel = 1e-11)
 
-# Calendar normalization & signal check.
+# Calendar normalization (explicit retrospective mode) & signal check.
 cal <- experience_panel(
   accounts, periods, exposure, amounts, is_train,
-  input = "amount", max_lags = 4, calendar_normalization = TRUE, exposure_bands = 3
+  input = "amount", max_lags = 4, calendar_normalization = "retrospective", exposure_bands = 3
 )
+stopifnot(cal$calendar_normalization == "retrospective")
 near(cal$period_means[["2003"]], ref(case = "synthetic_cal", quantity = "period_mean", arg = "2003"), rel = 1e-11)
 near(cal$past_average[3], ref(case = "synthetic_cal", quantity = "past_average", arg = "A:2003"), rel = 1e-11)
+
+# Default calendar_normalization = TRUE is training-only and rejects non-training periods without explicit period_means.
+expect_error_like(
+  experience_panel(
+    accounts, periods, exposure, amounts, is_train,
+    input = "amount", max_lags = 4, calendar_normalization = TRUE, exposure_bands = 3
+  ),
+  "missing period mean"
+)
 
 sig <- signal_check(cal, training_only = TRUE)
 near(sig$overall$slope, ref(case = "synthetic_cal", quantity = "signal_slope", arg = "overall"), rel = 1e-11)
@@ -136,5 +148,76 @@ expect_error_like(
   "whole"
 )
 expect_error_like(weighted_mse(c(0, 0.5), c(0.5, 0.5), c(1, 1), "log"), "positive")
+
+# Strict NA rejection on logical switches (no silent isTRUE(NA) -> FALSE fallback).
+expect_error_like(signal_check(cal, training_only = NA), "logical")
+expect_error_like(signal_check(cal, training_only = c(TRUE, FALSE)), "logical")
+expect_error_like(
+  experience_panel(c("A", "B"), c(2020, 2020), c(10, 20), c(0.5, 0.6), c(TRUE, TRUE), calendar_normalization = NA),
+  "calendar_normalization"
+)
+sig_train <- signal_check(cal, training_only = TRUE)
+sig_all <- signal_check(cal, training_only = FALSE)
+stopifnot(sig_all$overall$n_obs > sig_train$overall$n_obs)
+
+# Constant predictor 0.1 -> NaN slope/intercept/R^2 and 0 valid bootstrap draws.
+cal_const <- calibration_slope(c(1, 2, 4), rep(0.1, 3), rep(1, 3))
+stopifnot(is.nan(cal_const$overall$slope), is.nan(cal_const$overall$intercept), is.nan(cal_const$overall$r_squared))
+sc_const <- score_predictions(c("A", "B", "C"), c(1, 2, 4), rep(0.1, 3), rep(1, 3), n_draws = 100, seed = 42)
+stopifnot(
+  is.nan(sc_const$overall$calibration_slope$estimate),
+  sc_const$overall$calibration_slope$valid_draws == 0,
+  is.nan(sc_const$overall$calibration_slope$lower),
+  is.nan(sc_const$overall$calibration_slope$upper),
+  sc_const$overall$wmse$valid_draws == 100
+)
+
+# Constant actual [0.7]*3 with [10, 3, 20] -> NaN Gini and 0 valid draws in both row orders.
+sc_g1 <- score_predictions(c("A", "A", "B"), rep(0.7, 3), c(1, 2, 3), c(10, 3, 20), n_draws = 200, seed = 48)
+sc_g2 <- score_predictions(c("A", "A", "B"), rep(0.7, 3), c(2, 1, 3), c(3, 10, 20), n_draws = 200, seed = 48)
+for (sc in list(sc_g1, sc_g2)) {
+  stopifnot(
+    is.nan(sc$overall$normalized_gini$estimate),
+    sc$overall$normalized_gini$valid_draws == 0,
+    is.nan(sc$overall$normalized_gini$lower),
+    is.nan(sc$overall$normalized_gini$upper),
+    sc$overall$wmse$valid_draws == 200,
+    sc$overall$calibration_slope$estimate == 0
+  )
+}
+
+# Unseen-account as-of fallback (no future leakage).
+tr_u <- experience_panel(c("A", "B", "C"), c(1, 1, 1), c(1, 10, 100), c(0.5, 0.6, 0.7), c(TRUE, TRUE, TRUE))
+z1 <- experience_panel_new(tr_u, "Z", 1, 2, 0.5)
+z12 <- experience_panel_new(tr_u, c("Z", "Z"), c(1, 2), c(2, 200), c(0.5, 0.6))
+stopifnot(z1$account_mean_exposure == 2, z1$exposure_band_labels == "Small")
+stopifnot(identical(z12$account_mean_exposure, c(2, 101)), identical(z12$exposure_band_labels, c("Small", "Large")))
+
+# Training-only calendar normalization: mixed mask & known-year reuse & explicit future mean.
+pm1 <- experience_panel(c("T", "H"), c(2020, 2020), c(100, 100), c(0.2, 0.8), c(TRUE, FALSE), calendar_normalization = TRUE)
+pm2 <- experience_panel(c("T", "H"), c(2020, 2020), c(100, 100), c(0.2, 8.0), c(TRUE, FALSE), calendar_normalization = TRUE)
+near(pm1$period_means[["2020"]], 0.2, abs = 1e-15)
+near(pm2$period_means[["2020"]], 0.2, abs = 1e-15)
+near(pm1$response[1], 1.0, abs = 1e-15)
+near(pm2$response[1], 1.0, abs = 1e-15)
+
+kn <- experience_panel(c("T1", "T2"), c(2020, 2020), c(100, 100), c(0.4, 0.6), c(TRUE, TRUE), calendar_normalization = TRUE)
+s_one <- experience_panel_new(kn, "Z1", 2020, 50, 0.2)
+s_two <- experience_panel_new(kn, "Z2", 2020, 50, 0.8)
+s_bat <- experience_panel_new(kn, c("Z1", "Z2"), c(2020, 2020), c(50, 50), c(0.2, 0.8))
+near(s_one$response[1], 0.4, abs = 1e-15)
+near(s_two$response[1], 1.6, abs = 1e-15)
+near(s_bat$response[1], 0.4, abs = 1e-15)
+near(s_bat$response[2], 1.6, abs = 1e-15)
+expect_error_like(experience_panel_new(kn, "Z1", 2021, 50, 0.6), "missing period mean")
+s_fut <- experience_panel_new(kn, c("Z1", "Z1"), c(2020, 2021), c(50, 50), c(0.2, 0.6), period_means = c("2021" = 0.75))
+near(s_fut$response[1], 0.4, abs = 1e-15)
+near(s_fut$response[2], 0.8, abs = 1e-15)
+
+# Constant training feature -> sd == 0 and NaN standardization in train and score_new.
+cp6 <- experience_panel(c("A", "B", "C"), c(2020, 2020, 2020), c(6, 6, 6), c(0.5, 0.6, 0.7), c(TRUE, TRUE, TRUE))
+stopifnot(cp6$standardization$log_exposure$sd == 0, all(is.nan(cp6$log_exposure_std)))
+cp6_new <- experience_panel_new(cp6, "Z", 2021, 12, 0.5)
+stopifnot(is.nan(cp6_new$log_exposure_std[1]))
 
 cat("models_logistic_credibility R tests passed\n")

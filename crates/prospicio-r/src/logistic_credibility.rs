@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_glm::logistic_credibility::{
-    BandCalibrationSlope, BandScore, BootstrapInterval, CalibrationReport, ExperienceInput,
-    ExperiencePanel, ExperiencePanelOptions, FeatureScale, HeldOutScore, MseScale,
+    BandCalibrationSlope, BandScore, BootstrapInterval, CalendarNormalization, CalibrationReport,
+    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, FeatureScale, HeldOutScore, MseScale,
     PanelStandardization, SignalBand, SignalCheck, calibration_slope as core_calibration_slope,
     score_predictions as core_score_predictions, signal_check as core_signal_check,
     weighted_mse as core_weighted_mse,
@@ -22,6 +22,13 @@ fn parse_input(name: &str) -> Result<ExperienceInput> {
         .iter()
         .find_map(|&(k, v)| (k == name).then_some(v))
         .ok_or_else(|| unknown_name("input", name, ExperienceInput::NAMES))
+}
+
+fn parse_calendar_normalization(name: &str) -> Result<CalendarNormalization> {
+    CalendarNormalization::NAMES
+        .iter()
+        .find_map(|&(k, v)| (k == name).then_some(v))
+        .ok_or_else(|| unknown_name("calendar_normalization", name, CalendarNormalization::NAMES))
 }
 
 fn parse_scale(name: &str) -> Result<MseScale> {
@@ -53,6 +60,8 @@ fn scale_list(s: FeatureScale) -> List {
 fn standardization_list(s: &PanelStandardization) -> List {
     let acct_names: Vec<String> = s.account_mean_exposures.keys().cloned().collect();
     let acct_vals: Vec<f64> = s.account_mean_exposures.values().copied().collect();
+    let pm_keys: Vec<f64> = s.period_means.keys().map(|&k| k as f64).collect();
+    let pm_vals: Vec<f64> = s.period_means.values().copied().collect();
     list!(
         log_exposure = scale_list(s.log_exposure),
         log_lookback_exposure = scale_list(s.log_lookback_exposure),
@@ -65,7 +74,9 @@ fn standardization_list(s: &PanelStandardization) -> List {
         exposure_band_breaks = s.exposure_band_breaks.clone(),
         exposure_band_names = s.exposure_band_names.clone(),
         account_names = acct_names,
-        account_mean_exposures = acct_vals
+        account_mean_exposures = acct_vals,
+        period_mean_periods = pm_keys,
+        period_mean_values = pm_vals
     )
 }
 
@@ -171,7 +182,7 @@ fn panel_values_list(p: &ExperiencePanel) -> List {
         n_rows = n as f64,
         max_lags = w as f64,
         input = p.input().name().to_string(),
-        calendar_normalization = p.calendar_normalization(),
+        calendar_normalization = p.calendar_normalization().name().to_string(),
         accounts = p.accounts().to_vec(),
         periods = p.periods().iter().map(|&v| v as f64).collect::<Vec<f64>>(),
         exposure = p.exposure().to_vec(),
@@ -297,8 +308,10 @@ fn experience_panel_rust(
     is_train: Logicals,
     input: &str,
     max_lags: f64,
-    calendar_normalization: bool,
+    calendar_normalization: &str,
     exposure_bands: f64,
+    period_mean_periods: &[f64],
+    period_mean_values: &[f64],
 ) -> Result<ExperiencePanelPtr> {
     let periods = periods_from(periods)?;
     let train_vec: Vec<bool> = is_train
@@ -312,12 +325,35 @@ fn experience_panel_rust(
         })
         .collect::<Result<_>>()?;
     let kind = parse_input(input)?;
+    let cal_mode = parse_calendar_normalization(calendar_normalization)?;
+    let pm = if period_mean_periods.is_empty() && period_mean_values.is_empty() {
+        None
+    } else {
+        if period_mean_periods.len() != period_mean_values.len() {
+            return Err(Error::Other(
+                "period_means periods and values must have the same length".into(),
+            ));
+        }
+        let keys = periods_from(period_mean_periods)?;
+        let mut map = BTreeMap::new();
+        for (k, &v) in keys.into_iter().zip(period_mean_values) {
+            map.insert(k, v);
+        }
+        Some(map)
+    };
     let opts = ExperiencePanelOptions::new()
         .max_lags(whole(max_lags, "max_lags")? as usize)
-        .calendar_normalization(calendar_normalization)
+        .calendar_normalization(cal_mode)
         .exposure_bands(whole(exposure_bands, "exposure_bands")? as usize);
-    let inner = ExperiencePanel::new(
-        &accounts, &periods, exposure, values, kind, &train_vec, opts,
+    let inner = ExperiencePanel::new_with_period_means(
+        &accounts,
+        &periods,
+        exposure,
+        values,
+        kind,
+        &train_vec,
+        opts,
+        pm.as_ref(),
     )
     .map_err(to_r)?;
     Ok(ExperiencePanelPtr { inner })

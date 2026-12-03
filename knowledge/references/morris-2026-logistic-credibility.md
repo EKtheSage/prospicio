@@ -32,8 +32,10 @@ sources:
   Morris's comparator yields `K = 17,547.46` (Small `576.98`, Mid `9,162.53`,
   Large `51,359.79`), test `wMSE = 10.972e-3`, `log-wMSE = 48.782e-3`,
   normalised Gini `69.61%`, overall calibration slope `1.085`, and Small
-  calibration slope `4.003` (90% account-level bootstrap CI matching the
-  paper's `[2.5, 4.9]`).[^paper][^script]
+  calibration slope `4.003` (with `StreamRng::new(48, 0)`, 2,000 account-level
+  draws, `level = 0.90`, Type 7 percentiles: observed 90% CI `[2.61402,
+  4.96291]`, rounding `[2.6, 5.0]`, close to the paper's printed `[2.5,
+  4.9]`).[^paper][^script]
 
 # Measured discrepancies between paper and companion code
 
@@ -56,17 +58,22 @@ sources:
   cross-company ties, tie-grouped `normalized_gini` matches Table 3 to the
   printed digit: Last Year `75.13%` (paper `75.1%`) and B-S standard `69.61%`
   (paper `69.6%`).[^paper][^repo][^script]
-* **Historical signal check `R²` (Section 3.2, Figure 10).** Using the paper's
-  stated exposure-weighted past average `past_lr_rel` (`λ = 1` EWMA) in
-  exposure-weighted OLS on training rows (AY 2001–2005) gives `Small`: slope
-  `1.2554`, `R² = 0.3669`; `Mid`: slope `0.6099`, `R² = 0.2265`; `Large`: slope
-  `0.5566`, `R² = 0.1769` (and lag-1 alone gives `R² = 0.2973 / 0.1481 /
-  0.4258`, matching the paper's lag-1 `0.15` for Mid and `0.43` for Large).
-  The paper's printed Large pooled `R² = 0.12` (and Small `0.32`) instead
-  matches an unweighted simple average of past `lr_rel` (`Small R² = 0.3213`,
-  `Mid R² = 0.2391`, `Large R² = 0.1154`). `signal_check` implements the
-  exposure-weighted past average (`past_average`) consistent with `λ = 1` EWMA
-  and does not coerce to the unweighted figure.[^paper][^script]
+* **Historical signal check `R²` (Section 3.2 and Figure 10, PDF p. 24).**
+  Source figures in `arXiv:2606.08692v2` report two separate quantities:
+  Figure 10 (p. 24) labels the three exposure terciles as `Small` slope `1.45` /
+  `R² = 0.446`, `Mid` slope `0.59` / `R² = 0.198`, `Large` slope `0.46` /
+  `R² = 0.117`, whereas Section 3.2's text cites lag-1 `R²` values `0.32`
+  (Small), `0.15` (Mid) and `0.43` (Large). Measured independently on
+  `cas-schedule-p==2026.6.13` training rows (AY 2001–2005):
+  (i) exposure-weighted `past_average` (`λ = 1` EWMA, implemented by
+  `signal_check`) gives `Small` slope `1.2554` / `R² = 0.3669`, `Mid` slope
+  `0.6099` / `R² = 0.2265`, `Large` slope `0.5566` / `R² = 0.1769`;
+  (ii) lag-1 alone (`lr_lag1`) gives `R² = 0.2973` (Small), `0.1481` (Mid),
+  `0.4258` (Large);
+  (iii) an unweighted simple mean of past `lr_rel` gives `R² = 0.321312`
+  (Small), `0.239124` (Mid), `0.115365` (Large) and does not reproduce Figure
+  10's labels. `signal_check` implements the stated exposure-weighted `λ = 1`
+  past average and reports measured figures directly without coercion.[^paper][^script]
 * **Positional `lag()` vs time-aligned lags.** `R/01_data.R` and
   `python/credibility.py` shift sorted rows by position and drop rows with fewer
   than 3 lags (`!is.na(lr_lag3)`). `ExperiencePanel` uses strictly time-aligned

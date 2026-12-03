@@ -257,7 +257,7 @@ excess_pattern_rust <- function(triangle, column, attachment, limit, kind, ultim
 
 expectreg_fit_design <- function(x, names, y, offset, weights, tau, lambda, penalty) rust_native_result(.Call(wrap__expectreg_fit_design, x, names, y, offset, weights, tau, lambda, penalty))
 
-experience_panel_rust <- function(accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands) rust_native_result(.Call(wrap__experience_panel_rust, accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands))
+experience_panel_rust <- function(accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands, period_mean_periods, period_mean_values) rust_native_result(.Call(wrap__experience_panel_rust, accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands, period_mean_periods, period_mean_values))
 
 experience_ratio_modification_rust <- function(subject_loss_cost, unreported_share, detrend_factor, year, loss, alae, maximum_single_limit, expected_ratio, credibility) rust_native_result(.Call(wrap__experience_ratio_modification_rust, subject_loss_cost, unreported_share, detrend_factor, year, loss, alae, maximum_single_limit, expected_ratio, credibility))
 
