@@ -1024,6 +1024,9 @@ fn part_index(part: &str) -> usize {
 /// data in another row order differs only by the rounding of sums.
 const ROW_TOLERANCE: f64 = 1e-9;
 
+/// The name of the dispersion slope on centred `ln E`.
+const SHAPE_SLOPE: &str = "log_shape.log_exposure";
+
 fn close(x: f64, y: f64) -> bool {
     x == y || (x.is_nan() && y.is_nan()) || (x - y).abs() <= ROW_TOLERANCE * x.abs().max(y.abs())
 }
@@ -1146,7 +1149,26 @@ impl LogisticCredibilityFit {
                 used[slot] = true;
             }
         }
+        if let Some(value) = self.fixed_at(SHAPE_SLOPE)
+            && value != 0.0
+            && !self.shape_slope_moves()
+        {
+            zero_offsets.insert(SHAPE_SLOPE.to_string());
+        }
         (used, bands, zero_offsets)
+    }
+
+    /// Whether the dispersion slope's design entry `ln E - m` (with `m` the
+    /// training mean of `ln E`, the centre of the dispersion predictor) is
+    /// other than exactly 0 on some estimation row: whether the slope can
+    /// change any row's shape. With every estimation row at the same
+    /// exposure the entry is 0 throughout and the slope is no direction of
+    /// the likelihood.
+    fn shape_slope_moves(&self) -> bool {
+        let centre = self.standardization.log_exposure.mean;
+        self.estimation
+            .iter()
+            .any(|r| moves(r.exposure.ln() - centre))
     }
 
     /// Whether a part's coefficients can move the mean of an estimation row
@@ -1344,6 +1366,15 @@ impl LogisticCredibilityFit {
                     "the {prefix} design has a free intercept and a free column for every exposure band"
                 ));
             }
+        }
+        if self.model.dispersion == Dispersion::ByExposure
+            && self.names.iter().any(|n| n == SHAPE_SLOPE)
+            && self.fixed_at(SHAPE_SLOPE).is_none()
+            && !self.shape_slope_moves()
+        {
+            return Some(format!(
+                "{SHAPE_SLOPE} is free but every estimation row has the same exposure, so its centred design                  entry ln E - m is 0 on every row and it moves no shape"
+            ));
         }
         None
     }
@@ -3427,6 +3458,17 @@ impl LogisticCredibilityFit {
         ) {
             return refuse(why);
         }
+        if (full_model.dispersion == Dispersion::ByExposure
+            || sub_model.dispersion == Dispersion::ByExposure)
+            && !close(
+                self.standardization.log_exposure.mean,
+                restricted.standardization.log_exposure.mean,
+            )
+        {
+            return refuse(
+                "the fits centre the dispersion predictor at different means of ln E".into(),
+            );
+        }
         if full_model.blend != sub_model.blend {
             return refuse("the fits blend differently, so the models are not nested".into());
         }
@@ -4022,9 +4064,28 @@ impl LogisticCredibilityFit {
     /// `ℓ_p` the log-likelihood maximised over the other parameters (Morris
     /// 2026, Section 2.3: Hessian intervals fail near the bounds of `λ`).
     /// Each point is a refit with `name` fixed, warm-started from the
-    /// neighbouring point and from the fit, so it can be slow. An end that
-    /// the profile does not cross before the parameter's bound is the bound,
-    /// flagged open. `panel` must be the fit's training panel.
+    /// neighbouring point and from the fit, so it can be slow.
+    ///
+    /// The search steps out from the estimate on each side (from the model
+    /// standard error, else 0.25, doubling) until the profile falls below
+    /// the threshold, then bisects; the end is the first crossing outwards,
+    /// so a profile that crosses more than once is reported at its inner
+    /// crossing. An end is open when the profile does not cross: on a
+    /// finite bound the end is the bound; on an unbounded side the search
+    /// stops at `|v - estimate| = 1e6 (1 + |estimate|)` and the end is
+    /// `±∞` (the data do not bound the parameter within that range). A
+    /// refit that decides a crossing (its log-likelihood below the
+    /// threshold) must converge, since a refit stopped early only bounds the
+    /// profile from below; otherwise the interval is refused. A refit above
+    /// the threshold shows the point inside whether it converged or not.
+    ///
+    /// `panel` must be the fit's training panel: the same lags, calendar
+    /// normalisation and standardisation (training means, bands and period
+    /// means), and the same estimation rows with the same responses (so,
+    /// with the exposures, the same claim counts of a count panel),
+    /// exposures, case weights, fixed complements, histories, standardised
+    /// features and bands, and the same log-likelihood at the fitted
+    /// parameters.
     ///
     /// Refused for a fit with priors (a profile posterior is not a
     /// likelihood interval), a fit that did not converge, and a fixed or
@@ -4061,14 +4122,31 @@ impl LogisticCredibilityFit {
         if self.fixed_mask[j] {
             return refuse(format!("{name:?} is fixed, not estimated"));
         }
+        let not_training = |why: &str| -> Result<ProfileInterval> {
+            refuse(format!("the panel is not the fit's training panel: {why}"))
+        };
+        if panel.max_lags() != self.max_lags {
+            return not_training("its max_lags differs");
+        }
+        if panel.calendar_normalization() != self.calendar_normalization {
+            return not_training("its calendar normalisation differs");
+        }
+        if !same_standardization(panel.standardization(), &self.standardization) {
+            return not_training(
+                "its standardisation (training means, bands and period means) differs",
+            );
+        }
         let base = self.model.objective(panel)?;
+        let components = self.model.components_with(panel, &self.params, None)?;
+        let rows = estimation_rows(panel, &base, &components);
+        if let Some(why) = row_mismatch(&self.estimation, &rows, [true; 7], true, true) {
+            return not_training(&why);
+        }
         let at_fit = base.log_likelihood(&self.params, None, None);
         if base.rows.len() != self.n_obs
             || (at_fit - self.log_likelihood).abs() > 1e-8 * (1.0 + self.log_likelihood.abs())
         {
-            return refuse(
-                "the panel is not the fit's training panel (its log-likelihood at the fitted parameters differs)".into(),
-            );
+            return not_training("its log-likelihood at the fitted parameters differs");
         }
         let crit = {
             let z = norm_quantile((1.0 + level) / 2.0);
@@ -4076,25 +4154,39 @@ impl LogisticCredibilityFit {
         };
         let target = self.log_likelihood - crit;
         let mut evaluations = 0;
-        // Profile log-likelihood at `v`, warm-started from `warm`; returns
-        // the value and the full parameter vector at the optimum.
-        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>)> {
+        // Profile log-likelihood at `v`, warm-started from `warm`: the best
+        // refit's value, its full parameter vector and whether it converged.
+        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>, bool)> {
             let model = self.model.clone().fix(name, v);
             let obj = model.objective(panel)?;
-            let mut best: Option<(f64, Vec<f64>)> = None;
+            let mut best: Option<(f64, Vec<f64>, bool)> = None;
             for start in [warm, self.params.as_slice()] {
                 let free_x: Vec<f64> = obj.free.iter().map(|&k| start[k]).collect();
                 let m = minimize_box(&obj, &free_x, model.tolerance, model.max_iterations);
                 evaluations += 1;
                 let theta = obj.expand(&m.x);
                 let ll = obj.log_likelihood(&theta, None, None);
-                if ll.is_finite() && best.as_ref().is_none_or(|(b, _)| ll > *b) {
-                    best = Some((ll, theta));
+                if ll.is_finite() && best.as_ref().is_none_or(|(b, _, _)| ll > *b) {
+                    best = Some((ll, theta, m.converged));
                 }
             }
             best.ok_or_else(|| {
                 Error::Data(format!("profile interval: no finite refit at {name} = {v}"))
             })
+        };
+        // Whether a point lies outside the interval; a point below the
+        // threshold must come from a converged refit.
+        let outside = |ll: f64, converged: bool, v: f64| -> Result<bool> {
+            if ll >= target {
+                return Ok(false);
+            }
+            if !converged {
+                return Err(Error::Data(format!(
+                    "profile interval: the refit with {name} = {v} did not converge, so whether the \
+                     profile crosses there is not established"
+                )));
+            }
+            Ok(true)
         };
         let estimate = self.params[j];
         let (lo_b, hi_b) = (self.lower[j], self.upper[j]);
@@ -4104,47 +4196,55 @@ impl LogisticCredibilityFit {
         } else {
             0.25
         };
+        let reach = 1e6 * (1.0 + estimate.abs());
         let mut ends = [(estimate, true), (estimate, true)];
         for (side, dir) in [(0usize, -1.0f64), (1, 1.0)] {
             let bound = if dir < 0.0 { lo_b } else { hi_b };
-            if (estimate - bound).abs() <= 1e-9 * (1.0 + bound.abs()) {
+            let finite = bound.is_finite();
+            if finite && (estimate - bound).abs() <= 1e-9 * (1.0 + bound.abs()) {
                 ends[side] = (bound, true);
                 continue;
             }
             let (mut inside, mut warm) = (estimate, self.params.clone());
             let mut step = step0;
             let mut found = None;
-            for _ in 0..60 {
+            let mut at_bound = false;
+            loop {
                 let mut v = inside + dir * step;
-                let hit_bound = if dir < 0.0 { v <= bound } else { v >= bound };
+                let hit_bound = finite && if dir < 0.0 { v <= bound } else { v >= bound };
                 if hit_bound {
                     v = bound;
                 }
-                let (ll, theta) = profile(v, &warm)?;
-                if ll < target {
+                let (ll, theta, converged) = profile(v, &warm)?;
+                if outside(ll, converged, v)? {
                     found = Some(v);
-                    break;
-                }
-                if hit_bound {
                     break;
                 }
                 inside = v;
                 warm = theta;
+                if hit_bound {
+                    at_bound = true;
+                    break;
+                }
+                if (inside - estimate).abs() >= reach {
+                    break;
+                }
                 step *= 2.0;
             }
             ends[side] = match found {
-                None => (if bound.is_finite() { bound } else { inside }, true),
-                Some(outside) => {
+                None if at_bound => (bound, true),
+                None => (dir * f64::INFINITY, true),
+                Some(out) => {
                     // Bisection between the last point inside and the first
                     // outside.
-                    let (mut a, mut b) = (inside, outside);
-                    for _ in 0..60 {
+                    let (mut a, mut b) = (inside, out);
+                    for _ in 0..200 {
                         if (b - a).abs() <= 1e-7 * (1.0 + a.abs()) {
                             break;
                         }
                         let m = 0.5 * (a + b);
-                        let (ll, theta) = profile(m, &warm)?;
-                        if ll < target {
+                        let (ll, theta, converged) = profile(m, &warm)?;
+                        if outside(ll, converged, m)? {
                             b = m;
                         } else {
                             a = m;
