@@ -324,6 +324,49 @@ def test_likelihood_ratio_test_compares_what_defines_the_likelihoods():
         )
 
 
+def test_likelihood_ratio_test_imposes_fixed_constraints():
+    p = panel()
+    sd = p.standardization.log_lookback_exposure["sd"]
+    full = LogisticCredibility(n_starts=3).fit(p)
+    slope = LogisticCredibility(n_starts=3, fixed={"z.log_lookback_exposure": sd}).fit(p)
+    base = full.likelihood_ratio_test(slope)
+    # A band of another partition fixed at 0 is not read; fixed elsewhere or
+    # free, it is, and the partitions differ.
+    two = make_panel(bands=2)
+    band = "band:" + two.standardization.exposure_band_names[0]
+    z = ["intercept", "log_lookback_exposure", band]
+
+    def banded(value=None):
+        fixed = {"z.log_lookback_exposure": sd}
+        if value is not None:
+            fixed["z." + band] = value
+        return LogisticCredibility(n_starts=3, z_features=z, fixed=fixed).fit(two)
+
+    lr = full.likelihood_ratio_test(banded(0.0))
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(base["statistic"], rel=1e-6, abs=1e-6)
+    for value in (0.1, None):
+        with pytest.raises(ValueError, match="standardised features"):
+            full.likelihood_ratio_test(banded(value))
+    # A reference band fixed at 0 is not aliased: the same test as leaving it out.
+    lr_two = LogisticCredibility(
+        n_starts=3, decay_features=["intercept", "band:Mid", "band:Large"]
+    ).fit(p).likelihood_ratio_test(full)
+    three = ["intercept", "band:Small", "band:Mid", "band:Large"]
+    lr = LogisticCredibility(
+        n_starts=3, decay_features=three, fixed={"decay.band:Small": 0.0}
+    ).fit(p).likelihood_ratio_test(full)
+    assert lr_two["df"] == lr["df"] == 2
+    assert lr_two["statistic"] == pytest.approx(0.0029284, abs=1e-6)
+    assert lr["statistic"] == pytest.approx(lr_two["statistic"], rel=1e-6, abs=1e-6)
+    with pytest.raises(ValueError, match='fixes "decay.band:Small"'):
+        LogisticCredibility(
+            n_starts=3, decay_features=three, fixed={"decay.band:Small": 0.5}
+        ).fit(p).likelihood_ratio_test(full)
+    with pytest.raises(ValueError, match="full fit is aliased"):
+        LogisticCredibility(n_starts=3, decay_features=three).fit(p).likelihood_ratio_test(full)
+
+
 def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
     # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
     rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),

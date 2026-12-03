@@ -130,6 +130,40 @@ lr_bands <- logistic_credibility_lrt(
   full, logistic_credibility(mk(b = 2L), n_starts = 3, fixed = c(z.log_lookback_exposure = s$sd))
 )
 near(lr_bands$statistic, lr$statistic, rel = 1e-6, abs = 1e-6)
+# Fixed constraints first: a band of another partition fixed at 0 is not
+# read, and a reference band fixed at 0 does not alias.
+two <- mk(b = 2L)
+band <- paste0("band:", two$standardization$exposure_band_names[1])
+banded <- function(value = NULL) {
+  fixed <- c(z.log_lookback_exposure = s$sd)
+  if (!is.null(value)) fixed[[paste0("z.", band)]] <- value
+  logistic_credibility(two, n_starts = 3, z_features = c("intercept", "log_lookback_exposure", band),
+                       fixed = fixed)
+}
+lr_zero <- logistic_credibility_lrt(full, banded(0))
+stopifnot(lr_zero$df == 1)
+near(lr_zero$statistic, lr$statistic, rel = 1e-6, abs = 1e-6)
+expect_error_like(logistic_credibility_lrt(full, banded(0.1)), "standardised features")
+expect_error_like(logistic_credibility_lrt(full, banded()), "standardised features")
+three <- c("intercept", "band:Small", "band:Mid", "band:Large")
+lr_two <- logistic_credibility_lrt(
+  logistic_credibility(panel, n_starts = 3, decay_features = c("intercept", "band:Mid", "band:Large")), full
+)
+lr_ref <- logistic_credibility_lrt(
+  logistic_credibility(panel, n_starts = 3, decay_features = three, fixed = c(`decay.band:Small` = 0)), full
+)
+stopifnot(lr_two$df == 2, lr_ref$df == 2)
+near(lr_two$statistic, 0.0029284, rel = 0, abs = 1e-6)
+near(lr_ref$statistic, lr_two$statistic, rel = 1e-6, abs = 1e-6)
+expect_error_like(
+  logistic_credibility_lrt(logistic_credibility(panel, n_starts = 3, decay_features = three,
+                                                fixed = c(`decay.band:Small` = 0.5)), full),
+  "fixes \"decay.band:Small\""
+)
+expect_error_like(
+  logistic_credibility_lrt(logistic_credibility(panel, n_starts = 3, decay_features = three), full),
+  "full fit is aliased"
+)
 flat <- function(q, w = 1, fixed = NULL) {
   logistic_credibility(q, complement_features = "intercept", z_features = "intercept",
                        decay_features = NULL, weight_exponent = w, fixed = fixed, n_starts = 3)

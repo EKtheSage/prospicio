@@ -844,38 +844,99 @@ fn estimation_rows(panel: &ExperiencePanel, obj: &Objective<'_>) -> Vec<Estimati
     rows
 }
 
-/// Which standardised features (in `EstimationRow::features` order) and
-/// whether the exposure bands a model's designs read.
-fn used_inputs(model: &LogisticCredibility) -> ([bool; 7], bool) {
-    let mut used = [false; 7];
-    let mut bands = false;
-    let designs = [
-        match &model.complement {
-            Complement::LogLinear(d) => Some(d),
-            Complement::Fixed(_) => None,
-        },
-        Some(&model.z_features),
-        model.decay_features.as_ref(),
-    ];
-    for design in designs.into_iter().flatten() {
-        for feature in &design.features {
-            let slot = match feature {
-                CredibilityFeature::LogExposure => 0,
-                CredibilityFeature::LogLookbackExposure => 1,
-                CredibilityFeature::LagCount => 2,
-                CredibilityFeature::PriorPeriods => 3,
-                CredibilityFeature::Cv => 4,
-                CredibilityFeature::Period => 5,
-                CredibilityFeature::LogAccountMeanExposure => 6,
-                CredibilityFeature::ExposureBand(_) => {
-                    bands = true;
+/// A fit's designs with their parameter-name prefixes.
+fn designs(model: &LogisticCredibility) -> [(&'static str, Option<&FeatureDesign>); 3] {
+    [
+        (
+            "complement",
+            match &model.complement {
+                Complement::LogLinear(d) => Some(d),
+                Complement::Fixed(_) => None,
+            },
+        ),
+        ("z", Some(&model.z_features)),
+        ("decay", model.decay_features.as_ref()),
+    ]
+}
+
+impl LogisticCredibilityFit {
+    /// Whether the coefficient `name` is fixed (not estimated), and at what.
+    fn fixed_at(&self, name: &str) -> Option<f64> {
+        self.names
+            .iter()
+            .position(|n| n == name)
+            .filter(|&j| self.fixed_mask[j])
+            .map(|j| self.params[j])
+    }
+
+    /// Which standardised features (in `EstimationRow::features` order) and
+    /// whether the exposure bands this fit's likelihood reads: a column
+    /// whose coefficient is fixed at exactly 0 contributes nothing and is
+    /// not read; a free column, or one fixed elsewhere (an offset), is.
+    fn used_inputs(&self) -> ([bool; 7], bool) {
+        let band_names = &self.standardization.exposure_band_names;
+        let mut used = [false; 7];
+        let mut bands = false;
+        for (prefix, design) in designs(&self.model) {
+            let Some(design) = design else { continue };
+            for feature in &design.features {
+                let name = format!("{prefix}.{}", feature.name(band_names));
+                if self.fixed_at(&name) == Some(0.0) {
                     continue;
                 }
-            };
-            used[slot] = true;
+                let slot = match feature {
+                    CredibilityFeature::LogExposure => 0,
+                    CredibilityFeature::LogLookbackExposure => 1,
+                    CredibilityFeature::LagCount => 2,
+                    CredibilityFeature::PriorPeriods => 3,
+                    CredibilityFeature::Cv => 4,
+                    CredibilityFeature::Period => 5,
+                    CredibilityFeature::LogAccountMeanExposure => 6,
+                    CredibilityFeature::ExposureBand(_) => {
+                        bands = true;
+                        continue;
+                    }
+                };
+                used[slot] = true;
+            }
         }
+        (used, bands)
     }
-    (used, bands)
+
+    /// Why a design of this fit is aliased, if it is: a repeated column, or
+    /// a free intercept with a free column for every exposure band (when
+    /// every estimation row has a band). A column fixed at any value is an
+    /// offset, not a direction of the fit, so it does not alias.
+    fn aliased(&self) -> Option<String> {
+        let band_names = &self.standardization.exposure_band_names;
+        let rows_banded = self.estimation.iter().all(|r| r.band.is_some());
+        for (prefix, design) in designs(&self.model) {
+            let Some(design) = design else { continue };
+            let distinct: BTreeSet<String> =
+                design.features.iter().map(|f| f.name(band_names)).collect();
+            if distinct.len() != design.features.len() {
+                return Some(format!("the {prefix} design repeats a column"));
+            }
+            let free = |column: &str| self.fixed_at(&format!("{prefix}.{column}")).is_none();
+            let free_bands = design
+                .features
+                .iter()
+                .filter(|f| matches!(f, CredibilityFeature::ExposureBand(_)))
+                .filter(|f| free(&f.name(band_names)))
+                .count();
+            if design.intercept
+                && free("intercept")
+                && rows_banded
+                && !band_names.is_empty()
+                && free_bands == band_names.len()
+            {
+                return Some(format!(
+                    "the {prefix} design has a free intercept and a free column for every exposure band"
+                ));
+            }
+        }
+        None
+    }
 }
 
 /// Why two fits' estimation rows differ in what defines their likelihoods
@@ -2567,10 +2628,13 @@ impl LogisticCredibilityFit {
     ///   order, with the same responses, case weights (so the same `ω`),
     ///   fixed complements and histories, and the same values of the
     ///   standardised features and exposure bands that either model reads,
-    ///   to a relative `1e-9` (an unused feature or band partition may
-    ///   differ);
+    ///   to a relative `1e-9` (a feature or band partition that neither model
+    ///   reads may differ; a column whose coefficient is fixed at 0 is not
+    ///   read, one fixed elsewhere is an offset and is);
     /// - the same blend and complement kind, and no aliased design (a
-    ///   repeated column, or an intercept with every exposure band);
+    ///   repeated column, or a free intercept with a free column for every
+    ///   exposure band; a column fixed at any value is an offset and does
+    ///   not alias);
     /// - the whole restricted family lies in the full family. Each
     ///   restricted coefficient maps to the full coefficient of the same
     ///   column, or, for an intercept the full design lacks, to every column
@@ -2616,8 +2680,8 @@ impl LogisticCredibilityFit {
             }
         }
         let (full_model, sub_model) = (&self.model, &restricted.model);
-        let (mut used, mut bands) = used_inputs(full_model);
-        let (sub_used, sub_bands) = used_inputs(sub_model);
+        let (mut used, mut bands) = self.used_inputs();
+        let (sub_used, sub_bands) = restricted.used_inputs();
         for (u, v) in used.iter_mut().zip(sub_used) {
             *u |= v;
         }
@@ -2645,28 +2709,10 @@ impl LogisticCredibilityFit {
         let complete =
             |design: &FeatureDesign| rows_banded && n_bands > 0 && band_count(design) == n_bands;
         for (fit, label) in [(self, "full"), (restricted, "restricted")] {
-            let designs = [
-                (
-                    "complement",
-                    match &fit.model.complement {
-                        Complement::LogLinear(d) => Some(d),
-                        Complement::Fixed(_) => None,
-                    },
-                ),
-                ("Z", Some(&fit.model.z_features)),
-                ("decay", fit.model.decay_features.as_ref()),
-            ];
-            for (part, design) in designs {
-                let Some(design) = design else { continue };
-                let distinct: BTreeSet<String> =
-                    design.features.iter().map(|f| format!("{f:?}")).collect();
-                if distinct.len() != design.features.len() || (design.intercept && complete(design))
-                {
-                    return refuse(format!(
-                        "the {label} {part} design is aliased (a repeated column, or an intercept with every exposure band), \
-                         so its parameters and degrees of freedom are not identified"
-                    ));
-                }
+            if let Some(why) = fit.aliased() {
+                return refuse(format!(
+                    "the {label} fit is aliased ({why}), so its parameters and degrees of freedom are not identified"
+                ));
             }
         }
         // No decay against a decay design: `λ = 1` only as `logit λ → +∞`.

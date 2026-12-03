@@ -100,6 +100,14 @@ sources:
   complete band set) and refuses both, while a column fixed at 0, an
   unused band partition and equal exposures (statistic 4.172748, not
   weighted, at exposure 0.1 or 1 throughout) are accepted.[^test]
+* **Fixed constraints are imposed before inputs and aliasing are judged.**
+  A band column of another partition fixed at 0 leaves the log-likelihood
+  unchanged and is not read (the B-S slope test keeps 0.3344481 on 1 df),
+  and an intercept with the Small band fixed at 0 and Mid and Large free is
+  the same model as the intercept with Mid and Large: both give 0.0029284
+  on 2 df against the scalar decay. Counting declared columns refused both.
+  A band fixed elsewhere is still read, and a free intercept with every
+  band free is still refused as aliased.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

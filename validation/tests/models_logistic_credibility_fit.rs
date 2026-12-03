@@ -575,6 +575,87 @@ fn logistic_credibility_likelihood_ratio_test_checks_the_families_nest() {
     refused(&aliased, &full, "aliased");
 }
 
+/// Fixed constraints are imposed before inputs and aliasing are judged: a
+/// column fixed at 0 is not read, and a column fixed at any value is an
+/// offset that does not alias; equivalent parametrisations give the same
+/// statistic and `df`.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_imposes_fixed_constraints() {
+    let natural: Vec<usize> = (0..40).collect();
+    let panel = small_panel(&natural);
+    let full_model = LogisticCredibility::new().starts(3, 48);
+    let full = full_model.fit(&panel).unwrap();
+    let sd = panel.standardization().log_lookback_exposure.sd;
+    let slope = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&panel).unwrap();
+    let base = full.likelihood_ratio_test(&slope).unwrap();
+    let same = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + b.abs());
+
+    // A band column of another partition, fixed at 0, is not read.
+    let two_bands = small_panel_with(&natural, &SMALL_EXPOSURE, &SMALL_RATIOS, 2);
+    let first = &two_bands.standardization().exposure_band_names[0];
+    let banded_z = full_model.clone().z_features(FeatureDesign::new(
+        true,
+        vec![CredibilityFeature::LogLookbackExposure, CredibilityFeature::ExposureBand(0)],
+    ));
+    let band_name = format!("z.band:{first}");
+    let zero = banded_z
+        .clone()
+        .fix("z.log_lookback_exposure", sd)
+        .fix(&band_name, 0.0)
+        .fit(&two_bands)
+        .unwrap();
+    assert!((zero.log_likelihood() - slope.log_likelihood()).abs() < 1e-9);
+    let lr = full.likelihood_ratio_test(&zero).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!(same(lr.statistic, base.statistic), "{} against {}", lr.statistic, base.statistic);
+    // Fixed elsewhere it is an offset on the other partition's membership,
+    // and free it is a column the full model lacks: both refused.
+    let offset = banded_z
+        .clone()
+        .fix("z.log_lookback_exposure", sd)
+        .fix(&band_name, 0.1)
+        .fit(&two_bands)
+        .unwrap();
+    let err = full.likelihood_ratio_test(&offset).unwrap_err().to_string();
+    assert!(err.contains("standardised features"), "{err}");
+    let free = banded_z.clone().fix("z.log_lookback_exposure", sd).fit(&two_bands).unwrap();
+    let err = full.likelihood_ratio_test(&free).unwrap_err().to_string();
+    assert!(err.contains("standardised features"), "{err}");
+
+    // Scalar decay against an intercept and two bands, and against the same
+    // design with the third band written in and fixed at 0.
+    let bands = |design: Vec<usize>| {
+        Some(FeatureDesign::new(
+            true,
+            design.into_iter().map(CredibilityFeature::ExposureBand).collect(),
+        ))
+    };
+    let two = full_model.clone().decay_features(bands(vec![1, 2])).fit(&panel).unwrap();
+    let lr_two = two.likelihood_ratio_test(&full).unwrap();
+    assert_eq!(lr_two.df, 2);
+    assert!((lr_two.statistic - 0.0029284).abs() < 1e-6, "{}", lr_two.statistic);
+    let three = full_model.clone().decay_features(bands(vec![0, 1, 2]));
+    let reference = three.clone().fix("decay.band:Small", 0.0).fit(&panel).unwrap();
+    assert_eq!(reference.n_estimated(), two.n_estimated());
+    assert!((reference.log_likelihood() - two.log_likelihood()).abs() < 1e-9);
+    let lr = reference.likelihood_ratio_test(&full).unwrap();
+    assert_eq!(lr.df, 2);
+    assert!(same(lr.statistic, lr_two.statistic), "{} against {}", lr.statistic, lr_two.statistic);
+    // The reference band fixed elsewhere is not identified as aliased but
+    // is outside the scalar family; a fixed intercept with free bands is
+    // not aliased either, but a free restricted intercept cannot reach it.
+    let shifted = three.clone().fix("decay.band:Small", 0.5).fit(&panel).unwrap();
+    let err = shifted.likelihood_ratio_test(&full).unwrap_err().to_string();
+    assert!(err.contains("fixes \"decay.band:Small\""), "{err}");
+    let pinned = three.clone().fix("decay.intercept", 0.0).fit(&panel).unwrap();
+    let err = pinned.likelihood_ratio_test(&full).unwrap_err().to_string();
+    assert!(err.contains("fixes \"decay.intercept\""), "{err}");
+    // A free intercept with every band free is aliased, on either side.
+    let aliased = three.fit(&panel).unwrap();
+    let err = aliased.likelihood_ratio_test(&full).unwrap_err().to_string();
+    assert!(err.contains("full fit is aliased"), "{err}");
+}
+
 /// What defines the two likelihoods is compared, not metadata the models do
 /// not read; and equal case weights are not flagged as weighted.
 #[test]
