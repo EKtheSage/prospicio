@@ -460,13 +460,10 @@ fn a_constant_ratio_leaves_the_chain_ladder_bootstrap() {
     assert!(sp > 0.0 && (sp / si - 1.0).abs() < 0.1, "{sp} {si}");
 }
 
-/// A paid column whose link ratios are equal at every link: paid is known
-/// (no residual varies), and the incurred residuals are still drawn. The
-/// Munich fit itself refuses it with the default log-linear sigma, which
-/// has no positive sigma to extrapolate the last link's from.
-#[test]
-fn a_flat_column_is_deterministic_and_the_other_varies() {
-    let tri = rows(
+/// Paid link ratios equal at every link (1.5, 1.2 and 1.1), incurred ones
+/// not.
+fn flat_paid() -> Triangle {
+    rows(
         &[
             &[100.0, 150.0, 180.0, 198.0],
             &[80.0, 120.0, 144.0],
@@ -479,7 +476,16 @@ fn a_flat_column_is_deterministic_and_the_other_varies() {
             &[160.0, 190.0],
             &[150.0],
         ],
-    );
+    )
+}
+
+/// A paid column whose link ratios are equal at every link: paid is known
+/// (no residual varies), and the incurred residuals are still drawn. The
+/// Munich fit itself refuses it with the default log-linear sigma, which
+/// has no positive sigma to extrapolate the last link's from.
+#[test]
+fn a_flat_column_is_deterministic_and_the_other_varies() {
+    let tri = flat_paid();
     assert!(matches!(
         boot(10, 51, MackProcess::Normal).fit(&tri, "paid", "incurred"),
         Err(Error::Factor { .. })
@@ -490,9 +496,91 @@ fn a_flat_column_is_deterministic_and_the_other_varies() {
     assert!(fit.residuals_paid.iter().all(|r| r.is_nan()));
     assert!(fit.residuals_incurred.iter().any(|r| r.is_finite()));
     assert!(fit.reserves_incurred.std_dev() > 0.0);
-    // The residual process cannot standardise an empty paid pool.
-    let residual = boot_mack(10, 52, MackProcess::Residuals).fit(&tri, "paid", "incurred");
-    assert!(matches!(residual, Err(Error::Munich(_))));
+}
+
+/// The total paid and incurred reserves of the point fit, each ultimate
+/// less the latest paid as the bootstrap's.
+fn point_totals(fit: &MunichBootstrapFit) -> (f64, f64) {
+    let m = &fit.munich;
+    let total = |ultimate: &[f64]| -> f64 {
+        ultimate.iter().zip(&m.latest_paid).map(|(u, l)| u - l).sum()
+    };
+    (total(&m.ultimate_paid), total(&m.ultimate_incurred))
+}
+
+/// Whether every draw is `value` (a deterministic column), up to the
+/// round-off of ratios such as 1.2.
+fn all_at(draws: &[f64], value: f64) -> bool {
+    draws.iter().all(|d| (d - value).abs() <= 1e-9 * value.abs().max(1.0))
+}
+
+/// The residual process against no process on the same parameter draws:
+/// each origin's and the total's reserves keep their mean. Returns the
+/// residual process's fit.
+fn residual_against_none(
+    make: impl Fn(MackProcess) -> MunichBootstrap,
+    tri: &Triangle,
+    paid: &str,
+    incurred: &str,
+) -> MunichBootstrapFit {
+    let fit = |process| make(process).fit(tri, paid, incurred).unwrap();
+    let (residual, none) = (fit(MackProcess::Residuals), fit(MackProcess::None));
+    let n = residual.reserves_paid.n_components();
+    for o in (0..n).map(Some).chain([None]) {
+        let ((rp, ri), (np, ni)) = (draws(&residual, o), draws(&none, o));
+        for (a, b, what) in [(&rp, &np, "paid"), (&ri, &ni, "incurred")] {
+            assert!(a.iter().all(|x| x.is_finite()), "origin {o:?} {what}");
+            let d = paired(a, b);
+            assert!(
+                d.value.abs() <= 4.0 * d.se + 1e-9,
+                "origin {o:?} {what}: the residual process moves the mean by {} (standard error {})",
+                d.value,
+                d.se
+            );
+        }
+    }
+    residual
+}
+
+/// The residual process needs a pool only where a step's variance is
+/// positive. A column flat at every link has sigma 0 at every step (Mack's
+/// rule fills the last link's from zeros with 0) and no residual to
+/// standardise: it stays at its forecast in every simulation, as under the
+/// normal process, while the other column draws its standardised residuals
+/// with the Munich mean. Either column can be the flat one.
+#[test]
+fn the_residual_process_leaves_a_flat_column_at_its_forecast() {
+    let tri = flat_paid();
+    for (paid, incurred, paid_flat) in [("paid", "incurred", true), ("incurred", "paid", false)] {
+        let residual = residual_against_none(|p| boot_mack(4_000, 52, p), &tri, paid, incurred);
+        let point = point_totals(&residual);
+        let normal = boot_mack(4_000, 52, MackProcess::Normal)
+            .fit(&tri, paid, incurred)
+            .unwrap();
+        for fit in [&residual, &normal] {
+            let (dp, di) = draws(fit, None);
+            let (flat, varying, at) = if paid_flat {
+                (dp, di, point.0)
+            } else {
+                (di, dp, point.1)
+            };
+            assert!(all_at(&flat, at), "{paid}: the flat column moves");
+            let sd = std_dev_of(&varying).value;
+            assert!(sd > 1.0, "{paid}: the other column's sd is {sd}");
+        }
+    }
+}
+
+/// The residual process where only some links are flat (one paid link, or
+/// one age in both columns): those steps' variance is 0, the others draw
+/// from their column's pool, and the mean is kept.
+#[test]
+fn the_residual_process_with_flat_links_keeps_the_munich_mean() {
+    for (tri, seed) in [(mixed(), 53), (flat_age(), 54)] {
+        let residual = residual_against_none(|p| boot(10_000, seed, p), &tri, "paid", "incurred");
+        assert!(residual.reserves_paid.std_dev() > 0.0);
+        assert!(residual.reserves_incurred.std_dev() > 0.0);
+    }
 }
 
 /// Paid flat from age 1 to 2 and incurred flat from age 2 to 3: every
@@ -535,18 +623,32 @@ fn a_fully_flat_triangle_is_deterministic() {
     let incurred: Vec<Vec<f64>> = paid.iter().map(|r| r.iter().map(|x| 2.0 * x).collect()).collect();
     let incurred: Vec<&[f64]> = incurred.iter().map(|r| r.as_slice()).collect();
     let tri = rows(&paid, &incurred);
-    let fit = boot_mack(500, 61, MackProcess::Normal)
-        .fit(&tri, "paid", "incurred")
-        .unwrap();
-    // Zero up to the round-off of ratios such as 1.2.
-    assert!(fit.reserves_paid.std_dev() < 1e-9);
-    assert!(fit.reserves_incurred.std_dev() < 1e-9);
-    let total: f64 = fit
-        .munich
-        .ultimate_paid
-        .iter()
-        .zip(&fit.munich.latest_paid)
-        .map(|(u, l)| u - l)
-        .sum();
-    assert!((fit.reserves_paid.mean() - total).abs() < 1e-9);
+    for process in [MackProcess::Normal, MackProcess::Residuals] {
+        for (paid, incurred) in [("paid", "incurred"), ("incurred", "paid")] {
+            let fit = boot_mack(500, 61, process)
+                .fit(&tri, paid, incurred)
+                .unwrap();
+            let (point_paid, point_incurred) = point_totals(&fit);
+            let (dp, di) = draws(&fit, None);
+            assert!(all_at(&dp, point_paid), "{process:?} {paid}");
+            assert!(all_at(&di, point_incurred), "{process:?} {paid}");
+        }
+    }
+}
+
+/// Every origin fully developed: no cell is projected, so no process draws
+/// and the residual process needs no pool. Paid reserves are 0 and incurred
+/// ones the latest incurred less the latest paid, in every simulation.
+#[test]
+fn with_no_cell_to_project_every_process_gives_the_latest() {
+    let tri = rows(
+        &[&[100.0, 150.0, 165.0], &[80.0, 125.0, 140.0], &[90.0, 130.0, 150.0]],
+        &[&[200.0, 230.0, 240.0], &[170.0, 215.0, 205.0], &[160.0, 190.0, 200.0]],
+    );
+    for process in [MackProcess::Normal, MackProcess::Residuals] {
+        let fit = boot(100, 1, process).fit(&tri, "paid", "incurred").unwrap();
+        let (paid, incurred) = draws(&fit, None);
+        assert!(all_at(&paid, 0.0), "{process:?}");
+        assert!(all_at(&incurred, 75.0 + 65.0 + 50.0), "{process:?}");
+    }
 }

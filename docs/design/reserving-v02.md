@@ -6376,8 +6376,18 @@ incurred residuals of one draw come from the same cell.
    `sigma*^2 |C|` (#1283 review: drawn raw, the unequal-exposure pools'
    means of -0.29 and -0.49 standard deviations pulled the first step's mean
    down by 2.2% and 3.7%, and the two-step example's paid mean was 178.97
-   against 177.37). A pool with fewer than two different values cannot be
-   standardised: the fit returns `Error::Munich` for that process.
+   against 177.37). A pool is needed only where a step's variance is
+   positive: a zero variance gives the mean under every process, and a
+   `sigma*` is held at 0 wherever the fit's is (every link ratio at its
+   factor, so the resample cannot move them), so a column flat at every
+   link, with no residual to standardise, stays at its forecast while the
+   other column draws from its pool. A positive variance in a column with
+   fewer than two different residuals is an error (`Error::Munich`, naming
+   the column), never a draw from an empty pool. The fit cannot give one
+   (a positive sigma is estimated from a link whose residuals differ, or
+   filled from such sigmas), so a unit test takes the pool away. (Before
+   #1283's second review the fit refused the process whenever either pool
+   was empty, a flat column included.)
    A simulation with a non-finite value is an error that counts them
    (`Error::Munich`), not a silent zero.
 6. **What is reported.** `reserves_paid` is paid ultimate less latest paid.
@@ -6480,9 +6490,16 @@ incurred residuals of one draw come from the same cell.
      triangle; simulation by simulation (the same seed, so the same
      parameter draws) its reserves' mean is the no-process one within four
      standard errors on that triangle and the two-step example, whose paid
-     mean is also the exact 177.37. The default normal, gamma and
-     no-process draws on both reference examples are bit for bit those
-     before the change.
+     mean is also the exact 177.37. A column flat at every link (paid, or
+     incurred with the columns swapped) is at its forecast in every
+     simulation under the residual process, as under the normal one, while
+     the other column varies with the no-process mean; a triangle flat in
+     both columns is the point estimate in both orientations, flat links in
+     one or both columns keep the mean, and a fully developed triangle
+     gives the latest values; taking a column's pool away while its sigma
+     is positive is the error (`a_positive_variance_without_a_pool_is_an_error`).
+     The default normal, gamma and no-process draws on both reference
+     examples are bit for bit those before the change.
    - **The dependence**: over 4,000 resamples the mean `lambda*` is within
      0.05 of the fit's when the quadruples are drawn whole, and within 0.1
      of 0 when the ratio residual is taken from another quadruple
@@ -6548,12 +6565,14 @@ incurred residuals of one draw come from the same cell.
      Localized so far: the recursive oracle of item 8 reproduces the
      simulation (2182 against 2192 with 20,000 simulations); with lambda 0
      it gives 1941 and 2290 for the youngest and total paid against the
-     paper's chain ladder 1940 and 2277 (Table 9), so the multi-step
-     machinery without the correction matches, and the gap appears only
-     with the correction. At fixed parameters the correction narrows the
-     process spread (the fit's parameters: total paid 2077 without, 1885
-     with it), and resampling widens it again (youngest paid 1796, 1965
-     with `lambda*` fixed at the fit's, 2049 as built). Fixing `sigma*`,
+     paper's chain ladder 1940 and 2277 (Table 9), so on the **paid**
+     column the multi-step machinery without the correction matches, and
+     the paid gap appears only with the correction; the incurred column
+     misses without the correction too (below). At fixed parameters the
+     correction narrows the process spread (the fit's parameters: total
+     paid 2077 without, 1885 with it), and resampling widens it again
+     (youngest paid 1796, 1965 with `lambda*` fixed at the fit's, 2049 as
+     built). Fixing `sigma*`,
      `rho*` or `lambda*` at the fit's, or using the fit's sigma for the
      process, moves the total by 70 at most, none to 1911. Not localized:
      the paper is silent on the diagonal's pseudo ratio, the fill of the

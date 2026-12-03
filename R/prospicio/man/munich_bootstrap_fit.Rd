@@ -33,8 +33,9 @@ munich_bootstrap(
 \item{process}{The process distribution of each step, with the Munich
 mean and variance \verb{sigma*^2 C}: \code{"normal"} (the default, as the
 paper), \code{"gamma"}, \code{"lognormal"}, \code{"residuals"} (the column's
-link-ratio residuals standardised to mean 0 and variance 1, an error
-when fewer than two of them differ) or \code{"none"}.}
+link-ratio residuals standardised to mean 0 and variance 1; a column
+with variance 0 at every step needs none, and a positive variance with
+fewer than two different residuals is an error) or \code{"none"}.}
 
 \item{sigma_interpolation_paid, sigma_interpolation_incurred}{As
 \code{\link[=munich_chain_ladder]{munich_chain_ladder()}}: \code{"log-linear"} (the default) or \code{"mack"}, used

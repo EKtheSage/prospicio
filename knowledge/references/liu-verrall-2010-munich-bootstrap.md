@@ -88,9 +88,11 @@ runs of prospicio put the Lloyd's gaps at about 15 between-run standard
 deviations. A recursive oracle written separately to the same reading
 (not kept in the repository) reproduces prospicio, and with both lambdas 0
 gives the paper's chain ladder paid
-column (1941 and 2290 against Table 9's 1940 and 2277), so the gap arises
-with the Munich correction, whose resampled slope widens the spread the
-correction narrows at fixed parameters. With both lambdas zero the total
+column (1941 and 2290 against Table 9's 1940 and 2277), so the paid gap
+arises with the Munich correction, whose resampled slope widens the spread
+the correction narrows at fixed parameters; its chain ladder incurred
+column misses even without the correction (2328 and 2512 against Table 9's
+1963 and 2305). With both lambdas zero the total
 standard errors on Quarg and Mack's data, about 987 and 989, match Table 4's
 Mack columns, 991 and 980, but the origins do not (paid origin 2 at 3
 against 15, origins 3 to 5 at 46, 62 and 66 against 53, 68 and 72), so the
@@ -114,7 +116,10 @@ correction vanishes and the link residuals are still drawn whole[^tests].
 innovations gives the pool's mean and variance, not 0 and 1: on unequal
 exposures the pool means were -0.29 and -0.49 standard deviations, biasing
 the first step's mean by 2 to 4%. Standardised to population mean 0 and
-variance 1, each draw has the Munich mean and variance[^tests].
+variance 1, each draw has the Munich mean and variance[^tests]. A pool is
+needed only where a step's variance is positive: a column flat at every
+link has sigma 0 at every step and no residual to standardise, and stays at
+its forecast while the other column draws.
 
 **The uncentred bootstrap's bias.** The paper does not centre the residuals.
 The simulated mean then sits above the point estimate: on Quarg and Mack's

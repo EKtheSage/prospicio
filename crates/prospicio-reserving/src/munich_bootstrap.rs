@@ -137,9 +137,12 @@ pub struct MunichBootstrap {
     /// [`MackProcess::Lognormal`] keep the values positive,
     /// [`MackProcess::Residuals`] resamples the column's own link-ratio
     /// residuals standardised to mean 0 and variance 1 over the pool, so
-    /// that each draw has the Munich mean and variance (the fit returns
-    /// [`Error::Munich`] when fewer than two of them differ), and
-    /// [`MackProcess::None`] leaves the parameter error only.
+    /// that each draw has the Munich mean and variance, and
+    /// [`MackProcess::None`] leaves the parameter error only. A column
+    /// whose variance is 0 at every step (every link ratio at its factor)
+    /// needs no pool and is projected at its mean; a positive variance with
+    /// fewer than two different residuals to standardise makes the fit
+    /// return [`Error::Munich`].
     pub process: MackProcess,
     /// The percentile levels at which each projected cell's simulated
     /// cumulative value is summarised, for
@@ -490,10 +493,13 @@ impl Model {
         // A sigma* the resample cannot fill (fewer than two positive values
         // to fit the log-linear line, as when every pseudo link ratio of a
         // short column drew a zero residual) is the fit's.
+        // A sigma 0 in the fit (every link ratio at its factor) is 0 in
+        // every resample: no residual moves those pseudo link ratios, and
+        // round-off in re-averaging them must not give it a variance.
         let sigma = [0, 1].map(|c| {
             let mut filled = interpolate_sigma(&sigma[c], self.sigma_interpolation[c]);
             for (v, &fit) in filled.iter_mut().zip(&self.sigma[c]) {
-                if !v.is_finite() {
+                if !v.is_finite() || fit == 0.0 {
                     *v = fit;
                 }
             }
@@ -577,14 +583,16 @@ impl Model {
     /// the oldest age under `params` (step 7), each next value drawn by
     /// `process` from `rng` (paid, then incurred, step by step, origin by
     /// origin). `keep(origin, step, paid, incurred)` takes each projected
-    /// pair. Returns the paid and incurred at the oldest age.
+    /// pair. Returns the paid and incurred at the oldest age, or the column
+    /// (`PAID` or `INCURRED`) whose residual process met a positive
+    /// variance without a pool to draw from.
     fn project(
         &self,
         params: &Params,
         process: MackProcess,
         rng: &mut StreamRng,
         mut keep: impl FnMut(usize, usize, f64, f64),
-    ) -> [Vec<f64>; 2] {
+    ) -> std::result::Result<[Vec<f64>; 2], usize> {
         let n_dev = self.cells.len();
         let n_origins = self.latest_position.len();
         let [mut last_paid, mut last_incurred] = [vec![0.0; n_origins], vec![0.0; n_origins]];
@@ -597,9 +605,21 @@ impl Model {
             // As the fit: a missing correction is 0.
             if v.is_nan() { 0.0 } else { v }
         };
-        // `fit` refuses a degenerate pool for the residual process, and a
-        // zero variance never reaches the pool.
-        let pool = |c: usize| self.process_pool[c].as_deref().unwrap_or(&[]);
+        // A zero variance is the mean and never reaches the pool; only a
+        // positive one needs the standardised residuals.
+        let draw = |c: usize, mean: f64, variance: f64, rng: &mut StreamRng| {
+            match (process, self.process_pool[c].as_deref()) {
+                (MackProcess::Residuals, None) if variance != 0.0 => {
+                    // A NaN variance fails the simulation as any other.
+                    if variance.is_nan() {
+                        Ok(f64::NAN)
+                    } else {
+                        Err(c)
+                    }
+                }
+                (_, pool) => Ok(process.draw(mean, variance, pool.unwrap_or(&[]), rng)),
+            }
+        };
         for o in 0..n_origins {
             let (mut pv, mut iv) = (self.latest[PAID][o], self.latest[INCURRED][o]);
             for k in self.latest_position[o]..n_dev - 1 {
@@ -609,13 +629,13 @@ impl Model {
                     iv * (params.ldf[INCURRED][k] + correction(INCURRED, k, pv / iv, params.q[k]));
                 let vp = params.sigma[PAID][k].powi(2) * pv.abs();
                 let vi = params.sigma[INCURRED][k].powi(2) * iv.abs();
-                pv = process.draw(mp, vp, pool(PAID), rng);
-                iv = process.draw(mi, vi, pool(INCURRED), rng);
+                pv = draw(PAID, mp, vp, rng)?;
+                iv = draw(INCURRED, mi, vi, rng)?;
                 keep(o, k + 1, pv, iv);
             }
             (last_paid[o], last_incurred[o]) = (pv, iv);
         }
-        [last_paid, last_incurred]
+        Ok([last_paid, last_incurred])
     }
 }
 
@@ -664,16 +684,6 @@ impl MunichBootstrap {
                  residuals whose deviation is positive at some link",
             ));
         }
-        if self.process == MackProcess::Residuals {
-            for (c, name) in [(PAID, "paid"), (INCURRED, "incurred")] {
-                if model.process_pool[c].is_none() {
-                    return Err(Error::Munich(format!(
-                        "the residual process needs two different finite {name} link-ratio \
-                         residuals to standardise; choose another process"
-                    )));
-                }
-            }
-        }
         let n_origins = p.n_origins;
         let n_dev = p.n_dev;
         // The projected cells, origin by origin and age by age.
@@ -699,6 +709,9 @@ impl MunichBootstrap {
             (0..width).map(|j| vec![KeyValue::Int(j as i64)]).collect();
         let provenance = self.provenance(&p, &i, paid, incurred);
         let failed = Mutex::new(0usize);
+        // Per column, the simulations whose residual process met a positive
+        // variance with no pool to standardise.
+        let unpooled = Mutex::new([0usize; 2]);
         let (n_pool, n_donors) = (model.pool.len(), model.donors.len());
         let wide = PredictiveDistribution::simulate(
             vec!["output".into()],
@@ -720,13 +733,21 @@ impl MunichBootstrap {
                 let (head, cells) = row.split_at_mut(2 * n_origins);
                 let (paid_cells, incurred_cells) = cells.split_at_mut(n_cells);
                 let mut previous = [model.latest[PAID].clone(), model.latest[INCURRED].clone()];
-                let last = model.project(&params, self.process, rng, |o, d, pv, iv| {
+                let projected = model.project(&params, self.process, rng, |o, d, pv, iv| {
                     let at = offsets[o] + d - model.latest_position[o] - 1;
                     paid_cells[at] = pv - previous[PAID][o];
                     incurred_cells[at] = iv - previous[INCURRED][o];
                     previous[PAID][o] = pv;
                     previous[INCURRED][o] = iv;
                 });
+                let last = match projected {
+                    Ok(last) => last,
+                    Err(c) => {
+                        row.fill(0.0);
+                        unpooled.lock().unwrap_or_else(|e| e.into_inner())[c] += 1;
+                        return;
+                    }
+                };
                 for o in 0..n_origins {
                     head[o] = last[PAID][o] - model.latest[PAID][o];
                     head[n_origins + o] = last[INCURRED][o] - model.latest[PAID][o];
@@ -738,6 +759,17 @@ impl MunichBootstrap {
                 }
             },
         )?;
+        let unpooled = unpooled.into_inner().unwrap_or_else(|e| e.into_inner());
+        for (c, name) in [(PAID, "paid"), (INCURRED, "incurred")] {
+            if unpooled[c] > 0 {
+                return Err(Error::Munich(format!(
+                    "the residual process needs a positive {name} innovation variance in {} of \
+                     {} simulations, but fewer than two different finite {name} link-ratio \
+                     residuals are there to standardise; choose another process",
+                    unpooled[c], self.n_sims
+                )));
+            }
+        }
         let failed = failed.into_inner().unwrap_or_else(|e| e.into_inner());
         if failed > 0 {
             return Err(Error::Munich(format!(
@@ -876,8 +908,11 @@ impl MunichBootstrapFit {
         }
         let params = model.params(|s| model.pool[picks[s]]);
         let mut rng = StreamRng::new(0, 0);
-        let [ultimate_paid, ultimate_incurred] =
-            model.project(&params, MackProcess::None, &mut rng, |_, _, _, _| {});
+        let Ok([ultimate_paid, ultimate_incurred]) =
+            model.project(&params, MackProcess::None, &mut rng, |_, _, _, _| {})
+        else {
+            unreachable!("no process error draws from no pool");
+        };
         let Params {
             ldf: [ldf_paid, ldf_incurred],
             sigma: [sigma_paid, sigma_incurred],
@@ -1190,7 +1225,9 @@ mod tests {
             ..params
         };
         let mut rng = StreamRng::new(0, 0);
-        let [up, ui] = model.project(&params, MackProcess::None, &mut rng, |_, _, _, _| {});
+        let [up, ui] = model
+            .project(&params, MackProcess::None, &mut rng, |_, _, _, _| {})
+            .unwrap();
         close(&up, &fit.ultimate_paid, 1e-11);
         close(&ui, &fit.ultimate_incurred, 1e-11);
     }
@@ -1210,7 +1247,9 @@ mod tests {
             if zero {
                 params.lambda = [0.0, 0.0];
             }
-            let [up, ui] = model.project(&params, MackProcess::Normal, &mut rng, |_, _, _, _| {});
+            let [up, ui] = model
+                .project(&params, MackProcess::Normal, &mut rng, |_, _, _, _| {})
+                .unwrap();
             let (mut tp, mut ti) = (0.0, 0.0);
             for o in 0..n_origins {
                 let rp = up[o] - model.latest[PAID][o];
@@ -1373,5 +1412,29 @@ mod tests {
         assert!(standardised(vec![0.7]).is_none());
         assert!(standardised(vec![0.7, 0.7, 0.7]).is_none());
         assert_eq!(standardised(vec![1.0, 3.0]), Some(vec![-1.0, 1.0]));
+    }
+
+    #[test]
+    fn a_positive_variance_without_a_pool_is_an_error() {
+        // No natural triangle has a positive sigma and fewer than two
+        // different residuals in a column (two link ratios at a factor give
+        // two residuals of opposite sign), so the pool is taken away: the
+        // projection reports the column instead of sampling an empty slice,
+        // while a zero variance still needs no pool.
+        let (_, mut model) = model();
+        model.process_pool[PAID] = None;
+        let params = model.params(|s| model.pool[s]);
+        let mut rng = StreamRng::new(0, 0);
+        let got = model.project(&params, MackProcess::Residuals, &mut rng, |_, _, _, _| {});
+        assert_eq!(got.err(), Some(PAID));
+        let flat = Params {
+            sigma: [
+                vec![0.0; params.sigma[PAID].len()],
+                params.sigma[INCURRED].clone(),
+            ],
+            ..model.params(|s| model.pool[s])
+        };
+        let got = model.project(&flat, MackProcess::Residuals, &mut rng, |_, _, _, _| {});
+        assert!(got.is_ok());
     }
 }

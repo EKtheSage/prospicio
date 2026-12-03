@@ -98,6 +98,26 @@ for (process in c("gamma", "lognormal", "residuals", "none")) {
   f <- munich_bootstrap(mcl, n_sims = 200, seed = 1, process = process)
   stopifnot(variance(f@reserves_paid) > 0)
 }
+# The residual process on a column flat at every link (paid link ratios
+# 1.5, 1.2 and 1.1): its variance is 0 at every step and it needs no pool,
+# so it stays at its forecast while the other column varies, either way round.
+flat_paid <- triangle(
+  data.frame(
+    origin = c(2001, 2001, 2001, 2001, 2002, 2002, 2002, 2003, 2003, 2004),
+    development = c(12, 24, 36, 48, 12, 24, 36, 12, 24, 12),
+    paid = c(100, 150, 180, 198, 80, 120, 144, 90, 135, 70),
+    incurred = c(200, 230, 240, 236, 170, 210, 205, 160, 190, 150)
+  ),
+  "origin", "development", c("paid", "incurred")
+)
+for (way in list(c("paid", "incurred"), c("incurred", "paid"))) {
+  f <- munich_bootstrap(flat_paid, way[1], way[2], n_sims = 1000, seed = 52,
+                        process = "residuals", sigma_interpolation_paid = "mack",
+                        sigma_interpolation_incurred = "mack")
+  sds <- c(sqrt(variance(total(f@reserves_paid))), sqrt(variance(total(f@reserves_incurred))))
+  if (way[1] == "incurred") sds <- rev(sds)
+  stopifnot(sds[1] < 1e-9, sds[2] > 1)
+}
 expect_error_like(munich_bootstrap(mcl, process = "poisson"), "should be one of")
 expect_error_like(munich_bootstrap(mcl, cell_levels = 1.5), "cell_levels")
 expect_error_like(munich_bootstrap(mcl, incurred = "missing"), "missing")

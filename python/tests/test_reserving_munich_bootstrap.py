@@ -80,6 +80,51 @@ def test_a_seed_reproduces_its_draws():
     assert a.reserves_paid.draw_matrix() != c.reserves_paid.draw_matrix()
 
 
+def flat_paid():
+    """Paid link ratios equal at every link (1.5, 1.2 and 1.1), incurred ones
+    not."""
+    paid = [[100, 150, 180, 198], [80, 120, 144], [90, 135], [70]]
+    incurred = [[200, 230, 240, 236], [170, 210, 205], [160, 190], [150]]
+    origin, development, p, i = [], [], [], []
+    for o, (pr, ir) in enumerate(zip(paid, incurred)):
+        for k, (a, b) in enumerate(zip(pr, ir)):
+            origin.append(2001 + o)
+            development.append(12 * (k + 1))
+            p.append(float(a))
+            i.append(float(b))
+    return Triangle.from_long(
+        origin=origin, development=development, values={"paid": p, "incurred": i}
+    )
+
+
+@pytest.mark.parametrize("paid,incurred", [("paid", "incurred"), ("incurred", "paid")])
+def test_the_residual_process_leaves_a_flat_column_at_its_forecast(paid, incurred):
+    # A column flat at every link has variance 0 at every step and needs no
+    # residual pool: it stays at its forecast while the other column varies.
+    boot = MunichBootstrap(
+        n_sims=1_000,
+        seed=52,
+        process="residuals",
+        sigma_interpolation_paid="mack",
+        sigma_interpolation_incurred="mack",
+    )
+    fit = boot.fit(flat_paid(), paid, incurred)
+
+    def totals(dist):
+        return [sum(row) for row in dist.draw_matrix()]
+
+    flat, varying = (
+        (fit.reserves_paid, fit.reserves_incurred)
+        if paid == "paid"
+        else (fit.reserves_incurred, fit.reserves_paid)
+    )
+    f, v = totals(flat), totals(varying)
+    assert max(f) - min(f) <= 1e-9 * abs(f[0])
+    mean = sum(v) / len(v)
+    sd = math.sqrt(sum((x - mean) ** 2 for x in v) / (len(v) - 1))
+    assert sd > 1.0
+
+
 def picks(scheme, n):
     if scheme == "identity":
         return list(range(n))
