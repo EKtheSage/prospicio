@@ -22,10 +22,17 @@ prospicio, the intercept parameter is the log shape at the training mean `m`
 of `log E` (bounds `[-2, 5]`, the companion's `log_shape` box), so the
 paper's `phi0` is that parameter minus `phi1 * m`; `phi1` has bounds
 `[-3, 3]`. The
-companion code fits the dispersion model only in Stan (the paper's Table 11
-rows are Bayesian), so this port of the likelihood by scipy's L-BFGS-B
-(numerical gradients, five starts from `numpy.random.default_rng(48)`) is
-the maximum-likelihood counterpart that the Rust fit is checked against.
+companion code does not implement the dispersion model (its README lists it
+among the models it omits), and the paper's Table 11 rows are Bayesian fits,
+so there is no upstream fit to match: this is an independent port of the
+likelihood of Section 2.5.2, fitted by scipy's L-BFGS-B (numerical
+gradients, five starts from `numpy.random.default_rng(48)`), and the
+maximum-likelihood reference that the Rust fit is checked against.
+
+Constant shape is fitted at both weightings, `omega = 1` (Table 11's
+constant row) and `omega = 0` (the weighting of its unweighted dispersion
+row), so that the effect of the dispersion model can be read at matched
+weights as well as across them.
 
 For each case it writes the parameters, the negative log-likelihood, and the
 empirical coverage of the 95% predictive interval at the fitted parameters
@@ -90,6 +97,7 @@ def main() -> None:
 
     # (case, decay mode, omega, dispersion by exposure, decay bounds, x0)
     specs = [
+        ("scalar_constant_w0", "scalar", 0.0, False, [(-6, 6)], [0.0]),
         ("scalar_constant_w1", "scalar", 1.0, False, [(-6, 6)], [0.0]),
         ("scalar_exposure_w0", "scalar", 0.0, True, [(-6, 6)], [0.0]),
         ("scalar_exposure_w1", "scalar", 1.0, True, [(-6, 6)], [0.0]),

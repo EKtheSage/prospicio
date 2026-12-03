@@ -1027,6 +1027,10 @@ fn part_index(part: &str) -> usize {
 /// data in another row order differs only by the rounding of sums.
 const ROW_TOLERANCE: f64 = 1e-9;
 
+/// Iterations of a profile refit retried after stopping at the model's
+/// iteration limit (at least ten times that limit).
+const PROFILE_RETRY_ITERATIONS: usize = 2000;
+
 /// The name of the dispersion slope on centred `ln E`.
 const SHAPE_SLOPE: &str = "log_shape.log_exposure";
 
@@ -1548,6 +1552,35 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// The largest value of a concave function of the integer `n` over
+/// `[lo, hi]` (integers), and where it is taken, by ternary search: about
+/// `2 log_{3/2}(hi - lo)` evaluations instead of a walk of `hi - lo` steps.
+/// The terms of the Tweedie series are concave in `n` (a Poisson log-weight
+/// plus `-ln Γ(nα)` and terms linear in `n`), so this finds their peak even
+/// when it lies millions of terms from the starting guess.
+fn integer_concave_max(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> (f64, f64) {
+    let (mut a, mut b) = (lo, hi.max(lo));
+    while b - a > 2.0 {
+        let third = ((b - a) / 3.0).floor();
+        let (m1, m2) = (a + third, b - third);
+        if f(m1) < f(m2) {
+            a = m1 + 1.0;
+        } else {
+            b = m2;
+        }
+    }
+    let mut best = (a, f(a));
+    let mut n = a + 1.0;
+    while n <= b {
+        let v = f(n);
+        if v > best.1 {
+            best = (n, v);
+        }
+        n += 1.0;
+    }
+    best
+}
+
 /// The Tweedie log-density `ln f(y; μ, φ, p)` for `1 < p < 2` and its
 /// derivative in `ln φ` at fixed `μ`, by Dunn and Smyth's series over the
 /// number of claims `n` of the compound Poisson-gamma: Poisson mean
@@ -1574,7 +1607,7 @@ fn tweedie_ln_density(y: f64, mu: f64, phi: f64, p: f64) -> (f64, f64) {
     };
     // Walk uphill from the balance of the Poisson and gamma pulls.
     let guess = (y / (alpha * theta)).max(lambda).max(1.0);
-    let (mut n0, mut v0) = (1.0, ln_term(1.0));
+    let (mut n0, mut v0) = integer_concave_max(ln_term, 1.0, (2.0 * guess).ceil() + 10.0);
     for n in [
         guess.floor().max(1.0),
         guess.ceil().max(1.0),
@@ -2541,6 +2574,47 @@ fn minimize_box(obj: &Objective<'_>, x0: &[f64], tolerance: f64, max_iterations:
         iterations,
         gradient_norm: pg_norm,
     }
+}
+
+/// Half the Newton decrement, `½ gᵀ H⁻¹ g`, of the negative objective at
+/// the free parameters `x`, on the coordinates not held at a bound by the
+/// gradient: the local quadratic model's estimate of how far the objective
+/// can still fall from `x`. `None` when the Hessian there is not positive
+/// definite or the objective is not finite.
+fn newton_decrement(obj: &Objective<'_>, x: &[f64]) -> Option<f64> {
+    let k = x.len();
+    if k == 0 {
+        return Some(0.0);
+    }
+    let (lo, hi) = obj.free_bounds();
+    let mut g = vec![0.0; k];
+    if !obj.negative(x, Some(&mut g)).is_finite() {
+        return None;
+    }
+    let free: Vec<usize> = (0..k)
+        .filter(|&j| {
+            let at_lo = x[j] <= lo[j] + 1e-12 * (1.0 + lo[j].abs()) && g[j] > 0.0;
+            let at_hi = x[j] >= hi[j] - 1e-12 * (1.0 + hi[j].abs()) && g[j] < 0.0;
+            !(at_lo || at_hi)
+        })
+        .collect();
+    let m = free.len();
+    if m == 0 {
+        return Some(0.0);
+    }
+    let h = obj.hessian(x);
+    let mut hf = vec![0.0; m * m];
+    let mut gf = vec![0.0; m];
+    for (a, &i) in free.iter().enumerate() {
+        gf[a] = g[i];
+        for (b, &j) in free.iter().enumerate() {
+            hf[a * m + b] = h[i * k + j];
+        }
+    }
+    let l = cholesky(&hf, m)?;
+    let d = cholesky_solve(&l, &gf);
+    let decrement = 0.5 * dot(&gf, &d);
+    (decrement.is_finite() && decrement >= 0.0).then_some(decrement)
 }
 
 impl LogisticCredibility {
@@ -4091,10 +4165,15 @@ impl LogisticCredibilityFit {
     /// finite bound the end is the bound; on an unbounded side the search
     /// stops at `|v - estimate| = 1e6 (1 + |estimate|)` and the end is
     /// `±∞` (the data do not bound the parameter within that range). A
-    /// refit that decides a crossing (its log-likelihood below the
-    /// threshold) must converge, since a refit stopped early only bounds the
-    /// profile from below; otherwise the interval is refused. A refit above
-    /// the threshold shows the point inside whether it converged or not.
+    /// refit stopped early only bounds the profile from below: one at or
+    /// above the threshold shows its point inside; one below it is first
+    /// continued from where it stopped with at least 2,000 iterations (ten
+    /// times the model's limit), and if it still has not converged, as when
+    /// rounding in a log-likelihood of large cancelling terms stalls it, its
+    /// point counts as outside only when its log-likelihood plus its Newton
+    /// decrement `½ gᵀ H⁻¹ g` (the local quadratic estimate of the rise
+    /// left) is still below the threshold; otherwise the interval is
+    /// refused.
     ///
     /// `panel` must be the fit's training panel: the same lags, calendar
     /// normalisation and standardisation (training means, bands and period
@@ -4172,8 +4251,11 @@ impl LogisticCredibilityFit {
         let target = self.log_likelihood - crit;
         let mut evaluations = 0;
         // Profile log-likelihood at `v`, warm-started from `warm`: the best
-        // refit's value, its full parameter vector and whether it converged.
-        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>, bool)> {
+        // refit's value, its full parameter vector, and the most it could
+        // still rise: 0 for a converged refit, otherwise the Newton
+        // decrement at the point reached (infinite when the Hessian there is
+        // not positive definite).
+        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>, f64)> {
             let model = self.model.clone().fix(name, v);
             let obj = model.objective(panel)?;
             let mut best: Option<(f64, Vec<f64>, bool)> = None;
@@ -4187,23 +4269,53 @@ impl LogisticCredibilityFit {
                     best = Some((ll, theta, m.converged));
                 }
             }
-            best.ok_or_else(|| {
-                Error::Data(format!("profile interval: no finite refit at {name} = {v}"))
-            })
+            // A refit stopped by the model's iteration limit continues from
+            // where it stopped with a larger budget, so that a small
+            // `max_iterations` does not end the profile early.
+            if let Some((ll, theta, false)) = &best {
+                let free_x: Vec<f64> = obj.free.iter().map(|&k| theta[k]).collect();
+                let budget = model
+                    .max_iterations
+                    .saturating_mul(10)
+                    .max(PROFILE_RETRY_ITERATIONS);
+                let m = minimize_box(&obj, &free_x, model.tolerance, budget);
+                evaluations += 1;
+                let retried = obj.expand(&m.x);
+                let ll_retry = obj.log_likelihood(&retried, None, None);
+                if ll_retry.is_finite() && ll_retry >= *ll {
+                    best = Some((ll_retry, retried, m.converged));
+                }
+            }
+            let Some((ll, theta, converged)) = best else {
+                return Err(Error::Data(format!(
+                    "profile interval: no finite refit at {name} = {v}"
+                )));
+            };
+            let slack = if converged {
+                0.0
+            } else {
+                let free_x: Vec<f64> = obj.free.iter().map(|&k| theta[k]).collect();
+                newton_decrement(&obj, &free_x).unwrap_or(f64::INFINITY)
+            };
+            Ok((ll, theta, slack))
         };
-        // Whether a point lies outside the interval; a point below the
-        // threshold must come from a converged refit.
-        let outside = |ll: f64, converged: bool, v: f64| -> Result<bool> {
+        // Whether a point lies outside the interval. A refit's value bounds
+        // the profile from below, so one at or above the threshold is
+        // inside; one below it is outside when even its remaining rise
+        // (`slack`) leaves it below, and otherwise the crossing is not
+        // established.
+        let outside = |ll: f64, slack: f64, v: f64| -> Result<bool> {
             if ll >= target {
                 return Ok(false);
             }
-            if !converged {
-                return Err(Error::Data(format!(
-                    "profile interval: the refit with {name} = {v} did not converge, so whether the \
-                     profile crosses there is not established"
-                )));
+            if ll + slack < target {
+                return Ok(true);
             }
-            Ok(true)
+            Err(Error::Data(format!(
+                "profile interval: the refit with {name} = {v} did not converge (log-likelihood {ll}, \
+                 possible rise {slack:.3e}, threshold {target}), so whether the profile crosses there \
+                 is not established"
+            )))
         };
         let estimate = self.params[j];
         let (lo_b, hi_b) = (self.lower[j], self.upper[j]);
@@ -4232,8 +4344,8 @@ impl LogisticCredibilityFit {
                 if hit_bound {
                     v = bound;
                 }
-                let (ll, theta, converged) = profile(v, &warm)?;
-                if outside(ll, converged, v)? {
+                let (ll, theta, slack) = profile(v, &warm)?;
+                if outside(ll, slack, v)? {
                     found = Some(v);
                     break;
                 }
@@ -4260,8 +4372,8 @@ impl LogisticCredibilityFit {
                             break;
                         }
                         let m = 0.5 * (a + b);
-                        let (ll, theta, converged) = profile(m, &warm)?;
-                        if outside(ll, converged, m)? {
+                        let (ll, theta, slack) = profile(m, &warm)?;
+                        if outside(ll, slack, m)? {
                             b = m;
                         } else {
                             a = m;

@@ -8,9 +8,13 @@
 //! parity of the dispersion model with an independent scipy port and the
 //! paper's Table 11.
 //!
-//! The acceptance thresholds below were fixed before the runs they judge;
-//! where a run misses one, the test records the measured value and the
-//! design note (`docs/design/logistic-credibility.md`) says so.
+//! The simulation thresholds below (S1, S2, the Tweedie near 2) were fixed
+//! before the runs they judge; where a run misses one, the test records the
+//! measured value and the design note (`docs/design/logistic-credibility.md`)
+//! says so. The Table 11 tolerances of the ignored Commercial Auto test were
+//! chosen after the SciPy reference had been run (design note decision 26):
+//! they rest on binomial standard errors, not on the outcome, but they were
+//! not fixed in advance.
 
 use prospicio_core::StreamRng;
 use prospicio_glm::logistic_credibility::{
@@ -499,6 +503,7 @@ fn comauto_panel() -> ExperiencePanel {
 
 fn dispersion_model(case: &str) -> LogisticCredibility {
     let (decay, omega, dispersion) = match case {
+        "scalar_constant_w0" => (FeatureDesign::intercept_only(), 0.0, Dispersion::Constant),
         "scalar_constant_w1" => (FeatureDesign::intercept_only(), 1.0, Dispersion::Constant),
         "scalar_exposure_w0" => (FeatureDesign::intercept_only(), 0.0, Dispersion::ByExposure),
         "scalar_exposure_w1" => (FeatureDesign::intercept_only(), 1.0, Dispersion::ByExposure),
@@ -512,7 +517,8 @@ fn dispersion_model(case: &str) -> LogisticCredibility {
         .dispersion(dispersion)
 }
 
-const CASES: [&str; 5] = [
+const CASES: [&str; 6] = [
+    "scalar_constant_w0",
     "scalar_constant_w1",
     "scalar_exposure_w0",
     "scalar_exposure_w1",
@@ -582,14 +588,16 @@ fn logistic_credibility_comauto_dispersion_matches_the_scipy_port_and_table_11()
         );
         coverage.insert(case, (fit.dispersion_coefficients().unwrap(), cov));
     }
-    // Table 11, pre-registered. The paper's coverage is of Bayesian (Tier 3)
-    // intervals, these take the fitted parameters as known, so they can only
-    // be compared within the sampling error of 192 held-out rows: three
-    // binomial standard errors, 10 points at 67% and 6.5 points at 90%.
-    // Overall coverage: scalar λ, constant φ, weighted, 67.2%; scalar λ,
-    // φ ~ log E, unweighted, 90.6%; weighted, 88.0%; tercile λ, φ ~ log E,
-    // unweighted, 90.6%; weighted, 89.6%. The paper's slope φ1 = 0.57 has
-    // the 95% credible interval [0.50, 0.63].
+    // Table 11. These tolerances were chosen after the SciPy reference had
+    // been run, from binomial standard errors (about three at n = 192: 10
+    // points at 67% and 6.5 points at 90%), not fixed in advance. The
+    // paper's coverage is of Bayesian (Tier 3) intervals; these take the
+    // fitted parameters as known. Overall coverage: scalar λ, constant φ,
+    // weighted, 67.2%; scalar λ, φ ~ log E, unweighted, 90.6%; weighted,
+    // 88.0%; tercile λ, φ ~ log E, unweighted, 90.6%; weighted, 89.6%. The
+    // paper's slope φ1 = 0.57 has the 95% credible interval [0.50, 0.63].
+    // Table 11 has no constant-φ row at ω = 0; that case is compared below
+    // at matched weights only.
     let paper = [
         ("scalar_constant_w1", 0.672, 0.10),
         ("scalar_exposure_w0", 0.906, 0.065),
@@ -604,22 +612,44 @@ fn logistic_credibility_comauto_dispersion_matches_the_scipy_port_and_table_11()
             "{case}: coverage {rate} against Table 11's {expected} (tolerance {tolerance})"
         );
     }
-    let constant = coverage["scalar_constant_w1"].1.rate;
-    let exposure = coverage["scalar_exposure_w0"].1.rate;
-    assert!(exposure - constant >= 0.10, "the dispersion model lifts coverage by {}", exposure - constant);
+    // Table 11's lift, 67.2% to 90.6%, compares the constant row at ω = 1
+    // with the dispersion row at ω = 0: it measures the change of weights and
+    // dispersion together (here 120/192 to 175/192). At matched weights the
+    // dispersion model lifts ω = 1 from 120/192 to 168/192 and leaves ω = 0
+    // where it was, 176/192 against 175/192 (Small, Mid, Large 51/62/63
+    // against 58/59/58 of 64): with unit weights the constant shape already
+    // covers about 92% overall, and dispersion by exposure moves coverage
+    // between the bands rather than raising it.
+    let covered = |case: &str| coverage[case].1.covered;
+    assert_eq!(
+        [covered("scalar_constant_w1"), covered("scalar_exposure_w1")],
+        [120, 168]
+    );
+    assert_eq!(
+        [covered("scalar_constant_w0"), covered("scalar_exposure_w0")],
+        [176, 175]
+    );
+    let joint = coverage["scalar_exposure_w0"].1.rate - coverage["scalar_constant_w1"].1.rate;
+    assert!(joint >= 0.10, "weights and dispersion together lift coverage by {joint}");
+    let matched = coverage["scalar_exposure_w1"].1.rate - coverage["scalar_constant_w1"].1.rate;
+    assert!(matched >= 0.10, "at ω = 1 the dispersion model lifts coverage by {matched}");
     let phi1 = coverage["scalar_exposure_w0"].0.1;
     assert!((0.50..=0.63).contains(&phi1), "φ1 {phi1} outside the paper's [0.50, 0.63]");
     // Under constant dispersion small accounts are under-covered and large
-    // ones over-covered; the dispersion model narrows the spread.
+    // ones over-covered, at either weighting; the dispersion model narrows
+    // the spread at matched weights.
     let spread = |case: &str| {
         let bands = &coverage[case].1.bands;
         let r: Vec<f64> = bands.iter().map(|b| b.rate).collect();
         r.iter().copied().fold(f64::NEG_INFINITY, f64::max) - r.iter().copied().fold(f64::INFINITY, f64::min)
     };
     let small_large = |case: &str| (coverage[case].1.bands[0].rate, coverage[case].1.bands[2].rate);
-    let (small, large) = small_large("scalar_constant_w1");
-    assert!(small < large, "constant dispersion: Small {small}, Large {large}");
-    assert!(spread("scalar_exposure_w0") < spread("scalar_constant_w1"));
+    for case in ["scalar_constant_w0", "scalar_constant_w1"] {
+        let (small, large) = small_large(case);
+        assert!(small < large, "{case}: Small {small}, Large {large}");
+    }
+    assert!(spread("scalar_exposure_w0") < spread("scalar_constant_w0"));
+    assert!(spread("scalar_exposure_w1") < spread("scalar_constant_w1"));
 }
 
 #[test]
