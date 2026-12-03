@@ -8,4 +8,4 @@
   checks for `cargo` and `rustc` 1.92 or later and prints their versions,
   a vendored build runs offline with two jobs, and under `R CMD check` the
   Rust code uses two threads. The submission to CRAN stays the
-  maintainer's (#1276).
+  maintainer's (#1276, #1285).
