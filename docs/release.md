@@ -412,14 +412,24 @@ What the tarball holds, beyond `R/prospicio`:
   `winapi-*`) keep only their manifest and licence files, which cargo
   needs to read the lock file offline; the choice is the same whichever
   machine builds the tarball. The other crates lose their tests, benches
-  and examples unless their sources name them. For 0.5.0: 252 of 611
-  crates with sources, 15.1 MB, and an 18.5 MB tarball.
+  and examples unless their sources name them. Every crate keeps all its
+  licence and notice files byte for byte (any name such as `LICENSE.txt`,
+  `NOTICE.txt`, `LICENSE.APACHE`, `COPYRIGHT` or `COPYING.*`, nested ones,
+  those under a `LICENSES/` directory and the manifest's `license-file`),
+  each `.cargo-checksum.json` lists the kept files with their upstream
+  checksums, which cargo verifies when it builds, and the build reads the
+  archive back and compares every file with the vendored crates
+  (`validation/scripts/test_cran_tarball.py` tests this). For 0.5.0: 252
+  of 611 crates with sources, 999 licence files, 15.6 MB, and a 19.0 MB
+  tarball.
   `src/Makevars` and `src/Makevars.win` unpack it and build with
   `cargo build --offline --locked -j 2` (CRAN's two-core limit;
   `NOT_CRAN=true` lifts it) and a `CARGO_HOME` of their own under `src/`,
   then remove the unpacked crates and the build directory.
 - `configure` and `configure.win` run `tools/rust-check.R`, which finds
-  `cargo` and `rustc` on the PATH or in `~/.cargo/bin`, prints their
+  `cargo` and `rustc` on the PATH or in `~/.cargo/bin`
+  (`%USERPROFILE%` `.cargo/bin` on Windows), where `src/Makevars*` also
+  look, after the PATH, so they run the same tools; it prints their
   versions in the installation log, and stops with install instructions
   when either is missing or `rustc` is older than `SystemRequirements`
   says (1.92, Burn's minimum).

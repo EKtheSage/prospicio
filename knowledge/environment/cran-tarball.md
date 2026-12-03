@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: The R package's CRAN tarball and its vendored Rust crates
-description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources, 15.1 MB as vendor.tar.xz and an 18.5 MB source tarball, over CRAN's 10 MB guideline. 82 of 105 test files read validation/ or are slow and stay out of the tarball.
+description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources; with every crate's licence files kept, 15.6 MB as vendor.tar.xz and a 19.0 MB source tarball, over CRAN's 10 MB guideline. 82 of 105 test files read validation/ or are slow and stay out of the tarball.
 tags: [environment, r, release, cran, rust]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-03T12:00:00Z }
@@ -72,9 +72,30 @@ without the configure-time templating.
 - The other 359 crates keep their `Cargo.toml` and licence files, so cargo
   still reads the lock file offline. A kept crate loses `tests/`,
   `benches/` and `examples/` unless its other files name them (`winnow`
-  includes `../examples/css/parser.rs` in its documentation). The archive
-  unpacks to 213 MB in about 14,800 files and compresses to 15.1 MB; the
-  source tarball is 18.5 MB. The largest crates left are `windows-sys`
+  includes `../examples/css/parser.rs` in its documentation).
+- Licence and notice files come in many names, and the first version kept
+  only `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` and `COPYING` in the
+  manifest-only crates: 141 files of 88 crates were missing, among them
+  arrow's `LICENSE.txt` and `NOTICE.txt`, naga's and wgpu's
+  `LICENSE.APACHE` and `LICENSE.MIT`, the windows crates'
+  `license-apache-2.0` and `license-mit`, `COPYRIGHT`, `UNLICENSE`,
+  `LICENSE-ZLIB`, `AUTHORS` and nested ones (`liblzma-sys/xz/COPYING.*`,
+  `ring/third_party/fiat/LICENSE`, `zstd-sys/zstd/COPYING`). No crate of
+  this lock file names a `license-file`. The script now keeps any file
+  whose name starts with license or licence, unlicense,
+  copying, copyright, notice, authors or patents (any case, followed by
+  nothing or by `.`, `-`, `_` or a space), anywhere in the crate, and any
+  file under a `LICENSES/` directory, unless it is source code (objc2's
+  `copying.rs`): 999 files over the 611 crates, all present and byte for
+  byte upstream's in the archive.
+- `cargo vendor` writes each crate's `.cargo-checksum.json` with every
+  file's SHA-256; cargo checks the listed files when it builds. The
+  script lists the files it keeps with upstream's checksums (all but a
+  manifest-only crate's empty `lib.rs`), and reads the archive back to
+  check every file against the vendored crate.
+- The archive unpacks to 215 MB in about 14,900 files and compresses to
+  15.6 MB; the source tarball is 19.0 MB (15.1 and 18.5 MB before the
+  licence files). The largest crates left are `windows-sys`
   0.59 and 0.61 (17 to 18 MB each unpacked), `faer`, `libc`, `encoding_rs`
   and `windows_x86_64_msvc`.
 - Two builds of the archive on one machine from the same lock file gave the
@@ -85,6 +106,16 @@ without the configure-time templating.
 - Installing from the tarball offline, with two jobs, took 418 to 513 s
   (Linux), 456 s to 12 min (macOS) and 10 min (Windows) on CI's runners,
   and 17 to 40 minutes on the local Windows machine.
+- On Windows, `configure.win` found rustup's cargo in
+  `%USERPROFILE%` `.cargo/bin` when the PATH lacked it, but
+  `src/Makevars.win` ran plain `cargo`, so such an install would fail at
+  the build. Rtools' make runs the recipe in its MSYS `sh`, where a PATH
+  entry is an MSYS path (`/c/Users/...`): the recipe turns `USERPROFILE`
+  into one and appends it to the PATH, after what is there. Tested with
+  Rtools' make started from R and a profile path with a space; a shell
+  started from Git Bash does not pass `USERPROFILE` on to Rtools' make,
+  so such a test has to start make from R. CI's CRAN checks take
+  `.cargo/bin` off the PATH on all three systems.
 - `R CMD build` on Windows corrects `configure`'s missing execute bit and
   CRLF line endings, but `.gitattributes` keeps `configure` and
   `src/Makevars*` LF in every checkout anyway.
@@ -143,7 +174,8 @@ At e6a1bea8 the 432 help topics' examples run in 5.9 s (Linux), 8.6 s
 `CARGO_HOME` (cargo wrote no file there): 0 ERRORs and 0 WARNINGs on
 Linux, macOS and Windows. The NOTEs:
 
-- CRAN incoming feasibility: the source tarball is 18.5 MB, over the
+- CRAN incoming feasibility: the source tarball was 18.5 MB (19.0 MB
+  with every licence file), over the
   10 MB guideline (the vendored crates). A check with CRAN's network
   access would also say "New submission".
 - Future file timestamps ("unable to verify current time"), on CI's
