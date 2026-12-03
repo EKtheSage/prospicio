@@ -6,7 +6,6 @@ resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
 generated: { by: claude-code/t3-worktree, at: 2026-12-02T18:00:00-07:00 }
-verified: { by: process:ci, at: 2026-12-02T18:00:00-07:00 }
 sources:
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf

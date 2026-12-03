@@ -1125,7 +1125,7 @@ mod tests {
         // and these 20,000, about 0.7% and 0.5%). The origins do not, so
         // they are not asserted: measured 0, 3, 46, 62, 66, 291, 900 paid
         // against the paper's 0, 15, 53, 68, 72, 289, 897 (decision 39 item
-        // 9 lists the gaps).
+        // 8 lists them).
         let (_, model) = model();
         let (paid, incurred) = spread(&model, 20_000, true);
         let tol = 4.0 * (0.5f64 / 10_000.0 + 0.5 / 20_000.0).sqrt();
