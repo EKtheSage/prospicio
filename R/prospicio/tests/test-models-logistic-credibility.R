@@ -220,4 +220,73 @@ stopifnot(cp6$standardization$log_exposure$sd == 0, all(is.nan(cp6$log_exposure_
 cp6_new <- experience_panel_new(cp6, "Z", 2021, 12, 0.5)
 stopifnot(is.nan(cp6_new$log_exposure_std[1]))
 
+# Explicit period_means override covers zero observed training mean without breaking other periods.
+ov_p <- experience_panel(
+  c("A", "A"), c(1, 2), c(10, 10), c(0, 1), c(TRUE, TRUE),
+  calendar_normalization = TRUE, period_means = c("1" = 0.5)
+)
+near(ov_p$period_means[["1"]], 0.5, abs = 1e-15)
+near(ov_p$period_means[["2"]], 1.0, abs = 1e-15)
+near(ov_p$response[1], 0.0, abs = 1e-15)
+near(ov_p$response[2], 1.0, abs = 1e-15)
+ov_new <- experience_panel_new(ov_p, c("Z", "Z"), c(1, 2), c(10, 10), c(0.25, 0.5))
+near(ov_new$response[1], 0.5, abs = 1e-15)
+near(ov_new$response[2], 0.5, abs = 1e-15)
+near(ov_new$past_average[2], 0.5, abs = 1e-15)
+expect_error_like(
+  experience_panel(c("A", "A"), c(1, 2), c(10, 10), c(0, 1), c(TRUE, TRUE), calendar_normalization = TRUE),
+  "positive"
+)
+expect_error_like(
+  experience_panel(
+    c("A", "A"), c(1, 2), c(10, 10), c(0, 1), c(TRUE, TRUE),
+    calendar_normalization = TRUE, period_means = c("1" = 0)
+  ),
+  "positive"
+)
+
+# Normalized Gini under extreme exposure ratios [1, 1, 1e16]: exact -1.0 / +1.0.
+g_rev <- score_predictions(c("A", "B", "C"), c(1, 2, 3), c(3, 2, 1), c(1, 1, 1e16), n_draws = 0)
+g_perf <- score_predictions(c("A", "B", "C"), c(1, 2, 3), c(1, 2, 3), c(1, 1, 1e16), n_draws = 0)
+near(g_rev$overall$normalized_gini$estimate, -1.0, abs = 1e-12)
+near(g_perf$overall$normalized_gini$estimate, 1.0, abs = 1e-12)
+
+# Identical lag rates 0.1 with lag exposures [1, 3, 1] -> exact 0.1 past_average & NaN signal_check.
+sc_p <- experience_panel(
+  c("A", "A", "B", "B", "C", "C"),
+  c(1, 2, 1, 2, 1, 2),
+  c(1, 1, 3, 1, 1, 1),
+  c(0.1, 1, 0.1, 2, 0.1, 4),
+  c(FALSE, TRUE, FALSE, TRUE, FALSE, TRUE),
+  input = "ratio", max_lags = 3, exposure_bands = 1
+)
+stopifnot(identical(sc_p$past_average[c(2, 4, 6)], c(0.1, 0.1, 0.1)))
+sig_c <- signal_check(sc_p, training_only = TRUE)
+stopifnot(is.nan(sig_c$overall$slope), is.nan(sig_c$overall$r_squared))
+
+vc_p <- experience_panel(
+  c("A", "A", "B", "B", "C", "C"),
+  c(1, 2, 1, 2, 1, 2),
+  c(1, 1, 3, 1, 1, 1),
+  c(0.1, 1.2, 0.2, 1.4, 0.4, 1.8),
+  c(FALSE, TRUE, FALSE, TRUE, FALSE, TRUE),
+  input = "ratio", max_lags = 3, exposure_bands = 1
+)
+sig_v <- signal_check(vc_p, training_only = TRUE)
+near(sig_v$overall$slope, 2.0, rel = 1e-12)
+near(sig_v$overall$r_squared, 1.0, rel = 1e-12)
+
+# Available-history contract: earlier known is_train=FALSE row populates lag;
+# omitting a withheld period in experience_panel_new leaves that calendar lag missing without shifting older lags.
+hp <- experience_panel(
+  c("A", "A", "A"), c(2000, 2001, 2002), c(100, 100, 100), c(0.4, 0.6, 0.8),
+  c(FALSE, TRUE, TRUE), input = "ratio", max_lags = 3
+)
+stopifnot(identical(as.logical(hp$lag_present[2, ]), c(TRUE, FALSE, FALSE)))
+near(hp$lag_ratios[2, 1], 0.4, abs = 1e-15)
+sg <- experience_panel_new(hp, c("A", "A"), c(2001, 2003), c(100, 100), c(0.6, 0.9))
+stopifnot(identical(as.logical(sg$lag_present[2, ]), c(FALSE, TRUE, FALSE)))
+stopifnot(is.nan(sg$lag_ratios[2, 1]))
+near(sg$lag_ratios[2, 2], 0.6, abs = 1e-15)
+
 cat("models_logistic_credibility R tests passed\n")

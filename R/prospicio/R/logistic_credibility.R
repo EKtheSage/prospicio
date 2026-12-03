@@ -123,9 +123,14 @@
 #' [Rust reference](https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.ExperiencePanel.html).
 #'
 #' `experience_panel_new()` scores new observations (including unseen accounts)
-#' using a training panel's stored standardisation constants. `ewma_experience()`
-#' computes the arithmetic exposure-weighted EWMA experience at a scalar decay
-#' rate `decay` in `[0, 1]`.
+#' using a training panel's stored standardisation constants. Time-aligned lags
+#' `t - k` are recomputed solely from the caller-supplied rows (any prior
+#' training or historical observations needed as lags must be supplied by the
+#' caller): including an earlier known observation makes it a lag, whereas
+#' omitting a withheld observation leaves that calendar lag missing
+#' (`lag_present = FALSE`, `lag_ratio = NaN`) without shifting older lags.
+#' `ewma_experience()` computes the arithmetic exposure-weighted EWMA experience
+#' at a scalar decay rate `decay` in `[0, 1]`.
 #'
 #' @param accounts Character vector of account identifiers.
 #' @param periods Integer or whole-number numeric vector of periods (e.g.
@@ -133,7 +138,12 @@
 #' @param exposure Non-negative numeric vector of exposures.
 #' @param values Non-negative numeric vector of loss ratios, loss amounts or
 #'   claim counts, interpreted according to `input`.
-#' @param is_train Logical vector naming the training rows.
+#' @param is_train Logical vector naming the training rows that enter
+#'   standardisation, exposure-band breaks and training-only period means.
+#'   Time-aligned lags `t - k` read all earlier observations of the same account
+#'   present in the table (such as pre-training warmup years with
+#'   `is_train = FALSE`); omit concealed earlier outcomes from the training
+#'   table if running a nonchronological within-account holdout.
 #' @param input One of `"ratio"`, `"amount"`, or `"count"`.
 #' @param max_lags Lookback window `W` (default `7`).
 #' @param calendar_normalization Logical (`FALSE` / `TRUE`) or one of `"none"`,

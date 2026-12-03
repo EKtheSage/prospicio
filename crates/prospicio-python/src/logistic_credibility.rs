@@ -288,7 +288,12 @@ impl PyPanelStandardization {
 ///     Observed loss ratio, loss amount or claim count per row, interpreted
 ///     according to ``input``.
 /// is_train : list of bool
-///     Explicit training-row indicator.
+///     Explicit training-row indicator controlling which rows enter training
+///     standardisation, exposure bands and training-only period means. Lags
+///     ``t - k`` read all earlier observations of the same account present in
+///     the table (e.g. pre-training warmup years with ``is_train=False``); omit
+///     concealed earlier outcomes from the training table if running a
+///     nonchronological within-account holdout.
 /// input : {"ratio", "amount", "count"}, default "ratio"
 ///     Semantic kind of ``values``.
 /// max_lags : int, default 7
@@ -633,6 +638,13 @@ impl PyExperiencePanel {
 
     /// Build a panel for new observations (including unseen accounts) using
     /// this panel's frozen training standardisation constants.
+    ///
+    /// Time-aligned lags ``t - k`` are recomputed strictly from the caller-
+    /// supplied rows (any prior training or historical observations needed as
+    /// lags must be supplied by the caller). Including an earlier known
+    /// observation makes it available as a lag; omitting a withheld observation
+    /// leaves that calendar lag missing (``lag_present = False``,
+    /// ``lag_ratio = NaN``) without shifting older lags.
     ///
     /// Parameters
     /// ----------

@@ -350,15 +350,29 @@ impl ExperiencePanel {
     ///   `lag_present = false` and `lag_exposure = 0.0`, while an observed
     ///   zero-loss year (`loss == 0`, `exposure > 0`) has `lag_present = true`,
     ///   `lag_exposure > 0` and `lag_ratio = 0.0`.
-    /// - Standardisation constants, account mean exposures and exposure-band
-    ///   breaks are computed on rows where `is_train[i]` is `true` only.
+    /// - Standardisation constants, account mean exposures, exposure-band breaks
+    ///   and (under [`CalendarNormalization::TrainingOnly`]) fitted period means
+    ///   are computed on rows where `is_train[i]` is `true` only.
+    /// - **Training mask vs historical observations**: `is_train` names which
+    ///   rows enter training standardisation and fitting statistics, whereas
+    ///   time-aligned lags `t - k` (`k >= 1`) read all earlier observations of
+    ///   the same account present in the table. In chronological splits (such as
+    ///   Morris 2026 Commercial Auto, where accident years 1998–2000 have
+    ///   `is_train = false` as pre-training lookback history, 2001–2005 have
+    ///   `is_train = true`, and 2006–2007 have `is_train = false` as held-out
+    ///   future years) and account-level splits, this is strictly leak-free. For
+    ///   a nonchronological within-account holdout (for example holding out
+    ///   `(A, 2001)` while training on `(A, 2002)`), omit concealed earlier
+    ///   outcomes from the training panel and score them via
+    ///   [`ExperiencePanel::from_standardization`] if they must not populate
+    ///   later training lags.
     /// - Under [`CalendarNormalization::TrainingOnly`], period means `μ_t` are
     ///   fitted strictly from training rows (`is_train[i] && exposure[i] > 0`)
     ///   and stored in [`PanelStandardization::period_means`]. Supply explicit
-    ///   normalisers via [`ExperiencePanel::new_with_period_means`] when
-    ///   non-training periods are present, or opt into
-    ///   [`CalendarNormalization::Retrospective`] explicitly for retrospective
-    ///   benchmarks.
+    ///   normalisers via [`ExperiencePanel::new_with_period_means`] to cover
+    ///   non-training periods or override zero/unusable observed period means,
+    ///   or opt into [`CalendarNormalization::Retrospective`] explicitly for
+    ///   retrospective benchmarks.
     pub fn new(
         accounts: &[String],
         periods: &[i64],
@@ -405,20 +419,14 @@ impl ExperiencePanel {
         }
 
         let (raw_losses, raw_ratios) = derive_losses_and_ratios(exposure, values, input);
-        let period_means = match options.calendar_normalization {
-            CalendarNormalization::None => BTreeMap::new(),
-            CalendarNormalization::TrainingOnly => {
-                let mut map =
-                    compute_period_means_training(periods, exposure, &raw_losses, is_train)?;
-                overlay_period_means(&mut map, explicit_period_means)?;
-                map
-            }
-            CalendarNormalization::Retrospective => {
-                let mut map = compute_period_means_all(periods, exposure, &raw_losses)?;
-                overlay_period_means(&mut map, explicit_period_means)?;
-                map
-            }
-        };
+        let period_means = resolve_period_means(
+            periods,
+            exposure,
+            &raw_losses,
+            is_train,
+            options.calendar_normalization,
+            explicit_period_means,
+        )?;
         let (row_period_means, response) = apply_period_means(
             periods,
             &raw_ratios,
@@ -467,13 +475,20 @@ impl ExperiencePanel {
     /// Builds a panel for new observations (including unseen accounts) using
     /// previously fitted [`PanelStandardization`] constants.
     ///
-    /// Every row in the returned panel has `is_train == false`. Accounts seen
-    /// during training reuse their stored training mean exposure (and hence
-    /// their training exposure band and `log_account_mean_exposure_std`). An
-    /// account not present in `standardization.account_mean_exposures` uses the
-    /// as-of mean of its positive exposures with `period <= t` in the supplied
-    /// table, so earlier rows are invariant to appending future periods or
-    /// reordering rows.
+    /// Every row in the returned panel has `is_train == false`. Time-aligned
+    /// lags `t - k` are recomputed solely from the caller-supplied rows (any
+    /// prior training or historical observations needed as lags must be
+    /// included by the caller). Including an earlier known observation makes it
+    /// available as a lag; omitting a withheld observation leaves that calendar
+    /// lag missing (`lag_present = false`, `lag_exposure = 0`) without shifting
+    /// older lags.
+    ///
+    /// Accounts seen during training reuse their stored training mean exposure
+    /// (and hence their training exposure band and
+    /// `log_account_mean_exposure_std`). An account not present in
+    /// `standardization.account_mean_exposures` uses the as-of mean of its
+    /// positive exposures with `period <= t` in the supplied table, so earlier
+    /// rows are invariant to appending future periods or reordering rows.
     ///
     /// When `options.calendar_normalization` is enabled
     /// ([`CalendarNormalization::TrainingOnly`] or
@@ -825,19 +840,20 @@ impl ExperiencePanel {
             p *= lambda;
         }
         let mut out = Vec::with_capacity(n);
+        let mut pairs = Vec::with_capacity(w);
         for row in 0..n {
             let ex = self.lag_exposures(row);
             let lr = self.lag_responses(row);
-            let mut num = 0.0;
-            let mut den = 0.0;
+            pairs.clear();
             for k in 0..w {
                 if ex[k] > 0.0 {
                     let wt = weights[k] * ex[k];
-                    num += wt * lr[k];
-                    den += wt;
+                    if wt > 0.0 {
+                        pairs.push((wt, lr[k]));
+                    }
                 }
             }
-            out.push(if den > 0.0 { num / den } else { f64::NAN });
+            out.push(weighted_average_exact(&pairs));
         }
         Ok(out)
     }
@@ -1408,57 +1424,62 @@ fn derive_losses_and_ratios(
     (losses, ratios)
 }
 
-fn compute_period_means_all(
-    periods: &[i64],
-    exposure: &[f64],
-    raw_losses: &[f64],
-) -> Result<BTreeMap<i64, f64>> {
-    let mut sums: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
-    for i in 0..periods.len() {
-        let entry = sums.entry(periods[i]).or_insert((0.0, 0.0));
-        if exposure[i] > 0.0 {
-            entry.0 += raw_losses[i];
-            entry.1 += exposure[i];
-        }
-    }
-    let mut means = BTreeMap::new();
-    for (p, (loss_sum, expo_sum)) in sums {
-        if expo_sum <= 0.0 {
-            return Err(Error::Data(format!(
-                "calendar normalization requires positive total exposure in period {p}"
-            )));
-        }
-        let mu = loss_sum / expo_sum;
-        if !mu.is_finite() || mu <= 0.0 {
-            return Err(Error::Data(format!(
-                "calendar normalization requires a positive portfolio mean in period {p}, got {mu}"
-            )));
-        }
-        means.insert(p, mu);
-    }
-    Ok(means)
-}
-
-fn compute_period_means_training(
+fn resolve_period_means(
     periods: &[i64],
     exposure: &[f64],
     raw_losses: &[f64],
     is_train: &[bool],
+    mode: CalendarNormalization,
+    explicit_period_means: Option<&BTreeMap<i64, f64>>,
 ) -> Result<BTreeMap<i64, f64>> {
+    // Validate any caller-supplied period means strictly first.
+    let mut explicit = BTreeMap::new();
+    overlay_period_means(&mut explicit, explicit_period_means)?;
+
+    if !mode.is_enabled() {
+        return Ok(BTreeMap::new());
+    }
+
+    let training_only = matches!(mode, CalendarNormalization::TrainingOnly);
     let mut sums: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
     for i in 0..periods.len() {
-        if is_train[i] && exposure[i] > 0.0 {
-            let entry = sums.entry(periods[i]).or_insert((0.0, 0.0));
-            entry.0 += raw_losses[i];
-            entry.1 += exposure[i];
+        let p = periods[i];
+        if training_only {
+            if is_train[i] && exposure[i] > 0.0 {
+                let entry = sums.entry(p).or_insert((0.0, 0.0));
+                entry.0 += raw_losses[i];
+                entry.1 += exposure[i];
+            }
+        } else {
+            let entry = sums.entry(p).or_insert((0.0, 0.0));
+            if exposure[i] > 0.0 {
+                entry.0 += raw_losses[i];
+                entry.1 += exposure[i];
+            }
         }
     }
-    let mut means = BTreeMap::new();
+
+    // Honor validated explicit overrides before checking whether an observed
+    // period has a usable positive fitted mean.
+    let mut means = explicit;
     for (p, (loss_sum, expo_sum)) in sums {
+        if means.contains_key(&p) {
+            continue;
+        }
+        if expo_sum <= 0.0 {
+            return Err(Error::Data(format!(
+                "calendar normalization requires positive total exposure in period {p} (or an explicit period_means override)"
+            )));
+        }
         let mu = loss_sum / expo_sum;
         if !mu.is_finite() || mu <= 0.0 {
+            let scope = if training_only {
+                "training-only calendar normalization requires a positive training portfolio mean"
+            } else {
+                "calendar normalization requires a positive portfolio mean"
+            };
             return Err(Error::Data(format!(
-                "training-only calendar normalization requires a positive training portfolio mean in period {p}, got {mu}"
+                "{scope} in period {p}, got {mu} (or supply an explicit period_means override)"
             )));
         }
         means.insert(p, mu);
@@ -1554,16 +1575,18 @@ fn build_lags(
     let mut cv = Vec::with_capacity(n);
 
     let mut hist_ratios = Vec::with_capacity(max_lags);
+    let mut resp_pairs = Vec::with_capacity(max_lags);
+    let mut raw_pairs = Vec::with_capacity(max_lags);
     for i in 0..n {
         let acct = accounts[i].as_str();
         let t = periods[i];
         let base = i * max_lags;
 
         let mut expo_sum = 0.0;
-        let mut resp_num = 0.0;
-        let mut raw_num = 0.0;
         let mut pos_lags = 0usize;
         hist_ratios.clear();
+        resp_pairs.clear();
+        raw_pairs.clear();
 
         for k in 1..=max_lags {
             if let Some(prev_t) = t.checked_sub(k as i64)
@@ -1577,8 +1600,8 @@ fn build_lags(
                 lag_responses[slot] = response[j];
                 if exposure[j] > 0.0 {
                     expo_sum += exposure[j];
-                    resp_num += exposure[j] * response[j];
-                    raw_num += raw_losses[j];
+                    resp_pairs.push((exposure[j], response[j]));
+                    raw_pairs.push((exposure[j], raw_ratios[j]));
                     pos_lags += 1;
                     if raw_ratios[j].is_finite() {
                         hist_ratios.push(raw_ratios[j]);
@@ -1594,13 +1617,8 @@ fn build_lags(
         lookback_exposure.push(expo_sum);
         lag_count.push(pos_lags);
         prior_periods.push(prior);
-        if expo_sum > 0.0 {
-            past_average.push(resp_num / expo_sum);
-            past_raw_average.push(raw_num / expo_sum);
-        } else {
-            past_average.push(f64::NAN);
-            past_raw_average.push(f64::NAN);
-        }
+        past_average.push(weighted_average_exact(&resp_pairs));
+        past_raw_average.push(weighted_average_exact(&raw_pairs));
         cv.push(sample_cv(&hist_ratios));
     }
 
@@ -1617,6 +1635,50 @@ fn build_lags(
         past_raw_average,
         cv,
     }
+}
+
+/// Exposure-weighted average `Σ w_k v_k / Σ w_k` over strictly positive weights.
+/// Preserves the observed value exactly whenever all positive-weight terms share
+/// the same value (including a single positive-weight observation), and shifts by
+/// `min_v` otherwise so nearby values avoid `(w * v) / w` round-trip drift.
+fn weighted_average_exact(pairs: &[(f64, f64)]) -> f64 {
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    let mut max_w = 0.0_f64;
+    let mut count = 0usize;
+    for &(w, v) in pairs {
+        if w > 0.0 {
+            if !v.is_finite() {
+                return f64::NAN;
+            }
+            if v < min_v {
+                min_v = v;
+            }
+            if v > max_v {
+                max_v = v;
+            }
+            if w > max_w {
+                max_w = w;
+            }
+            count += 1;
+        }
+    }
+    if count == 0 || max_w <= 0.0 {
+        return f64::NAN;
+    }
+    if min_v == max_v {
+        return min_v;
+    }
+    let mut sw = 0.0;
+    let mut sd = 0.0;
+    for &(w, v) in pairs {
+        if w > 0.0 {
+            let wn = w / max_w;
+            sw += wn;
+            sd += wn * (v - min_v);
+        }
+    }
+    min_v + sd / sw
 }
 
 fn sample_cv(values: &[f64]) -> f64 {
@@ -2205,52 +2267,93 @@ fn rate_normalized_gini(actual: &[f64], predicted: &[f64], exposure: &[f64]) -> 
         return 0.0;
     }
 
-    let span = max_a - min_a;
-    let (a0, scale_a) = if span.is_finite() && span > 0.0 {
-        (min_a, span)
+    // Normalise positive weights onto (0, 1] to avoid overflow in pairwise
+    // products `w_i * w_j`.
+    let wn: Vec<f64> = exposure.iter().map(|&w| w / max_w).collect();
+
+    // Sort and group unique actual rates so both the weighted median `a_med`
+    // and the positive-term denominator are invariant to input row order.
+    let mut order_a: Vec<usize> = (0..m).collect();
+    order_a.sort_by(|&i, &j| actual[i].total_cmp(&actual[j]));
+    let mut uniq_a: Vec<f64> = Vec::new();
+    let mut group_w: Vec<f64> = Vec::new();
+    for grp in order_a.chunk_by(|&i, &j| actual[i] == actual[j]) {
+        let w_sum: f64 = grp.iter().map(|&i| wn[i]).sum();
+        uniq_a.push(actual[grp[0]]);
+        group_w.push(w_sum);
+    }
+    let r = uniq_a.len();
+    if r < 2 {
+        return f64::NAN;
+    }
+
+    // Weighted median of `actual`. Shifting `actual` by `a_med` guarantees that
+    // every partial product in the O(m log m) tie-grouped concordance sweep is
+    // bounded by `<= 8 * denom`, preventing cancellation under extreme exposure
+    // ratios such as `[1, 1, 1e16]`.
+    let total_w: f64 = group_w.iter().sum();
+    let half_w = 0.5 * total_w;
+    let mut pref = 0.0;
+    let mut a_med = uniq_a[r - 1];
+    for g in 0..r {
+        pref += group_w[g];
+        if pref >= half_w {
+            a_med = uniq_a[g];
+            break;
+        }
+    }
+
+    let max_dev = (max_a - a_med).abs().max((min_a - a_med).abs());
+    let (shift, scale_a) = if max_dev.is_finite() && max_dev > 0.0 {
+        (a_med, max_dev)
     } else {
         (0.0, max_a.abs().max(min_a.abs()))
     };
+    let u_uniq: Vec<f64> = uniq_a.iter().map(|&a| (a - shift) / scale_a).collect();
+    let u: Vec<f64> = actual.iter().map(|&a| (a - shift) / scale_a).collect();
 
-    let mut wn = Vec::with_capacity(m);
-    let mut u = Vec::with_capacity(m);
-    let mut sw = 0.0;
-    let mut su = 0.0;
-    for i in 0..m {
-        let wi = exposure[i] / max_w;
-        let ui = (actual[i] - a0) / scale_a;
-        wn.push(wi);
-        u.push(ui);
-        sw += wi;
-        su += wi * ui;
+    // Exact denominator via positive adjacent increments:
+    //   `Σ_{a_i < a_j} wn_i wn_j (u_j - u_i)
+    //    = Σ_{t=1}^{r-1} W_left(t) * W_right(t) * (u_uniq[t] - u_uniq[t-1])`
+    // Every factor is strictly positive (zero subtraction cancellation).
+    let mut suffix_w = vec![0.0; r];
+    let mut acc_s = 0.0;
+    for g in (0..r).rev() {
+        acc_s += group_w[g];
+        suffix_w[g] = acc_s;
     }
-    let mu_u = su / sw;
-    let w_dev: Vec<f64> = (0..m).map(|i| wn[i] * (mu_u - u[i])).collect();
-
-    let gini_num = |keys: &[f64]| -> f64 {
-        let mut order: Vec<usize> = (0..m).collect();
-        order.sort_by(|&i, &j| keys[i].total_cmp(&keys[j]));
-        let mut acc = 0.0;
-        let mut d_prev = 0.0;
-        for group in order.chunk_by(|&i, &j| keys[i] == keys[j]) {
-            let mut de = 0.0;
-            let mut dd = 0.0;
-            for &row in group {
-                de += wn[row];
-                dd += w_dev[row];
-            }
-            let d_curr = d_prev + dd;
-            acc += de * (d_prev + d_curr);
-            d_prev = d_curr;
-        }
-        acc
-    };
-
-    let denom = gini_num(actual);
+    let mut denom = 0.0;
+    let mut left_w = 0.0;
+    for t in 1..r {
+        left_w += group_w[t - 1];
+        let right_w = suffix_w[t];
+        let delta = u_uniq[t] - u_uniq[t - 1];
+        denom += left_w * right_w * delta;
+    }
     if !denom.is_finite() || denom <= 0.0 {
         return f64::NAN;
     }
-    let num = gini_num(predicted);
+
+    // Exact tie-grouped weighted concordance numerator:
+    //   `Σ_{p_i < p_j} wn_i wn_j (u_j - u_i) = Σ_h (W_{<h} U_h - U_{<h} W_h)`.
+    // Tied predictions (`p_i == p_j`) lie in the same group `h` and contribute 0.
+    let mut order_p: Vec<usize> = (0..m).collect();
+    order_p.sort_by(|&i, &j| predicted[i].total_cmp(&predicted[j]));
+    let mut num = 0.0;
+    let mut w_prev = 0.0;
+    let mut u_prev = 0.0;
+    for grp in order_p.chunk_by(|&i, &j| predicted[i] == predicted[j]) {
+        let mut wg = 0.0;
+        let mut ug = 0.0;
+        for &row in grp {
+            wg += wn[row];
+            ug += wn[row] * u[row];
+        }
+        num += w_prev * ug - u_prev * wg;
+        w_prev += wg;
+        u_prev += ug;
+    }
+
     let out = num / denom;
     if out.is_finite() { out } else { f64::NAN }
 }
@@ -2827,6 +2930,82 @@ mod tests {
         assert!((fut.response()[0] - 0.4).abs() < 1e-15);
         assert!((fut.response()[1] - 0.8).abs() < 1e-15);
         assert!((fut.lag_responses(1)[0] - 0.4).abs() < 1e-15);
+
+        // Explicit period_means override covers a zero observed training mean (periods [1,2], rates [0,1]).
+        let mut ov = BTreeMap::new();
+        ov.insert(1, 0.5);
+        let zero_train = ExperiencePanel::new_with_period_means(
+            &s(&["A", "A"]),
+            &[1, 2],
+            &[10.0, 10.0],
+            &[0.0, 1.0],
+            ExperienceInput::Ratio,
+            &[true, true],
+            ExperiencePanelOptions::new()
+                .max_lags(2)
+                .calendar_normalization(CalendarNormalization::TrainingOnly),
+            Some(&ov),
+        )
+        .unwrap();
+        assert!((zero_train.period_means()[&1] - 0.5).abs() < 1e-15);
+        assert!((zero_train.period_means()[&2] - 1.0).abs() < 1e-15);
+        assert_eq!(zero_train.response()[0], 0.0);
+        assert!((zero_train.response()[1] - 1.0).abs() < 1e-15);
+        assert_eq!(zero_train.lag_responses(1)[0], 0.0);
+
+        // Scoring new rows against that panel reuses {1: 0.5, 2: 1.0} for responses and lag history.
+        let scored_ov = ExperiencePanel::from_standardization(
+            &s(&["Z", "Z"]),
+            &[1, 2],
+            &[10.0, 10.0],
+            &[0.25, 0.5],
+            ExperienceInput::Ratio,
+            zero_train.options(),
+            zero_train.standardization().clone(),
+            None,
+        )
+        .unwrap();
+        assert!((scored_ov.response()[0] - 0.5).abs() < 1e-15);
+        assert!((scored_ov.response()[1] - 0.5).abs() < 1e-15);
+        assert!((scored_ov.lag_responses(1)[0] - 0.5).abs() < 1e-15);
+        assert!((scored_ov.past_average()[1] - 0.5).abs() < 1e-15);
+
+        // Without the override, the zero observed training mean fails clearly.
+        assert!(
+            ExperiencePanel::new(
+                &s(&["A", "A"]),
+                &[1, 2],
+                &[10.0, 10.0],
+                &[0.0, 1.0],
+                ExperienceInput::Ratio,
+                &[true, true],
+                ExperiencePanelOptions::new()
+                    .max_lags(2)
+                    .calendar_normalization(CalendarNormalization::TrainingOnly),
+            )
+            .is_err()
+        );
+
+        // Invalid explicit overrides (0, negative, NaN) are strictly rejected.
+        for bad in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+            let mut bad_map = BTreeMap::new();
+            bad_map.insert(1, bad);
+            assert!(
+                ExperiencePanel::new_with_period_means(
+                    &s(&["A", "A"]),
+                    &[1, 2],
+                    &[10.0, 10.0],
+                    &[0.0, 1.0],
+                    ExperienceInput::Ratio,
+                    &[true, true],
+                    ExperiencePanelOptions::new()
+                        .max_lags(2)
+                        .calendar_normalization(CalendarNormalization::TrainingOnly),
+                    Some(&bad_map),
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]
@@ -3082,6 +3261,126 @@ mod tests {
     }
 
     #[test]
+    fn normalized_gini_matches_exact_weighted_pairwise_oracle_under_extreme_weights() {
+        // Independent O(m^2) exact weighted concordance oracle (ties contribute 0):
+        //   sum_{i < j} w_i w_j sign(p_j - p_i) (a_j - a_i) / sum_{i < j} w_i w_j |a_j - a_i|
+        fn pairwise_oracle(actual: &[f64], pred: &[f64], w: &[f64]) -> f64 {
+            let max_w = w.iter().copied().fold(0.0_f64, f64::max);
+            let mut num = 0.0;
+            let mut den = 0.0;
+            for i in 0..actual.len() {
+                for j in (i + 1)..actual.len() {
+                    let wij = (w[i] / max_w) * (w[j] / max_w);
+                    let da = actual[j] - actual[i];
+                    den += wij * da.abs();
+                    let s = if pred[j] > pred[i] {
+                        1.0
+                    } else if pred[j] < pred[i] {
+                        -1.0
+                    } else {
+                        0.0
+                    };
+                    num += wij * s * da;
+                }
+            }
+            num / den
+        }
+
+        type GiniCase = (&'static str, &'static [f64], &'static [f64], &'static [f64]);
+        // Exact reproducer: reversed ordering under 1e16 weight ratio must be -1.0.
+        let cases: &[GiniCase] = &[
+            (
+                "reversed_1e16",
+                &[1.0, 2.0, 3.0],
+                &[3.0, 2.0, 1.0],
+                &[1.0, 1.0, 1e16],
+            ),
+            (
+                "perfect_1e16",
+                &[1.0, 2.0, 3.0],
+                &[1.0, 2.0, 3.0],
+                &[1.0, 1.0, 1e16],
+            ),
+            (
+                "reversed_mid_huge",
+                &[1.0, 2.0, 3.0, 4.0],
+                &[4.0, 3.0, 2.0, 1.0],
+                &[1.0, 1e16, 1.0, 1.0],
+            ),
+            (
+                "two_huge_close_rates",
+                &[1.0, 2.0, 2.0 + 1e-12],
+                &[3.0, 2.0, 1.0],
+                &[1.0, 1e16, 1e16],
+            ),
+            (
+                "tied_predictions",
+                &[0.2, 0.5, 0.9, 1.4, 2.0],
+                &[1.0, 1.0, 2.0, 2.0, 3.0],
+                &[10.0, 1e8, 3.0, 50.0, 1e8],
+            ),
+            (
+                "tied_actuals_partial",
+                &[0.4, 0.4, 0.8, 1.2, 0.8, 1.5],
+                &[0.5, 0.9, 0.7, 1.1, 1.1, 0.3],
+                &[1e-3, 10.0, 1e5, 2.5, 40.0, 1e5],
+            ),
+        ];
+
+        for &(name, act, pred, expo) in cases {
+            let expected = pairwise_oracle(act, pred, expo);
+            let accts: Vec<&str> = (0..act.len()).map(|_| "A").collect();
+            let got = score_predictions(&accts, act, pred, expo, None, None, 0, 0.90, 0)
+                .unwrap()
+                .overall
+                .normalized_gini
+                .estimate;
+            assert!(
+                (got - expected).abs() < 1e-12,
+                "case {name}: got {got}, expected {expected}"
+            );
+            // Reversing input row order must give the exact same value.
+            let act_rev: Vec<f64> = act.iter().rev().copied().collect();
+            let pred_rev: Vec<f64> = pred.iter().rev().copied().collect();
+            let expo_rev: Vec<f64> = expo.iter().rev().copied().collect();
+            let got_rev = score_predictions(
+                &accts, &act_rev, &pred_rev, &expo_rev, None, None, 0, 0.90, 0,
+            )
+            .unwrap()
+            .overall
+            .normalized_gini
+            .estimate;
+            assert!(
+                (got_rev - expected).abs() < 1e-12,
+                "case {name} reversed: got {got_rev}, expected {expected}"
+            );
+        }
+
+        // Large-sample O(m log m) check (m = 4,000, unequal weights).
+        let m = 4_000usize;
+        let act_big: Vec<f64> = (0..m).map(|i| 0.1 + 0.001 * i as f64).collect();
+        let pred_rev: Vec<f64> = (0..m).map(|i| (m - i) as f64).collect();
+        let expo_big: Vec<f64> = (0..m)
+            .map(|i| {
+                if i == m - 1 {
+                    1e12
+                } else {
+                    1.0 + (i % 7) as f64
+                }
+            })
+            .collect();
+        let accts_big: Vec<&str> = (0..m).map(|_| "A").collect();
+        let g_big = score_predictions(
+            &accts_big, &act_big, &pred_rev, &expo_big, None, None, 0, 0.90, 0,
+        )
+        .unwrap()
+        .overall
+        .normalized_gini
+        .estimate;
+        assert!((g_big + 1.0).abs() < 1e-12, "large reversed got {g_big}");
+    }
+
+    #[test]
     fn scoring_metrics_and_bootstrap_are_exact_and_reproducible() {
         let accounts = ["A", "A", "B", "B", "C", "C"];
         let actual = [0.4, 0.5, 0.8, 0.9, 1.2, 1.4];
@@ -3174,5 +3473,131 @@ mod tests {
         assert!((sig.overall.intercept - 0.2).abs() < 1e-12);
         assert!((sig.overall.r_squared - 1.0).abs() < 1e-12);
         assert_eq!(sig.overall.n_obs, 3);
+    }
+
+    #[test]
+    fn identical_lag_rates_preserve_exact_past_average_and_nan_signal_check() {
+        // Reproducer: 3 accounts with a single lag rate 0.1, lag exposures [1, 3, 1],
+        // current exposures [1, 1, 1], outcomes [1, 2, 4].
+        // Previously `(3 * 0.1) / 3 = 0.10000000000000002`, yielding fake slope -3.6e16.
+        let accounts = s(&["A", "A", "B", "B", "C", "C"]);
+        let periods = [1, 2, 1, 2, 1, 2];
+        let exposure = [1.0, 1.0, 3.0, 1.0, 1.0, 1.0];
+        let ratios = [0.1, 1.0, 0.1, 2.0, 0.1, 4.0];
+        let is_train = [false, true, false, true, false, true];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &ratios,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+        )
+        .unwrap();
+
+        // Single positive-weight lag preserves 0.1 bit-for-bit across all 3 accounts.
+        assert_eq!(panel.past_average()[1], 0.1);
+        assert_eq!(panel.past_average()[3], 0.1);
+        assert_eq!(panel.past_average()[5], 0.1);
+        assert_eq!(panel.past_raw_average()[3], 0.1);
+        let ewma = panel.ewma_experience(0.7).unwrap();
+        assert_eq!(ewma[1], 0.1);
+        assert_eq!(ewma[3], 0.1);
+        assert_eq!(ewma[5], 0.1);
+
+        let sig = signal_check(&panel, true).unwrap();
+        assert!(sig.overall.slope.is_nan());
+        assert!(sig.overall.intercept.is_nan());
+        assert!(sig.overall.r_squared.is_nan());
+
+        // Multiple identical lags + zero-weight lag + absent history: still exact 0.1 / NaN.
+        let m_accts = s(&["A", "A", "A", "A", "B", "B", "B", "B", "C"]);
+        let m_periods = [1, 2, 3, 4, 1, 2, 3, 4, 4];
+        let m_expo = [1.0, 3.0, 0.0, 1.0, 2.0, 5.0, 7.0, 1.0, 1.0];
+        let m_ratios = [0.1, 0.1, 9.0, 1.0, 0.1, 0.1, 0.1, 3.0, 2.0];
+        let m_train = [false, false, false, true, false, false, false, true, true];
+        let m_panel = ExperiencePanel::new(
+            &m_accts,
+            &m_periods,
+            &m_expo,
+            &m_ratios,
+            ExperienceInput::Ratio,
+            &m_train,
+            ExperiencePanelOptions::new().max_lags(4).exposure_bands(1),
+        )
+        .unwrap();
+        assert_eq!(m_panel.past_average()[3], 0.1);
+        assert_eq!(m_panel.past_average()[7], 0.1);
+        assert!(m_panel.past_average()[8].is_nan()); // absent history
+        assert_eq!(m_panel.ewma_experience(0.5).unwrap()[3], 0.1);
+        assert_eq!(m_panel.ewma_experience(0.5).unwrap()[7], 0.1);
+        let m_sig = signal_check(&m_panel, true).unwrap();
+        assert!(m_sig.overall.slope.is_nan());
+        assert!(m_sig.overall.r_squared.is_nan());
+
+        // Genuinely varying nearby lag rates still produce exact signal_check slope & R^2.
+        let h = 2.0_f64.powi(-28);
+        let v_panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &[
+                0.125,
+                1.0,
+                0.125 + h,
+                1.0 + 2.0 * h,
+                0.125 + 2.0 * h,
+                1.0 + 4.0 * h,
+            ],
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+        )
+        .unwrap();
+        let v_sig = signal_check(&v_panel, true).unwrap();
+        assert!((v_sig.overall.slope - 2.0).abs() < 1e-12);
+        assert!((v_sig.overall.r_squared - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn available_history_contract_for_training_and_score_new() {
+        // 1. Including an earlier known non-training observation (period 2000, is_train = false)
+        // makes it available as lag 1 for training period 2001 (and lag 2 for 2002).
+        let train = ExperiencePanel::new(
+            &s(&["A", "A", "A"]),
+            &[2000, 2001, 2002],
+            &[100.0, 100.0, 100.0],
+            &[0.4, 0.6, 0.8],
+            ExperienceInput::Ratio,
+            &[false, true, true],
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap();
+        assert_eq!(train.lag_present(1), &[true, false, false]);
+        assert!((train.lag_ratios(1)[0] - 0.4).abs() < 1e-15);
+        assert_eq!(train.lag_present(2), &[true, true, false]);
+        assert!((train.lag_ratios(2)[0] - 0.6).abs() < 1e-15);
+        assert!((train.lag_ratios(2)[1] - 0.4).abs() < 1e-15);
+
+        // 2. In from_standardization, lags are recomputed solely from caller-supplied rows
+        // (including any prior training history supplied by the caller). Omitting withheld
+        // period 2002 leaves lag 1 missing for 2003 without shifting older lag 2 (2001).
+        let scored = ExperiencePanel::from_standardization(
+            &s(&["A", "A"]),
+            &[2001, 2003],
+            &[100.0, 100.0],
+            &[0.6, 0.9],
+            ExperienceInput::Ratio,
+            train.options(),
+            train.standardization().clone(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(scored.lag_present(1), &[false, true, false]);
+        assert!(scored.lag_ratios(1)[0].is_nan());
+        assert!((scored.lag_ratios(1)[1] - 0.6).abs() < 1e-15);
+        assert!((scored.past_average()[1] - 0.6).abs() < 1e-15);
     }
 }

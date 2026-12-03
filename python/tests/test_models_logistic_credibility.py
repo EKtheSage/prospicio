@@ -324,3 +324,70 @@ def test_degeneracy_leakage_and_constant_feature_regressions():
     cscored = cpanel.score_new(["Z"], [2021], [12.0], [0.5])
     assert math.isnan(cscored.log_exposure_std[0])
     assert math.isnan(cscored.period_std[0])
+
+    # 6. Explicit period_means override covers zero observed training mean without breaking other periods.
+    ov_panel = ExperiencePanel(
+        ["A", "A"], [1, 2], [10.0, 10.0], [0.0, 1.0], [True, True],
+        calendar_normalization=True, period_means={1: 0.5},
+    )
+    assert ov_panel.period_means == {1: pytest.approx(0.5), 2: pytest.approx(1.0)}
+    assert ov_panel.response == pytest.approx([0.0, 1.0])
+    ov_new = ov_panel.score_new(["Z", "Z"], [1, 2], [10.0, 10.0], [0.25, 0.5])
+    assert ov_new.response == pytest.approx([0.5, 0.5])
+    assert ov_new.past_average[1] == pytest.approx(0.5)
+    with pytest.raises(ValueError, match="positive"):
+        ExperiencePanel(["A", "A"], [1, 2], [10.0, 10.0], [0.0, 1.0], [True, True], calendar_normalization=True)
+    with pytest.raises(ValueError, match="positive"):
+        ExperiencePanel(
+            ["A", "A"], [1, 2], [10.0, 10.0], [0.0, 1.0], [True, True],
+            calendar_normalization=True, period_means={1: 0.0},
+        )
+
+    # 7. Normalized Gini under extreme exposure ratios [1, 1, 1e16]: exact -1.0 / +1.0 and ties.
+    g_rev = score_predictions(["A", "B", "C"], [1.0, 2.0, 3.0], [3.0, 2.0, 1.0], [1.0, 1.0, 1e16], n_draws=0)
+    g_perf = score_predictions(["A", "B", "C"], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 1.0, 1e16], n_draws=0)
+    assert g_rev["overall"]["normalized_gini"]["estimate"] == pytest.approx(-1.0, abs=1e-12)
+    assert g_perf["overall"]["normalized_gini"]["estimate"] == pytest.approx(1.0, abs=1e-12)
+
+    # 8. Identical lag rates 0.1 with lag exposures [1, 3, 1] -> exact 0.1 past_average & NaN signal_check.
+    sc_panel = ExperiencePanel(
+        ["A", "A", "B", "B", "C", "C"],
+        [1, 2, 1, 2, 1, 2],
+        [1.0, 1.0, 3.0, 1.0, 1.0, 1.0],
+        [0.1, 1.0, 0.1, 2.0, 0.1, 4.0],
+        [False, True, False, True, False, True],
+        input="ratio",
+        max_lags=3,
+        exposure_bands=1,
+    )
+    assert [sc_panel.past_average[i] for i in (1, 3, 5)] == [0.1, 0.1, 0.1]
+    sig_const = signal_check(sc_panel, training_only=True)
+    assert math.isnan(sig_const["overall"]["slope"])
+    assert math.isnan(sig_const["overall"]["r_squared"])
+    # Varying-rate control recovers exact slope.
+    vc_panel = ExperiencePanel(
+        ["A", "A", "B", "B", "C", "C"],
+        [1, 2, 1, 2, 1, 2],
+        [1.0, 1.0, 3.0, 1.0, 1.0, 1.0],
+        [0.1, 1.2, 0.2, 1.4, 0.4, 1.8],
+        [False, True, False, True, False, True],
+        input="ratio",
+        max_lags=3,
+        exposure_bands=1,
+    )
+    sig_var = signal_check(vc_panel, training_only=True)
+    assert sig_var["overall"]["slope"] == pytest.approx(2.0, rel=1e-12)
+    assert sig_var["overall"]["r_squared"] == pytest.approx(1.0, rel=1e-12)
+
+    # 9. Available-history contract: earlier known is_train=False row populates lag;
+    # omitting a withheld period in score_new leaves that calendar lag missing without shifting older lags.
+    hist_panel = ExperiencePanel(
+        ["A", "A", "A"], [2000, 2001, 2002], [100.0, 100.0, 100.0], [0.4, 0.6, 0.8],
+        [False, True, True], input="ratio", max_lags=3,
+    )
+    assert hist_panel.lag_present[1] == [True, False, False]
+    assert hist_panel.lag_ratios[1, 0] == pytest.approx(0.4)
+    scored_gap = hist_panel.score_new(["A", "A"], [2001, 2003], [100.0, 100.0], [0.6, 0.9])
+    assert scored_gap.lag_present[1] == [False, True, False]
+    assert math.isnan(scored_gap.lag_ratios[1, 0])
+    assert scored_gap.lag_ratios[1, 1] == pytest.approx(0.6)

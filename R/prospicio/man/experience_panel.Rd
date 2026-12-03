@@ -42,7 +42,12 @@ accident years).}
 \item{values}{Non-negative numeric vector of loss ratios, loss amounts or
 claim counts, interpreted according to \code{input}.}
 
-\item{is_train}{Logical vector naming the training rows.}
+\item{is_train}{Logical vector naming the training rows that enter
+standardisation, exposure-band breaks and training-only period means.
+Time-aligned lags \code{t - k} read all earlier observations of the same account
+present in the table (such as pre-training warmup years with
+\code{is_train = FALSE}); omit concealed earlier outcomes from the training
+table if running a nonchronological within-account holdout.}
 
 \item{input}{One of \code{"ratio"}, \code{"amount"}, or \code{"count"}.}
 
@@ -86,9 +91,14 @@ rows only (Morris, 2026). The method and formulas are documented in the
 }
 \details{
 \code{experience_panel_new()} scores new observations (including unseen accounts)
-using a training panel's stored standardisation constants. \code{ewma_experience()}
-computes the arithmetic exposure-weighted EWMA experience at a scalar decay
-rate \code{decay} in \verb{[0, 1]}.
+using a training panel's stored standardisation constants. Time-aligned lags
+\code{t - k} are recomputed solely from the caller-supplied rows (any prior
+training or historical observations needed as lags must be supplied by the
+caller): including an earlier known observation makes it a lag, whereas
+omitting a withheld observation leaves that calendar lag missing
+(\code{lag_present = FALSE}, \code{lag_ratio = NaN}) without shifting older lags.
+\code{ewma_experience()} computes the arithmetic exposure-weighted EWMA experience
+at a scalar decay rate \code{decay} in \verb{[0, 1]}.
 }
 \examples{
 panel <- experience_panel(
