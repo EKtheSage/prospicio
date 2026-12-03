@@ -8,9 +8,12 @@ use std::collections::BTreeMap;
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_glm::logistic_credibility::{
-    BandCalibrationSlope, BandScore, BootstrapInterval, CalendarNormalization, CalibrationReport,
-    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, FeatureScale, HeldOutScore, MseScale,
-    PanelStandardization, SignalBand, SignalCheck, calibration_slope as core_calibration_slope,
+    BandCalibrationSlope, BandScore, Blend, BootstrapInterval, CalendarNormalization,
+    CalibrationReport, Complement, CredibilityComponents, CredibilityFeature, ExperienceInput,
+    ExperiencePanel, ExperiencePanelOptions, FeatureDesign, FeatureScale, FitStart, HeldOutScore,
+    LikelihoodRatioTest, LogisticCredibility, LogisticCredibilityBounds, LogisticCredibilityFit,
+    LogisticCredibilityPriors, MseScale, NormalPrior, PanelStandardization, SignalBand,
+    SignalCheck, calibration_slope as core_calibration_slope,
     score_predictions as core_score_predictions, signal_check as core_signal_check,
     weighted_mse as core_weighted_mse,
 };
@@ -428,11 +431,318 @@ fn score_predictions_rust(
     Ok(held_out_score_list(score))
 }
 
+// ---------------------------------------------------------------------------
+// The joint gamma fit (#1234)
+// ---------------------------------------------------------------------------
+
+fn parse_design(names: &[String], band_names: &[String]) -> Result<FeatureDesign> {
+    let features = names
+        .iter()
+        .filter(|n| n.as_str() != "intercept")
+        .map(|n| CredibilityFeature::parse(n, band_names))
+        .collect::<prospicio_core::Result<Vec<_>>>()
+        .map_err(to_r)?;
+    Ok(FeatureDesign::new(
+        names.iter().any(|n| n == "intercept"),
+        features,
+    ))
+}
+
+/// The model specification as the R wrapper passes it: flat vectors, with
+/// an empty `decay` for `λ = 1` and an empty `fixed_complement` for a
+/// log-linear complement.
+#[allow(clippy::too_many_arguments)]
+fn build_model(
+    panel: &ExperiencePanel,
+    blend: &str,
+    complement: &str,
+    complement_features: &[String],
+    z_features: &[String],
+    decay: &[String],
+    weight_exponent: f64,
+    prior_preset: &str,
+    prior_keys: &[String],
+    prior_means: &[f64],
+    prior_sds: &[f64],
+    bound_classes: &[String],
+    bound_lower: &[f64],
+    bound_upper: &[f64],
+    fixed_names: &[String],
+    fixed_values: &[f64],
+    fixed_complement: &[f64],
+    n_starts: f64,
+    seed: f64,
+    tolerance: f64,
+    max_iterations: f64,
+) -> Result<LogisticCredibility> {
+    let bands = &panel.standardization().exposure_band_names;
+    let blend = Blend::NAMES
+        .iter()
+        .find_map(|&(k, v)| (k == blend).then_some(v))
+        .ok_or_else(|| unknown_name("blend", blend, Blend::NAMES))?;
+    let complement = match complement {
+        "loglinear" => Complement::LogLinear(parse_design(complement_features, bands)?),
+        "fixed" => {
+            if fixed_complement.is_empty() {
+                return Err(Error::Other(
+                    "complement = \"fixed\" needs fixed_complement, one value per panel row".into(),
+                ));
+            }
+            Complement::Fixed(fixed_complement.to_vec())
+        }
+        other => {
+            return Err(Error::Other(format!(
+                "complement must be \"loglinear\" or \"fixed\", got {other:?}"
+            )));
+        }
+    };
+    let decay = match decay {
+        [] => None,
+        [one] if FeatureDesign::DECAY_PRESETS.contains(&one.as_str()) => {
+            FeatureDesign::decay_preset(one, bands.len()).map_err(to_r)?
+        }
+        names => Some(parse_design(names, bands)?),
+    };
+    let mut priors = if prior_preset.is_empty() {
+        LogisticCredibilityPriors::none()
+    } else {
+        LogisticCredibilityPriors::preset(prior_preset).map_err(to_r)?
+    };
+    if prior_keys.len() != prior_means.len() || prior_keys.len() != prior_sds.len() {
+        return Err(Error::Other(
+            "prior keys, means and sds must have the same length".into(),
+        ));
+    }
+    for ((key, &mean), &sd) in prior_keys.iter().zip(prior_means).zip(prior_sds) {
+        let prior = if mean.is_nan() && sd.is_nan() {
+            None
+        } else {
+            Some(NormalPrior::new(mean, sd))
+        };
+        priors.set(key, prior);
+    }
+    let mut bounds = LogisticCredibilityBounds::default();
+    if bound_classes.len() != bound_lower.len() || bound_classes.len() != bound_upper.len() {
+        return Err(Error::Other(
+            "bounds must give a lower and an upper value per class".into(),
+        ));
+    }
+    for ((class, &lo), &hi) in bound_classes.iter().zip(bound_lower).zip(bound_upper) {
+        bounds.set(class, (lo, hi)).map_err(to_r)?;
+    }
+    if fixed_names.len() != fixed_values.len() {
+        return Err(Error::Other("fixed must be a named numeric vector".into()));
+    }
+    let mut model = LogisticCredibility::new()
+        .blend(blend)
+        .complement(complement)
+        .z_features(parse_design(z_features, bands)?)
+        .decay_features(decay)
+        .weight_exponent(weight_exponent)
+        .priors(priors)
+        .bounds(bounds)
+        .starts(whole(n_starts, "n_starts")? as usize, whole(seed, "seed")?);
+    model.fixed = fixed_names
+        .iter()
+        .cloned()
+        .zip(fixed_values.iter().copied())
+        .collect();
+    model.tolerance = tolerance;
+    model.max_iterations = whole(max_iterations, "max_iterations")? as usize;
+    Ok(model)
+}
+
+fn components_list(c: &CredibilityComponents) -> List {
+    list!(
+        z = c.z.clone(),
+        complement = c.complement.clone(),
+        experience = c.experience.clone(),
+        decay = c.decay.clone(),
+        rate = c.rate.clone(),
+        absolute_rate = c.absolute_rate.clone(),
+        implied_k = c.implied_k.clone(),
+        effective_lookback = c.effective_lookback.clone(),
+        mean_memory = c.mean_memory.clone()
+    )
+}
+
+fn starts_list(starts: &[FitStart]) -> List {
+    list!(
+        kind = starts.iter().map(|s| s.kind.clone()).collect::<Vec<_>>(),
+        objective = starts.iter().map(|s| s.objective).collect::<Vec<_>>(),
+        converged = starts.iter().map(|s| s.converged).collect::<Vec<_>>(),
+        iterations = starts
+            .iter()
+            .map(|s| s.iterations as f64)
+            .collect::<Vec<_>>()
+    )
+}
+
+fn lr_list(t: LikelihoodRatioTest) -> List {
+    list!(
+        statistic = t.statistic,
+        df = t.df as f64,
+        p_value = t.p_value
+    )
+}
+
+/// Handle to a [`LogisticCredibilityFit`] kept on the R side for
+/// `logistic_credibility_predict()` and `logistic_credibility_lrt()`.
+#[extendr]
+pub(crate) struct LogisticCredibilityFitPtr {
+    inner: LogisticCredibilityFit,
+}
+
+#[extendr]
+impl LogisticCredibilityFitPtr {
+    fn values(&self) -> List {
+        let f = &self.inner;
+        let p = f.params().len();
+        let (a, b) = f.raw_z_coefficients().unwrap_or((f64::NAN, f64::NAN));
+        list!(
+            names = f.names().to_vec(),
+            params = f.params().to_vec(),
+            standard_errors = f.standard_errors(),
+            model_standard_errors = f.model_standard_errors(),
+            covariance = row_major(f.covariance(), p),
+            fixed = f.fixed().to_vec(),
+            at_bound = f.at_bound().to_vec(),
+            log_likelihood = f.log_likelihood(),
+            log_prior = f.log_prior(),
+            log_posterior = f.log_posterior(),
+            n_obs = f.n_obs() as f64,
+            n_accounts = f.n_accounts() as f64,
+            n_estimated = f.n_estimated() as f64,
+            converged = f.converged(),
+            iterations = f.iterations() as f64,
+            gradient_norm = f.gradient_norm(),
+            raw_z_coefficients = vec![a, b],
+            starts = starts_list(f.starts()),
+            components = components_list(f.components())
+        )
+    }
+
+    fn predict(&self, panel: &ExperiencePanelPtr, fixed_complement: &[f64]) -> Result<List> {
+        let fc = (!fixed_complement.is_empty()).then_some(fixed_complement);
+        let c = self.inner.predict(&panel.inner, fc).map_err(to_r)?;
+        Ok(components_list(&c))
+    }
+
+    fn lrt(&self, restricted: &LogisticCredibilityFitPtr) -> Result<List> {
+        let t = self
+            .inner
+            .likelihood_ratio_test(&restricted.inner)
+            .map_err(to_r)?;
+        Ok(lr_list(t))
+    }
+}
+
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn logistic_credibility_rust(
+    panel: &ExperiencePanelPtr,
+    blend: &str,
+    complement: &str,
+    complement_features: Vec<String>,
+    z_features: Vec<String>,
+    decay: Vec<String>,
+    weight_exponent: f64,
+    prior_preset: &str,
+    prior_keys: Vec<String>,
+    prior_means: &[f64],
+    prior_sds: &[f64],
+    bound_classes: Vec<String>,
+    bound_lower: &[f64],
+    bound_upper: &[f64],
+    fixed_names: Vec<String>,
+    fixed_values: &[f64],
+    fixed_complement: &[f64],
+    n_starts: f64,
+    seed: f64,
+    tolerance: f64,
+    max_iterations: f64,
+) -> Result<LogisticCredibilityFitPtr> {
+    let model = build_model(
+        &panel.inner,
+        blend,
+        complement,
+        &complement_features,
+        &z_features,
+        &decay,
+        weight_exponent,
+        prior_preset,
+        &prior_keys,
+        prior_means,
+        prior_sds,
+        &bound_classes,
+        bound_lower,
+        bound_upper,
+        &fixed_names,
+        fixed_values,
+        fixed_complement,
+        n_starts,
+        seed,
+        tolerance,
+        max_iterations,
+    )?;
+    let inner = model.fit(&panel.inner).map_err(to_r)?;
+    Ok(LogisticCredibilityFitPtr { inner })
+}
+
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn logistic_credibility_evaluate_rust(
+    panel: &ExperiencePanelPtr,
+    params: &[f64],
+    blend: &str,
+    complement: &str,
+    complement_features: Vec<String>,
+    z_features: Vec<String>,
+    decay: Vec<String>,
+    weight_exponent: f64,
+    fixed_complement: &[f64],
+) -> Result<List> {
+    let model = build_model(
+        &panel.inner,
+        blend,
+        complement,
+        &complement_features,
+        &z_features,
+        &decay,
+        weight_exponent,
+        "",
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        fixed_complement,
+        1.0,
+        0.0,
+        1e-8,
+        1.0,
+    )?;
+    let names = model.parameter_names(&panel.inner);
+    let ll = model.log_likelihood(&panel.inner, params).map_err(to_r)?;
+    let c = model.components(&panel.inner, params, None).map_err(to_r)?;
+    Ok(list!(
+        names = names,
+        log_likelihood = ll,
+        components = components_list(&c)
+    ))
+}
+
 extendr_module! {
     mod logistic_credibility;
     impl ExperiencePanelPtr;
+    impl LogisticCredibilityFitPtr;
     fn experience_panel_rust;
     fn weighted_mse_rust;
     fn calibration_slope_rust;
     fn score_predictions_rust;
+    fn logistic_credibility_rust;
+    fn logistic_credibility_evaluate_rust;
 }

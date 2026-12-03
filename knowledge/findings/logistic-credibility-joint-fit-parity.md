@@ -1,0 +1,71 @@
+---
+type: Finding
+title: The joint gamma fit of logistic credibility reproduces the companion code's maximum-likelihood optima and Morris (2026) Tables 13 and 10 on Commercial Auto, with the Mid decay at its bound and b_Z barely identified
+description: On the 96-company Commercial Auto runtime extract, prospicio's bounded projected Newton fit reaches the companion code's L-BFGS-B optimum on all five cases (log-likelihood within 3e-6), reproduces Table 13 at omega 1, 0.57 and 0 and the likelihood-ratio statistic 47.7 (paper 48), and Table 10's two accounts at the paper's posterior means; the tercile Mid decay runs to its upper bound 6, and the ML slope b_Z = -0.08 has sandwich SE 0.19. On the S1 simulation the raw slope b lies in [0.89, 1.10] over eight seeds.
+tags: [models, credibility, logistic-credibility, buhlmann-straub, parity, optimisation]
+status: draft
+generated: { by: claude-code/t3-worktree, at: 2026-12-02T22:00:00Z }
+sources:
+  - id: paper
+    resource: https://arxiv.org/abs/2606.08692
+    title: "Morris (2026), Logistic Credibility with Temporal Decay, Sections 2, 4 and 5.3, Tables 10 and 13"
+  - id: repo
+    resource: https://github.com/jakem87/logistic-credibility
+    title: jakem87/logistic-credibility (MIT), python/credibility.py (build_panel, _nll_gamma, _multi_optim)
+  - id: script
+    resource: ../validation/scripts/logistic_credibility_fit_comauto.py
+    title: Independent port of the companion code's maximum-likelihood fits, writing validation/reference/logistic_credibility_fit_comauto.csv
+  - id: test
+    resource: ../validation/tests/models_logistic_credibility_fit.rs
+    title: Nesting and S1 recovery (run in CI) and the ignored Commercial Auto parity, Table 13 and Table 10 tests
+---
+
+# What was found
+
+* **Companion-code parity.** The independent port of the companion code
+  (L-BFGS-B, numerical gradients, five starts from `default_rng(48)`) gives
+  held-out wMSE `8.71811e-3` (scalar `λ`, issue: about `8.72e-3`) and
+  `8.35473e-3` (continuous `λ`, about `8.36e-3`). prospicio's fit reaches the
+  same optimum: weighted log-likelihood `181.222422` against `181.222422`
+  (scalar), `187.148169` against `187.148166` (continuous; prospicio's is
+  higher), `190.098527`, `42.714033` and `-151.814385` against the same values
+  (tercile `λ` at `ω` = 1, 0.57, 0), parameters within `5e-3`. At the companion
+  code's parameters the two log-likelihoods agree to `1e-9`
+  relative.[^script][^test]
+* **Table 13.** At `ω = 1`: `b_Z = -0.0818`, mean `Z` by tercile `0.672`,
+  `0.654`, `0.633`, held-out wMSE `8.0908e-3`, calibration slopes `1.474` and
+  `1.058` on the absolute scale; at `ω = 0.57`: `b_Z = -0.289`, `Z` `0.747`,
+  `0.690`, `0.614`, wMSE `8.439e-3`; at `ω = 0`: `b_Z = -0.975`, `Z` `0.877`,
+  `0.739`, `0.490`, wMSE `12.593e-3`. All round to the paper's printed values;
+  the slopes match on the absolute scale, not the relative one. The
+  likelihood-ratio statistic of the free slope against the B-S slope is
+  `47.74` (paper 48).[^paper][^script]
+* **The Mid decay runs to its bound.** In the tercile fit the `Mid` band's
+  logit decay reaches the companion code's upper bound 6 (`λ = 0.9975`), as
+  the paper's text says; the continuous fit's slope sits at its lower bound
+  -5. Both get `NaN` sandwich errors, and the likelihood-ratio test's
+  chi-square reference is approximate there.[^paper][^test]
+* **`b_Z` is weakly identified.** The `ω = 1` sandwich errors are
+  complement intercept `0.063`, complement slope `0.047`, `a_Z` `0.267`,
+  `b_Z` `0.191`, `log_shape` `0.187`, Small decay `0.455`, Large decay
+  `0.741`. The MAP slopes are `0.018` (Listing 2 priors, held-out wMSE
+  `8.069e-3`, nothing at a bound) and `-0.044` (Listing 4, `8.190e-3`); the
+  paper's Bayesian `0.06` is prior-driven. The geometric blend's scalar fit
+  holds out `8.8285e-3`.[^test]
+* **Table 10.** At the paper's posterior means with all seven lags and the
+  training constants: MWFB `Z` 62.95%, `μ` 43.85%, `f` 203.03%, rate 144.06%,
+  actual 217.79%; HN `Z` 66.06%, `μ` 58.32%, `f` 81.14%, rate 73.39%, actual
+  101.04%; each rounds to the paper's percent.[^paper][^test]
+* **S1 recovery.** With exposure log-mean 4.5 (paper 1.5, so that the gamma
+  likelihood has few zero-claim years; those stay as lags and are not
+  estimated), `μ0 = 0.2`, `σ_B = 0.25`, `K = 77.6` and 1,000 accounts, the raw
+  `Z` slope lies in [0.888, 1.098] and `a + ln K` in [-0.669, 0.550] over
+  seeds 1 to 8; seed 1 gives `a = -4.310` against `-ln K = -4.351` and
+  `b = 0.979`, and the likelihood-ratio test of the B-S slope gives
+  p = 0.81. This and the exact rolling B-S nesting run in CI; the Commercial
+  Auto tests read the runtime extract and are ignored in CI.[^test]
+
+[^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
+[^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.
+[^script]: `validation/scripts/logistic_credibility_fit_comauto.py`, run 2026-12-02 on the extract with sha256 `6ea2023f...`.
+[^test]: `validation/tests/models_logistic_credibility_fit.rs`, run 2026-12-02 with `--ignored` on Windows.

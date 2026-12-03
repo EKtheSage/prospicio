@@ -320,6 +320,7 @@ reference:
       - experience_panel
       - hachemeister
       - hierarchical_credibility
+      - logistic_credibility
       - weighted_mse
   - title: Ratemaking
     contents:

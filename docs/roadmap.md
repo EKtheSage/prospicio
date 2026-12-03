@@ -715,8 +715,12 @@ what it is aiming for by v1.0.
   log scales, banded calibration slope, account-level bootstrap intervals
   and historical signal check (`prospicio_glm::logistic_credibility`,
   `docs/design/logistic-credibility.md`; Rust, Python and R, #1233).
-- **Next:** logistic credibility joint fit (#1234), count/Tweedie
-  likelihoods and dispersion by exposure (#1235) and NUTS fit (#1236);
+  Logistic credibility joint gamma fit by maximum likelihood or MAP,
+  with sandwich errors, likelihood-ratio tests, exact rolling
+  Bühlmann–Straub nesting, memory measures and new-account prediction
+  (Rust, Python and R, #1234).
+- **Next:** logistic credibility count/Tweedie likelihoods and
+  dispersion by exposure (#1235) and NUTS fit (#1236);
   survival models remain parked with claim-level reserving (the user's
   decision of 2026-10-29).
 - **v1.0:** mgcv's useful part for Tweedie, Poisson and gamma.

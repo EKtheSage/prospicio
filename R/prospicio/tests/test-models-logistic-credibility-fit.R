@@ -1,0 +1,120 @@
+source("R/prospicio/tests/helper.R")
+library(prospicio)
+
+# The joint gamma fit of logistic credibility (Morris 2026, #1234).
+accounts <- rep(c("A", "B", "C", "D", "E", "F", "G", "H"), each = 5)
+periods <- rep(2000:2004, times = 8)
+exposure <- c(
+  100, 110, 120, 130, 140,
+  300, 310, 320, 330, 340,
+  900, 950, 1000, 1050, 1100,
+  150, 160, 170, 180, 190,
+  600, 620, 640, 660, 680,
+  2000, 2100, 2200, 2300, 2400,
+  50, 55, 60, 65, 70,
+  4000, 4100, 4200, 4300, 4400
+)
+ratios <- c(
+  0.9, 0.8, 1.0, 0.95, 0.85,
+  0.6, 0.7, 0.65, 0.7, 0.66,
+  0.75, 0.72, 0.78, 0.74, 0.77,
+  1.1, 1.2, 1.0, 1.15, 1.05,
+  0.5, 0.55, 0.6, 0.52, 0.58,
+  0.7, 0.71, 0.69, 0.7, 0.72,
+  1.4, 0.6, 1.1, 0.9, 1.3,
+  0.65, 0.66, 0.64, 0.67, 0.65
+)
+panel <- experience_panel(accounts, periods, exposure, ratios,
+                          is_train = periods > 2000, max_lags = 3)
+train <- which(panel$is_train)
+
+# The weighted log-likelihood against the gamma density in base R.
+params <- c(-0.2, 0.1, 0.3, 0.4, 2.5, 0.7)
+ev <- logistic_credibility_evaluate(panel, params, weight_exponent = 0.5)
+stopifnot(identical(ev$names, c(
+  "complement.intercept", "complement.log_exposure", "z.intercept",
+  "z.log_lookback_exposure", "log_shape", "decay.intercept"
+)))
+shape <- exp(params[5])
+w <- exposure[train]^0.5
+w <- w / mean(w)
+rate <- ev$components$rate[train]
+want <- sum(w * dgamma(ratios[train], shape = shape, rate = shape / rate, log = TRUE))
+near(ev$log_likelihood, want, rel = 1e-12)
+z <- plogis(params[3] + params[4] * panel$log_lookback_exposure_std[train])
+near(ev$components$z[train], z, rel = 1e-13)
+
+# Rolling Buhlmann-Straub is the model with b = sd and no decay.
+s <- panel$standardization$log_lookback_exposure
+k <- 900
+bs <- logistic_credibility_evaluate(
+  panel, c(log(0.8), s$mean - log(k), s$sd, 2),
+  complement_features = "intercept", decay_features = NULL
+)
+e <- panel$lookback_exposure
+has <- e > 0
+near(bs$components$z[has], e[has] / (e[has] + k), rel = 0, abs = 1e-12)
+stopifnot(all(bs$components$z[!has] == 0))
+near(bs$components$implied_k[has], k, rel = 1e-9)
+
+# Fits: maximum likelihood, the restricted B-S slope and their LR test.
+full <- logistic_credibility(panel, n_starts = 3)
+stopifnot(inherits(full, "logistic_credibility_fit"), full$converged)
+stopifnot(full$n_obs == 32, full$n_accounts == 8, full$n_estimated == 6)
+stopifnot(identical(full$starts$kind, c("nested_bs", "companion", "uniform")))
+near(full$log_posterior, max(full$starts$objective), rel = 1e-12)
+stopifnot(identical(is.nan(full$standard_errors), full$at_bound | full$fixed))
+stopifnot(identical(dim(full$covariance), c(6L, 6L)))
+stopifnot(nrow(full$components) == panel$n_rows)
+
+restricted <- logistic_credibility(panel, decay_features = "none")
+lr <- logistic_credibility_lrt(full, restricted)
+stopifnot(lr$df == 1)
+near(lr$statistic, 2 * (full$log_likelihood - restricted$log_likelihood), rel = 1e-12)
+
+slope <- logistic_credibility(
+  panel, complement_features = "intercept", decay_features = NULL,
+  fixed = c(z.log_lookback_exposure = s$sd)
+)
+near(slope$raw_z_coefficients[["b"]], 1, rel = 0, abs = 1e-12)
+stopifnot(is.nan(slope$standard_errors[["z.log_lookback_exposure"]]))
+
+# New rows scored with the training standardisation.
+new <- experience_panel_new(
+  panel, c("NEW", rep("A", 6)), c(2005, 2000:2005),
+  c(500, exposure[1:5], 150), c(0, ratios[1:5], 0)
+)
+pred <- logistic_credibility_predict(full, new)
+row_new <- which(new$accounts == "NEW")
+row_a <- which(new$accounts == "A" & new$periods == 2005)
+stopifnot(length(row_new) == 1L, length(row_a) == 1L)
+stopifnot(pred$z[row_new] == 0, pred$z[row_a] > 0)
+near(pred$rate[row_new], pred$complement[row_new], rel = 1e-15)
+
+# Priors, the geometric blend, banded decay and a fixed complement.
+map4 <- logistic_credibility(panel, priors = "listing_4")
+stopifnot(map4$log_prior < 0)
+near(map4$log_posterior, map4$log_likelihood + map4$log_prior, rel = 1e-12)
+custom <- logistic_credibility(
+  panel, priors = list(preset = "listing_2", z.log_lookback_exposure = c(1, 0.1), log_shape = NULL)
+)
+stopifnot(abs(custom$coefficients[["z.log_lookback_exposure"]] - 1) < 0.35)
+geo <- logistic_credibility(panel, blend = "geometric", decay_features = "bands")
+stopifnot(identical(tail(names(geo$coefficients), 3),
+                    c("decay.band:Small", "decay.band:Mid", "decay.band:Large")))
+fixed <- logistic_credibility(panel, complement = "fixed",
+                              fixed_complement = rep(0.75, panel$n_rows))
+stopifnot(names(fixed$coefficients)[1] == "z.intercept")
+stopifnot(all(fixed$components$complement == 0.75))
+
+# Errors.
+expect_error_like(logistic_credibility(panel, complement = "fixed"), "fixed_complement")
+expect_error_like(logistic_credibility(panel, priors = "flat"), "preset")
+expect_error_like(logistic_credibility(panel, z_features = c("intercept", "size")),
+                  "unknown credibility feature")
+expect_error_like(logistic_credibility(panel, fixed = c(z.slope = 1)), "not a parameter")
+bad <- ratios
+bad[2] <- 0
+bad_panel <- experience_panel(accounts, periods, exposure, bad,
+                              is_train = periods > 2000, max_lags = 3)
+expect_error_like(logistic_credibility(bad_panel), "positive response")

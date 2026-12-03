@@ -1,7 +1,8 @@
 """Credibility: the limited fluctuation standards, the Bühlmann–Straub
 model and Hachemeister's regression model, Bayesian hierarchical credibility
 (Bühlmann–Straub's model and Jewell's hierarchy of it, sampled with NUTS),
-and logistic credibility experience panels and scoring (Morris 2026)."""
+and logistic credibility with temporal decay (Morris 2026): experience
+panels, scoring and the joint gamma fit."""
 
 from .prospicio_native import (
     BuhlmannStraubFit,
@@ -9,6 +10,8 @@ from .prospicio_native import (
     HachemeisterFit,
     HierarchicalCredibilityFit,
     LimitedFluctuation,
+    LogisticCredibility,
+    LogisticCredibilityFit,
     PanelStandardization,
     buhlmann_straub,
     calibration_slope,
@@ -35,4 +38,6 @@ __all__ = [
     "calibration_slope",
     "score_predictions",
     "signal_check",
+    "LogisticCredibility",
+    "LogisticCredibilityFit",
 ]

@@ -385,6 +385,10 @@ local_pareto_convert <- function(t, alpha, rel_tolerance, stop_survival, stop_at
 
 log_score_rust <- function(family_name, theta, power, y, mu, dispersion, weights) rust_native_result(.Call(wrap__log_score_rust, family_name, theta, power, y, mu, dispersion, weights))
 
+logistic_credibility_evaluate_rust <- function(panel, params, blend, complement, complement_features, z_features, decay, weight_exponent, fixed_complement) rust_native_result(.Call(wrap__logistic_credibility_evaluate_rust, panel, params, blend, complement, complement_features, z_features, decay, weight_exponent, fixed_complement))
+
+logistic_credibility_rust <- function(panel, blend, complement, complement_features, z_features, decay, weight_exponent, prior_preset, prior_keys, prior_means, prior_sds, bound_classes, bound_lower, bound_upper, fixed_names, fixed_values, fixed_complement, n_starts, seed, tolerance, max_iterations) rust_native_result(.Call(wrap__logistic_credibility_rust, panel, blend, complement, complement_features, z_features, decay, weight_exponent, prior_preset, prior_keys, prior_means, prior_sds, bound_classes, bound_lower, bound_upper, fixed_names, fixed_values, fixed_complement, n_starts, seed, tolerance, max_iterations))
+
 loo_pit_rust <- function(observed, replicated, log_lik, r_eff, seed) rust_native_result(.Call(wrap__loo_pit_rust, observed, replicated, log_lik, r_eff, seed))
 
 loss_ratio_chart_rust <- function(y, pred, premium, exposure, bands) rust_native_result(.Call(wrap__loss_ratio_chart_rust, y, pred, premium, exposure, bands))
@@ -3394,6 +3398,20 @@ LogAffinePareto$variance <- function() .Call(wrap__LogAffinePareto__variance, se
 
 #' @export
 `[[.LogAffinePareto` <- `$.LogAffinePareto`
+
+LogisticCredibilityFitPtr <- new.env(parent = emptyenv())
+
+LogisticCredibilityFitPtr$lrt <- function(restricted) rust_native_result(.Call(wrap__LogisticCredibilityFitPtr__lrt, self, restricted))
+
+LogisticCredibilityFitPtr$predict <- function(panel, fixed_complement) rust_native_result(.Call(wrap__LogisticCredibilityFitPtr__predict, self, panel, fixed_complement))
+
+LogisticCredibilityFitPtr$values <- function() .Call(wrap__LogisticCredibilityFitPtr__values, self)
+
+#' @export
+`$.LogisticCredibilityFitPtr` <- function (self, name) { func <- LogisticCredibilityFitPtr[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.LogisticCredibilityFitPtr` <- `$.LogisticCredibilityFitPtr`
 
 LoglogisticDist <- new.env(parent = emptyenv())
 

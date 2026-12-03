@@ -322,3 +322,267 @@ signal_check <- function(panel, training_only = TRUE) {
   r <- rust_result(panel$.ptr$signal_check(.check_flag(training_only, "training_only")))
   list(overall = r$overall, by_band = .band_rows_df(r$by_band))
 }
+
+# The joint gamma fit (#1234) ------------------------------------------------
+
+.check_panel <- function(panel) {
+  if (!inherits(panel, "experience_panel")) {
+    stop("panel must be an experience_panel from experience_panel()", call. = FALSE)
+  }
+  panel
+}
+
+.decay_spec <- function(decay_features) {
+  if (is.null(decay_features)) {
+    return(character())
+  }
+  .check_char_vec(decay_features, "decay_features")
+}
+
+.prior_spec <- function(priors) {
+  out <- list(preset = "", keys = character(), means = double(), sds = double())
+  if (is.null(priors)) {
+    return(out)
+  }
+  if (is.character(priors) && length(priors) == 1L && !is.na(priors)) {
+    out$preset <- priors
+    return(out)
+  }
+  if (!is.list(priors) || is.null(names(priors)) || any(names(priors) == "")) {
+    stop(
+      "priors must be NULL, a preset name, or a named list of c(mean, sd) pairs",
+      call. = FALSE
+    )
+  }
+  for (key in names(priors)) {
+    value <- priors[[key]]
+    if (key == "preset") {
+      out$preset <- as.character(value)
+    } else if (is.null(value)) {
+      out$keys <- c(out$keys, key)
+      out$means <- c(out$means, NaN)
+      out$sds <- c(out$sds, NaN)
+    } else {
+      if (!is.numeric(value) || length(value) != 2L) {
+        stop(sprintf("the prior for %s must be c(mean, sd) or NULL", key), call. = FALSE)
+      }
+      out$keys <- c(out$keys, key)
+      out$means <- c(out$means, as.double(value[[1L]]))
+      out$sds <- c(out$sds, as.double(value[[2L]]))
+    }
+  }
+  out
+}
+
+.bound_spec <- function(bounds) {
+  if (is.null(bounds)) {
+    return(list(classes = character(), lower = double(), upper = double()))
+  }
+  if (!is.list(bounds) || is.null(names(bounds))) {
+    stop("bounds must be a named list of c(lower, upper) pairs by class", call. = FALSE)
+  }
+  list(
+    classes = names(bounds),
+    lower = vapply(bounds, function(b) as.double(b[[1L]]), 0),
+    upper = vapply(bounds, function(b) as.double(b[[2L]]), 0)
+  )
+}
+
+.components_df <- function(c) {
+  as.data.frame(c, stringsAsFactors = FALSE)
+}
+
+#' Logistic credibility with temporal decay: the joint gamma fit
+#'
+#' Fits the model of Morris (2026) on an [experience_panel()]: the credibility
+#' weight `Z = logistic(z . x)` (`Z = 0` without lookback exposure), the
+#' exponentially decayed experience with `logit(lambda) = d . x` and a fixed or
+#' log-linear complement, blended arithmetically `(1 - Z) mu + Z f` or
+#' geometrically, as the mean of an exposure-weighted gamma likelihood with
+#' one `log_shape`. Case weights are `E^weight_exponent` normalised to mean 1
+#' on the training rows. Without priors the fit is maximum likelihood; with
+#' priors it is the posterior mode (MAP). The search is bounded projected
+#' Newton on analytic gradients from several seeded starts (the nested
+#' Buhlmann-Straub values first). Standard errors are account-clustered
+#' sandwich ones, `NaN` for fixed parameters and parameters at a bound. The
+#' method and formulas are documented in the
+#' [Rust reference](https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.LogisticCredibility.html).
+#'
+#' `logistic_credibility_predict()` scores the rows of a panel built with the
+#' training standardisation ([experience_panel_new()]) or the training panel:
+#' a row without history takes `Z = 0` and the complement.
+#' `logistic_credibility_lrt()` compares a fit with a restricted fit of a
+#' nested model on the same rows (approximate under case weights and at
+#' bounds). `logistic_credibility_evaluate()` gives the weighted
+#' log-likelihood and the per-row components at given parameters.
+#'
+#' @param panel An `experience_panel` from [experience_panel()].
+#' @param blend `"arithmetic"` or `"geometric"`.
+#' @param complement `"loglinear"` or `"fixed"` (the complement per row in
+#'   `fixed_complement`, on the panel's modelling scale).
+#' @param complement_features,z_features Character vectors of design columns:
+#'   `"intercept"` and feature names (`log_lookback_exposure`,
+#'   `log_exposure`, `lag_count`, `prior_periods`, `cv`, `period`,
+#'   `log_account_mean_exposure`, `band:<label>`).
+#' @param decay_features `"scalar"`, `"continuous"`, `"bands"` (one level per
+#'   exposure band), a character vector of design columns, or `NULL` (or
+#'   `"none"`) for `lambda = 1`.
+#' @param weight_exponent The exponent `omega` of the case weights.
+#' @param priors `NULL` (maximum likelihood), a preset (`"listing_2"`,
+#'   `"listing_4"`, `"companion_map"`) or a named list of `c(mean, sd)` pairs
+#'   by class (`complement_intercept`, `complement_slope`, `z_intercept`,
+#'   `z_slope`, `log_shape`, `decay_level`, `decay_slope`) or parameter name,
+#'   with an optional `preset` entry to start from.
+#' @param bounds Optional named list of `c(lower, upper)` by class.
+#' @param fixed Optional named numeric vector of parameters held at values.
+#' @param fixed_complement Complement per panel row for `complement = "fixed"`.
+#' @param n_starts,seed Number of starts and the seed of the uniform starts.
+#' @param tolerance,max_iterations Convergence tolerance and Newton iterations
+#'   per start.
+#' @param fit,full,restricted Fits from `logistic_credibility()`.
+#' @param params Numeric vector of parameters in the order of the fit's names.
+#' @returns `logistic_credibility()`: a list of class
+#'   `logistic_credibility_fit` with `coefficients`, `standard_errors`,
+#'   `model_standard_errors`, `covariance`, `fixed`, `at_bound`,
+#'   `log_likelihood`, `log_prior`, `log_posterior`, `n_obs`, `n_accounts`,
+#'   `n_estimated`, `converged`, `iterations`, `gradient_norm`,
+#'   `raw_z_coefficients`, `starts` and `components` (a data frame of `z`,
+#'   `complement`, `experience`, `decay`, `rate`, `absolute_rate`,
+#'   `implied_k`, `effective_lookback` and `mean_memory` per panel row).
+#'   `logistic_credibility_predict()`: such a data frame.
+#'   `logistic_credibility_lrt()`: a list of `statistic`, `df` and `p_value`.
+#'   `logistic_credibility_evaluate()`: a list of `log_likelihood` and
+#'   `components`.
+#' @export
+#' @examples
+#' accounts <- rep(c("A", "B", "C", "D", "E", "F"), each = 4)
+#' periods <- rep(2000:2003, times = 6)
+#' exposure <- c(100, 110, 120, 130, 300, 310, 320, 330, 900, 950, 1000, 1050,
+#'               150, 160, 170, 180, 600, 620, 640, 660, 2000, 2100, 2200, 2300)
+#' ratios <- c(0.9, 0.8, 1.0, 0.95, 0.6, 0.7, 0.65, 0.7, 0.75, 0.72, 0.78, 0.74,
+#'             1.1, 1.2, 1.0, 1.15, 0.5, 0.55, 0.6, 0.52, 0.7, 0.71, 0.69, 0.7)
+#' panel <- experience_panel(accounts, periods, exposure, ratios,
+#'                           is_train = periods > 2000, max_lags = 3)
+#' fit <- logistic_credibility(panel, n_starts = 2)
+#' fit$coefficients
+logistic_credibility <- function(panel, blend = c("arithmetic", "geometric"),
+                                 complement = c("loglinear", "fixed"),
+                                 complement_features = c("intercept", "log_exposure"),
+                                 z_features = c("intercept", "log_lookback_exposure"),
+                                 decay_features = "scalar", weight_exponent = 1,
+                                 priors = NULL, bounds = NULL, fixed = NULL,
+                                 fixed_complement = NULL, n_starts = 5, seed = 48,
+                                 tolerance = 1e-8, max_iterations = 200) {
+  .check_panel(panel)
+  blend <- match.arg(blend)
+  complement <- match.arg(complement)
+  pr <- .prior_spec(priors)
+  bd <- .bound_spec(bounds)
+  if (!is.null(fixed) && (!is.numeric(fixed) || is.null(names(fixed)))) {
+    stop("fixed must be a named numeric vector", call. = FALSE)
+  }
+  ptr <- rust_result(logistic_credibility_rust(
+    panel$.ptr,
+    blend,
+    complement,
+    .check_char_vec(complement_features, "complement_features"),
+    .check_char_vec(z_features, "z_features"),
+    .decay_spec(decay_features),
+    .check_scalar_num(weight_exponent, "weight_exponent"),
+    pr$preset,
+    pr$keys,
+    pr$means,
+    pr$sds,
+    bd$classes,
+    bd$lower,
+    bd$upper,
+    if (is.null(fixed)) character() else names(fixed),
+    if (is.null(fixed)) double() else as.double(fixed),
+    if (is.null(fixed_complement)) double() else as.double(fixed_complement),
+    .check_scalar_num(n_starts, "n_starts"),
+    .check_scalar_num(seed, "seed"),
+    .check_scalar_num(tolerance, "tolerance"),
+    .check_scalar_num(max_iterations, "max_iterations")
+  ))
+  v <- ptr$values()
+  p <- length(v$names)
+  cov <- v$covariance
+  dimnames(cov) <- list(v$names, v$names)
+  structure(
+    list(
+      coefficients = stats::setNames(v$params, v$names),
+      standard_errors = stats::setNames(v$standard_errors, v$names),
+      model_standard_errors = stats::setNames(v$model_standard_errors, v$names),
+      covariance = cov,
+      fixed = stats::setNames(v$fixed, v$names),
+      at_bound = stats::setNames(v$at_bound, v$names),
+      log_likelihood = v$log_likelihood,
+      log_prior = v$log_prior,
+      log_posterior = v$log_posterior,
+      n_obs = v$n_obs,
+      n_accounts = v$n_accounts,
+      n_estimated = v$n_estimated,
+      converged = v$converged,
+      iterations = v$iterations,
+      gradient_norm = v$gradient_norm,
+      raw_z_coefficients = if (anyNA(v$raw_z_coefficients)) NULL else
+        stats::setNames(v$raw_z_coefficients, c("a", "b")),
+      starts = as.data.frame(v$starts, stringsAsFactors = FALSE),
+      components = .components_df(v$components),
+      n_params = p,
+      .ptr = ptr
+    ),
+    class = "logistic_credibility_fit"
+  )
+}
+
+#' @rdname logistic_credibility
+#' @export
+logistic_credibility_predict <- function(fit, panel, fixed_complement = NULL) {
+  if (!inherits(fit, "logistic_credibility_fit")) {
+    stop("fit must come from logistic_credibility()", call. = FALSE)
+  }
+  .check_panel(panel)
+  fc <- if (is.null(fixed_complement)) double() else as.double(fixed_complement)
+  .components_df(rust_result(fit$.ptr$predict(panel$.ptr, fc)))
+}
+
+#' @rdname logistic_credibility
+#' @export
+logistic_credibility_lrt <- function(full, restricted) {
+  if (!inherits(full, "logistic_credibility_fit") ||
+      !inherits(restricted, "logistic_credibility_fit")) {
+    stop("full and restricted must come from logistic_credibility()", call. = FALSE)
+  }
+  rust_result(full$.ptr$lrt(restricted$.ptr))
+}
+
+#' @rdname logistic_credibility
+#' @export
+logistic_credibility_evaluate <- function(panel, params,
+                                          blend = c("arithmetic", "geometric"),
+                                          complement = c("loglinear", "fixed"),
+                                          complement_features = c("intercept", "log_exposure"),
+                                          z_features = c("intercept", "log_lookback_exposure"),
+                                          decay_features = "scalar", weight_exponent = 1,
+                                          fixed_complement = NULL) {
+  .check_panel(panel)
+  blend <- match.arg(blend)
+  complement <- match.arg(complement)
+  r <- rust_result(logistic_credibility_evaluate_rust(
+    panel$.ptr,
+    as.double(params),
+    blend,
+    complement,
+    .check_char_vec(complement_features, "complement_features"),
+    .check_char_vec(z_features, "z_features"),
+    .decay_spec(decay_features),
+    .check_scalar_num(weight_exponent, "weight_exponent"),
+    if (is.null(fixed_complement)) double() else as.double(fixed_complement)
+  ))
+  list(
+    names = r$names,
+    log_likelihood = r$log_likelihood,
+    components = .components_df(r$components)
+  )
+}

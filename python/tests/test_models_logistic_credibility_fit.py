@@ -1,0 +1,240 @@
+"""Python bindings tests for the joint gamma fit of logistic credibility
+(prospicio.credibility.LogisticCredibility, Morris 2026, issue #1234)."""
+
+import math
+from pathlib import Path
+
+import pytest
+
+from prospicio.credibility import (
+    ExperiencePanel,
+    LogisticCredibility,
+    LogisticCredibilityFit,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+EXTRACT = ROOT / "target" / "logistic_credibility" / "comauto_98_07_ult.csv"
+
+ACCOUNTS = [a for a in "ABCDEFGH" for _ in range(5)]
+PERIODS = [2000, 2001, 2002, 2003, 2004] * 8
+EXPOSURE = [
+    100, 110, 120, 130, 140,
+    300, 310, 320, 330, 340,
+    900, 950, 1000, 1050, 1100,
+    150, 160, 170, 180, 190,
+    600, 620, 640, 660, 680,
+    2000, 2100, 2200, 2300, 2400,
+    50, 55, 60, 65, 70,
+    4000, 4100, 4200, 4300, 4400,
+]
+RATIOS = [
+    0.9, 0.8, 1.0, 0.95, 0.85,
+    0.6, 0.7, 0.65, 0.7, 0.66,
+    0.75, 0.72, 0.78, 0.74, 0.77,
+    1.1, 1.2, 1.0, 1.15, 1.05,
+    0.5, 0.55, 0.6, 0.52, 0.58,
+    0.7, 0.71, 0.69, 0.7, 0.72,
+    1.4, 0.6, 1.1, 0.9, 1.3,
+    0.65, 0.66, 0.64, 0.67, 0.65,
+]
+
+
+def panel():
+    return ExperiencePanel(
+        ACCOUNTS, PERIODS, EXPOSURE, RATIOS, [p > 2000 for p in PERIODS], max_lags=3
+    )
+
+
+def gamma_loglik(y, shape, mean):
+    return (
+        shape * math.log(shape)
+        - shape * math.log(mean)
+        + (shape - 1.0) * math.log(y)
+        - shape * y / mean
+        - math.lgamma(shape)
+    )
+
+
+def test_log_likelihood_matches_an_independent_formula():
+    p = panel()
+    model = LogisticCredibility(weight_exponent=0.5)
+    names = model.parameter_names(p)
+    assert names == [
+        "complement.intercept",
+        "complement.log_exposure",
+        "z.intercept",
+        "z.log_lookback_exposure",
+        "log_shape",
+        "decay.intercept",
+    ]
+    params = [-0.2, 0.1, 0.3, 0.4, 2.5, 0.7]
+    comp = model.components(p, params)
+    rows = [i for i in range(p.n_rows) if p.is_train[i]]
+    w = [p.exposure[i] ** 0.5 for i in rows]
+    mean_w = sum(w) / len(w)
+    shape = math.exp(params[4])
+    want = sum(
+        wi / mean_w * gamma_loglik(p.response[i], shape, comp["rate"][i])
+        for wi, i in zip(w, rows)
+    )
+    assert model.log_likelihood(p, params) == pytest.approx(want, rel=1e-12)
+    # The components follow their definitions row by row.
+    lam = 1.0 / (1.0 + math.exp(-params[5]))
+    for i in rows:
+        z = 1.0 / (1.0 + math.exp(-(params[2] + params[3] * p.log_lookback_exposure_std[i])))
+        mu = math.exp(params[0] + params[1] * p.log_exposure_std[i])
+        ex = p.lag_exposures[i]
+        lr = p.lag_responses[i]
+        num = sum(lam**k * ex[k] * lr[k] for k in range(3) if ex[k] > 0)
+        den = sum(lam**k * ex[k] for k in range(3) if ex[k] > 0)
+        assert comp["z"][i] == pytest.approx(z, rel=1e-13)
+        assert comp["complement"][i] == pytest.approx(mu, rel=1e-13)
+        assert comp["experience"][i] == pytest.approx(num / den, rel=1e-13)
+        assert comp["rate"][i] == pytest.approx((1 - z) * mu + z * num / den, rel=1e-13)
+
+
+def test_rolling_buhlmann_straub_is_nested_exactly():
+    p = panel()
+    scale = p.standardization.log_lookback_exposure
+    k, market = 900.0, 0.8
+    model = LogisticCredibility(complement_features=["intercept"], decay_features=None)
+    assert model.parameter_names(p) == [
+        "complement.intercept",
+        "z.intercept",
+        "z.log_lookback_exposure",
+        "log_shape",
+    ]
+    comp = model.components(p, [math.log(market), scale["mean"] - math.log(k), scale["sd"], 2.0])
+    for i in range(p.n_rows):
+        e = p.lookback_exposure[i]
+        if e > 0:
+            assert comp["z"][i] == pytest.approx(e / (e + k), abs=1e-12)
+            assert comp["implied_k"][i] == pytest.approx(k, rel=1e-9)
+            assert comp["decay"][i] == 1.0
+            assert math.isinf(comp["mean_memory"][i])
+        else:
+            assert comp["z"][i] == 0.0
+            assert comp["rate"][i] == pytest.approx(market, rel=1e-15)
+    # A restricted fit with the B-S slope has raw slope 1 and one K.
+    fit = LogisticCredibility(
+        complement_features=["intercept"],
+        decay_features=None,
+        fixed={"z.log_lookback_exposure": scale["sd"]},
+    ).fit(p)
+    a, b = fit.raw_z_coefficients
+    assert b == pytest.approx(1.0, abs=1e-12)
+    assert fit.fixed == [False, False, True, False]
+    assert math.isnan(fit.standard_errors[2])
+
+
+def test_fit_inference_prediction_and_lr_test():
+    p = panel()
+    full = LogisticCredibility(n_starts=3).fit(p)
+    assert isinstance(full, LogisticCredibilityFit)
+    assert full.converged
+    assert full.n_obs == 32
+    assert full.n_accounts == 8
+    assert full.n_estimated == 6
+    assert len(full.starts) == 3
+    assert [s["kind"] for s in full.starts] == ["nested_bs", "companion", "uniform"]
+    best = max(s["objective"] for s in full.starts)
+    assert full.log_posterior == pytest.approx(best, rel=1e-12)
+    assert full.log_prior == 0.0
+    se = full.standard_errors
+    for j, at_bound in enumerate(full.at_bound):
+        assert math.isnan(se[j]) == at_bound
+    cov = full.covariance
+    assert len(cov) == 6 and len(cov[0]) == 6
+    assert set(full.coefficients) == set(full.names)
+    comp = full.components
+    assert len(comp["rate"]) == p.n_rows
+    # The scalar decay is a no-decay model with one more parameter.
+    restricted = LogisticCredibility(decay_features="none").fit(p)
+    lr = full.likelihood_ratio_test(restricted)
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(
+        2 * (full.log_likelihood - restricted.log_likelihood), rel=1e-12
+    )
+    assert 0.0 <= lr["p_value"] <= 1.0
+    # New rows, scored with the training standardisation: an unseen account
+    # with no history takes the complement, a known one blends its history.
+    new = p.score_new(
+        ["NEW"] + ["A"] * 6,
+        [2005, 2000, 2001, 2002, 2003, 2004, 2005],
+        [500.0] + EXPOSURE[:5] + [150.0],
+        [0.0] + RATIOS[:5] + [0.0],
+    )
+    pred = full.predict(new)
+    assert pred["z"][0] == 0.0
+    assert pred["rate"][0] == pytest.approx(pred["complement"][0], rel=1e-15)
+    a_2005 = [i for i in range(new.n_rows) if new.accounts[i] == "A" and new.periods[i] == 2005]
+    assert len(a_2005) == 1
+    assert pred["z"][a_2005[0]] > 0.0
+    assert pred["effective_lookback"][a_2005[0]] >= 1.0
+
+
+def test_priors_presets_geometric_blend_and_fixed_complement():
+    p = panel()
+    mle = LogisticCredibility().fit(p)
+    map4 = LogisticCredibility(priors="listing_4").fit(p)
+    assert map4.log_prior < 0.0
+    assert map4.log_posterior == pytest.approx(map4.log_likelihood + map4.log_prior)
+    assert map4.log_likelihood <= mle.log_likelihood + 1e-8
+    custom = LogisticCredibility(
+        priors={"preset": "listing_2", "z.log_lookback_exposure": (1.0, 0.1), "log_shape": None}
+    ).fit(p)
+    assert custom.coefficients["z.log_lookback_exposure"] == pytest.approx(1.0, abs=0.35)
+    geo = LogisticCredibility(blend="geometric", decay_features="bands").fit(p)
+    assert geo.names[-3:] == ["decay.band:Small", "decay.band:Mid", "decay.band:Large"]
+    fixed = LogisticCredibility(complement="fixed").fit(p, fixed_complement=[0.75] * p.n_rows)
+    assert fixed.names[0] == "z.intercept"
+    assert fixed.components["complement"][0] == 0.75
+    with pytest.raises(ValueError, match="fixed_complement"):
+        LogisticCredibility(complement="fixed").fit(p)
+    with pytest.raises(ValueError, match="fixed-complement"):
+        fixed.predict(p)
+
+
+def test_errors():
+    p = panel()
+    with pytest.raises(ValueError, match="blend"):
+        LogisticCredibility(blend="harmonic")
+    with pytest.raises(ValueError, match="preset"):
+        LogisticCredibility(priors="flat")
+    with pytest.raises(ValueError, match="unknown credibility feature"):
+        LogisticCredibility(z_features=["intercept", "size"]).fit(p)
+    with pytest.raises(ValueError, match="not a parameter"):
+        LogisticCredibility(fixed={"z.slope": 1.0}).fit(p)
+    with pytest.raises(ValueError, match="parameter class"):
+        LogisticCredibility(bounds={"beta": (0.0, 1.0)})
+    zero = list(RATIOS)
+    zero[1] = 0.0
+    bad = ExperiencePanel(ACCOUNTS, PERIODS, EXPOSURE, zero, [q > 2000 for q in PERIODS], max_lags=3)
+    with pytest.raises(ValueError, match="positive response"):
+        LogisticCredibility().fit(bad)
+
+
+@pytest.mark.skipif(not EXTRACT.exists(), reason="runtime Commercial Auto extract not built")
+def test_commercial_auto_scalar_fit_matches_the_companion_code():
+    import csv
+
+    rows = list(csv.DictReader(EXTRACT.open()))
+    years = [int(r["accident_year"]) for r in rows]
+    p = ExperiencePanel(
+        [r["company_code"] for r in rows],
+        years,
+        [float(r["earned_prem_net"]) for r in rows],
+        [float(r["incurred_loss"]) for r in rows],
+        [2001 <= y <= 2005 for y in years],
+        input="amount",
+        calendar_normalization="retrospective",
+    )
+    ref = {}
+    lines = (ROOT / "validation" / "reference" / "logistic_credibility_fit_comauto.csv").read_text().splitlines()
+    for rec in csv.DictReader(line for line in lines if not line.startswith("#")):
+        ref[(rec["case"], rec["quantity"], rec["arg"])] = float(rec["expected"])
+    params = [ref[("scalar", "par", str(j))] for j in range(6)]
+    model = LogisticCredibility()
+    assert model.log_likelihood(p, params) == pytest.approx(-ref[("scalar", "nll", "train")], rel=1e-9)
+    fit = model.fit(p)
+    assert fit.log_likelihood >= -ref[("scalar", "nll", "train")] - 1e-6
