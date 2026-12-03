@@ -132,6 +132,9 @@ HELPER_LINE = (
     'source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); '
     'if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))'
 )
+# A test file may also source helper.R by its path from the checkout's
+# root, where run_r_tests.py and CI run the tests.
+HELPER_LINES = (HELPER_LINE, 'source("R/prospicio/tests/helper.R")')
 
 # Directories of a vendored crate that cargo never builds for a dependency.
 # One stays when the crate's other files name it: `winnow` puts
@@ -461,9 +464,10 @@ def leave_out_tests(stage: Path) -> list[str]:
         if f.name in left:
             continue
         text = f.read_text(encoding="utf-8")
-        if HELPER_LINE not in text:
+        line = next((h for h in HELPER_LINES if h in text), None)
+        if line is None:
             sys.exit(f"{f.name} does not source helper.R the usual way")
-        f.write_text(text.replace(HELPER_LINE, 'source("helper.R")'), encoding="utf-8", newline="\n")
+        f.write_text(text.replace(line, 'source("helper.R")'), encoding="utf-8", newline="\n")
     kept = len(list(tests.glob("test-*.R"))) - len(left)
     print(f"tests: {kept} files in the tarball, {len(left)} left out (slow or reading the checkout)")
     return left
