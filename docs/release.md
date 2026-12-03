@@ -405,11 +405,14 @@ What the tarball holds, beyond `R/prospicio`:
   `Cargo.lock` cut down by cargo to their graph, every entry at the
   workspace's version and checksum.
 - `src/rust/vendor.tar.xz`: every third-party crate of that lock file, from
-  `cargo vendor --locked`. Crates that none of the targets in the script's
-  `PLATFORMS` builds with `prospicio-r`'s default features (optional
-  backends such as `tch` and `cudarc`, other systems' `winapi-*`) keep only
-  their manifest and licence files, which cargo needs to read the lock file
-  offline. Tests, benches and examples of the other crates are left out.
+  `cargo vendor --locked`. Crates that no target or build host in the
+  script's `PLATFORMS` compiles with `prospicio-r`'s default features
+  (optional backends such as `tch` and `cudarc`, other systems'
+  `winapi-*`) keep only their manifest and licence files, which cargo
+  needs to read the lock file offline; the choice is the same whichever
+  machine builds the tarball. The other crates lose their tests, benches
+  and examples unless their sources name them. For 0.5.0: 252 of 611
+  crates with sources, 15.1 MB, and an 18.5 MB tarball.
   `src/Makevars` and `src/Makevars.win` unpack it and build with
   `cargo build --offline --locked -j 2` (CRAN's two-core limit;
   `NOT_CRAN=true` lifts it) and a `CARGO_HOME` of their own under `src/`,
