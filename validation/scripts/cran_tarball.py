@@ -125,8 +125,36 @@ SLOW_TESTS = {
 # guides and notebooks live in docs/ and examples/.
 NEEDS_CHECKOUT = re.compile(r"\bvalidation\(|\breference\(|\bdataset\(|examples/|docs/guides")
 
+# How each test file finds helper.R: next to itself when run as
+# `Rscript tests/test-x.R`, else under R/prospicio/tests of the checkout.
+HELPER_LINE = (
+    'source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); '
+    'if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))'
+)
+
 # Directories of a vendored crate that cargo never builds for a dependency.
+# One stays when the crate's other files name it: `winnow` puts
+# `include_str!("../examples/css/parser.rs")` in its documentation.
 PRUNED_DIRS = {"tests", "benches", "examples"}
+
+
+def prunable(crate: Path) -> set[str]:
+    """The PRUNED_DIRS of a crate that no file outside them mentions (its
+    Cargo.toml aside, which lists the test and bench targets)."""
+    present = {d for d in PRUNED_DIRS if (crate / d).is_dir()}
+    if not present:
+        return set()
+    text = []
+    for f in crate.rglob("*"):
+        rel = f.relative_to(crate)
+        if f.is_file() and rel.parts[0] not in PRUNED_DIRS and rel.as_posix() != "Cargo.toml" and f.suffix in {".rs", ".md", ".toml", ""}:
+            try:
+                text.append(f.read_text(encoding="utf-8"))
+            except (UnicodeDecodeError, OSError):
+                pass
+    joined = "\n".join(text)
+    return {d for d in present if f"{d}/" not in joined}
+
 
 # Fixed metadata for the archive's entries, so its bytes depend on the
 # files alone: 2020-01-01T00:00:00Z.
@@ -288,8 +316,10 @@ def vendor(rust: Path, work: Path, offline: bool, reuse: Path | None) -> tuple[P
         src, dst = raw / d, out / d
         checksum = json.loads((src / ".cargo-checksum.json").read_text())["package"]
         if (pkg["name"], pkg["version"]) in built:
-            def ignore(directory: str, names: list[str], top=src) -> set[str]:
-                return set(names) & PRUNED_DIRS if Path(directory) == top else set()
+            drop = prunable(src)
+
+            def ignore(directory: str, names: list[str], top=src, drop=drop) -> set[str]:
+                return set(names) & drop if Path(directory) == top else set()
             shutil.copytree(src, dst, ignore=ignore)
             kept.append(pkg)
         else:
@@ -399,6 +429,16 @@ def leave_out_tests(stage: Path) -> list[str]:
         ign.write("\n# The CRAN tarball (validation/scripts/cran_tarball.py)\n")
         for name in left:
             ign.write(f"^tests/{re.escape(name)}$\n")
+    # R CMD check runs each file from tests/ without --file, where the
+    # files' own lookup of helper.R falls back to the checkout's
+    # R/prospicio/tests/: in the tarball they source it from tests/.
+    for f in sorted(tests.glob("test-*.R")):
+        if f.name in left:
+            continue
+        text = f.read_text(encoding="utf-8")
+        if HELPER_LINE not in text:
+            sys.exit(f"{f.name} does not source helper.R the usual way")
+        f.write_text(text.replace(HELPER_LINE, 'source("helper.R")'), encoding="utf-8", newline="\n")
     kept = len(list(tests.glob("test-*.R"))) - len(left)
     print(f"tests: {kept} files in the tarball, {len(left)} left out (slow or reading the checkout)")
     return left
@@ -470,7 +510,7 @@ def check(args: argparse.Namespace) -> None:
     print(f"files cargo wrote under the empty CARGO_HOME: {sum(1 for _ in cargo_home.rglob('*'))}")
     timings = checkdir / "prospicio-Ex.timings"
     if timings.is_file():
-        rows = [line.split("\t") for line in timings.read_text().splitlines()[1:] if line.strip()]
+        rows = [line.strip().split("\t")[:4] for line in timings.read_text().splitlines()[1:] if line.strip()]
         rows = sorted(rows, key=lambda r: -float(r[3]))
         total = sum(float(r[3]) for r in rows)
         print(f"examples: {len(rows)} topics, {total:.1f} s elapsed; slowest:")
