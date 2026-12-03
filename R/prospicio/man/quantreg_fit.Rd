@@ -43,6 +43,10 @@ from the response.}
 
 \item{bandwidth}{\code{"hall_sheather"} (the default) or \code{"bofinger"}.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
+\item{terms, xlevels}{Internal: the formula's terms and factor levels, kept for \code{predict()}.}
+
 \item{lambda, penalty}{The penalty's multiplier and its matrix over the
 design's columns (zeros for unpenalised ones), or \code{NULL}.}
 }

@@ -50,6 +50,8 @@ tail), ending at 1.}
 per component of the fit's reserves in their order (segment-major for a
 fit over segments).}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
 \item{d}{A \code{discounted_reserves} result.}
 
 \item{i}{A segment, counted from 1 in the order of \code{segment_labels}.}

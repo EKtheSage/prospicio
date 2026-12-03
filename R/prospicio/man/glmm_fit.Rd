@@ -32,6 +32,12 @@ the Laplace approximation.}
 
 \item{offset, weights}{Optional offset (added to any \code{offset()} term)
 and prior weights.}
+
+\item{ptr}{Internal: an existing object to wrap.}
+
+\item{terms, xlevels}{Internal: the formula's terms and factor levels, kept for \code{predict()}.}
+
+\item{groups}{Internal: the levels of each grouping factor, kept for \code{predict()}.}
 }
 \value{
 A \code{glmm_model} with \code{coefficients}, \code{std_errors}, \code{covariance}

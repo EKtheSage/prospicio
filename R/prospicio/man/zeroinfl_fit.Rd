@@ -44,6 +44,14 @@ vuong_test(m1, m2, k1 = NULL, k2 = NULL)
 \item{offset, weights}{An optional offset of the count part (added to
 any \code{offset()} term) and prior weights.}
 
+\item{ptr}{Internal: an existing object to wrap.}
+
+\item{terms, xlevels}{Internal: the formula's terms and factor levels, kept for \code{predict()}.}
+
+\item{zterms, zxlevels}{Internal: the zero part's terms and factor levels, kept for \code{predict()}.}
+
+\item{n}{Internal: the number of observations fitted.}
+
 \item{y, mu, theta}{Counts, means and the negative binomial's \code{theta}
 (\code{NULL} for the Poisson).}
 
@@ -97,7 +105,10 @@ log-likelihoods of a plain Poisson or negative binomial with means \code{mu}.
 }
 \examples{
 d <- data.frame(x = rep(0:3 / 3, 50))
-d$y <- ifelse(seq_len(200) \%\% 3 == 1, 0, (seq_len(200) * 7) \%\% 5)
+# Every third count a zero; the others overdispersed (variance over twice
+# the mean), which the negative binomial hurdle below needs.
+positive <- c(1, 1, 2, 1, 6, 1, 3, 10, 2, 1, 4, 1, 1, 8, 2, 1, 1, 3, 5, 1)
+d$y <- ifelse(seq_len(200) \%\% 3 == 1, 0, positive[seq_len(200) \%\% 20 + 1])
 m <- zeroinfl_fit(y ~ x | 1, d)
 coef(m)
 h <- hurdle_fit(y ~ x, d, dist = "negbin")

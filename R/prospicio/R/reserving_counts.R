@@ -166,6 +166,7 @@ frequency_severity <- function(triangle, amounts, counts, ultimate_counts = NULL
 
 #' @rdname frequency_severity
 #' @param origins,latest,latest_severity,ultimate,reserve The fit's values.
+#' @param ultimate_severity The projected ultimate severity of each origin.
 #' @export
 frequency_severity_fit <- S7::new_class(
   "frequency_severity_fit",

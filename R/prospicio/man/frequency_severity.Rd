@@ -46,6 +46,8 @@ methods for their mean; or a \code{\link[=trended]{trended()}} frequency with \c
 the base level.}
 
 \item{origins, latest, latest_severity, ultimate, reserve}{The fit's values.}
+
+\item{ultimate_severity}{The projected ultimate severity of each origin.}
 }
 \value{
 A \code{frequency_severity_fit}.

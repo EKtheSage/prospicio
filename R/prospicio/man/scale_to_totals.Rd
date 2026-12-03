@@ -23,6 +23,7 @@ on a mix of perils, back onto them in proportion to their shares; it is
 not a capital allocation. The keys and dimensions are kept.
 }
 \examples{
-pd <- predictive_distribution(matrix(c(6, 3, 9, 1), ncol = 2), data.frame(class = c("motor", "home")))
+pd <- predictive_distribution(matrix(c(6, 3, 9, 1), ncol = 2),
+                              data.frame(class = c("motor", "home")))
 draw_matrix(scale_to_totals(pd, pmin(rowSums(draw_matrix(pd)), 10)))
 }

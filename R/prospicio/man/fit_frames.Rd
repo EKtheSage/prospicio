@@ -90,7 +90,8 @@ These are Python's \code{to_frame()}, \code{totals_frame()},
 \code{development_frame()} and \verb{segment(**keys)}.
 }
 \examples{
-long <- data.frame(lob = rep(c("auto", "home"), each = 6), year = c(2020, 2020, 2020, 2021, 2021, 2022),
+long <- data.frame(lob = rep(c("auto", "home"), each = 6),
+                   year = c(2020, 2020, 2020, 2021, 2021, 2022),
                    age = c(12, 24, 36, 12, 24, 12),
                    paid = c(100, 150, 165, 110, 170, 120, 50, 80, 85, 60, 90, 70))
 fits <- chain_ladder(triangle(long, "year", "age", "paid", keys = "lob"))

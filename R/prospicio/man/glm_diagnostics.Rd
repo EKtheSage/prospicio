@@ -55,7 +55,8 @@ has no training data: only \code{prediction_se()} and \code{sum_prediction_error
 work on it.
 }
 \examples{
-d <- data.frame(claims = c(1, 2, 4, 2, 1, 3, 0, 5), region = c("N", "N", "S", "S", "W", "W", "N", "S"))
+d <- data.frame(claims = c(1, 2, 4, 2, 1, 3, 0, 5),
+                region = c("N", "N", "S", "S", "W", "W", "N", "S"))
 m <- glm_fit(claims ~ region, d, family = "poisson")
 head(glm_diagnostics(m))
 sum_prediction_error(m, data.frame(region = c("N", "S")))$rmsep

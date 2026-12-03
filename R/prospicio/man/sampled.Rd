@@ -8,6 +8,8 @@ sampled(draws, ptr = NULL)
 }
 \arguments{
 \item{draws}{Non-empty numeric vector of finite values.}
+
+\item{ptr}{Internal: an existing object to wrap.}
 }
 \value{
 A \code{sampled} object, which inherits from \link{distribution}.

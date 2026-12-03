@@ -44,6 +44,12 @@ inverse Gaussian and Tweedie, the canonical link otherwise.}
 \code{offset()} term of \code{dformula}).}
 
 \item{link_power}{The power link's exponent.}
+
+\item{ptr}{Internal: an existing object to wrap.}
+
+\item{terms, xlevels}{Internal: the formula's terms and factor levels, kept for \code{predict()}.}
+
+\item{dterms, dxlevels}{Internal: the dispersion formula's terms and factor levels, kept for \code{predict()}.}
 }
 \value{
 A \code{dglm_model} with \code{coefficients}, \code{std_errors} and

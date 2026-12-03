@@ -4,7 +4,9 @@ name: Release
 # (`git tag v0.0.1 && git push origin v0.0.1`). Run by hand
 # (workflow_dispatch) or on its weekly schedule, it builds and tests the
 # wheels, the crates and the JavaScript package but publishes nothing: a dry run. The steps, and the one-time
-# registry setup, are in docs/release.md.
+# registry setup, are in docs/release.md. On every run it also builds the R
+# package's CRAN tarball and checks it (the `cran` job, cran.yml), which
+# no job uploads anywhere: the CRAN submission is the maintainer's.
 on:
   push:
     tags: ["v*"]
@@ -274,12 +276,22 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
+  # The R package's CRAN source tarball, with its third-party crates
+  # vendored, checked with `R CMD check --as-cran` offline on Linux, Windows
+  # and macOS (cran.yml, #1276). Its artifact `cran-tarball` is the file the
+  # maintainer submits to CRAN by hand (docs/release.md, "The CRAN
+  # submission"); no job here uploads it, and the publish jobs do not wait
+  # for it.
+  cran:
+    needs: version
+    uses: ./.github/workflows/cran.yml
+
   # Reports a scheduled run that failed (#936): opens an issue titled
   # "Weekly release dry run is red", or adds a comment to it when it is already open, and closes
   # it when a scheduled run passes. It runs only on the schedule, whatever
   # the other jobs did, and never fails the run itself (continue-on-error).
   report:
-    needs: [version, wheels, sdist, crates, npm-package, semver, pypi, crates-io, npm]
+    needs: [version, wheels, sdist, crates, npm-package, semver, pypi, crates-io, npm, cran]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     continue-on-error: true

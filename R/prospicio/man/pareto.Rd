@@ -12,6 +12,8 @@ pareto(t, alpha, truncation = NULL, ptr = NULL)
 \item{alpha}{Pareto alpha; finite and positive.}
 
 \item{truncation}{Truncation point above \code{t}, or \code{NULL} for none.}
+
+\item{ptr}{Internal: an existing object to wrap.}
 }
 \value{
 A \code{pareto} object, which inherits from \link{distribution}.

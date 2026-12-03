@@ -922,7 +922,8 @@ S7::method(cooks.distance, glm_model) <- function(model, ...) {
 #'   number.
 #' @export
 #' @examples
-#' d <- data.frame(claims = c(1, 2, 4, 2, 1, 3, 0, 5), region = c("N", "N", "S", "S", "W", "W", "N", "S"))
+#' d <- data.frame(claims = c(1, 2, 4, 2, 1, 3, 0, 5),
+#'                 region = c("N", "N", "S", "S", "W", "W", "N", "S"))
 #' m <- glm_fit(claims ~ region, d, family = "poisson")
 #' head(glm_diagnostics(m))
 #' sum_prediction_error(m, data.frame(region = c("N", "S")))$rmsep
@@ -972,15 +973,15 @@ log_likelihood_at <- function(model, dispersion) {
 #' @param newdata A data frame with the model's terms.
 #' @param n_sims Number of simulations.
 #' @param seed Generator seed.
-#' @param offset Optional offset added to any `offset()` terms.
-#' @param weights Optional prior weights.
-#' @param parameters For a [glm_model], how the coefficients are drawn:
-#'   `"normal"` (`beta ~ N(beta_hat, Sigma)`; through a log link the draws'
-#'   mean is `mu_hat * exp(x' Sigma x / 2)`), `"mean_preserving"` (the same,
-#'   with each row's linear predictor shifted so its draws average the
-#'   fitted mean exactly; log or identity link) or `"fixed"` (process
-#'   uncertainty only).
-#' @param ... Unused; for methods.
+#' @param ... Arguments of the methods:
+#'   * `offset`: an optional offset added to any `offset()` terms;
+#'   * `weights`: optional prior weights;
+#'   * `parameters`: for a [glm_model], how the coefficients are drawn:
+#'     `"normal"` (`beta ~ N(beta_hat, Sigma)`; through a log link the
+#'     draws' mean is `mu_hat * exp(x' Sigma x / 2)`), `"mean_preserving"`
+#'     (the same, with each row's linear predictor shifted so its draws
+#'     average the fitted mean exactly; log or identity link) or `"fixed"`
+#'     (process uncertainty only).
 #' @returns A [predictive_distribution].
 #' @export
 #' @examples
@@ -2717,6 +2718,9 @@ glmm_fit <- function(formula, data, family = "poisson", power = NULL, nodes = NU
 }
 
 #' @rdname glmm_fit
+#' @param ptr Internal: an existing object to wrap.
+#' @param terms,xlevels Internal: the formula's terms and factor levels, kept for `predict()`.
+#' @param groups Internal: the levels of each grouping factor, kept for `predict()`.
 #' @export
 glmm_model <- S7::new_class(
   "glmm_model",
@@ -2951,6 +2955,9 @@ dglm_fit <- function(formula, dformula = ~1, data, family = "gaussian", link = N
 }
 
 #' @rdname dglm_fit
+#' @param ptr Internal: an existing object to wrap.
+#' @param terms,xlevels Internal: the formula's terms and factor levels, kept for `predict()`.
+#' @param dterms,dxlevels Internal: the dispersion formula's terms and factor levels, kept for `predict()`.
 #' @export
 dglm_model <- S7::new_class(
   "dglm_model",
@@ -3343,7 +3350,10 @@ zero_fit <- function(model, formula, data, dist, link, offset, weights, call) {
 #' @export
 #' @examples
 #' d <- data.frame(x = rep(0:3 / 3, 50))
-#' d$y <- ifelse(seq_len(200) %% 3 == 1, 0, (seq_len(200) * 7) %% 5)
+#' # Every third count a zero; the others overdispersed (variance over twice
+#' # the mean), which the negative binomial hurdle below needs.
+#' positive <- c(1, 1, 2, 1, 6, 1, 3, 10, 2, 1, 4, 1, 1, 8, 2, 1, 1, 3, 5, 1)
+#' d$y <- ifelse(seq_len(200) %% 3 == 1, 0, positive[seq_len(200) %% 20 + 1])
 #' m <- zeroinfl_fit(y ~ x | 1, d)
 #' coef(m)
 #' h <- hurdle_fit(y ~ x, d, dist = "negbin")
@@ -3363,6 +3373,10 @@ hurdle_fit <- function(formula, data, dist = "poisson", link = "logit", offset =
 }
 
 #' @rdname zeroinfl_fit
+#' @param ptr Internal: an existing object to wrap.
+#' @param terms,xlevels Internal: the formula's terms and factor levels, kept for `predict()`.
+#' @param zterms,zxlevels Internal: the zero part's terms and factor levels, kept for `predict()`.
+#' @param n Internal: the number of observations fitted.
 #' @export
 zero_model <- S7::new_class(
   "zero_model",
@@ -3539,6 +3553,8 @@ quantreg_fit <- function(formula, data, tau = 0.5, weights = NULL, offset = NULL
 }
 
 #' @rdname quantreg_fit
+#' @param ptr Internal: an existing object to wrap.
+#' @param terms,xlevels Internal: the formula's terms and factor levels, kept for `predict()`.
 #' @export
 quantreg_model <- S7::new_class(
   "quantreg_model",

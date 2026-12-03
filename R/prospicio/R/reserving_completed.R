@@ -164,6 +164,7 @@ completed <- S7::new_generic("completed", "fit",
 })
 
 #' @rdname completed
+#' @param ptr Internal: an existing object to wrap.
 #' @export
 completed_triangle <- S7::new_class(
   "completed_triangle",
