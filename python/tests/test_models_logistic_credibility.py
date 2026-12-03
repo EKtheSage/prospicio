@@ -391,3 +391,38 @@ def test_degeneracy_leakage_and_constant_feature_regressions():
     assert scored_gap.lag_present[1] == [False, True, False]
     assert math.isnan(scored_gap.lag_ratios[1, 0])
     assert scored_gap.lag_ratios[1, 1] == pytest.approx(0.6)
+
+    # 10. Large finite lag rates [0, 1e308, 1e308] do not overflow past_average/past_raw_average/ewma_experience(1).
+    big = ExperiencePanel(
+        ["A", "A", "A", "A"],
+        [1, 2, 3, 4],
+        [0.25, 0.25, 0.25, 0.25],
+        [0.0, 1e308, 1e308, 1.0],
+        [False, False, False, True],
+        input="ratio",
+        max_lags=3,
+        exposure_bands=1,
+    )
+    expected_big = 1e308 * (2.0 / 3.0)
+    for got in (big.past_average[3], big.past_raw_average[3], big.ewma_experience(1.0)[3]):
+        assert math.isfinite(got) and 0.0 <= got <= 1e308
+        assert got == pytest.approx(expected_big, rel=1e-15)
+
+    big_unequal = ExperiencePanel(
+        ["A", "A", "A", "A"],
+        [3, 1, 2, 4],
+        [0.6, 0.3, 0.1, 0.25],
+        [5e307, 1e308, 0.0, 1.0],
+        [False, False, False, True],
+        input="ratio",
+        max_lags=3,
+        exposure_bands=1,
+    )
+    expected_u = 1e308 * 0.6
+    for got in (
+        big_unequal.past_average[3],
+        big_unequal.past_raw_average[3],
+        big_unequal.ewma_experience(1.0)[3],
+    ):
+        assert math.isfinite(got) and 0.0 <= got <= 1e308
+        assert got == pytest.approx(expected_u, rel=1e-15)

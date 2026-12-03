@@ -1639,8 +1639,10 @@ fn build_lags(
 
 /// Exposure-weighted average `Σ w_k v_k / Σ w_k` over strictly positive weights.
 /// Preserves the observed value exactly whenever all positive-weight terms share
-/// the same value (including a single positive-weight observation), and shifts by
-/// `min_v` otherwise so nearby values avoid `(w * v) / w` round-trip drift.
+/// the same value (including a single positive-weight observation), and shifts
+/// and scales by `[min_v, max_v]` otherwise so neither `(w * v) / w` drift on
+/// nearby rates nor intermediate sum overflow on large finite rates (such as
+/// `[0, 1e308, 1e308]`) can occur.
 fn weighted_average_exact(pairs: &[(f64, f64)]) -> f64 {
     let mut min_v = f64::INFINITY;
     let mut max_v = f64::NEG_INFINITY;
@@ -1669,16 +1671,32 @@ fn weighted_average_exact(pairs: &[(f64, f64)]) -> f64 {
     if min_v == max_v {
         return min_v;
     }
-    let mut sw = 0.0;
-    let mut sd = 0.0;
-    for &(w, v) in pairs {
-        if w > 0.0 {
-            let wn = w / max_w;
-            sw += wn;
-            sd += wn * (v - min_v);
+    let span = max_v - min_v;
+    if span.is_finite() && span > 0.0 {
+        let mut sw = 0.0;
+        let mut sd = 0.0;
+        for &(w, v) in pairs {
+            if w > 0.0 {
+                let wn = w / max_w;
+                sw += wn;
+                sd += wn * ((v - min_v) / span);
+            }
         }
+        let frac = (sd / sw).clamp(0.0, 1.0);
+        (min_v + frac * span).clamp(min_v, max_v)
+    } else {
+        let scale = max_v.abs().max(min_v.abs());
+        let mut sw = 0.0;
+        let mut sv = 0.0;
+        for &(w, v) in pairs {
+            if w > 0.0 {
+                let wn = w / max_w;
+                sw += wn;
+                sv += wn * (v / scale);
+            }
+        }
+        ((sv / sw) * scale).clamp(min_v, max_v)
     }
-    min_v + sd / sw
 }
 
 fn sample_cv(values: &[f64]) -> f64 {
@@ -3599,5 +3617,66 @@ mod tests {
         assert!(scored.lag_ratios(1)[0].is_nan());
         assert!((scored.lag_ratios(1)[1] - 0.6).abs() < 1e-15);
         assert!((scored.past_average()[1] - 0.6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn large_finite_lag_rates_do_not_overflow_weighted_averages() {
+        // Reproducer: three historical ratios [0, 1e308, 1e308] with exposures [0.25, 0.25, 0.25].
+        let accounts = s(&["A", "A", "A", "A"]);
+        let periods = [1, 2, 3, 4];
+        let exposure = [0.25, 0.25, 0.25, 0.25];
+        let ratios = [0.0, 1e308, 1e308, 1.0];
+        let is_train = [false, false, false, true];
+
+        let panel = ExperiencePanel::new(
+            &accounts,
+            &periods,
+            &exposure,
+            &ratios,
+            ExperienceInput::Ratio,
+            &is_train,
+            ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+        )
+        .unwrap();
+
+        let expected = 1e308_f64 * (2.0 / 3.0);
+        let ewma1 = panel.ewma_experience(1.0).unwrap();
+        for got in [
+            panel.past_average()[3],
+            panel.past_raw_average()[3],
+            ewma1[3],
+        ] {
+            assert!(got.is_finite() && (0.0..=1e308).contains(&got), "got {got}");
+            assert!(
+                (got - expected).abs() / expected < 1e-15,
+                "got {got}, expected {expected}"
+            );
+        }
+
+        // Mixed/permuted unequal-weight control: [1e308, 0.0, 5e307] with exposures [0.3, 0.1, 0.6]
+        // -> (0.3 * 1.0 + 0.6 * 0.5) / 1.0 * 1e308 = 0.6 * 1e308.
+        let panel_u = ExperiencePanel::new(
+            &s(&["A", "A", "A", "A"]),
+            &[3, 1, 2, 4],
+            &[0.6, 0.3, 0.1, 0.25],
+            &[5e307, 1e308, 0.0, 1.0],
+            ExperienceInput::Ratio,
+            &[false, false, false, true],
+            ExperiencePanelOptions::new().max_lags(3).exposure_bands(1),
+        )
+        .unwrap();
+        let expected_u = 1e308_f64 * 0.6;
+        let ewma1_u = panel_u.ewma_experience(1.0).unwrap();
+        for got in [
+            panel_u.past_average()[3],
+            panel_u.past_raw_average()[3],
+            ewma1_u[3],
+        ] {
+            assert!(got.is_finite() && (0.0..=1e308).contains(&got), "got {got}");
+            assert!(
+                (got - expected_u).abs() / expected_u < 1e-15,
+                "got {got}, expected {expected_u}"
+            );
+        }
     }
 }
