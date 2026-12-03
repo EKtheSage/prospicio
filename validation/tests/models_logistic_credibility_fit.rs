@@ -399,7 +399,8 @@ fn logistic_credibility_comauto_reproduces_morris_table_13() {
     let panel = comauto_panel();
     // Morris (2026) Table 13: ω, b_Z, mean Z by tercile, held-out wMSE
     // (×10⁻³), in-sample calibration slopes Small and Large.
-    let table: [(&str, f64, f64, [f64; 3], f64, f64, f64); 3] = [
+    type Row = (&'static str, f64, f64, [f64; 3], f64, f64, f64);
+    let table: [Row; 3] = [
         ("tercile_w1", 1.0, -0.08, [0.67, 0.65, 0.63], 8.09, 1.47, 1.06),
         ("tercile_w057", 0.57, -0.29, [0.75, 0.69, 0.61], 8.44, 1.35, 1.10),
         ("tercile_w0", 0.0, -0.98, [0.88, 0.74, 0.49], 12.59, 1.14, 1.18),

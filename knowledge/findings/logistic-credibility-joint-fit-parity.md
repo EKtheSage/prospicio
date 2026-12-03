@@ -53,9 +53,11 @@ sources:
   paper's Bayesian `0.06` is prior-driven. The geometric blend's scalar fit
   holds out `8.8285e-3`.[^test]
 * **Table 10.** At the paper's posterior means with all seven lags and the
-  training constants: MWFB `Z` 62.95%, `μ` 43.85%, `f` 203.03%, rate 144.06%,
-  actual 217.79%; HN `Z` 66.06%, `μ` 58.32%, `f` 81.14%, rate 73.39%, actual
-  101.04%; each rounds to the paper's percent.[^paper][^test]
+  training constants, the two worked-example accounts' credibility weight,
+  complement, decayed experience, rate and actual ratio each round to the
+  percent the paper prints (`Z` 63% and 66%, rates 144% and 73%); the
+  unrounded per-account values stay in the gitignored
+  `target/logistic_credibility/fit_rows.csv`.[^paper][^test]
 * **S1 recovery.** With exposure log-mean 4.5 (paper 1.5, so that the gamma
   likelihood has few zero-claim years; those stay as lags and are not
   estimated), `μ0 = 0.2`, `σ_B = 0.25`, `K = 77.6` and 1,000 accounts, the raw
