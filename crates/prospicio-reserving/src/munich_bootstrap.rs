@@ -1416,11 +1416,13 @@ mod tests {
 
     #[test]
     fn a_positive_variance_without_a_pool_is_an_error() {
-        // No natural triangle has a positive sigma and fewer than two
-        // different residuals in a column (two link ratios at a factor give
-        // two residuals of opposite sign), so the pool is taken away: the
-        // projection reports the column instead of sampling an empty slice,
-        // while a zero variance still needs no pool.
+        // Equal link ratios once reached this through a round-off sigma
+        // (decision 39 item 5); since their sigma is exactly 0, no input
+        // found has a positive sigma with fewer than two different
+        // residuals in its column, though that is not proven. So the pool
+        // is taken away: the projection reports the column instead of
+        // sampling an empty slice, while a zero variance still needs no
+        // pool.
         let (_, mut model) = model();
         model.process_pool[PAID] = None;
         let params = model.params(|s| model.pool[s]);

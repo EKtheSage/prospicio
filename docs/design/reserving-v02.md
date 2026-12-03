@@ -5377,7 +5377,15 @@ R's `MCLpaid` and `MCLincurred` (`validation/data/mcl.csv`).
 2. **The model.** Each column has Mack's volume-weighted model. At age
    `s`, over the origins observed there, `rho_I^2 = sum I (P/I - q)^2 /
    (n - 1)` and `rho_P^2 = sum P (I/P - q^-1)^2 / (n - 1)`, R's weighted
-   regressions through the origin. The link-ratio residuals `(F - f) /
+   regressions through the origin; where every cell's ratio at the age is
+   the same `f64`, its `rho` is exactly 0, though the ratio of the sums can
+   lie a unit in the last place away (paid 969.07, 30 and 763.9 with
+   incurred 1.88 times each: every `I/P` is 1.88, the sums' ratio
+   1.8799999999999997), as Mack's sigma of equal link ratios is
+   (`triangle.md`; #1283). The round-off `rho` had made the ratio residuals
+   at such an age finite and the slope nonzero, so a fit of incurred
+   proportional to paid failed with a non-finite projection; now it gives
+   the chain ladders, as incurred exactly twice paid does. The link-ratio residuals `(F - f) /
    sigma * sqrt(C)` are regressed through the origin, unweighted, on the
    ratio residuals at the link's starting cell, `(I/P - 1/q) / rho_P *
    sqrt(P)` for paid and `(P/I - q) / rho_I * sqrt(I)` for incurred.
@@ -6383,9 +6391,16 @@ incurred residuals of one draw come from the same cell.
    link, with no residual to standardise, stays at its forecast while the
    other column draws from its pool. A positive variance in a column with
    fewer than two different residuals is an error (`Error::Munich`, naming
-   the column), never a draw from an empty pool. The fit cannot give one
-   (a positive sigma is estimated from a link whose residuals differ, or
-   filled from such sigmas), so a unit test takes the pool away. (Before
+   the column), never a draw from an empty pool. Mack's sigma at a link
+   whose ratios were all equal used to keep the round-off of `y - f x`
+   (6.6e-16 on paid rows 11, 15, 30, 33, whose first ratios are all 15/11),
+   so its residuals were 0, the column had no pool, and every simulation
+   met this error; that sigma is now exactly 0 (`triangle.md`), so the
+   fit, the donors, the resampled `sigma*` (held at the fit's 0) and the
+   projection agree that the link is flat. No input found since reaches
+   the error: a positive sigma now comes from ratios that differ, whose
+   residuals differ, or from filling such sigmas; it is not proven
+   unreachable, so the error stays, tested by taking a pool away. (Before
    #1283's second review the fit refused the process whenever either pool
    was empty, a flat column included.)
    A simulation with a non-finite value is an error that counts them
@@ -6498,6 +6513,18 @@ incurred residuals of one draw come from the same cell.
      one or both columns keep the mean, and a fully developed triangle
      gives the latest values; taking a column's pool away while its sigma
      is positive is the error (`a_positive_variance_without_a_pool_is_an_error`).
+     Equal ratios that leave round-off (`reserving_equal_ratios.rs`): the
+     paid rows 11, 15, 30, 33 against varying incurred, in both column
+     orders and under the normal and residual processes, give the flat
+     column a fitted and resampled sigma of exactly 0 and its point
+     forecast in every simulation while the other column varies; the
+     control with the youngest first link a unit in the last place above
+     15 keeps a positive fitted and resampled sigma, the residual pool and
+     varying paid reserves; proportional first links on exposures 969.07,
+     30, 763.9 have sigma 0 under every average, and incurred 1.88 times
+     paid has `rho_P` 0, both slopes 0 and the chain ladder's paid
+     projection, while its `P/I` a unit in the last place apart keep a
+     positive `rho_I`.
      The default normal, gamma and no-process draws on both reference
      examples are bit for bit those before the change.
    - **The dependence**: over 4,000 resamples the mean `lambda*` is within

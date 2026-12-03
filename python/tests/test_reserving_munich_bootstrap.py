@@ -80,11 +80,13 @@ def test_a_seed_reproduces_its_draws():
     assert a.reserves_paid.draw_matrix() != c.reserves_paid.draw_matrix()
 
 
-def flat_paid():
-    """Paid link ratios equal at every link (1.5, 1.2 and 1.1), incurred ones
-    not."""
-    paid = [[100, 150, 180, 198], [80, 120, 144], [90, 135], [70]]
-    incurred = [[200, 230, 240, 236], [170, 210, 205], [160, 190], [150]]
+VARYING_INCURRED = [[200, 230, 240, 236], [170, 210, 205], [160, 190], [150]]
+
+
+def flat_paid(paid=((100, 150, 180, 198), (80, 120, 144), (90, 135), (70,))):
+    """Paid link ratios equal at every link (by default 1.5, 1.2 and 1.1),
+    incurred ones not."""
+    incurred = VARYING_INCURRED
     origin, development, p, i = [], [], [], []
     for o, (pr, ir) in enumerate(zip(paid, incurred)):
         for k, (a, b) in enumerate(zip(pr, ir)):
@@ -97,10 +99,17 @@ def flat_paid():
     )
 
 
+ELEVENS = ((11, 15, 30, 33), (11, 15, 30), (11, 15), (11,))
+
+
+@pytest.mark.parametrize("rows", ["default", "elevens"])
 @pytest.mark.parametrize("paid,incurred", [("paid", "incurred"), ("incurred", "paid")])
-def test_the_residual_process_leaves_a_flat_column_at_its_forecast(paid, incurred):
+def test_the_residual_process_leaves_a_flat_column_at_its_forecast(paid, incurred, rows):
     # A column flat at every link has variance 0 at every step and needs no
     # residual pool: it stays at its forecast while the other column varies.
+    # The elevens' first link ratios are all 15/11, though the factor times
+    # 11 rounds to 14.999999999999998: their sigma is still exactly 0.
+    tri = flat_paid() if rows == "default" else flat_paid(ELEVENS)
     boot = MunichBootstrap(
         n_sims=1_000,
         seed=52,
@@ -108,7 +117,7 @@ def test_the_residual_process_leaves_a_flat_column_at_its_forecast(paid, incurre
         sigma_interpolation_paid="mack",
         sigma_interpolation_incurred="mack",
     )
-    fit = boot.fit(flat_paid(), paid, incurred)
+    fit = boot.fit(tri, paid, incurred)
 
     def totals(dist):
         return [sum(row) for row in dist.draw_matrix()]

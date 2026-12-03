@@ -454,6 +454,15 @@ impl Development {
             .map(|&(_, x, y)| (x, y))
             .collect();
         let sigma = if informative.len() > 1 {
+            // Every link ratio the same: each lies on the factor, and the
+            // deviation is 0. `y - f x` would leave the round-off of `f x`
+            // (the rounded 45/33 times 11 is 14.999999999999998, not 15),
+            // a sigma near 1e-15 where the ratios carry no variation.
+            // Ratios that differ, by however little, keep the formula.
+            let (x0, y0) = informative[0];
+            if informative.iter().all(|&(x, y)| y / x == y0 / x0) {
+                return Ok((f, Some(0.0), den));
+            }
             let ss: f64 = informative
                 .iter()
                 .map(|&(x, y)| x.powf(alpha - 2.0) * (y - f * x).powi(2))

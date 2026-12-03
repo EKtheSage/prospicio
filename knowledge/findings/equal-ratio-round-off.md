@@ -1,0 +1,50 @@
+---
+type: Finding
+title: Equal ratios leave round-off in Mack's sigma and the Munich rho
+description: Link ratios all equal at an age give Mack's sigma a round-off value near 1e-15 instead of 0, since y - f x keeps the rounding of f x (the rounded 45/33 times 11 is 14.999999999999998), and paid-to-incurred ratios all equal give the Munich rho the same, since the ratio of the sums can lie a unit in the last place away; prospicio takes equal f64 ratios as a deviation of exactly 0 and keeps the formula for any ratios that differ.
+tags: [reserving, mack, munich, bootstrap, numerics, round-off]
+status: stable
+generated: { by: claude-code/local-session, at: 2026-12-03T12:00:00-08:00 }
+verified: { by: process:ci, at: 2026-12-03T12:00:00-08:00 }
+sources:
+  - id: triangle
+    resource: ../docs/design/triangle.md
+    title: Design note, triangle, development factors
+  - id: design
+    resource: ../docs/design/reserving-v02.md
+    title: Design note, reserving v0.2, decisions 33 and 39
+  - id: test
+    resource: ../validation/tests/reserving_equal_ratios.rs
+    title: Validation test of equal ratios
+---
+
+**Mack's sigma.** At an age whose link ratios `y/x` are all the same
+`f64`, every ratio lies on the factor and the deviation is 0, but Mack's
+`sum x^(alpha - 2) (y - f x)^2` keeps the round-off of `f x`. Paid rows
+11, 15, 30, 33 have first link ratios 15/11 each; the volume-weighted
+factor is the rounded 45/33, which equals the rounded 15/11, yet 11 times
+it is 14.999999999999998, so the sigma was 6.6e-16. Its Pearson residuals
+were 0, which looked like a variation of 0 drawn from a positive sigma: the
+Munich bootstrap's residual process found no pool for a column that
+needed none and failed every simulation, and with the columns swapped the
+normal process's standard deviation reached 5e40[^test]. Proportional
+first links on different exposures do the same (969.07, 30 and 763.9 times
+1.88 each give ratios of 1.88 each, and nonzero `y - f x`)[^triangle].
+
+**The Munich rho.** The rho of an age is `sum P (I/P - q^-1)^2` with
+`q^-1` the ratio of the sums, which can lie a unit in the last place from
+ratios that are all equal: incurred 1.88 times paid on exposures 1500.3,
+47.7 and 1100.1 gives every `I/P` 1.88 and the sums' ratio
+1.8800000000000001. The round-off rho made the ratio residuals finite and
+the slope nonzero, and the fit failed with a non-finite projection, where
+incurred exactly twice paid gives the chain ladders[^design].
+
+**The rule.** A deviation is exactly 0 when every ratio it uses is the same
+`f64`, with no tolerance: ratios a unit in the last place apart (15 and
+15.000000000000002 over 11) keep the formula's sigma near 1e-16, a resampled
+sigma, a residual pool and varying reserves; `P/I` a unit in the last place
+apart keep a positive rho[^test].
+
+[^triangle]: `docs/design/triangle.md`, development factors.
+[^design]: `reserving-v02.md` decision 33 item 2 and decision 39 item 5.
+[^test]: `validation/tests/reserving_equal_ratios.rs`.

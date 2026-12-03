@@ -7,4 +7,14 @@
   correlation, and completed paid and incurred triangles with each
   projected cell's simulated mean, standard deviation and percentiles;
   Python `MunichBootstrap(...).fit(triangle, "paid", "incurred")`, R
-  `munich_bootstrap()`. The deterministic `MunichFit` is unchanged (#1275).
+  `munich_bootstrap()` (#1275).
+
+### Fixes
+
+- Mack's sigma (`Development`, `Mack` and the methods built on them) is
+  exactly 0 at an age whose link ratios are all equal, instead of the
+  round-off of `y - f x` near 1e-15, and the Munich chain ladder's `rho` is
+  exactly 0 at an age whose paid-to-incurred ratios are all equal; ratios
+  that differ, by however little, are unchanged. Incurred proportional to
+  paid on non-integer values now gives the Munich chain ladder its chain
+  ladders instead of failing with a non-finite projection (#1283).

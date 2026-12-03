@@ -274,6 +274,14 @@ R ChainLadder and chainladder-python do:
   fails on such a triangle.
 - A sigma that cannot be filled either is NaN: the chain ladder does not
   need it, and Mack rejects it.
+- Where every link ratio `y/x` an age's sigma uses is the same `f64`, the
+  sigma is exactly 0 (#1283): each ratio lies on the factor, but
+  `y - f x` leaves the round-off of `f x` (the rounded 45/33 times 11 is
+  14.999999999999998), a sigma near 1e-15 that made links with no
+  variation look as if they had some. The test is equality of the ratios,
+  with no tolerance: ratios a unit in the last place apart keep the
+  formula's small positive sigma. Every average and every sigma estimated
+  from two or more ratios takes it; ratios that differ are unchanged.
 
 `Mack` uses R's `mse.method = "Mack"` recursions: per-origin process and
 parameter risk, and a total parameter risk that carries the covariance
