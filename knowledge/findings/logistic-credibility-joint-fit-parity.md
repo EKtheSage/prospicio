@@ -150,8 +150,10 @@ sources:
   decay intercept against a decay whose intercept is fixed and only its Mid
   column free. A standardised continuous feature is exactly 0 only at the
   training mean bit for bit: on the eight-account panel the Small accounts
-  training in 2003 alone sit at the mean period, and a free `period` column
-  there is refused the same way.[^test]
+  training in 2003 alone sit at the mean period, so with the complement
+  intercept fixed at 0 a free `period` column leaves their complement at 1
+  and a free `z.band:Small` beside it is refused, while a free
+  `log_exposure` column, not 0 there, keeps it (2 df).[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.
