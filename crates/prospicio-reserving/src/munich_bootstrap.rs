@@ -347,7 +347,10 @@ impl Model {
                         (i1 / i0 - ci.ldf()[k]) / di.sigma[k] * i0.sqrt(),
                         (p0 / i0 - fit.q[k]) / fit.rho_incurred[k] * i0.sqrt(),
                     ];
-                    pool.push(quad.map(|r| r * adjust));
+                    // A zero deviation gives 0/0, or a ratio over 0 where
+                    // the factor rounds a unit in the last place away from
+                    // the equal ratios: either way no residual, NaN.
+                    pool.push(quad.map(|r| if r.is_finite() { r * adjust } else { f64::NAN }));
                     link_of.push(k);
                     pool.len() - 1
                 });

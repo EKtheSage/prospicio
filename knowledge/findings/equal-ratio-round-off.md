@@ -29,7 +29,11 @@ Munich bootstrap's residual process found no pool for a column that
 needed none and failed every simulation, and with the columns swapped the
 normal process's standard deviation reached 5e40[^test]. Proportional
 first links on different exposures do the same (969.07, 30 and 763.9 times
-1.88 each give ratios of 1.88 each, and nonzero `y - f x`)[^triangle].
+1.88 each give ratios of 1.88 each, and nonzero `y - f x`)[^triangle]; their
+factor, 1.8799999999999997, sits a unit in the last place below the
+ratios, so with the sigma at 0 the Pearson residual is a ratio over 0,
+infinite rather than 0/0, and the bootstrap takes any residual that is not
+finite as NaN[^design].
 
 **The Munich rho.** The rho of an age is `sum P (I/P - q^-1)^2` with
 `q^-1` the ratio of the sums, which can lie a unit in the last place from

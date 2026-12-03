@@ -6397,7 +6397,11 @@ incurred residuals of one draw come from the same cell.
    so its residuals were 0, the column had no pool, and every simulation
    met this error; that sigma is now exactly 0 (`triangle.md`), so the
    fit, the donors, the resampled `sigma*` (held at the fit's 0) and the
-   projection agree that the link is flat. No input found since reaches
+   projection agree that the link is flat. Where the factor rounds a unit
+   in the last place off such ratios (proportional links on exposures
+   969.07, 30 and 763.9: ratios 1.88, factor 1.8799999999999997) the
+   residual is a ratio over 0, infinite; any residual that is not finite
+   is NaN in the pool and the residual grids, as 0/0 is. No input found since reaches
    the error: a positive sigma now comes from ratios that differ, whose
    residuals differ, or from filling such sigmas; it is not proven
    unreachable, so the error stays, tested by taking a pool away. (Before
@@ -6521,7 +6525,11 @@ incurred residuals of one draw come from the same cell.
      control with the youngest first link a unit in the last place above
      15 keeps a positive fitted and resampled sigma, the residual pool and
      varying paid reserves; proportional first links on exposures 969.07,
-     30, 763.9 have sigma 0 under every average, and incurred 1.88 times
+     30, 763.9 have sigma 0 under every average, a NaN residual, no donor
+     and a resampled sigma of 0 in both column orders under both
+     processes; the default log-linear fill leaves an equal-ratio link's 0
+     out of its line; a hole, `drop_high` and `n_periods` compare only
+     the kept ratios; and incurred 1.88 times
      paid has `rho_P` 0, both slopes 0 and the chain ladder's paid
      projection, while its `P/I` a unit in the last place apart keep a
      positive `rho_I`.

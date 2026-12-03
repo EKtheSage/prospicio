@@ -15,11 +15,14 @@ use prospicio_reserving::{
 };
 
 /// A yearly cumulative triangle from rows of paid and incurred, origins
-/// from 2001.
+/// from 2001; a NaN paid value is a missing cell.
 fn rows(paid: &[&[f64]], incurred: &[&[f64]]) -> Triangle {
     let (mut origin, mut age, mut p, mut i) = (vec![], vec![], vec![], vec![]);
     for (o, (pr, ir)) in paid.iter().zip(incurred).enumerate() {
         for (k, (&a, &b)) in pr.iter().zip(ir.iter()).enumerate() {
+            if a.is_nan() {
+                continue;
+            }
             origin.push(Month::january(2001 + o as i32));
             age.push(12 * (k as u32 + 1));
             p.push(a);
@@ -214,6 +217,7 @@ fn proportional_paid_and_incurred_carry_no_ratio_information() {
     }
     let boot = boot(500, MackProcess::Normal).fit(&tri, "paid", "incurred").unwrap();
     assert!(boot.reserves_paid.std_dev() > 0.0 && boot.reserves_paid.mean().is_finite());
+    assert!(boot.reserves_incurred.std_dev() > 0.0 && boot.reserves_incurred.mean().is_finite());
 }
 
 /// Simulation `s`'s total paid and incurred reserves.
@@ -286,5 +290,119 @@ fn the_bootstrap_keeps_a_nearly_flat_link_varying() {
         let (dp, di) = totals(&fit);
         assert!(sd(&dp) > 0.0, "{process:?}");
         assert!(sd(&di) > 1.0);
+    }
+}
+
+/// Paid rows with a first link at 15/11 from four origins and varying links
+/// after it, the last link a single ratio.
+const ELEVENS_THEN_VARYING: [&[f64]; 5] = [
+    &[11.0, 15.0, 20.0, 24.0, 25.0],
+    &[11.0, 15.0, 21.0, 23.0],
+    &[11.0, 15.0, 19.0],
+    &[11.0, 15.0],
+    &[11.0],
+];
+
+/// The default log-linear fill of the last sigma leaves out an equal-ratio
+/// link's 0, where it used to take the round-off sigma's logarithm, near
+/// -35, as a point of its line: the fill is now the line through the two
+/// varying links' sigmas.
+#[test]
+fn the_log_linear_fill_leaves_out_an_equal_ratio_link() {
+    assert!(formula_deviation(&ELEVENS_THEN_VARYING) > 0.0);
+    let tri = rows(&ELEVENS_THEN_VARYING, &ELEVENS_THEN_VARYING);
+    let fit = Development::default().fit(&tri, "paid").unwrap();
+    let s = &fit.sigma;
+    assert_eq!(s[0], 0.0);
+    assert!(s[1] > 0.0 && s[2] > 0.0);
+    let line = s[2] * s[2] / s[1];
+    assert!((s[3] - line).abs() < 1e-12 * line, "{} against {line}", s[3]);
+}
+
+/// A missing cell leaves its links out; the others' equal ratios give 0.
+#[test]
+fn a_hole_stays_out_of_the_equal_ratios() {
+    let paid: [&[f64]; 4] = [
+        &[11.0, 15.0, 30.0, 33.0],
+        &[11.0, f64::NAN, 30.0],
+        &[11.0, 15.0],
+        &[11.0],
+    ];
+    let fit = development(Average::Volume)
+        .fit(&rows(&paid, &paid), "paid")
+        .unwrap();
+    assert_eq!(fit.n_links[0], 2);
+    assert_eq!(fit.sigma[0], 0.0);
+}
+
+/// Only the link ratios kept by `drop_high` or `n_periods` are compared:
+/// with the odd ratio left out the rest are equal and the sigma is 0; with
+/// it kept the sigma is the formula's.
+#[test]
+fn only_the_kept_link_ratios_are_compared() {
+    // The highest first-link ratio, 2, is the oldest origin's.
+    let paid: [&[f64]; 5] = [
+        &[11.0, 22.0, 30.0, 33.0, 34.0],
+        &[11.0, 15.0, 30.0, 33.0],
+        &[11.0, 15.0, 30.0],
+        &[11.0, 15.0],
+        &[11.0],
+    ];
+    let tri = rows(&paid, &paid);
+    let all = development(Average::Volume).fit(&tri, "paid").unwrap();
+    assert!(all.sigma[0] > 0.1);
+    let dropped = Development {
+        drop_high: 1,
+        ..development(Average::Volume)
+    };
+    let recent = Development {
+        n_periods: Some(3),
+        ..development(Average::Volume)
+    };
+    for dev in [dropped, recent] {
+        let fit = dev.fit(&tri, "paid").unwrap();
+        assert_eq!(fit.n_links[0], 3, "{dev:?}");
+        assert_eq!(fit.sigma[0], 0.0, "{dev:?}");
+    }
+}
+
+/// Proportional first links on different exposures through the bootstrap:
+/// the factor is 1.8799999999999997 against ratios of 1.88, so the flat
+/// link's residual is a ratio over a sigma of 0. It is NaN, no donor and no
+/// variation, in both column orders and under both processes, while the
+/// column's second link and the other column vary.
+#[test]
+fn the_bootstrap_keeps_proportional_links_flat() {
+    let incurred: [&[f64]; 4] = [
+        &[2000.0, 2300.0, 2400.0],
+        &[60.0, 75.0, 80.0],
+        &[1500.0, 1700.0],
+        &[800.0],
+    ];
+    let tri = rows(&PROPORTIONAL, &incurred);
+    for (paid, inc, paid_flat) in [("paid", "incurred", true), ("incurred", "paid", false)] {
+        for process in [MackProcess::Normal, MackProcess::Residuals] {
+            let fit = boot(1_000, process).fit(&tri, paid, inc).unwrap();
+            let m = &fit.munich;
+            let flat = if paid_flat { &m.paid } else { &m.incurred };
+            let sigma = &flat.chain_ladder.development.sigma;
+            assert_eq!(sigma[0], 0.0);
+            assert!(sigma[1] > 0.0);
+            let residuals = if paid_flat { &fit.residuals_paid } else { &fit.residuals_incurred };
+            // Link 0 of origins 2001 to 2003 (rows of three ages).
+            for o in 0..3 {
+                assert!(residuals[o * 3].is_nan(), "{paid} {o}: {}", residuals[o * 3]);
+            }
+            // The first link's three quadruples miss the residual the second
+            // link needs, so the second link's two are the donors.
+            let picks: Vec<usize> = (0..5).map(|s| 3 + s % 2).collect();
+            let r = fit.resampled(&picks).unwrap();
+            let rs = if paid_flat { &r.sigma_paid } else { &r.sigma_incurred };
+            assert_eq!(rs[0], 0.0, "{paid} {process:?}");
+            assert!(rs[1] > 0.0);
+            let (dp, di) = totals(&fit);
+            assert!(dp.iter().chain(&di).all(|x| x.is_finite()));
+            assert!(sd(&dp) > 0.0 && sd(&di) > 0.0, "{paid} {process:?}");
+        }
     }
 }
