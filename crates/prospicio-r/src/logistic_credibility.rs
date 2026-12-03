@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_glm::logistic_credibility::{
-    BandCalibrationSlope, BandScore, Blend, BootstrapInterval, CalendarNormalization,
-    CalibrationReport, Complement, CredibilityComponents, CredibilityFeature, ExperienceInput,
-    ExperiencePanel, ExperiencePanelOptions, FeatureDesign, FeatureScale, FitStart, HeldOutScore,
-    LikelihoodRatioTest, LogisticCredibility, LogisticCredibilityBounds, LogisticCredibilityFit,
-    LogisticCredibilityPriors, MseScale, NormalPrior, PanelStandardization, SignalBand,
-    SignalCheck, calibration_slope as core_calibration_slope,
+    BandCalibrationSlope, BandCoverage, BandScore, Blend, BootstrapInterval, CalendarNormalization,
+    CalibrationReport, Complement, CredibilityComponents, CredibilityFeature, Dispersion,
+    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, FeatureDesign, FeatureScale,
+    FitStart, HeldOutScore, LikelihoodFamily, LikelihoodRatioTest, LogisticCredibility,
+    LogisticCredibilityBounds, LogisticCredibilityFit, LogisticCredibilityPriors, MseScale,
+    NormalPrior, PanelStandardization, PredictiveCoverage, PredictiveIntervals, ProfileInterval,
+    SignalBand, SignalCheck, calibration_slope as core_calibration_slope,
     score_predictions as core_score_predictions, signal_check as core_signal_check,
     weighted_mse as core_weighted_mse,
 };
@@ -454,6 +455,9 @@ fn parse_design(names: &[String], band_names: &[String]) -> Result<FeatureDesign
 #[allow(clippy::too_many_arguments)]
 fn build_model(
     panel: &ExperiencePanel,
+    family: &str,
+    power: f64,
+    dispersion: &str,
     blend: &str,
     complement: &str,
     complement_features: &[String],
@@ -533,7 +537,12 @@ fn build_model(
     if fixed_names.len() != fixed_values.len() {
         return Err(Error::Other("fixed must be a named numeric vector".into()));
     }
+    let family =
+        LikelihoodFamily::parse(family, (!power.is_nan()).then_some(power)).map_err(to_r)?;
+    let dispersion = Dispersion::parse(dispersion).map_err(to_r)?;
     let mut model = LogisticCredibility::new()
+        .family(family)
+        .dispersion(dispersion)
         .blend(blend)
         .complement(complement)
         .z_features(parse_design(z_features, bands)?)
@@ -578,6 +587,51 @@ fn starts_list(starts: &[FitStart]) -> List {
     )
 }
 
+fn predictive_list(p: &PredictiveIntervals) -> List {
+    list!(
+        level = p.level,
+        target = p.target,
+        mean = p.mean.clone(),
+        shape = p.shape.clone(),
+        lower = p.lower.clone(),
+        upper = p.upper.clone(),
+        observed = p.observed.clone()
+    )
+}
+
+fn band_coverage_list(bands: &[BandCoverage]) -> List {
+    list!(
+        band = bands.iter().map(|b| b.band.clone()).collect::<Vec<_>>(),
+        n = bands.iter().map(|b| b.n as f64).collect::<Vec<_>>(),
+        covered = bands.iter().map(|b| b.covered as f64).collect::<Vec<_>>(),
+        rate = bands.iter().map(|b| b.rate).collect::<Vec<_>>()
+    )
+}
+
+fn coverage_list(c: &PredictiveCoverage) -> List {
+    list!(
+        level = c.level,
+        n = c.n as f64,
+        covered = c.covered as f64,
+        rate = c.rate,
+        bands = band_coverage_list(&c.bands)
+    )
+}
+
+fn profile_list(p: &ProfileInterval) -> List {
+    list!(
+        name = p.name.clone(),
+        estimate = p.estimate,
+        level = p.level,
+        lower = p.lower,
+        upper = p.upper,
+        lower_open = p.lower_open,
+        upper_open = p.upper_open,
+        weighted = p.weighted,
+        evaluations = p.evaluations as f64
+    )
+}
+
 fn lr_list(t: LikelihoodRatioTest) -> List {
     list!(
         statistic = t.statistic,
@@ -601,7 +655,13 @@ impl LogisticCredibilityFitPtr {
         let f = &self.inner;
         let p = f.params().len();
         let (a, b) = f.raw_z_coefficients().unwrap_or((f64::NAN, f64::NAN));
+        let (phi0, phi1) = f.dispersion_coefficients().unwrap_or((f64::NAN, f64::NAN));
+        let family = f.model().family;
         list!(
+            family = family.name(),
+            power = family.power().unwrap_or(f64::NAN),
+            dispersion = f.model().dispersion.name(),
+            dispersion_coefficients = vec![phi0, phi1],
             names = f.names().to_vec(),
             params = f.params().to_vec(),
             standard_errors = f.standard_errors(),
@@ -630,6 +690,65 @@ impl LogisticCredibilityFitPtr {
         Ok(components_list(&c))
     }
 
+    fn predictive(
+        &self,
+        panel: &ExperiencePanelPtr,
+        level: f64,
+        fixed_complement: &[f64],
+    ) -> Result<List> {
+        let fc = (!fixed_complement.is_empty()).then_some(fixed_complement);
+        let p = self
+            .inner
+            .predictive(&panel.inner, level, fc)
+            .map_err(to_r)?;
+        Ok(predictive_list(&p))
+    }
+
+    fn predictive_quantiles(
+        &self,
+        panel: &ExperiencePanelPtr,
+        probs: &[f64],
+        fixed_complement: &[f64],
+    ) -> Result<Vec<f64>> {
+        let fc = (!fixed_complement.is_empty()).then_some(fixed_complement);
+        self.inner
+            .predictive_quantiles(&panel.inner, probs, fc)
+            .map_err(to_r)
+    }
+
+    fn coverage(
+        &self,
+        panel: &ExperiencePanelPtr,
+        rows: Logicals,
+        level: f64,
+        fixed_complement: &[f64],
+    ) -> Result<List> {
+        let rows: Vec<bool> = rows
+            .iter()
+            .map(|b| {
+                if b.is_na() {
+                    Err(Error::Other("rows must not contain NA".into()))
+                } else {
+                    Ok(b.is_true())
+                }
+            })
+            .collect::<Result<_>>()?;
+        let fc = (!fixed_complement.is_empty()).then_some(fixed_complement);
+        let c = self
+            .inner
+            .coverage(&panel.inner, &rows, level, fc)
+            .map_err(to_r)?;
+        Ok(coverage_list(&c))
+    }
+
+    fn profile(&self, panel: &ExperiencePanelPtr, name: &str, level: f64) -> Result<List> {
+        let p = self
+            .inner
+            .profile_interval(&panel.inner, name, level)
+            .map_err(to_r)?;
+        Ok(profile_list(&p))
+    }
+
     fn lrt(&self, restricted: &LogisticCredibilityFitPtr) -> Result<List> {
         let t = self
             .inner
@@ -643,6 +762,9 @@ impl LogisticCredibilityFitPtr {
 #[allow(clippy::too_many_arguments)]
 fn logistic_credibility_rust(
     panel: &ExperiencePanelPtr,
+    family: &str,
+    power: f64,
+    dispersion: &str,
     blend: &str,
     complement: &str,
     complement_features: Vec<String>,
@@ -666,6 +788,9 @@ fn logistic_credibility_rust(
 ) -> Result<LogisticCredibilityFitPtr> {
     let model = build_model(
         &panel.inner,
+        family,
+        power,
+        dispersion,
         blend,
         complement,
         &complement_features,
@@ -696,6 +821,9 @@ fn logistic_credibility_rust(
 fn logistic_credibility_evaluate_rust(
     panel: &ExperiencePanelPtr,
     params: &[f64],
+    family: &str,
+    power: f64,
+    dispersion: &str,
     blend: &str,
     complement: &str,
     complement_features: Vec<String>,
@@ -706,6 +834,9 @@ fn logistic_credibility_evaluate_rust(
 ) -> Result<List> {
     let model = build_model(
         &panel.inner,
+        family,
+        power,
+        dispersion,
         blend,
         complement,
         &complement_features,

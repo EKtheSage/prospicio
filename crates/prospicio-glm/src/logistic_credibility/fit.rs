@@ -15,18 +15,29 @@
 //! The rate is the arithmetic blend `(1 - Z) μ + Z f` or the geometric blend
 //! `μ^(1 - Z) f^Z` of the same decayed rate `f` (floored at `1e-8` before its
 //! logarithm), and is
-//! the mean of a gamma likelihood with one common `log_shape`. The objective
-//! is `Σ w_it ln Gamma(y_it; shape, shape / rate_it) + ln p(θ)` with case
-//! weights `w_it = E_it^ω / mean_train(E^ω)`, normalised to mean 1 on the
-//! training rows (not `Family`'s precision weights). Without priors the fit is
-//! maximum likelihood; with [`LogisticCredibilityPriors`] it is the posterior
-//! mode (MAP).
+//! the mean of the likelihood (#1234's gamma by default). The default
+//! objective is `Σ w_it ln Gamma(y_it; shape, shape / rate_it) + ln p(θ)`
+//! with one common `log_shape` and case weights
+//! `w_it = E_it^ω / mean_train(E^ω)`, normalised to mean 1 on the training
+//! rows (not `Family`'s precision weights). Without priors the fit is maximum
+//! likelihood; with [`LogisticCredibilityPriors`] it is the posterior mode
+//! (MAP).
+//!
+//! #1235 adds the other likelihoods of Morris (2026), Section 2.5
+//! ([`LikelihoodFamily`]): the Tweedie of a given power `1 < p < 2` for loss
+//! ratios with zero years, and the Poisson and negative binomial for claim
+//! counts, whose mean is `E_it · rate_it` (times the period mean when the
+//! panel is calendar-normalised) and whose rows have unit weight; the
+//! dispersion sub-model `log_shape_it = φ0 + φ1 ln E_it` ([`Dispersion`]);
+//! the predictive distribution of a row at the fitted parameters with its
+//! held-out coverage; and profile-likelihood intervals.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::linalg::{cholesky, cholesky_inverse, cholesky_solve};
-use prospicio_math::special::{digamma, gamma_inc, ln_gamma};
+use prospicio_math::special::{digamma, gamma_inc, ln_gamma, norm_quantile};
+use prospicio_prob::{Counting, Distribution, Gamma, NegativeBinomial, Poisson, Tweedie};
 
 use super::{CalendarNormalization, ExperiencePanel, PanelStandardization};
 
@@ -84,6 +95,146 @@ impl Blend {
             .ok_or_else(|| {
                 Error::Data(format!(
                     "unknown blend {name:?}; use \"arithmetic\" or \"geometric\""
+                ))
+            })
+    }
+}
+
+/// The likelihood of the response given the rate (Morris 2026, Section 2.5;
+/// #1235). The gamma and Tweedie model the panel's response (a loss ratio or
+/// rate on the modelling scale) with mean `rate`; the Poisson and negative
+/// binomial model the claim count `N` of an [`ExperienceInput::Count`]
+/// panel with mean `E · rate` (times the period mean of a calendar-normalised
+/// panel).
+///
+/// [`ExperienceInput::Count`]: super::ExperienceInput::Count
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LikelihoodFamily {
+    /// Gamma with shape `exp(log_shape)` and mean `rate` (#1234; positive
+    /// responses only).
+    #[default]
+    Gamma,
+    /// Tweedie (compound Poisson-gamma) with mean `rate`, the given power
+    /// `1 < p < 2` and dispersion `φ = exp(-log_shape)`, so that the variance
+    /// is `φ rate^p` and at `p = 2` the parameter is the gamma's `log_shape`.
+    /// It allows zero responses (Dunn and Smyth's series density).
+    Tweedie {
+        /// The variance power, `1 < p < 2`, given and not estimated.
+        power: f64,
+    },
+    /// Poisson counts with mean `E · rate`; no dispersion parameter.
+    Poisson,
+    /// Negative binomial counts with mean `m = E · rate` and size
+    /// `k = exp(log_shape)`, so `Var N = m + m² / k`.
+    NegativeBinomial,
+}
+
+impl LikelihoodFamily {
+    /// Canonical names used by the bindings (the Tweedie also needs a power).
+    pub const NAMES: &[&str] = &["gamma", "tweedie", "poisson", "negative_binomial"];
+
+    /// Canonical name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Gamma => "gamma",
+            Self::Tweedie { .. } => "tweedie",
+            Self::Poisson => "poisson",
+            Self::NegativeBinomial => "negative_binomial",
+        }
+    }
+
+    /// Parses a canonical name; `power` is required for `"tweedie"` and
+    /// refused otherwise.
+    pub fn parse(name: &str, power: Option<f64>) -> Result<Self> {
+        let family = match (name, power) {
+            ("gamma", None) => Self::Gamma,
+            ("tweedie", Some(power)) => Self::Tweedie { power },
+            ("tweedie", None) => {
+                return Err(Error::Data(
+                    "the Tweedie family needs its power, 1 < p < 2".into(),
+                ));
+            }
+            ("poisson", None) => Self::Poisson,
+            ("negative_binomial", None) => Self::NegativeBinomial,
+            (n, Some(_)) if Self::NAMES.contains(&n) => {
+                return Err(Error::Data(format!(
+                    "a power applies only to the Tweedie family, not {n:?}"
+                )));
+            }
+            (other, _) => {
+                return Err(Error::Data(format!(
+                    "unknown family {other:?}; use one of {:?}",
+                    Self::NAMES
+                )));
+            }
+        };
+        Ok(family)
+    }
+
+    /// The Tweedie power (`None` for the other families).
+    pub fn power(self) -> Option<f64> {
+        match self {
+            Self::Tweedie { power } => Some(power),
+            _ => None,
+        }
+    }
+
+    /// Whether the family models claim counts (Poisson, negative binomial).
+    pub fn is_count(self) -> bool {
+        matches!(self, Self::Poisson | Self::NegativeBinomial)
+    }
+
+    /// Whether the family has a dispersion (`log_shape`) parameter.
+    pub fn has_dispersion(self) -> bool {
+        !matches!(self, Self::Poisson)
+    }
+}
+
+/// The dispersion sub-model (Morris 2026, Section 2.5.2; #1235).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dispersion {
+    /// One `log_shape` for every row (#1234).
+    #[default]
+    Constant,
+    /// `log_shape_it = φ0 + φ1 ln E_it` on the raw (unstandardised)
+    /// exposure. The parameters are `log_shape`, the log shape at the
+    /// training mean `m` of `ln E` (so the default `log_shape` box suits it),
+    /// and `log_shape.log_exposure`, the raw slope `φ1`; the paper's
+    /// intercept is `φ0 = log_shape - φ1 m`
+    /// ([`LogisticCredibilityFit::dispersion_coefficients`]). For the gamma
+    /// the shape is the
+    /// inverse squared coefficient of variation, so `φ1 = 1` is the
+    /// Bühlmann-Straub variance assumption `Var ∝ 1 / E` and `φ1 = 0` a
+    /// constant coefficient of variation; for the Tweedie `φ = exp(-log_shape)`
+    /// and for the negative binomial the size `k = exp(log_shape)`. Not
+    /// available for the Poisson, which has no dispersion.
+    ByExposure,
+}
+
+impl Dispersion {
+    /// Canonical names used by the bindings.
+    pub const NAMES: &[(&str, Self)] = &[
+        ("constant", Self::Constant),
+        ("by_exposure", Self::ByExposure),
+    ];
+
+    /// Canonical name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Constant => "constant",
+            Self::ByExposure => "by_exposure",
+        }
+    }
+
+    /// Parses a canonical name.
+    pub fn parse(name: &str) -> Result<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, d)| *d)
+            .ok_or_else(|| {
+                Error::Data(format!(
+                    "unknown dispersion {name:?}; use \"constant\" or \"by_exposure\""
                 ))
             })
     }
@@ -387,8 +538,11 @@ pub struct LogisticCredibilityPriors {
     pub z_intercept: Option<NormalPrior>,
     /// Prior on each of `Z`'s slopes (`b_Z`).
     pub z_slope: Option<NormalPrior>,
-    /// Prior on `log_shape`.
+    /// Prior on `log_shape` (`φ0` under [`Dispersion::ByExposure`]).
     pub log_shape: Option<NormalPrior>,
+    /// Prior on the dispersion slope `log_shape.log_exposure` (`φ1`, under
+    /// [`Dispersion::ByExposure`]).
+    pub log_shape_slope: Option<NormalPrior>,
     /// Prior on each decay level (logit of `λ`).
     pub decay_level: Option<NormalPrior>,
     /// Prior on each decay slope.
@@ -419,6 +573,7 @@ impl LogisticCredibilityPriors {
             z_intercept: Some(NormalPrior::new(-0.5, 1.0)),
             z_slope: Some(NormalPrior::new(0.5, 0.5)),
             log_shape: None,
+            log_shape_slope: None,
             decay_level: Some(NormalPrior::new(0.0, 1.5)),
             decay_slope: Some(NormalPrior::new(0.0, 1.5)),
             overrides: BTreeMap::new(),
@@ -435,6 +590,7 @@ impl LogisticCredibilityPriors {
             z_intercept: unit,
             z_slope: unit,
             log_shape: Some(NormalPrior::new(2.0, 1.0)),
+            log_shape_slope: None,
             decay_level: unit,
             decay_slope: unit,
             overrides: BTreeMap::new(),
@@ -473,6 +629,7 @@ impl LogisticCredibilityPriors {
         "z_intercept",
         "z_slope",
         "log_shape",
+        "log_shape_slope",
         "decay_level",
         "decay_slope",
     ];
@@ -487,6 +644,7 @@ impl LogisticCredibilityPriors {
             "z_intercept" => &mut self.z_intercept,
             "z_slope" => &mut self.z_slope,
             "log_shape" => &mut self.log_shape,
+            "log_shape_slope" => &mut self.log_shape_slope,
             "decay_level" => &mut self.decay_level,
             "decay_slope" => &mut self.decay_slope,
             name => {
@@ -513,6 +671,7 @@ impl LogisticCredibilityPriors {
             && self.z_intercept.is_none()
             && self.z_slope.is_none()
             && self.log_shape.is_none()
+            && self.log_shape_slope.is_none()
             && self.decay_level.is_none()
             && self.decay_slope.is_none()
             && self.overrides.is_empty()
@@ -525,6 +684,7 @@ impl LogisticCredibilityPriors {
             ParamClass::ZLevel => self.z_intercept,
             ParamClass::ZSlope => self.z_slope,
             ParamClass::LogShape => self.log_shape,
+            ParamClass::LogShapeSlope => self.log_shape_slope,
             ParamClass::DecayLevel => self.decay_level,
             ParamClass::DecaySlope => self.decay_slope,
         }
@@ -543,8 +703,11 @@ pub struct LogisticCredibilityBounds {
     pub z_intercept: (f64, f64),
     /// `Z` slopes (default `[-3, 5]`).
     pub z_slope: (f64, f64),
-    /// `log_shape` (default `[-2, 5]`).
+    /// `log_shape` (default `[-2, 5]`; `φ0` under [`Dispersion::ByExposure`]).
     pub log_shape: (f64, f64),
+    /// The dispersion slope `log_shape.log_exposure` (`φ1`, default
+    /// `[-3, 3]`).
+    pub log_shape_slope: (f64, f64),
     /// Decay levels, the logits of `λ` (default `[-6, 6]`, so
     /// `0.0025 <= λ <= 0.9975`).
     pub decay_level: (f64, f64),
@@ -560,6 +723,7 @@ impl Default for LogisticCredibilityBounds {
             z_intercept: (-6.0, 3.0),
             z_slope: (-3.0, 5.0),
             log_shape: (-2.0, 5.0),
+            log_shape_slope: (-3.0, 3.0),
             decay_level: (-6.0, 6.0),
             decay_slope: (-5.0, 5.0),
         }
@@ -575,6 +739,7 @@ impl LogisticCredibilityBounds {
             "z_intercept" => &mut self.z_intercept,
             "z_slope" => &mut self.z_slope,
             "log_shape" => &mut self.log_shape,
+            "log_shape_slope" => &mut self.log_shape_slope,
             "decay_level" => &mut self.decay_level,
             "decay_slope" => &mut self.decay_slope,
             other => {
@@ -597,6 +762,7 @@ impl LogisticCredibilityBounds {
             z_intercept: free,
             z_slope: free,
             log_shape: free,
+            log_shape_slope: free,
             decay_level: free,
             decay_slope: free,
         }
@@ -609,6 +775,7 @@ impl LogisticCredibilityBounds {
             ParamClass::ZLevel => self.z_intercept,
             ParamClass::ZSlope => self.z_slope,
             ParamClass::LogShape => self.log_shape,
+            ParamClass::LogShapeSlope => self.log_shape_slope,
             ParamClass::DecayLevel => self.decay_level,
             ParamClass::DecaySlope => self.decay_slope,
         }
@@ -622,6 +789,7 @@ enum ParamClass {
     ZLevel,
     ZSlope,
     LogShape,
+    LogShapeSlope,
     DecayLevel,
     DecaySlope,
 }
@@ -630,15 +798,22 @@ enum ParamClass {
 /// on an [`ExperiencePanel`].
 ///
 /// The parameter vector is, in order: the complement's coefficients (none for
-/// [`Complement::Fixed`]), `Z`'s coefficients, `log_shape`, and the decay
-/// design's coefficients (none when `decay_features` is `None`, which fixes
-/// `λ = 1`). [`LogisticCredibility::parameter_names`] lists them.
+/// [`Complement::Fixed`]), `Z`'s coefficients, the dispersion (`log_shape`,
+/// then `log_shape.log_exposure` under [`Dispersion::ByExposure`]; none for
+/// the Poisson), and the decay design's coefficients (none when
+/// `decay_features` is `None`, which fixes `λ = 1`).
+/// [`LogisticCredibility::parameter_names`] lists them.
 ///
-/// Defaults: arithmetic blend, complement `exp(α + β · log_exposure)`, `Z` on
-/// an intercept and `log_lookback_exposure`, a scalar `λ`, `ω = 1`, no priors,
-/// the companion code's bounds, five starts with seed 48.
+/// Defaults: the gamma likelihood with constant dispersion, arithmetic blend,
+/// complement `exp(α + β · log_exposure)`, `Z` on an intercept and
+/// `log_lookback_exposure`, a scalar `λ`, `ω = 1`, no priors, the companion
+/// code's bounds, five starts with seed 48.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogisticCredibility {
+    /// Likelihood of the response (default gamma).
+    pub family: LikelihoodFamily,
+    /// Dispersion sub-model (default constant).
+    pub dispersion: Dispersion,
     /// Arithmetic or geometric blend.
     pub blend: Blend,
     /// Fixed or log-linear complement.
@@ -649,7 +824,10 @@ pub struct LogisticCredibility {
     /// equal weights).
     pub decay_features: Option<FeatureDesign>,
     /// Exponent `ω` of the case weights `E^ω / mean_train(E^ω)` (`1` in the
-    /// paper's primary fit, `0` for equal weights).
+    /// paper's primary fit, `0` for equal weights) of the gamma and Tweedie
+    /// likelihoods. The count likelihoods give every row unit weight, since
+    /// the exposure enters their mean (Morris 2026, Section 2.5), and ignore
+    /// it.
     pub weight_exponent: f64,
     /// Priors (none: maximum likelihood).
     pub priors: LogisticCredibilityPriors,
@@ -674,8 +852,11 @@ pub struct LogisticCredibility {
 impl Default for LogisticCredibility {
     fn default() -> Self {
         Self {
+            family: LikelihoodFamily::Gamma,
+            dispersion: Dispersion::Constant,
             blend: Blend::Arithmetic,
             complement: Complement::default(),
+
             z_features: FeatureDesign::new(true, vec![CredibilityFeature::LogLookbackExposure]),
             decay_features: Some(FeatureDesign::intercept_only()),
             weight_exponent: 1.0,
@@ -796,6 +977,7 @@ struct EstimationRow {
     period: i64,
     response: f64,
     weight: f64,
+    exposure: f64,
     complement: f64,
     lag_exposures: Vec<f64>,
     lag_responses: Vec<f64>,
@@ -861,6 +1043,7 @@ fn estimation_rows(
             period: panel.periods()[i],
             response: obj.prep.response[i],
             weight,
+            exposure: panel.exposure()[i],
             complement: obj
                 .prep
                 .fixed_complement
@@ -1174,6 +1357,7 @@ fn row_mismatch(
     b: &[EstimationRow],
     used: [bool; 7],
     bands: bool,
+    reads_exposure: bool,
 ) -> Option<String> {
     if a.len() != b.len() {
         return Some(format!(
@@ -1194,6 +1378,8 @@ fn row_mismatch(
             Some("responses")
         } else if !close(x.weight, y.weight) {
             Some("case weights")
+        } else if reads_exposure && !close(x.exposure, y.exposure) {
+            Some("exposures")
         } else if !close(x.complement, y.complement) {
             Some("fixed complements")
         } else if x.lag_exposures.len() != y.lag_exposures.len()
@@ -1235,6 +1421,8 @@ fn row_mismatch(
 struct Layout {
     n_c: usize,
     n_z: usize,
+    /// Dispersion coefficients: 0 (Poisson), 1 (constant) or 2 (by exposure).
+    n_s: usize,
     n_d: usize,
     classes: Vec<ParamClass>,
     names: Vec<String>,
@@ -1242,8 +1430,9 @@ struct Layout {
 
 impl Layout {
     fn p(&self) -> usize {
-        self.n_c + self.n_z + 1 + self.n_d
+        self.n_c + self.n_z + self.n_s + self.n_d
     }
+    /// Index of `log_shape` (meaningful only when `n_s > 0`).
     fn shape_index(&self) -> usize {
         self.n_c + self.n_z
     }
@@ -1251,7 +1440,7 @@ impl Layout {
         self.n_c
     }
     fn d_offset(&self) -> usize {
-        self.n_c + self.n_z + 1
+        self.n_c + self.n_z + self.n_s
     }
 }
 
@@ -1269,6 +1458,11 @@ struct Prepared {
     lookback: Vec<f64>,
     response: Vec<f64>,
     period_mean: Vec<f64>,
+    exposure: Vec<f64>,
+    /// Claim counts of a count panel (`None` otherwise).
+    counts: Option<Vec<f64>>,
+    /// Training mean of `ln E`, the centre of the dispersion predictor.
+    log_exposure_centre: f64,
 }
 
 struct RowEval {
@@ -1304,6 +1498,85 @@ fn ln_logistic(x: f64) -> f64 {
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// The Tweedie log-density `ln f(y; μ, φ, p)` for `1 < p < 2` and its
+/// derivative in `ln φ` at fixed `μ`, by Dunn and Smyth's series over the
+/// number of claims `n` of the compound Poisson-gamma: Poisson mean
+/// `λ = μ^(2-p) / (φ (2-p))`, gamma shape `α = (2-p) / (p-1)` and scale
+/// `θ = φ (p-1) μ^(p-1)`. Term `n` is `ln Pois(n; λ) + ln Gamma(y; nα, θ)`,
+/// whose derivative in `ln φ` is `λ + y / θ - n (1 + α)`, so the score is
+/// that expression at the terms' weighted mean `n`. (The derivative in `μ`
+/// is `(y - μ) / (φ μ^p)` exactly, and the caller uses it.) At `y = 0` the
+/// density is `exp(-λ)`. The value agrees with
+/// [`prospicio_prob::Tweedie::ln_pdf`].
+fn tweedie_ln_density(y: f64, mu: f64, phi: f64, p: f64) -> (f64, f64) {
+    let lambda = mu.powf(2.0 - p) / (phi * (2.0 - p));
+    if y == 0.0 {
+        return (-lambda, lambda);
+    }
+    let alpha = (2.0 - p) / (p - 1.0);
+    let theta = phi * (p - 1.0) * mu.powf(p - 1.0);
+    let (ln_lambda, ln_y, ln_theta) = (lambda.ln(), y.ln(), theta.ln());
+    let ln_term = |n: f64| {
+        n * ln_lambda - lambda - ln_gamma(n + 1.0) + (n * alpha - 1.0) * ln_y
+            - y / theta
+            - ln_gamma(n * alpha)
+            - n * alpha * ln_theta
+    };
+    // Walk uphill from the balance of the Poisson and gamma pulls.
+    let guess = (y / (alpha * theta)).max(lambda).max(1.0);
+    let (mut n0, mut v0) = (1.0, ln_term(1.0));
+    for n in [
+        guess.floor().max(1.0),
+        guess.ceil().max(1.0),
+        lambda.floor().max(1.0),
+    ] {
+        let v = ln_term(n);
+        if v > v0 {
+            (n0, v0) = (n, v);
+        }
+    }
+    loop {
+        let up = ln_term(n0 + 1.0);
+        if up > v0 {
+            (n0, v0) = (n0 + 1.0, up);
+            continue;
+        }
+        if n0 > 1.0 {
+            let down = ln_term(n0 - 1.0);
+            if down > v0 {
+                (n0, v0) = (n0 - 1.0, down);
+                continue;
+            }
+        }
+        break;
+    }
+    let (mut sum, mut sum_n) = (1.0, n0);
+    let mut n = n0 + 1.0;
+    loop {
+        let r = (ln_term(n) - v0).exp();
+        sum += r;
+        sum_n += r * n;
+        if r <= 1e-17 * sum {
+            break;
+        }
+        n += 1.0;
+    }
+    let mut n = n0 - 1.0;
+    while n >= 1.0 {
+        let r = (ln_term(n) - v0).exp();
+        sum += r;
+        sum_n += r * n;
+        if r <= 1e-17 * sum {
+            break;
+        }
+        n -= 1.0;
+    }
+    (
+        v0 + sum.ln(),
+        lambda + y / theta - (1.0 + alpha) * sum_n / sum,
+    )
 }
 
 impl LogisticCredibility {
@@ -1360,6 +1633,18 @@ impl LogisticCredibility {
         self
     }
 
+    /// Sets the likelihood family.
+    pub fn family(mut self, family: LikelihoodFamily) -> Self {
+        self.family = family;
+        self
+    }
+
+    /// Sets the dispersion sub-model.
+    pub fn dispersion(mut self, dispersion: Dispersion) -> Self {
+        self.dispersion = dispersion;
+        self
+    }
+
     /// Sets the number of starts and their seed.
     pub fn starts(mut self, n_starts: usize, seed: u64) -> Self {
         self.n_starts = n_starts;
@@ -1395,8 +1680,19 @@ impl LogisticCredibility {
             ParamClass::ZLevel,
             ParamClass::ZSlope,
         );
-        names.push("log_shape".to_string());
-        classes.push(ParamClass::LogShape);
+        let n_s = match (self.family.has_dispersion(), self.dispersion) {
+            (false, _) => 0,
+            (true, Dispersion::Constant) => 1,
+            (true, Dispersion::ByExposure) => 2,
+        };
+        if n_s >= 1 {
+            names.push("log_shape".to_string());
+            classes.push(ParamClass::LogShape);
+        }
+        if n_s == 2 {
+            names.push("log_shape.log_exposure".to_string());
+            classes.push(ParamClass::LogShapeSlope);
+        }
         let n_d = match &self.decay_features {
             None => 0,
             Some(d) => {
@@ -1419,6 +1715,7 @@ impl LogisticCredibility {
         Layout {
             n_c,
             n_z: self.z_features.len(),
+            n_s,
             n_d,
             classes,
             names,
@@ -1449,6 +1746,27 @@ impl LogisticCredibility {
                 value: self.tolerance,
                 reason: "must be finite and positive",
             });
+        }
+        if let LikelihoodFamily::Tweedie { power } = self.family
+            && !(power > 1.0 && power < 2.0)
+        {
+            return Err(Error::InvalidParameter {
+                name: "power",
+                value: power,
+                reason: "the Tweedie power must satisfy 1 < p < 2 (the gamma is p = 2)",
+            });
+        }
+        if self.family == LikelihoodFamily::Poisson && self.dispersion == Dispersion::ByExposure {
+            return Err(Error::Data(
+                "the Poisson has no dispersion to model; use Dispersion::Constant or the negative binomial".into(),
+            ));
+        }
+        if self.family.is_count() && panel.counts().is_none() {
+            return Err(Error::Data(format!(
+                "the {} likelihood models claim counts and needs a panel built from ExperienceInput::Count, not {:?}",
+                self.family.name(),
+                panel.input().name()
+            )));
         }
         if self.z_features.is_empty() {
             return Err(Error::Data(
@@ -1517,6 +1835,7 @@ impl LogisticCredibility {
             ("z_intercept", self.bounds.z_intercept),
             ("z_slope", self.bounds.z_slope),
             ("log_shape", self.bounds.log_shape),
+            ("log_shape_slope", self.bounds.log_shape_slope),
             ("decay_level", self.bounds.decay_level),
             ("decay_slope", self.bounds.decay_slope),
         ] {
@@ -1532,6 +1851,7 @@ impl LogisticCredibility {
             self.priors.z_intercept,
             self.priors.z_slope,
             self.priors.log_shape,
+            self.priors.log_shape_slope,
             self.priors.decay_level,
             self.priors.decay_slope,
         ];
@@ -1618,6 +1938,9 @@ impl LogisticCredibility {
             lookback: panel.lookback_exposure().to_vec(),
             response: panel.response().to_vec(),
             period_mean: panel.row_period_means().to_vec(),
+            exposure: panel.exposure().to_vec(),
+            counts: panel.counts().map(<[f64]>::to_vec),
+            log_exposure_centre: panel.standardization().log_exposure.mean,
         })
     }
 
@@ -1774,10 +2097,24 @@ impl Objective<'_> {
     ) -> f64 {
         let layout = &self.layout;
         let p = layout.p();
-        let shape = theta[layout.shape_index()].exp();
-        let ln_shape = theta[layout.shape_index()];
-        let lg = ln_gamma(shape);
-        let psi = if grad.is_some() || row_scores.is_some() {
+        let family = self.model.family;
+        let by_exposure = layout.n_s == 2;
+        let want = grad.is_some() || row_scores.is_some();
+        // The constant dispersion's shape, its log-gamma and digamma are
+        // computed once (#1234's gamma path, unchanged).
+        let (shape, ln_shape, slope) = if layout.n_s > 0 {
+            let s = layout.shape_index();
+            (
+                theta[s].exp(),
+                theta[s],
+                if by_exposure { theta[s + 1] } else { 0.0 },
+            )
+        } else {
+            (1.0, 0.0, 0.0)
+        };
+        let gamma_constant = family == LikelihoodFamily::Gamma && !by_exposure;
+        let lg = if gamma_constant { ln_gamma(shape) } else { 0.0 };
+        let psi = if gamma_constant && want {
             digamma(shape)
         } else {
             0.0
@@ -1786,23 +2123,94 @@ impl Objective<'_> {
         let mut score = vec![0.0; p];
         for (r, &i) in self.rows.iter().enumerate() {
             let w = self.weights[r];
-            let y = self.prep.response[i];
             let e = self.model.eval_row(&self.prep, layout, theta, i);
             // The floor is local to the likelihood and its gradient.
             let mu = if e.floored { MEAN_FLOOR } else { e.mu };
-            let ln_y = y.ln();
-            let ll =
-                shape * ln_shape - shape * mu.ln() + (shape - 1.0) * ln_y - shape * y / mu - lg;
+            let ln_e = if by_exposure {
+                self.prep.exposure[i].ln() - self.prep.log_exposure_centre
+            } else {
+                0.0
+            };
+            // Weighted log-density, its derivative in the rate and in the
+            // row's log-shape predictor.
+            let (ll, dl_dmu, dl_dls) = match family {
+                LikelihoodFamily::Gamma if !by_exposure => {
+                    let y = self.prep.response[i];
+                    let ln_y = y.ln();
+                    let ll = shape * ln_shape - shape * mu.ln() + (shape - 1.0) * ln_y
+                        - shape * y / mu
+                        - lg;
+                    if !want {
+                        (ll, 0.0, 0.0)
+                    } else {
+                        (
+                            ll,
+                            w * shape * (y - mu) / (mu * mu),
+                            w * shape * (ln_shape + 1.0 - mu.ln() + ln_y - y / mu - psi),
+                        )
+                    }
+                }
+                LikelihoodFamily::Gamma => {
+                    let y = self.prep.response[i];
+                    let ln_y = y.ln();
+                    let ls = ln_shape + slope * ln_e;
+                    let a = ls.exp();
+                    let ll = a * ls - a * mu.ln() + (a - 1.0) * ln_y - a * y / mu - ln_gamma(a);
+                    if !want {
+                        (ll, 0.0, 0.0)
+                    } else {
+                        (
+                            ll,
+                            w * a * (y - mu) / (mu * mu),
+                            w * a * (ls + 1.0 - mu.ln() + ln_y - y / mu - digamma(a)),
+                        )
+                    }
+                }
+                LikelihoodFamily::Tweedie { power } => {
+                    let y = self.prep.response[i];
+                    let ls = ln_shape + slope * ln_e;
+                    let phi = (-ls).exp();
+                    let (ll, d_ln_phi) = tweedie_ln_density(y, mu, phi, power);
+                    (ll, w * (y - mu) / (phi * mu.powf(power)), -w * d_ln_phi)
+                }
+                LikelihoodFamily::Poisson => {
+                    let n = self.prep.counts.as_ref().expect("a count panel")[i];
+                    let scale = self.prep.exposure[i] * self.prep.period_mean[i];
+                    let m = scale * mu;
+                    let ll = if n == 0.0 {
+                        -m
+                    } else {
+                        n * m.ln() - m - ln_gamma(n + 1.0)
+                    };
+                    (ll, w * (n / m - 1.0) * scale, 0.0)
+                }
+                LikelihoodFamily::NegativeBinomial => {
+                    let n = self.prep.counts.as_ref().expect("a count panel")[i];
+                    let scale = self.prep.exposure[i] * self.prep.period_mean[i];
+                    let m = scale * mu;
+                    let ls = ln_shape + slope * ln_e;
+                    let k = ls.exp();
+                    let ln_km = (k + m).ln();
+                    let ll = ln_gamma(n + k) - ln_gamma(k) - ln_gamma(n + 1.0)
+                        + k * (ls - ln_km)
+                        + if n == 0.0 { 0.0 } else { n * (m.ln() - ln_km) };
+                    if !want {
+                        (ll, 0.0, 0.0)
+                    } else {
+                        (
+                            ll,
+                            w * (n / m - (n + k) / (k + m)) * scale,
+                            w * k * (digamma(n + k) - digamma(k) + ls - ln_km + (m - n) / (k + m)),
+                        )
+                    }
+                }
+            };
             total += w * ll;
-            if grad.is_none() && row_scores.is_none() {
+            if !want {
                 continue;
             }
             score.iter_mut().for_each(|s| *s = 0.0);
-            let dl_dmu = if e.floored {
-                0.0
-            } else {
-                w * shape * (y - mu) / (mu * mu)
-            };
+            let dl_dmu = if e.floored { 0.0 } else { dl_dmu };
             if layout.n_c > 0 {
                 let x = &self.prep.xc[i * layout.n_c..(i + 1) * layout.n_c];
                 for j in 0..layout.n_c {
@@ -1815,8 +2223,12 @@ impl Objective<'_> {
                     score[layout.z_offset() + j] = dl_dmu * e.dmu_dz * x[j];
                 }
             }
-            score[layout.shape_index()] =
-                w * shape * (ln_shape + 1.0 - mu.ln() + ln_y - y / mu - psi);
+            if layout.n_s > 0 {
+                score[layout.shape_index()] = dl_dls;
+                if by_exposure {
+                    score[layout.shape_index() + 1] = dl_dls * ln_e;
+                }
+            }
             if layout.n_d > 0 && e.dmu_dd != 0.0 {
                 let x = &self.prep.xd[i * layout.n_d..(i + 1) * layout.n_d];
                 for j in 0..layout.n_d {
@@ -2105,12 +2517,35 @@ impl LogisticCredibility {
             |i: usize| format!("row {i} (account {:?}, period {})", accounts[i], periods[i]);
         for &i in &rows {
             let y = prep.response[i];
-            if !(y.is_finite() && y > 0.0) {
-                return Err(Error::Data(format!(
-                    "{}: the gamma likelihood needs a finite positive response, got {y}; \
-                     drop the row from training or use a count or Tweedie likelihood (#1235)",
-                    describe(i)
-                )));
+            match self.family {
+                LikelihoodFamily::Gamma => {
+                    if !(y.is_finite() && y > 0.0) {
+                        return Err(Error::Data(format!(
+                            "{}: the gamma likelihood needs a finite positive response, got {y}; \
+                             drop the row from training or use the Tweedie or a count likelihood",
+                            describe(i)
+                        )));
+                    }
+                }
+                LikelihoodFamily::Tweedie { .. } => {
+                    if !(y.is_finite() && y >= 0.0) {
+                        return Err(Error::Data(format!(
+                            "{}: the Tweedie likelihood needs a finite non-negative response, got {y}",
+                            describe(i)
+                        )));
+                    }
+                }
+                LikelihoodFamily::Poisson | LikelihoodFamily::NegativeBinomial => {
+                    let n = prep.counts.as_ref().map_or(f64::NAN, |c| c[i]);
+                    let m = prep.period_mean[i];
+                    if !(n.is_finite() && n >= 0.0 && m.is_finite() && m > 0.0) {
+                        return Err(Error::Data(format!(
+                            "{}: the count likelihood needs a finite non-negative count and a positive period mean, \
+                             got count {n} and period mean {m}",
+                            describe(i)
+                        )));
+                    }
+                }
             }
             let check = |x: &[f64], len: usize, what: &str| -> Result<()> {
                 if x[i * len..(i + 1) * len].iter().any(|v| !v.is_finite()) {
@@ -2136,7 +2571,12 @@ impl LogisticCredibility {
                 )));
             }
         }
-        let omega = self.weight_exponent;
+        // Count likelihoods: unit row weights (the exposure is in the mean).
+        let omega = if self.family.is_count() {
+            0.0
+        } else {
+            self.weight_exponent
+        };
         let raw: Vec<f64> = rows.iter().map(|&i| exposure[i].powf(omega)).collect();
         let mean = raw.iter().sum::<f64>() / raw.len() as f64;
         if !(mean.is_finite() && mean > 0.0) {
@@ -2220,7 +2660,30 @@ impl LogisticCredibility {
             sv += obj.weights[r] * d * d;
         }
         let cv2 = (sv / sw).max(1e-6);
-        let log_shape0 = -cv2.ln();
+        // Moment start of `log_shape`: `-ln cv²` for the gamma (#1234), the
+        // Pearson `-ln φ` for the Tweedie (the same at p = 2), and the size
+        // `k` of the negative binomial from the counts' excess variance.
+        let log_shape0 = match self.family {
+            LikelihoodFamily::Gamma | LikelihoodFamily::Poisson => -cv2.ln(),
+            LikelihoodFamily::Tweedie { power } => {
+                let phi = (cv2 * y_bar * y_bar / y_bar.powf(power)).max(1e-6);
+                -phi.ln()
+            }
+            LikelihoodFamily::NegativeBinomial => {
+                let counts = obj.prep.counts.as_ref().expect("a count panel");
+                let (mut m2, mut excess) = (0.0, 0.0);
+                for &i in &obj.rows {
+                    let m = obj.prep.exposure[i] * obj.prep.period_mean[i] * y_bar;
+                    m2 += m * m;
+                    excess += (counts[i] - m).powi(2) - m;
+                }
+                if excess > 0.0 {
+                    (m2 / excess).ln()
+                } else {
+                    5.0
+                }
+            }
+        };
         let k_bs = bs_constant(obj, panel);
 
         // 1. Nested Bühlmann-Straub: flat complement at the mean, `Z` on
@@ -2242,6 +2705,7 @@ impl LogisticCredibility {
                 ParamClass::ZLevel => 0.0,
                 ParamClass::ZSlope => 0.0,
                 ParamClass::LogShape => clip(j, log_shape0),
+                ParamClass::LogShapeSlope => clip(j, 0.0),
                 ParamClass::DecayLevel => {
                     if obj.hi[j].is_finite() {
                         obj.hi[j]
@@ -2344,9 +2808,11 @@ impl LogisticCredibility {
     /// exposure) by bounded projected Newton from several starts, keeping the
     /// best objective.
     ///
-    /// Fails when an estimation row has a non-positive response (the gamma
-    /// needs positive values), an undefined feature in a design it uses, or a
-    /// non-positive fixed complement, and on an invalid specification.
+    /// Fails when an estimation row has a response the family cannot take (a
+    /// non-positive one for the gamma, a negative one for the Tweedie, a
+    /// negative count for the count families), an undefined feature in a
+    /// design it uses, or a non-positive fixed complement, and on an invalid
+    /// specification (see [`LikelihoodFamily`] and [`Dispersion`]).
     pub fn fit(&self, panel: &ExperiencePanel) -> Result<LogisticCredibilityFit> {
         let obj = self.objective(panel)?;
         let layout = &obj.layout;
@@ -2420,8 +2886,9 @@ impl LogisticCredibility {
         })
     }
 
-    /// The weighted log-likelihood `Σ w ln Gamma(y; shape, shape / rate)` on
-    /// the panel's estimation rows at the parameters `params` (in the order of
+    /// The weighted log-likelihood `Σ w ln f(y_i)` of the model's family (the
+    /// gamma `Gamma(y; shape, shape / rate)` by default, the Tweedie, or the
+    /// count families with unit weights) on the panel's estimation rows at the parameters `params` (in the order of
     /// [`LogisticCredibility::parameter_names`]; `fixed` is ignored).
     pub fn log_likelihood(&self, panel: &ExperiencePanel, params: &[f64]) -> Result<f64> {
         let obj = self.objective(panel)?;
@@ -2941,7 +3408,23 @@ impl LogisticCredibilityFit {
             *u |= v;
         }
         bands |= sub_bands;
-        if let Some(why) = row_mismatch(&self.estimation, &restricted.estimation, used, bands) {
+        if full_model.family != sub_model.family {
+            return refuse(format!(
+                "the fits use different likelihoods ({} and {}), so their log-likelihoods are not comparable",
+                describe_family(full_model.family),
+                describe_family(sub_model.family)
+            ));
+        }
+        let reads_exposure = full_model.family.is_count()
+            || full_model.dispersion == Dispersion::ByExposure
+            || sub_model.dispersion == Dispersion::ByExposure;
+        if let Some(why) = row_mismatch(
+            &self.estimation,
+            &restricted.estimation,
+            used,
+            bands,
+            reads_exposure,
+        ) {
             return refuse(why);
         }
         if full_model.blend != sub_model.blend {
@@ -3206,6 +3689,510 @@ impl LogisticCredibilityFit {
     }
 }
 
+/// The predictive distribution of each row of a panel at the fitted
+/// parameters (process variation only: the parameters are taken as known),
+/// with an equal-tailed interval ([`LogisticCredibilityFit::predictive`]).
+///
+/// The target is the panel's response (the loss ratio or rate on the
+/// modelling scale) for the gamma and Tweedie, and the claim count for the
+/// Poisson and negative binomial. Rows without positive exposure or without a
+/// positive finite rate have `NaN` throughout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PredictiveIntervals {
+    /// Nominal coverage of the interval, in `(0, 1)`.
+    pub level: f64,
+    /// `"response"` (gamma, Tweedie) or `"count"` (Poisson, negative
+    /// binomial).
+    pub target: &'static str,
+    /// Predictive mean: the rate, or `E · rate` (times the period mean of a
+    /// calendar-normalised panel) for counts.
+    pub mean: Vec<f64>,
+    /// The row's shape `exp(log_shape_it)` (the gamma shape, the Tweedie's
+    /// `1 / φ`, the negative binomial's size; `NaN` for the Poisson).
+    pub shape: Vec<f64>,
+    /// Lower end, the `(1 - level) / 2` quantile.
+    pub lower: Vec<f64>,
+    /// Upper end, the `(1 + level) / 2` quantile.
+    pub upper: Vec<f64>,
+    /// The observed response or count of the row.
+    pub observed: Vec<f64>,
+}
+
+/// Empirical coverage of the predictive intervals on chosen rows, overall
+/// and by exposure band ([`LogisticCredibilityFit::coverage`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PredictiveCoverage {
+    /// Nominal coverage.
+    pub level: f64,
+    /// Rows scored (chosen, with a defined interval and observation).
+    pub n: usize,
+    /// Rows whose observation lies in its interval, ends included.
+    pub covered: usize,
+    /// `covered / n` (`NaN` when `n = 0`).
+    pub rate: f64,
+    /// The same by exposure band, in the panel's band order (rows without a
+    /// band are left out of the bands but counted overall).
+    pub bands: Vec<BandCoverage>,
+}
+
+/// Coverage within one exposure band.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandCoverage {
+    /// Band label.
+    pub band: String,
+    /// Rows scored in the band.
+    pub n: usize,
+    /// Rows covered.
+    pub covered: usize,
+    /// `covered / n` (`NaN` when `n = 0`).
+    pub rate: f64,
+}
+
+/// A profile-likelihood interval for one parameter
+/// ([`LogisticCredibilityFit::profile_interval`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileInterval {
+    /// The parameter.
+    pub name: String,
+    /// Its maximum-likelihood estimate.
+    pub estimate: f64,
+    /// Nominal coverage.
+    pub level: f64,
+    /// Lower end: where the profile log-likelihood falls `χ²₁(level) / 2`
+    /// below the maximum, or the parameter's lower bound.
+    pub lower: f64,
+    /// Upper end, likewise.
+    pub upper: f64,
+    /// Whether the lower end is the bound rather than a crossing (the
+    /// interval is open there: the data do not exclude the bound).
+    pub lower_open: bool,
+    /// Whether the upper end is the bound.
+    pub upper_open: bool,
+    /// Whether the case weights differ from 1, so the weighted
+    /// log-likelihood is a quasi-likelihood and the interval approximate.
+    pub weighted: bool,
+    /// Refits taken.
+    pub evaluations: usize,
+}
+
+/// A row's predictive distribution.
+enum RowDistribution {
+    Gamma(Gamma),
+    Tweedie(Tweedie),
+    Poisson(Poisson),
+    NegativeBinomial(NegativeBinomial),
+}
+
+impl RowDistribution {
+    fn quantile(&self, q: f64) -> f64 {
+        let value = match self {
+            Self::Gamma(d) => d.quantile(q),
+            Self::Tweedie(d) => d.quantile(q),
+            Self::Poisson(d) => d.quantile(q).map(|k| k as f64),
+            Self::NegativeBinomial(d) => d.quantile(q).map(|k| k as f64),
+        };
+        value.unwrap_or(f64::NAN)
+    }
+}
+
+impl LogisticCredibilityFit {
+    /// The dispersion coefficients `(φ0, φ1)` of
+    /// `log_shape_it = φ0 + φ1 ln E_it` on the raw exposure (Morris 2026,
+    /// Section 2.5.2): `φ1` is the parameter `log_shape.log_exposure` and
+    /// `φ0 = log_shape - φ1 m`, with `m` the training mean of `ln E` at which
+    /// `log_shape` is centred. `φ1 = 0` and `φ0 = log_shape` under
+    /// [`Dispersion::Constant`]; `None` for the Poisson, which has none.
+    pub fn dispersion_coefficients(&self) -> Option<(f64, f64)> {
+        let s = self.names.iter().position(|n| n == "log_shape")?;
+        let slope = self
+            .names
+            .iter()
+            .position(|n| n == "log_shape.log_exposure")
+            .map_or(0.0, |j| self.params[j]);
+        let centre = if slope == 0.0 {
+            0.0
+        } else {
+            self.standardization.log_exposure.mean
+        };
+        Some((self.params[s] - slope * centre, slope))
+    }
+
+    /// Each row's predictive distribution at the fitted parameters, as
+    /// [`RowDistribution`]s, with the mean, shape and observation.
+    #[allow(clippy::type_complexity)]
+    fn row_distributions(
+        &self,
+        panel: &ExperiencePanel,
+        fixed_complement: Option<&[f64]>,
+    ) -> Result<(Vec<Option<RowDistribution>>, Vec<f64>, Vec<f64>, Vec<f64>)> {
+        let components = self.predict(panel, fixed_complement)?;
+        let family = self.model.family;
+        let (phi0, phi1) = self.dispersion_coefficients().unwrap_or((0.0, 0.0));
+        let counts = panel.counts();
+        let n = panel.n_rows();
+        let (mut dists, mut means, mut shapes, mut observed) = (
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
+        for i in 0..n {
+            let e = panel.exposure()[i];
+            let rate = components.rate[i];
+            let ls = phi0 + phi1 * e.ln();
+            let shape = if family.has_dispersion() {
+                ls.exp()
+            } else {
+                f64::NAN
+            };
+            let (obs, mean) = if family.is_count() {
+                let c = counts.map_or(f64::NAN, |c| c[i]);
+                (c, e * panel.row_period_means()[i] * rate)
+            } else {
+                (panel.response()[i], rate)
+            };
+            let usable = e > 0.0 && rate.is_finite() && rate > 0.0 && mean > 0.0;
+            let dist = if !usable {
+                None
+            } else {
+                match family {
+                    LikelihoodFamily::Gamma => Gamma::new(shape, mean / shape)
+                        .ok()
+                        .map(RowDistribution::Gamma),
+                    LikelihoodFamily::Tweedie { power } => Tweedie::new(mean, (-ls).exp(), power)
+                        .ok()
+                        .map(RowDistribution::Tweedie),
+                    LikelihoodFamily::Poisson => {
+                        Poisson::new(mean).ok().map(RowDistribution::Poisson)
+                    }
+                    LikelihoodFamily::NegativeBinomial => {
+                        NegativeBinomial::new(shape, mean / shape)
+                            .ok()
+                            .map(RowDistribution::NegativeBinomial)
+                    }
+                }
+            };
+            let defined = dist.is_some();
+            dists.push(dist);
+            means.push(if defined { mean } else { f64::NAN });
+            shapes.push(if defined { shape } else { f64::NAN });
+            observed.push(obs);
+        }
+        Ok((dists, means, shapes, observed))
+    }
+
+    /// The predictive distribution of every row of `panel` at the fitted
+    /// parameters and its equal-tailed interval of nominal coverage `level`
+    /// (Morris 2026, Section 2.5.2). The rows' rates are
+    /// [`LogisticCredibilityFit::predict`]'s, so `panel` is the training
+    /// panel or one built with the fit's standardisation; `fixed_complement`
+    /// as there.
+    ///
+    /// The interval takes the parameters as known (the paper's Tier 3
+    /// intervals add their posterior uncertainty, #1236), so it is narrower
+    /// than a Bayesian one. A count interval's ends are the smallest counts
+    /// whose distribution function reaches each tail probability. The gamma
+    /// has no mass at 0, so a zero response falls outside every gamma
+    /// interval.
+    pub fn predictive(
+        &self,
+        panel: &ExperiencePanel,
+        level: f64,
+        fixed_complement: Option<&[f64]>,
+    ) -> Result<PredictiveIntervals> {
+        check_level(level)?;
+        let (dists, mean, shape, observed) = self.row_distributions(panel, fixed_complement)?;
+        let (lo_q, hi_q) = ((1.0 - level) / 2.0, (1.0 + level) / 2.0);
+        let (lower, upper) = dists
+            .iter()
+            .map(|d| {
+                d.as_ref().map_or((f64::NAN, f64::NAN), |d| {
+                    (d.quantile(lo_q), d.quantile(hi_q))
+                })
+            })
+            .unzip();
+        Ok(PredictiveIntervals {
+            level,
+            target: if self.model.family.is_count() {
+                "count"
+            } else {
+                "response"
+            },
+            mean,
+            shape,
+            lower,
+            upper,
+            observed,
+        })
+    }
+
+    /// Quantiles of each row's predictive distribution at the fitted
+    /// parameters: row-major, `panel.n_rows() × probs.len()` (`NaN` for a
+    /// row without a distribution; see [`LogisticCredibilityFit::predictive`]).
+    pub fn predictive_quantiles(
+        &self,
+        panel: &ExperiencePanel,
+        probs: &[f64],
+        fixed_complement: Option<&[f64]>,
+    ) -> Result<Vec<f64>> {
+        for &q in probs {
+            if !(q > 0.0 && q < 1.0) {
+                return Err(Error::InvalidParameter {
+                    name: "probs",
+                    value: q,
+                    reason: "each probability must lie in (0, 1)",
+                });
+            }
+        }
+        let (dists, ..) = self.row_distributions(panel, fixed_complement)?;
+        let mut out = Vec::with_capacity(dists.len() * probs.len());
+        for d in &dists {
+            for &q in probs {
+                out.push(d.as_ref().map_or(f64::NAN, |d| d.quantile(q)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Empirical coverage of the predictive intervals of nominal `level` on
+    /// the rows of `panel` where `rows` is true (typically the held-out
+    /// rows), overall and by the panel's exposure bands. A row counts when
+    /// its interval and observation are defined; it is covered when
+    /// `lower ≤ observed ≤ upper`.
+    pub fn coverage(
+        &self,
+        panel: &ExperiencePanel,
+        rows: &[bool],
+        level: f64,
+        fixed_complement: Option<&[f64]>,
+    ) -> Result<PredictiveCoverage> {
+        if rows.len() != panel.n_rows() {
+            return Err(Error::Data(format!(
+                "rows has {} entries for {} panel rows",
+                rows.len(),
+                panel.n_rows()
+            )));
+        }
+        let p = self.predictive(panel, level, fixed_complement)?;
+        let names = &panel.standardization().exposure_band_names;
+        let mut by_band = vec![(0usize, 0usize); names.len()];
+        let (mut n, mut covered) = (0, 0);
+        for (i, &chosen) in rows.iter().enumerate() {
+            let (lo, hi, y) = (p.lower[i], p.upper[i], p.observed[i]);
+            if !chosen || lo.is_nan() || hi.is_nan() || !y.is_finite() {
+                continue;
+            }
+            let hit = lo <= y && y <= hi;
+            n += 1;
+            covered += usize::from(hit);
+            if let Some(k) = panel.exposure_band_indices()[i]
+                && k < by_band.len()
+            {
+                by_band[k].0 += 1;
+                by_band[k].1 += usize::from(hit);
+            }
+        }
+        let rate = |c: usize, n: usize| {
+            if n == 0 {
+                f64::NAN
+            } else {
+                c as f64 / n as f64
+            }
+        };
+        Ok(PredictiveCoverage {
+            level,
+            n,
+            covered,
+            rate: rate(covered, n),
+            bands: names
+                .iter()
+                .zip(&by_band)
+                .map(|(name, &(n, c))| BandCoverage {
+                    band: name.clone(),
+                    n,
+                    covered: c,
+                    rate: rate(c, n),
+                })
+                .collect(),
+        })
+    }
+
+    /// The profile-likelihood interval of the parameter `name` at nominal
+    /// coverage `level`: the values where `2 (ℓ̂ - ℓ_p) = χ²₁(level)`, with
+    /// `ℓ_p` the log-likelihood maximised over the other parameters (Morris
+    /// 2026, Section 2.3: Hessian intervals fail near the bounds of `λ`).
+    /// Each point is a refit with `name` fixed, warm-started from the
+    /// neighbouring point and from the fit, so it can be slow. An end that
+    /// the profile does not cross before the parameter's bound is the bound,
+    /// flagged open. `panel` must be the fit's training panel.
+    ///
+    /// Refused for a fit with priors (a profile posterior is not a
+    /// likelihood interval), a fit that did not converge, and a fixed or
+    /// unknown parameter. With unequal case weights (`weighted`) the
+    /// weighted log-likelihood is a quasi-likelihood and the interval is
+    /// approximate.
+    pub fn profile_interval(
+        &self,
+        panel: &ExperiencePanel,
+        name: &str,
+        level: f64,
+    ) -> Result<ProfileInterval> {
+        check_level(level)?;
+        let refuse = |why: String| -> Result<ProfileInterval> {
+            Err(Error::Data(format!("profile interval: {why}")))
+        };
+        if !self.model.priors.is_empty() {
+            return refuse(
+                "the fit has priors; profile the likelihood of a maximum-likelihood fit".into(),
+            );
+        }
+        if !self.converged {
+            return refuse(format!(
+                "the fit did not converge (gradient norm {:.3e})",
+                self.gradient_norm
+            ));
+        }
+        let Some(j) = self.names.iter().position(|n| n == name) else {
+            return refuse(format!(
+                "{name:?} is not a parameter of this model; its parameters are {:?}",
+                self.names
+            ));
+        };
+        if self.fixed_mask[j] {
+            return refuse(format!("{name:?} is fixed, not estimated"));
+        }
+        let base = self.model.objective(panel)?;
+        let at_fit = base.log_likelihood(&self.params, None, None);
+        if base.rows.len() != self.n_obs
+            || (at_fit - self.log_likelihood).abs() > 1e-8 * (1.0 + self.log_likelihood.abs())
+        {
+            return refuse(
+                "the panel is not the fit's training panel (its log-likelihood at the fitted parameters differs)".into(),
+            );
+        }
+        let crit = {
+            let z = norm_quantile((1.0 + level) / 2.0);
+            0.5 * z * z
+        };
+        let target = self.log_likelihood - crit;
+        let mut evaluations = 0;
+        // Profile log-likelihood at `v`, warm-started from `warm`; returns
+        // the value and the full parameter vector at the optimum.
+        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>)> {
+            let model = self.model.clone().fix(name, v);
+            let obj = model.objective(panel)?;
+            let mut best: Option<(f64, Vec<f64>)> = None;
+            for start in [warm, self.params.as_slice()] {
+                let free_x: Vec<f64> = obj.free.iter().map(|&k| start[k]).collect();
+                let m = minimize_box(&obj, &free_x, model.tolerance, model.max_iterations);
+                evaluations += 1;
+                let theta = obj.expand(&m.x);
+                let ll = obj.log_likelihood(&theta, None, None);
+                if ll.is_finite() && best.as_ref().is_none_or(|(b, _)| ll > *b) {
+                    best = Some((ll, theta));
+                }
+            }
+            best.ok_or_else(|| {
+                Error::Data(format!("profile interval: no finite refit at {name} = {v}"))
+            })
+        };
+        let estimate = self.params[j];
+        let (lo_b, hi_b) = (self.lower[j], self.upper[j]);
+        let model_se = self.model_standard_errors()[j];
+        let step0 = if model_se.is_finite() && model_se > 0.0 {
+            model_se
+        } else {
+            0.25
+        };
+        let mut ends = [(estimate, true), (estimate, true)];
+        for (side, dir) in [(0usize, -1.0f64), (1, 1.0)] {
+            let bound = if dir < 0.0 { lo_b } else { hi_b };
+            if (estimate - bound).abs() <= 1e-9 * (1.0 + bound.abs()) {
+                ends[side] = (bound, true);
+                continue;
+            }
+            let (mut inside, mut warm) = (estimate, self.params.clone());
+            let mut step = step0;
+            let mut found = None;
+            for _ in 0..60 {
+                let mut v = inside + dir * step;
+                let hit_bound = if dir < 0.0 { v <= bound } else { v >= bound };
+                if hit_bound {
+                    v = bound;
+                }
+                let (ll, theta) = profile(v, &warm)?;
+                if ll < target {
+                    found = Some(v);
+                    break;
+                }
+                if hit_bound {
+                    break;
+                }
+                inside = v;
+                warm = theta;
+                step *= 2.0;
+            }
+            ends[side] = match found {
+                None => (if bound.is_finite() { bound } else { inside }, true),
+                Some(outside) => {
+                    // Bisection between the last point inside and the first
+                    // outside.
+                    let (mut a, mut b) = (inside, outside);
+                    for _ in 0..60 {
+                        if (b - a).abs() <= 1e-7 * (1.0 + a.abs()) {
+                            break;
+                        }
+                        let m = 0.5 * (a + b);
+                        let (ll, theta) = profile(m, &warm)?;
+                        if ll < target {
+                            b = m;
+                        } else {
+                            a = m;
+                            warm = theta;
+                        }
+                    }
+                    (0.5 * (a + b), false)
+                }
+            };
+        }
+        let (w_min, w_max) = base
+            .weights
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), w| {
+                (a.min(*w), b.max(*w))
+            });
+        Ok(ProfileInterval {
+            name: name.to_string(),
+            estimate,
+            level,
+            lower: ends[0].0,
+            upper: ends[1].0,
+            lower_open: ends[0].1,
+            upper_open: ends[1].1,
+            weighted: w_max - w_min > 1e-12 * w_max,
+            evaluations,
+        })
+    }
+}
+
+fn check_level(level: f64) -> Result<()> {
+    if !(level > 0.0 && level < 1.0) {
+        return Err(Error::InvalidParameter {
+            name: "level",
+            value: level,
+            reason: "must lie in (0, 1)",
+        });
+    }
+    Ok(())
+}
+
+fn describe_family(family: LikelihoodFamily) -> String {
+    match family {
+        LikelihoodFamily::Tweedie { power } => format!("tweedie with power {power}"),
+        other => other.name().to_string(),
+    }
+}
+
 /// Field-by-field equality treating two `NaN`s as equal.
 fn same_standardization(a: &PanelStandardization, b: &PanelStandardization) -> bool {
     fn same(x: f64, y: f64) -> bool {
@@ -3240,6 +4227,9 @@ fn same_standardization(a: &PanelStandardization, b: &PanelStandardization) -> b
             .iter()
             .all(|(k, v)| same(*v, b.period_means[k]))
 }
+
+#[cfg(test)]
+mod family_tests;
 
 #[cfg(test)]
 mod tests {

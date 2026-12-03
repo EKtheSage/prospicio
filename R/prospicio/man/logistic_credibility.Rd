@@ -3,9 +3,13 @@
 \name{logistic_credibility}
 \alias{logistic_credibility}
 \alias{logistic_credibility_predict}
+\alias{logistic_credibility_predictive}
+\alias{logistic_credibility_quantiles}
+\alias{logistic_credibility_coverage}
+\alias{logistic_credibility_profile}
 \alias{logistic_credibility_lrt}
 \alias{logistic_credibility_evaluate}
-\title{Logistic credibility with temporal decay: the joint gamma fit}
+\title{Logistic credibility with temporal decay: the joint fit}
 \usage{
 logistic_credibility(
   panel,
@@ -22,10 +26,32 @@ logistic_credibility(
   n_starts = 5,
   seed = 48,
   tolerance = 1e-08,
-  max_iterations = 200
+  max_iterations = 200,
+  family = c("gamma", "tweedie", "poisson", "negative_binomial"),
+  power = NULL,
+  dispersion = c("constant", "by_exposure")
 )
 
 logistic_credibility_predict(fit, panel, fixed_complement = NULL)
+
+logistic_credibility_predictive(
+  fit,
+  panel,
+  level = 0.95,
+  fixed_complement = NULL
+)
+
+logistic_credibility_quantiles(fit, panel, probs, fixed_complement = NULL)
+
+logistic_credibility_coverage(
+  fit,
+  panel,
+  rows,
+  level = 0.95,
+  fixed_complement = NULL
+)
+
+logistic_credibility_profile(fit, panel, name, level = 0.95)
 
 logistic_credibility_lrt(full, restricted)
 
@@ -38,7 +64,10 @@ logistic_credibility_evaluate(
   z_features = c("intercept", "log_lookback_exposure"),
   decay_features = "scalar",
   weight_exponent = 1,
-  fixed_complement = NULL
+  fixed_complement = NULL,
+  family = c("gamma", "tweedie", "poisson", "negative_binomial"),
+  power = NULL,
+  dispersion = c("constant", "by_exposure")
 )
 }
 \arguments{
@@ -63,10 +92,12 @@ exposure band), a character vector of design columns, or \code{NULL} (or
 \item{priors}{\code{NULL} (maximum likelihood), a preset (\code{"listing_2"},
 \code{"listing_4"}, \code{"companion_map"}) or a named list of \code{c(mean, sd)} pairs
 by class (\code{complement_intercept}, \code{complement_slope}, \code{z_intercept},
-\code{z_slope}, \code{log_shape}, \code{decay_level}, \code{decay_slope}) or parameter name,
+\code{z_slope}, \code{log_shape}, \code{log_shape_slope}, \code{decay_level}, \code{decay_slope})
+or parameter name,
 with an optional \code{preset} entry to start from.}
 
-\item{bounds}{Optional named list of \code{c(lower, upper)} by class.}
+\item{bounds}{Optional named list of \code{c(lower, upper)} by class
+(the classes of \code{priors}).}
 
 \item{fixed}{Optional named numeric vector of parameters held at values.}
 
@@ -77,7 +108,31 @@ with an optional \code{preset} entry to start from.}
 \item{tolerance, max_iterations}{Convergence tolerance and Newton iterations
 per start.}
 
+\item{family}{Likelihood of the response: \code{"gamma"} (the default, #1234),
+\code{"tweedie"} (loss ratios with zero years; needs \code{power}), \code{"poisson"} or
+\code{"negative_binomial"} (claim counts of a panel built with
+\code{input = "count"}, mean \code{E * rate}, every row at weight 1).}
+
+\item{power}{The Tweedie's variance power, \verb{1 < p < 2}; required for
+\code{family = "tweedie"} and refused otherwise. Its \code{log_shape} is
+\code{-log(phi)}, the gamma's log shape at \code{p = 2}.}
+
+\item{dispersion}{\code{"constant"} or \code{"by_exposure"}: the log shape
+\code{phi0 + phi1 * log(E)} on the raw exposure, with the parameters
+\code{log_shape} (the log shape at the training mean of \code{log(E)}) and
+\code{log_shape.log_exposure} (\code{phi1}; 1 is the Buhlmann-Straub variance
+\code{Var ~ 1 / E}). Not for the Poisson.}
+
 \item{fit, full, restricted}{Fits from \code{logistic_credibility()}.}
+
+\item{level}{Nominal coverage of the predictive or profile interval.}
+
+\item{probs}{Probabilities of the predictive quantiles, in \verb{(0, 1)}.}
+
+\item{rows}{Logical vector, one per panel row: the rows to score
+(typically the held-out rows).}
+
+\item{name}{The parameter to profile (a name of \code{fit$coefficients}).}
 
 \item{params}{Numeric vector of parameters in the order of the fit's names.}
 }
@@ -96,6 +151,26 @@ per start.}
 is \code{TRUE}).
 \code{logistic_credibility_evaluate()}: a list of \code{log_likelihood} and
 \code{components}.
+\code{logistic_credibility_predictive()}: a data frame of \code{mean}, \code{shape},
+\code{lower}, \code{upper} and \code{observed} per panel row (the predictive
+distribution at the fitted parameters, taken as known, and its
+equal-tailed interval; the target is the response for the gamma and
+Tweedie and the count for the count families, attributes \code{level} and
+\code{target}; \code{NA} where a row has no positive exposure or rate; a gamma
+interval never covers a zero response).
+\code{logistic_credibility_quantiles()}: a matrix of quantiles, one row per
+panel row and one column per probability.
+\code{logistic_credibility_coverage()}: a list of \code{level}, \code{n}, \code{covered},
+\code{rate} and \code{bands} (a data frame of the same by exposure band); a row is
+covered when \verb{lower <= observed <= upper}.
+\code{logistic_credibility_profile()}: a list of \code{name}, \code{estimate}, \code{level},
+\code{lower}, \code{upper}, \code{lower_open}, \code{upper_open} (an end at the parameter's
+bound, not crossed), \code{weighted} (unequal case weights: approximate) and
+\code{evaluations}: the profile-likelihood interval, where twice the drop of
+the log-likelihood maximised over the other parameters reaches the
+chi-square(1) quantile; refused for fits with priors.
+The fit also carries \code{family}, \code{power}, \code{dispersion} and
+\code{dispersion_coefficients} (\code{phi0}, \code{phi1} of \code{log_shape = phi0 + phi1 * log(E)}, \code{phi1 = 0} under constant dispersion, \code{NULL} for the Poisson).
 }
 \description{
 Fits the model of Morris (2026) on an \code{\link[=experience_panel]{experience_panel()}}: the credibility
@@ -103,10 +178,12 @@ weight \verb{Z = logistic(z . x)} (\code{Z = 0} without lookback exposure), the
 exponentially decayed experience with \verb{logit(lambda) = d . x} and a fixed or
 log-linear complement, blended arithmetically \verb{(1 - Z) mu + Z f} or
 geometrically \verb{mu^(1 - Z) f^Z} (the same decayed rate \code{f}, floored at
-\code{1e-8} before its logarithm), as the mean of an exposure-weighted gamma
-likelihood with
-one \code{log_shape}. Case weights are \code{E^weight_exponent} normalised to mean 1
-on the training rows. Without priors the fit is maximum likelihood; with
+\code{1e-8} before its logarithm), as the mean of a likelihood: by default an
+exposure-weighted gamma with one \code{log_shape}, otherwise a Tweedie of given
+power, a Poisson or a negative binomial (\code{family}), with constant
+dispersion or \code{log_shape = phi0 + phi1 * log(E)} (\code{dispersion}). Case
+weights of the gamma and Tweedie are \code{E^weight_exponent} normalised to
+mean 1 on the training rows; count rows have weight 1. Without priors the fit is maximum likelihood; with
 priors it is the posterior mode (MAP). The search is bounded projected
 Newton on analytic gradients from several seeded starts (the nested
 Buhlmann-Straub values first). Standard errors are account-clustered
@@ -115,6 +192,12 @@ method and formulas are documented in the
 \href{https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.LogisticCredibility.html}{Rust reference}.
 }
 \details{
+\code{logistic_credibility_predictive()}, \code{logistic_credibility_quantiles()}
+and \code{logistic_credibility_coverage()} give each row's predictive
+distribution at the fitted parameters, its quantiles and the held-out
+coverage of its intervals overall and by exposure band;
+\code{logistic_credibility_profile()} a profile-likelihood interval (for a
+decay parameter, whose Hessian interval fails near its bounds).
 \code{logistic_credibility_predict()} scores the rows of a panel built with the
 training standardisation (\code{\link[=experience_panel_new]{experience_panel_new()}}) or the training panel:
 a row without history takes \code{Z = 0} and the complement.
@@ -156,4 +239,9 @@ panel <- experience_panel(accounts, periods, exposure, ratios,
                           is_train = periods > 2000, max_lags = 3)
 fit <- logistic_credibility(panel, n_starts = 2)
 fit$coefficients
+# Exposure-dependent dispersion, unweighted, and held-out coverage.
+fit2 <- logistic_credibility(panel, n_starts = 2, weight_exponent = 0,
+                             dispersion = "by_exposure")
+fit2$dispersion_coefficients
+logistic_credibility_coverage(fit2, panel, rows = periods == 2003)$rate
 }

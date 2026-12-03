@@ -40,9 +40,10 @@ use prospicio_core::{Error, Result, StreamRng};
 mod fit;
 
 pub use fit::{
-    Blend, Complement, CredibilityComponents, CredibilityFeature, FeatureDesign, FitStart,
-    LikelihoodRatioTest, LogisticCredibility, LogisticCredibilityBounds, LogisticCredibilityFit,
-    LogisticCredibilityPriors, NormalPrior,
+    BandCoverage, Blend, Complement, CredibilityComponents, CredibilityFeature, Dispersion,
+    FeatureDesign, FitStart, LikelihoodFamily, LikelihoodRatioTest, LogisticCredibility,
+    LogisticCredibilityBounds, LogisticCredibilityFit, LogisticCredibilityPriors, NormalPrior,
+    PredictiveCoverage, PredictiveIntervals, ProfileInterval,
 };
 
 /// Semantic kind of the observed response values passed to [`ExperiencePanel`].

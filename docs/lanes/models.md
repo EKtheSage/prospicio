@@ -13,3 +13,4 @@ Finished items are in [done/models.md](done/models.md), which agents read when t
 - #1234 Logistic credibility joint fit (gamma, features on Z and decay rate, MAP; `docs/design/logistic-credibility.md`, part of #1232)
 - #1235 Logistic credibility count and Tweedie likelihoods, dispersion by exposure and profile intervals (`docs/design/logistic-credibility.md`, part of #1232)
 - #1236 Logistic credibility NUTS Bayesian fit with posterior of Z, conservative rate and predictive intervals (`docs/design/logistic-credibility.md`, part of #1232)
+- [lc-s1-per-seed] decide whether S1's per-seed Poisson recovery criterion (#1234, at least 80% of seeds within |b - 1| < 0.2 and |a + ln K| < 1; 21 of 50 under #1235's Poisson fit) should be restated as a seed-mean or coverage criterion, or met another way; open for the user (`docs/design/logistic-credibility.md` decision 25)

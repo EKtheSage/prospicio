@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use numpy::PyArray2;
 use prospicio_glm::logistic_credibility::{
-    BandCalibrationSlope, BandScore, Blend, BootstrapInterval, CalendarNormalization,
-    CalibrationReport, Complement, CredibilityComponents, CredibilityFeature, ExperienceInput,
-    ExperiencePanel, ExperiencePanelOptions, FeatureDesign, FeatureScale, FitStart, HeldOutScore,
-    LikelihoodRatioTest, LogisticCredibility, LogisticCredibilityBounds, LogisticCredibilityFit,
-    LogisticCredibilityPriors, MseScale, NormalPrior, PanelStandardization, SignalBand,
-    SignalCheck, calibration_slope as core_calibration_slope,
+    BandCalibrationSlope, BandCoverage, BandScore, Blend, BootstrapInterval, CalendarNormalization,
+    CalibrationReport, Complement, CredibilityComponents, CredibilityFeature, Dispersion,
+    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, FeatureDesign, FeatureScale,
+    FitStart, HeldOutScore, LikelihoodFamily, LikelihoodRatioTest, LogisticCredibility,
+    LogisticCredibilityBounds, LogisticCredibilityFit, LogisticCredibilityPriors, MseScale,
+    NormalPrior, PanelStandardization, PredictiveCoverage, PredictiveIntervals, ProfileInterval,
+    SignalBand, SignalCheck, calibration_slope as core_calibration_slope,
     score_predictions as core_score_predictions, signal_check as core_signal_check,
     weighted_mse as core_weighted_mse,
 };
@@ -1009,6 +1010,64 @@ fn start_dict<'py>(py: Python<'py>, s: &FitStart) -> PyResult<Bound<'py, PyDict>
     Ok(d)
 }
 
+fn parse_family(family: &str, power: Option<f64>) -> PyResult<LikelihoodFamily> {
+    LikelihoodFamily::parse(family, power).map_err(to_py)
+}
+
+fn parse_dispersion(dispersion: &str) -> PyResult<Dispersion> {
+    Dispersion::parse(dispersion).map_err(to_py)
+}
+
+fn predictive_dict<'py>(py: Python<'py>, p: &PredictiveIntervals) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("level", p.level)?;
+    d.set_item("target", p.target)?;
+    d.set_item("mean", &p.mean)?;
+    d.set_item("shape", &p.shape)?;
+    d.set_item("lower", &p.lower)?;
+    d.set_item("upper", &p.upper)?;
+    d.set_item("observed", &p.observed)?;
+    Ok(d)
+}
+
+fn band_coverage_dict<'py>(py: Python<'py>, b: &BandCoverage) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("band", &b.band)?;
+    d.set_item("n", b.n)?;
+    d.set_item("covered", b.covered)?;
+    d.set_item("rate", b.rate)?;
+    Ok(d)
+}
+
+fn coverage_dict<'py>(py: Python<'py>, c: &PredictiveCoverage) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("level", c.level)?;
+    d.set_item("n", c.n)?;
+    d.set_item("covered", c.covered)?;
+    d.set_item("rate", c.rate)?;
+    let bands = c
+        .bands
+        .iter()
+        .map(|b| band_coverage_dict(py, b))
+        .collect::<PyResult<Vec<_>>>()?;
+    d.set_item("bands", bands)?;
+    Ok(d)
+}
+
+fn profile_dict<'py>(py: Python<'py>, p: &ProfileInterval) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("name", &p.name)?;
+    d.set_item("estimate", p.estimate)?;
+    d.set_item("level", p.level)?;
+    d.set_item("lower", p.lower)?;
+    d.set_item("upper", p.upper)?;
+    d.set_item("lower_open", p.lower_open)?;
+    d.set_item("upper_open", p.upper_open)?;
+    d.set_item("weighted", p.weighted)?;
+    d.set_item("evaluations", p.evaluations)?;
+    Ok(d)
+}
+
 fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("statistic", t.statistic)?;
@@ -1024,9 +1083,12 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 /// with ``logit(λ) = d · x`` and a fixed or log-linear complement, blended
 /// arithmetically ``(1 - Z) μ + Z f`` or geometrically ``μ**(1 - Z) f**Z``
 /// (the same decayed rate ``f``, floored at ``1e-8`` before its logarithm),
-/// as the mean of an exposure-weighted gamma likelihood with one
-/// ``log_shape``. Case weights are
-/// ``E**weight_exponent`` normalised to mean 1 on the training rows. Without
+/// as the mean of a likelihood: by default an exposure-weighted gamma with
+/// one ``log_shape``, otherwise a Tweedie of given power, a Poisson or a
+/// negative binomial (``family``), with constant dispersion or
+/// ``log_shape = φ0 + φ1 ln E`` (``dispersion``). Case weights of the gamma
+/// and Tweedie are ``E**weight_exponent`` normalised to mean 1 on the
+/// training rows; count rows have weight 1. Without
 /// priors the fit is maximum likelihood; with priors it is the posterior mode
 /// (MAP). Rolling Bühlmann-Straub is nested (``decay_features=None``, a flat
 /// complement and the B-S slope), so restricted fits give likelihood-ratio
@@ -1035,6 +1097,20 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 ///
 /// Parameters
 /// ----------
+/// family : {"gamma", "tweedie", "poisson", "negative_binomial"}, default "gamma"
+///     Likelihood of the response. The gamma and Tweedie model the panel's
+///     response (a loss ratio or rate) with mean ``rate``; the Poisson and
+///     negative binomial model the claim counts of a panel built with
+///     ``input="count"``, with mean ``E * rate``.
+/// power : float, optional
+///     The Tweedie's variance power, ``1 < p < 2``; required for
+///     ``family="tweedie"`` and refused otherwise. Its ``log_shape`` is
+///     ``-ln φ``, the gamma's log shape at ``p = 2``.
+/// dispersion : {"constant", "by_exposure"}, default "constant"
+///     ``"by_exposure"`` adds ``log_shape.log_exposure``, the slope ``φ1`` of
+///     the log shape on the raw ``ln E`` (``log_shape`` is then the log shape
+///     at the training mean of ``ln E``); ``φ1 = 1`` is the Bühlmann-Straub
+///     variance ``Var ∝ 1 / E``. Not for the Poisson.
 /// blend : {"arithmetic", "geometric"}, default "arithmetic"
 /// complement : {"loglinear", "fixed"}, default "loglinear"
 ///     ``"fixed"`` takes the complement per row from ``fixed_complement`` in
@@ -1052,12 +1128,14 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 ///     ``log_account_mean_exposure``, ``band:<label>``; ``"intercept"`` adds
 ///     the intercept.
 /// weight_exponent : float, default 1.0
-///     ``ω`` in the case weights ``E**ω / mean(E**ω)``.
+///     ``ω`` in the case weights ``E**ω / mean(E**ω)`` of the gamma and
+///     Tweedie (ignored by the count families, whose rows have weight 1).
 /// priors : str, dict or None, default None
 ///     None (maximum likelihood), a preset (``"listing_2"``, ``"listing_4"``,
 ///     ``"companion_map"``) or a dict of ``(mean, sd)`` pairs keyed by class
 ///     (``complement_intercept``, ``complement_slope``, ``z_intercept``,
-///     ``z_slope``, ``log_shape``, ``decay_level``, ``decay_slope``) or
+///     ``z_slope``, ``log_shape``, ``log_shape_slope``, ``decay_level``,
+///     ``decay_slope``) or
 ///     parameter name, with an optional ``"preset"`` key to start from.
 /// bounds : dict, optional
 ///     ``(lower, upper)`` by class, replacing the companion code's defaults.
@@ -1084,6 +1162,8 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 /// ['complement.intercept', 'complement.log_exposure', 'z.intercept']
 #[pyclass(name = "LogisticCredibility", module = "prospicio.credibility", frozen)]
 pub(crate) struct PyLogisticCredibility {
+    family: LikelihoodFamily,
+    dispersion: Dispersion,
     blend: Blend,
     fixed_complement: bool,
     complement_features: Vec<String>,
@@ -1123,6 +1203,8 @@ impl PyLogisticCredibility {
             DecaySpec::Names(names) => Some(parse_design(names, bands)?),
         };
         let mut model = LogisticCredibility::new()
+            .family(self.family)
+            .dispersion(self.dispersion)
             .blend(self.blend)
             .complement(complement)
             .z_features(parse_design(&self.z_features, bands)?)
@@ -1142,6 +1224,9 @@ impl PyLogisticCredibility {
 impl PyLogisticCredibility {
     #[new]
     #[pyo3(signature = (
+        family = "gamma",
+        power = None,
+        dispersion = "constant",
         blend = "arithmetic",
         complement = "loglinear",
         complement_features = None,
@@ -1158,6 +1243,9 @@ impl PyLogisticCredibility {
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
+        family: &str,
+        power: Option<f64>,
+        dispersion: &str,
         blend: &str,
         complement: &str,
         complement_features: Option<Vec<String>>,
@@ -1182,6 +1270,8 @@ impl PyLogisticCredibility {
             }
         };
         Ok(Self {
+            family: parse_family(family, power)?,
+            dispersion: parse_dispersion(dispersion)?,
             blend: parse_blend(blend)?,
             fixed_complement,
             complement_features: complement_features
@@ -1229,8 +1319,8 @@ impl PyLogisticCredibility {
         Ok(PyLogisticCredibilityFit { inner })
     }
 
-    /// Weighted gamma log-likelihood on the panel's training rows at
-    /// ``params`` (in the order of :meth:`parameter_names`).
+    /// Weighted log-likelihood of the model's family on the panel's training
+    /// rows at ``params`` (in the order of :meth:`parameter_names`).
     #[pyo3(signature = (panel, params, fixed_complement = None))]
     fn log_likelihood(
         &self,
@@ -1262,8 +1352,13 @@ impl PyLogisticCredibility {
     }
 
     fn __repr__(&self) -> String {
+        let family = match self.family.power() {
+            Some(p) => format!("family=\"tweedie\", power={p}"),
+            None => format!("family={:?}", self.family.name()),
+        };
         format!(
-            "LogisticCredibility(blend={:?}, weight_exponent={})",
+            "LogisticCredibility({family}, dispersion={:?}, blend={:?}, weight_exponent={})",
+            self.dispersion.name(),
             self.blend.name(),
             self.weight_exponent
         )
@@ -1469,6 +1564,101 @@ impl PyLogisticCredibilityFit {
     /// where the component acts in either fit. No decay (``λ = 1``) against a decay
     /// bounded above, as under the default bounds, is refused. ``weighted``
     /// is set when the case weights differ by more than a relative ``1e-12``.
+    /// ``(φ0, φ1)`` of ``log_shape = φ0 + φ1 ln E`` on the raw exposure
+    /// (``φ1 = 0`` under constant dispersion); None for the Poisson.
+    #[getter]
+    fn dispersion_coefficients(&self) -> Option<(f64, f64)> {
+        self.inner.dispersion_coefficients()
+    }
+
+    /// The predictive distribution of every row of ``panel`` at the fitted
+    /// parameters (the parameters taken as known) and its equal-tailed
+    /// interval of nominal coverage ``level``: a dict with ``level``,
+    /// ``target`` (``"response"`` or ``"count"``) and lists ``mean``,
+    /// ``shape``, ``lower``, ``upper`` and ``observed`` (NaN where a row has
+    /// no positive exposure or rate). A gamma interval never covers a zero
+    /// response; a count interval's ends are counts.
+    #[pyo3(signature = (panel, level = 0.95, fixed_complement = None))]
+    fn predictive<'py>(
+        &self,
+        py: Python<'py>,
+        panel: &PyExperiencePanel,
+        level: f64,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let fc = fixed_complement.map(Vector::into_vec);
+        let p = self
+            .inner
+            .predictive(&panel.inner, level, fc.as_deref())
+            .map_err(to_py)?;
+        predictive_dict(py, &p)
+    }
+
+    /// Quantiles of each row's predictive distribution at ``probs``: an
+    /// array of shape ``(n_rows, len(probs))``.
+    #[pyo3(signature = (panel, probs, fixed_complement = None))]
+    fn predictive_quantiles<'py>(
+        &self,
+        py: Python<'py>,
+        panel: &PyExperiencePanel,
+        probs: Vec<f64>,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let fc = fixed_complement.map(Vector::into_vec);
+        let q = self
+            .inner
+            .predictive_quantiles(&panel.inner, &probs, fc.as_deref())
+            .map_err(to_py)?;
+        let rows: Vec<Vec<f64>> = q.chunks(probs.len().max(1)).map(<[f64]>::to_vec).collect();
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// Empirical coverage of the predictive intervals on the rows of
+    /// ``panel`` where ``rows`` is true (the held-out rows): a dict with
+    /// ``level``, ``n``, ``covered``, ``rate`` and ``bands`` (a list of
+    /// dicts with ``band``, ``n``, ``covered`` and ``rate`` by exposure
+    /// band). A row is covered when ``lower <= observed <= upper``.
+    #[pyo3(signature = (panel, rows, level = 0.95, fixed_complement = None))]
+    fn coverage<'py>(
+        &self,
+        py: Python<'py>,
+        panel: &PyExperiencePanel,
+        rows: Vec<bool>,
+        level: f64,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let fc = fixed_complement.map(Vector::into_vec);
+        let c = self
+            .inner
+            .coverage(&panel.inner, &rows, level, fc.as_deref())
+            .map_err(to_py)?;
+        coverage_dict(py, &c)
+    }
+
+    /// Profile-likelihood interval of the parameter ``name`` (typically a
+    /// decay parameter, whose Hessian interval fails near its bounds): the
+    /// values where twice the drop in the log-likelihood, maximised over the
+    /// other parameters, reaches the chi-square(1) quantile at ``level``. A
+    /// dict with ``name``, ``estimate``, ``level``, ``lower``, ``upper``,
+    /// ``lower_open`` and ``upper_open`` (an end at the parameter's bound,
+    /// not crossed), ``weighted`` (unequal case weights: approximate) and
+    /// ``evaluations``. ``panel`` is the training panel; refused for fits
+    /// with priors.
+    #[pyo3(signature = (panel, name, level = 0.95))]
+    fn profile_interval<'py>(
+        &self,
+        py: Python<'py>,
+        panel: &PyExperiencePanel,
+        name: &str,
+        level: f64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let p = self
+            .inner
+            .profile_interval(&panel.inner, name, level)
+            .map_err(to_py)?;
+        profile_dict(py, &p)
+    }
+
     fn likelihood_ratio_test<'py>(
         &self,
         py: Python<'py>,

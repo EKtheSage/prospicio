@@ -392,17 +392,19 @@ signal_check <- function(panel, training_only = TRUE) {
   as.data.frame(c, stringsAsFactors = FALSE)
 }
 
-#' Logistic credibility with temporal decay: the joint gamma fit
+#' Logistic credibility with temporal decay: the joint fit
 #'
 #' Fits the model of Morris (2026) on an [experience_panel()]: the credibility
 #' weight `Z = logistic(z . x)` (`Z = 0` without lookback exposure), the
 #' exponentially decayed experience with `logit(lambda) = d . x` and a fixed or
 #' log-linear complement, blended arithmetically `(1 - Z) mu + Z f` or
 #' geometrically `mu^(1 - Z) f^Z` (the same decayed rate `f`, floored at
-#' `1e-8` before its logarithm), as the mean of an exposure-weighted gamma
-#' likelihood with
-#' one `log_shape`. Case weights are `E^weight_exponent` normalised to mean 1
-#' on the training rows. Without priors the fit is maximum likelihood; with
+#' `1e-8` before its logarithm), as the mean of a likelihood: by default an
+#' exposure-weighted gamma with one `log_shape`, otherwise a Tweedie of given
+#' power, a Poisson or a negative binomial (`family`), with constant
+#' dispersion or `log_shape = phi0 + phi1 * log(E)` (`dispersion`). Case
+#' weights of the gamma and Tweedie are `E^weight_exponent` normalised to
+#' mean 1 on the training rows; count rows have weight 1. Without priors the fit is maximum likelihood; with
 #' priors it is the posterior mode (MAP). The search is bounded projected
 #' Newton on analytic gradients from several seeded starts (the nested
 #' Buhlmann-Straub values first). Standard errors are account-clustered
@@ -410,6 +412,12 @@ signal_check <- function(panel, training_only = TRUE) {
 #' method and formulas are documented in the
 #' [Rust reference](https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.LogisticCredibility.html).
 #'
+#' `logistic_credibility_predictive()`, `logistic_credibility_quantiles()`
+#' and `logistic_credibility_coverage()` give each row's predictive
+#' distribution at the fitted parameters, its quantiles and the held-out
+#' coverage of its intervals overall and by exposure band;
+#' `logistic_credibility_profile()` a profile-likelihood interval (for a
+#' decay parameter, whose Hessian interval fails near its bounds).
 #' `logistic_credibility_predict()` scores the rows of a panel built with the
 #' training standardisation ([experience_panel_new()]) or the training panel:
 #' a row without history takes `Z = 0` and the complement.
@@ -455,16 +463,35 @@ signal_check <- function(panel, training_only = TRUE) {
 #' @param priors `NULL` (maximum likelihood), a preset (`"listing_2"`,
 #'   `"listing_4"`, `"companion_map"`) or a named list of `c(mean, sd)` pairs
 #'   by class (`complement_intercept`, `complement_slope`, `z_intercept`,
-#'   `z_slope`, `log_shape`, `decay_level`, `decay_slope`) or parameter name,
+#'   `z_slope`, `log_shape`, `log_shape_slope`, `decay_level`, `decay_slope`)
+#'   or parameter name,
 #'   with an optional `preset` entry to start from.
-#' @param bounds Optional named list of `c(lower, upper)` by class.
+#' @param bounds Optional named list of `c(lower, upper)` by class
+#'   (the classes of `priors`).
 #' @param fixed Optional named numeric vector of parameters held at values.
 #' @param fixed_complement Complement per panel row for `complement = "fixed"`.
 #' @param n_starts,seed Number of starts and the seed of the uniform starts.
 #' @param tolerance,max_iterations Convergence tolerance and Newton iterations
 #'   per start.
+#' @param family Likelihood of the response: `"gamma"` (the default, #1234),
+#'   `"tweedie"` (loss ratios with zero years; needs `power`), `"poisson"` or
+#'   `"negative_binomial"` (claim counts of a panel built with
+#'   `input = "count"`, mean `E * rate`, every row at weight 1).
+#' @param power The Tweedie's variance power, `1 < p < 2`; required for
+#'   `family = "tweedie"` and refused otherwise. Its `log_shape` is
+#'   `-log(phi)`, the gamma's log shape at `p = 2`.
+#' @param dispersion `"constant"` or `"by_exposure"`: the log shape
+#'   `phi0 + phi1 * log(E)` on the raw exposure, with the parameters
+#'   `log_shape` (the log shape at the training mean of `log(E)`) and
+#'   `log_shape.log_exposure` (`phi1`; 1 is the Buhlmann-Straub variance
+#'   `Var ~ 1 / E`). Not for the Poisson.
 #' @param fit,full,restricted Fits from `logistic_credibility()`.
 #' @param params Numeric vector of parameters in the order of the fit's names.
+#' @param level Nominal coverage of the predictive or profile interval.
+#' @param probs Probabilities of the predictive quantiles, in `(0, 1)`.
+#' @param rows Logical vector, one per panel row: the rows to score
+#'   (typically the held-out rows).
+#' @param name The parameter to profile (a name of `fit$coefficients`).
 #' @returns `logistic_credibility()`: a list of class
 #'   `logistic_credibility_fit` with `coefficients`, `standard_errors`,
 #'   `model_standard_errors`, `covariance`, `fixed`, `at_bound`,
@@ -479,6 +506,27 @@ signal_check <- function(panel, training_only = TRUE) {
 #'   is `TRUE`).
 #'   `logistic_credibility_evaluate()`: a list of `log_likelihood` and
 #'   `components`.
+#'   `logistic_credibility_predictive()`: a data frame of `mean`, `shape`,
+#'   `lower`, `upper` and `observed` per panel row (the predictive
+#'   distribution at the fitted parameters, taken as known, and its
+#'   equal-tailed interval; the target is the response for the gamma and
+#'   Tweedie and the count for the count families, attributes `level` and
+#'   `target`; `NA` where a row has no positive exposure or rate; a gamma
+#'   interval never covers a zero response).
+#'   `logistic_credibility_quantiles()`: a matrix of quantiles, one row per
+#'   panel row and one column per probability.
+#'   `logistic_credibility_coverage()`: a list of `level`, `n`, `covered`,
+#'   `rate` and `bands` (a data frame of the same by exposure band); a row is
+#'   covered when `lower <= observed <= upper`.
+#'   `logistic_credibility_profile()`: a list of `name`, `estimate`, `level`,
+#'   `lower`, `upper`, `lower_open`, `upper_open` (an end at the parameter's
+#'   bound, not crossed), `weighted` (unequal case weights: approximate) and
+#'   `evaluations`: the profile-likelihood interval, where twice the drop of
+#'   the log-likelihood maximised over the other parameters reaches the
+#'   chi-square(1) quantile; refused for fits with priors.
+#'   The fit also carries `family`, `power`, `dispersion` and
+#'   `dispersion_coefficients` (`phi0`, `phi1` of `log_shape = phi0 + phi1 *
+#'   log(E)`, `phi1 = 0` under constant dispersion, `NULL` for the Poisson).
 #' @export
 #' @examples
 #' accounts <- rep(c("A", "B", "C", "D", "E", "F"), each = 4)
@@ -491,6 +539,11 @@ signal_check <- function(panel, training_only = TRUE) {
 #'                           is_train = periods > 2000, max_lags = 3)
 #' fit <- logistic_credibility(panel, n_starts = 2)
 #' fit$coefficients
+#' # Exposure-dependent dispersion, unweighted, and held-out coverage.
+#' fit2 <- logistic_credibility(panel, n_starts = 2, weight_exponent = 0,
+#'                              dispersion = "by_exposure")
+#' fit2$dispersion_coefficients
+#' logistic_credibility_coverage(fit2, panel, rows = periods == 2003)$rate
 logistic_credibility <- function(panel, blend = c("arithmetic", "geometric"),
                                  complement = c("loglinear", "fixed"),
                                  complement_features = c("intercept", "log_exposure"),
@@ -498,10 +551,14 @@ logistic_credibility <- function(panel, blend = c("arithmetic", "geometric"),
                                  decay_features = "scalar", weight_exponent = 1,
                                  priors = NULL, bounds = NULL, fixed = NULL,
                                  fixed_complement = NULL, n_starts = 5, seed = 48,
-                                 tolerance = 1e-8, max_iterations = 200) {
+                                 tolerance = 1e-8, max_iterations = 200,
+                                 family = c("gamma", "tweedie", "poisson", "negative_binomial"),
+                                 power = NULL, dispersion = c("constant", "by_exposure")) {
   .check_panel(panel)
   blend <- match.arg(blend)
   complement <- match.arg(complement)
+  family <- match.arg(family)
+  dispersion <- match.arg(dispersion)
   pr <- .prior_spec(priors)
   bd <- .bound_spec(bounds)
   if (!is.null(fixed) && (!is.numeric(fixed) || is.null(names(fixed)))) {
@@ -509,6 +566,9 @@ logistic_credibility <- function(panel, blend = c("arithmetic", "geometric"),
   }
   ptr <- rust_result(logistic_credibility_rust(
     panel$.ptr,
+    family,
+    .power_spec(power),
+    dispersion,
     blend,
     complement,
     .check_char_vec(complement_features, "complement_features"),
@@ -536,6 +596,11 @@ logistic_credibility <- function(panel, blend = c("arithmetic", "geometric"),
   dimnames(cov) <- list(v$names, v$names)
   structure(
     list(
+      family = v$family,
+      power = if (is.na(v$power)) NULL else v$power,
+      dispersion = v$dispersion,
+      dispersion_coefficients = if (anyNA(v$dispersion_coefficients)) NULL else
+        stats::setNames(v$dispersion_coefficients, c("phi0", "phi1")),
       coefficients = stats::setNames(v$params, v$names),
       standard_errors = stats::setNames(v$standard_errors, v$names),
       model_standard_errors = stats::setNames(v$model_standard_errors, v$names),
@@ -575,6 +640,67 @@ logistic_credibility_predict <- function(fit, panel, fixed_complement = NULL) {
 
 #' @rdname logistic_credibility
 #' @export
+logistic_credibility_predictive <- function(fit, panel, level = 0.95, fixed_complement = NULL) {
+  .check_fit(fit)
+  .check_panel(panel)
+  fc <- if (is.null(fixed_complement)) double() else as.double(fixed_complement)
+  r <- rust_result(fit$.ptr$predictive(panel$.ptr, .check_scalar_num(level, "level"), fc))
+  out <- data.frame(mean = r$mean, shape = r$shape, lower = r$lower, upper = r$upper,
+                    observed = r$observed)
+  attr(out, "level") <- r$level
+  attr(out, "target") <- r$target
+  out
+}
+
+#' @rdname logistic_credibility
+#' @export
+logistic_credibility_quantiles <- function(fit, panel, probs, fixed_complement = NULL) {
+  .check_fit(fit)
+  .check_panel(panel)
+  probs <- as.double(probs)
+  fc <- if (is.null(fixed_complement)) double() else as.double(fixed_complement)
+  q <- rust_result(fit$.ptr$predictive_quantiles(panel$.ptr, probs, fc))
+  m <- matrix(q, ncol = length(probs), byrow = TRUE)
+  colnames(m) <- format(probs)
+  m
+}
+
+#' @rdname logistic_credibility
+#' @export
+logistic_credibility_coverage <- function(fit, panel, rows, level = 0.95,
+                                          fixed_complement = NULL) {
+  .check_fit(fit)
+  .check_panel(panel)
+  if (!is.logical(rows)) stop("rows must be a logical vector", call. = FALSE)
+  fc <- if (is.null(fixed_complement)) double() else as.double(fixed_complement)
+  r <- rust_result(fit$.ptr$coverage(panel$.ptr, rows, .check_scalar_num(level, "level"), fc))
+  r$bands <- as.data.frame(r$bands, stringsAsFactors = FALSE)
+  r
+}
+
+#' @rdname logistic_credibility
+#' @export
+logistic_credibility_profile <- function(fit, panel, name, level = 0.95) {
+  .check_fit(fit)
+  .check_panel(panel)
+  if (!is.character(name) || length(name) != 1L) {
+    stop("name must be one parameter name", call. = FALSE)
+  }
+  rust_result(fit$.ptr$profile(panel$.ptr, name, .check_scalar_num(level, "level")))
+}
+
+.check_fit <- function(fit) {
+  if (!inherits(fit, "logistic_credibility_fit")) {
+    stop("fit must come from logistic_credibility()", call. = FALSE)
+  }
+}
+
+.power_spec <- function(power) {
+  if (is.null(power)) NaN else .check_scalar_num(power, "power")
+}
+
+#' @rdname logistic_credibility
+#' @export
 logistic_credibility_lrt <- function(full, restricted) {
   if (!inherits(full, "logistic_credibility_fit") ||
       !inherits(restricted, "logistic_credibility_fit")) {
@@ -591,13 +717,22 @@ logistic_credibility_evaluate <- function(panel, params,
                                           complement_features = c("intercept", "log_exposure"),
                                           z_features = c("intercept", "log_lookback_exposure"),
                                           decay_features = "scalar", weight_exponent = 1,
-                                          fixed_complement = NULL) {
+                                          fixed_complement = NULL,
+                                          family = c("gamma", "tweedie", "poisson",
+                                                     "negative_binomial"),
+                                          power = NULL,
+                                          dispersion = c("constant", "by_exposure")) {
   .check_panel(panel)
   blend <- match.arg(blend)
   complement <- match.arg(complement)
+  family <- match.arg(family)
+  dispersion <- match.arg(dispersion)
   r <- rust_result(logistic_credibility_evaluate_rust(
     panel$.ptr,
     as.double(params),
+    family,
+    .power_spec(power),
+    dispersion,
     blend,
     complement,
     .check_char_vec(complement_features, "complement_features"),
