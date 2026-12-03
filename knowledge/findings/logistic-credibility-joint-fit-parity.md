@@ -108,6 +108,17 @@ sources:
   on 2 df against the scalar decay. Counting declared columns refused both.
   A band fixed elsewhere is still read, and a free intercept with every
   band free is still refused as aliased.[^test]
+* **Levels nest, not coefficient names.** Intercept and band coefficients
+  reach the likelihood only as each band's level `I + B_g`, so a check by
+  name judged one parametrisation of a model and refused others of the
+  same family. A scalar decay in [-4, 4] nests in an intercept with Small
+  fixed at 0.5 (log-likelihood 58.2519054, 0.0193912 on 2 df, the same as
+  the design that omits Small with shifted bounds) and in a fixed
+  intercept with three free bands (58.2484972, 0.0125749 on 2 df, as the
+  pure band design in [-5, 5]). The test now bounds every level and every
+  difference of levels, the restricted intercept cancelling in the
+  differences, and still refuses a scalar decay in [-6, 6] against the
+  Small-shifted design, whose Small level cannot go below -5.5.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

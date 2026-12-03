@@ -496,7 +496,7 @@ fn logistic_credibility_likelihood_ratio_test_checks_the_families_nest() {
     strict.set("complement_intercept", (v - 0.2, v + 0.2)).unwrap();
     let narrow = full_model.clone().bounds(strict).fit(&panel).unwrap();
     assert!(narrow.converged());
-    refused(&narrow, &slope, "outside the full model's bounds");
+    refused(&narrow, &slope, "complement level for band Small ranges over [-2, 2], outside");
 
     // Crossed fixed complement and decay: the restricted fit fixes the Z
     // slope and the decay and frees the complement; the full fit fixes the
@@ -509,7 +509,7 @@ fn logistic_credibility_likelihood_ratio_test_checks_the_families_nest() {
         .unwrap();
     let c = sub.param("complement.intercept").unwrap();
     let complement_fixed = full_model.clone().fix("complement.intercept", c).fit(&panel).unwrap();
-    refused(&complement_fixed, &sub, "fixes \"complement.intercept\"");
+    refused(&complement_fixed, &sub, "complement level for band Small ranges over [-2, 2]");
 
     // A column the full design lacks is inert when fixed at 0, and refused
     // otherwise; a full column fixed at 0 is a restriction the restricted
@@ -562,7 +562,7 @@ fn logistic_credibility_likelihood_ratio_test_checks_the_families_nest() {
     assert_eq!(lr.df, 2);
     let mid = banded_full.param("decay.band:Mid").unwrap();
     let mid_fixed = banded.clone().fix("decay.band:Mid", mid).fit(&panel).unwrap();
-    refused(&mid_fixed, &full, "fixes \"decay.band:Mid\"");
+    refused(&mid_fixed, &full, "decay level for band Mid");
     // An intercept with every band is aliased.
     let aliased = full_model
         .clone()
@@ -641,15 +641,62 @@ fn logistic_credibility_likelihood_ratio_test_imposes_fixed_constraints() {
     let lr = reference.likelihood_ratio_test(&full).unwrap();
     assert_eq!(lr.df, 2);
     assert!(same(lr.statistic, lr_two.statistic), "{} against {}", lr.statistic, lr_two.statistic);
-    // The reference band fixed elsewhere is not identified as aliased but
-    // is outside the scalar family; a fixed intercept with free bands is
-    // not aliased either, but a free restricted intercept cannot reach it.
+    // Containment is judged on the levels the likelihood reads, `I + B_g`
+    // per band, not on one parametrisation. With an intercept the band
+    // columns are slopes (bounds [-5, 5]). Small fixed at 0.5 with a free
+    // intercept in [-6, 6] gives Small levels in [-5.5, 6.5]: a scalar decay
+    // in [-6, 6] needs -6 and is refused, one in [-4, 4] nests, with the
+    // same statistic as the equivalent design that omits Small and shifts
+    // the bounds (intercept [-5.5, 6.5], bands [-5.5, 4.5]).
     let shifted = three.clone().fix("decay.band:Small", 0.5).fit(&panel).unwrap();
+    assert!((shifted.log_likelihood() - 58.25190536252664).abs() < 1e-9);
     let err = shifted.likelihood_ratio_test(&full).unwrap_err().to_string();
-    assert!(err.contains("fixes \"decay.band:Small\""), "{err}");
+    assert!(err.contains("decay level for band Small ranges over [-6, 6]"), "{err}");
+    let mut narrow = LogisticCredibilityBounds::default();
+    narrow.set("decay_level", (-4.0, 4.0)).unwrap();
+    let scalar = full_model.clone().bounds(narrow).fit(&panel).unwrap();
+    let lr_shifted = shifted.likelihood_ratio_test(&scalar).unwrap();
+    assert_eq!(lr_shifted.df, 2);
+    assert!((lr_shifted.statistic - 0.019391213938).abs() < 1e-8, "{}", lr_shifted.statistic);
+    let mut moved = LogisticCredibilityBounds::default();
+    moved.set("decay_level", (-5.5, 6.5)).unwrap();
+    moved.set("decay_slope", (-5.5, 4.5)).unwrap();
+    let omitted = full_model.clone().decay_features(bands(vec![1, 2])).bounds(moved).fit(&panel).unwrap();
+    assert!((omitted.log_likelihood() - shifted.log_likelihood()).abs() < 1e-9);
+    let lr = omitted.likelihood_ratio_test(&scalar).unwrap();
+    assert_eq!(lr.df, 2);
+    assert!(same(lr.statistic, lr_shifted.statistic), "{} against {}", lr.statistic, lr_shifted.statistic);
+    // The intercept fixed at 0 with three free bands is the pure band
+    // design with bounds [-5, 5]: refused against [-6, 6], nested in [-4, 4].
     let pinned = three.clone().fix("decay.intercept", 0.0).fit(&panel).unwrap();
+    assert!((pinned.log_likelihood() - 58.248497216637034).abs() < 1e-9);
     let err = pinned.likelihood_ratio_test(&full).unwrap_err().to_string();
-    assert!(err.contains("fixes \"decay.intercept\""), "{err}");
+    assert!(err.contains("outside the full model's [-5, 5]"), "{err}");
+    let lr_pinned = pinned.likelihood_ratio_test(&scalar).unwrap();
+    assert_eq!(lr_pinned.df, 2);
+    assert!((lr_pinned.statistic - 0.012574922160).abs() < 1e-8, "{}", lr_pinned.statistic);
+    let mut indicator = LogisticCredibilityBounds::default();
+    indicator.set("decay_level", (-5.0, 5.0)).unwrap();
+    let pure = full_model
+        .clone()
+        .decay_features(Some(FeatureDesign::exposure_bands(3)))
+        .bounds(indicator)
+        .fit(&panel)
+        .unwrap();
+    assert!((pure.log_likelihood() - pinned.log_likelihood()).abs() < 1e-9);
+    let lr = pure.likelihood_ratio_test(&scalar).unwrap();
+    assert_eq!(lr.df, 2);
+    assert!(same(lr.statistic, lr_pinned.statistic), "{} against {}", lr.statistic, lr_pinned.statistic);
+    // Band differences: Mid and Small fixed apart by more than the
+    // restricted bands can spread is refused as well as the reverse.
+    let apart = three
+        .clone()
+        .fix("decay.band:Small", 0.0)
+        .fix("decay.band:Mid", 1.0)
+        .fit(&panel)
+        .unwrap();
+    let err = apart.likelihood_ratio_test(&scalar).unwrap_err().to_string();
+    assert!(err.contains("differ by up to 0, more than the full model's -1"), "{err}");
     // A free intercept with every band free is aliased, on either side.
     let aliased = three.fit(&panel).unwrap();
     let err = aliased.likelihood_ratio_test(&full).unwrap_err().to_string();

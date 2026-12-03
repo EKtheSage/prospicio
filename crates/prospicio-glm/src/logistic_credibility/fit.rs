@@ -903,13 +903,66 @@ impl LogisticCredibilityFit {
         (used, bands)
     }
 
-    /// Why a design of this fit is aliased, if it is: a repeated column, or
-    /// a free intercept with a free column for every exposure band (when
-    /// every estimation row has a band). A column fixed at any value is an
+    /// The exposure bands of the estimation rows (`None` for a row without
+    /// a band): the groups whose levels the likelihood reads.
+    fn level_groups(&self) -> BTreeSet<Option<usize>> {
+        self.estimation.iter().map(|r| r.band).collect()
+    }
+
+    /// The part (`complement`, `z` or `decay`) and band (`None` for the
+    /// intercept) of the level coefficient `name`, if it is one.
+    fn level_of(&self, name: &str) -> Option<(&'static str, Option<usize>)> {
+        for part in ["complement", "z", "decay"] {
+            let Some(rest) = name.strip_prefix(part).and_then(|r| r.strip_prefix('.')) else {
+                continue;
+            };
+            if rest == "intercept" {
+                return Some((part, None));
+            }
+            let label = rest.strip_prefix("band:")?;
+            let k = self
+                .standardization
+                .exposure_band_names
+                .iter()
+                .position(|l| l == label)
+                .or_else(|| label.parse().ok())?;
+            return Some((part, Some(k)));
+        }
+        None
+    }
+
+    /// A part's level coefficients, the intercept at 0 and band `k` at
+    /// `k + 1` (of `n_bands`): their ranges (a fixed value as a point, a free
+    /// one over its bounds, an absent one as 0) and values at the fit.
+    fn level_box(&self, part: &str, n_bands: usize) -> (Vec<(f64, f64)>, Vec<f64>) {
+        let mut range = vec![(0.0, 0.0); n_bands + 1];
+        let mut value = vec![0.0; n_bands + 1];
+        for (j, name) in self.names.iter().enumerate() {
+            let Some((p, band)) = self.level_of(name) else {
+                continue;
+            };
+            let i = band.map_or(0, |k| k + 1);
+            if p != part || i > n_bands {
+                continue;
+            }
+            range[i] = if self.fixed_mask[j] {
+                (self.params[j], self.params[j])
+            } else {
+                (self.lower[j], self.upper[j])
+            };
+            value[i] = self.params[j];
+        }
+        (range, value)
+    }
+
+    /// Why a design of this fit is aliased or not identified, if it is: a
+    /// repeated column; a free band column that no estimation row has; or a
+    /// free intercept with a free column for every band the estimation rows
+    /// have, when every row has a band. A column fixed at any value is an
     /// offset, not a direction of the fit, so it does not alias.
     fn aliased(&self) -> Option<String> {
         let band_names = &self.standardization.exposure_band_names;
-        let rows_banded = self.estimation.iter().all(|r| r.band.is_some());
+        let groups = self.level_groups();
         for (prefix, design) in designs(&self.model) {
             let Some(design) = design else { continue };
             let distinct: BTreeSet<String> =
@@ -918,17 +971,25 @@ impl LogisticCredibilityFit {
                 return Some(format!("the {prefix} design repeats a column"));
             }
             let free = |column: &str| self.fixed_at(&format!("{prefix}.{column}")).is_none();
-            let free_bands = design
-                .features
-                .iter()
-                .filter(|f| matches!(f, CredibilityFeature::ExposureBand(_)))
-                .filter(|f| free(&f.name(band_names)))
-                .count();
+            let mut free_bands = BTreeSet::new();
+            for feature in &design.features {
+                if let CredibilityFeature::ExposureBand(k) = feature {
+                    let name = feature.name(band_names);
+                    if free(&name) {
+                        if !groups.contains(&Some(*k)) {
+                            return Some(format!(
+                                "the {prefix} column {name} is free but no estimation row has that band"
+                            ));
+                        }
+                        free_bands.insert(*k);
+                    }
+                }
+            }
             if design.intercept
                 && free("intercept")
-                && rows_banded
-                && !band_names.is_empty()
-                && free_bands == band_names.len()
+                && groups
+                    .iter()
+                    .all(|g| g.is_some_and(|k| free_bands.contains(&k)))
             {
                 return Some(format!(
                     "the {prefix} design has a free intercept and a free column for every exposure band"
@@ -2635,23 +2696,29 @@ impl LogisticCredibilityFit {
     ///   repeated column, or a free intercept with a free column for every
     ///   exposure band; a column fixed at any value is an offset and does
     ///   not alias);
-    /// - the whole restricted family lies in the full family. Each
-    ///   restricted coefficient maps to the full coefficient of the same
-    ///   column, or, for an intercept the full design lacks, to every column
-    ///   of a complete set of exposure bands (one that covers every
-    ///   estimation row); a column the full design lacks is allowed only
-    ///   when the restricted model fixes its coefficient at 0, and a full
-    ///   column the restricted design lacks takes the value 0. Every full
-    ///   coefficient is then a sum of restricted coefficients, fixed values
-    ///   and zeros, whose range over the restricted family (fixed values as
-    ///   points, free ones over their whole bounds, infinite ones included)
-    ///   is computed exactly; it must lie inside the full coefficient's
-    ///   bounds, or equal its fixed value. Since the full family is a box,
-    ///   this is containment, not a check at the fitted point;
+    /// - the whole restricted family lies in the full family, judged on
+    ///   what the likelihood reads rather than on one parametrisation. In
+    ///   each part (complement, `Z`, decay) the intercept `I` and band
+    ///   coefficients `B_g` enter only as the levels `η_g = I + B_g` of the
+    ///   groups of estimation rows (each band present, and rows without a
+    ///   band, where `B = 0`); an absent coefficient is 0, a fixed one a
+    ///   point and a free one its bounds, infinite ones included. A level
+    ///   vector has a representation in the full model's box exactly when
+    ///   every `η_g` lies in `[L_I + L_g, U_I + U_g]` and every `η_g - η_h`
+    ///   is at most `U_g - L_h`, so the restricted family nests when the
+    ///   ranges of its `η_g` (sums of ranges) and of its `η_g - η_h` (the
+    ///   intercept cancels) meet these bounds. Every other coefficient maps
+    ///   to the full coefficient of the same column; a column the full
+    ///   design lacks is allowed only when fixed at 0, and a full column the
+    ///   restricted design lacks takes 0; its range over the restricted
+    ///   family must lie inside the full bounds or equal the fixed value.
+    ///   This is containment of the families, not a check at the fitted
+    ///   point;
     /// - `λ = 1` (no decay) against a decay design is a limit, accepted only
-    ///   when the column carrying the constant (the intercept, or a complete
-    ///   set of bands) is free and unbounded above, and flagged `boundary`;
-    ///   under finite bounds such as the default `logit λ ≤ 6` it is refused;
+    ///   when every group's decay level can grow without bound at once (the
+    ///   intercept unbounded above, or every group's band when every row has
+    ///   one), and flagged `boundary`; under finite bounds such as the
+    ///   default `logit λ ≤ 6` it is refused;
     /// - fewer estimated parameters in the restricted fit, and a restricted
     ///   log-likelihood not above the full one beyond `1e-6 (1 + |ℓ|)`.
     ///
@@ -2702,12 +2769,6 @@ impl LogisticCredibilityFit {
                     .into(),
             );
         }
-        // Bands span the constant only when they are all present and every
-        // estimation row has one.
-        let n_bands = self.standardization.exposure_band_names.len();
-        let rows_banded = self.estimation.iter().all(|r| r.band.is_some());
-        let complete =
-            |design: &FeatureDesign| rows_banded && n_bands > 0 && band_count(design) == n_bands;
         for (fit, label) in [(self, "full"), (restricted, "restricted")] {
             if let Some(why) = fit.aliased() {
                 return refuse(format!(
@@ -2715,7 +2776,30 @@ impl LogisticCredibilityFit {
                 ));
             }
         }
-        // No decay against a decay design: `λ = 1` only as `logit λ → +∞`.
+        // Levels: a part's intercept `I` and band coefficients `B_b` enter
+        // the likelihood only as `η_g = I + B_g` for each group `g` of the
+        // estimation rows (a band, or rows without one, where `B = 0`).
+        let groups: Vec<Option<usize>> = self.level_groups().into_iter().collect();
+        let n_bands = self
+            .standardization
+            .exposure_band_names
+            .len()
+            .max(restricted.standardization.exposure_band_names.len());
+        let band_names = &self.standardization.exposure_band_names;
+        let label = |g: Option<usize>| match g {
+            None => "rows without a band".to_string(),
+            Some(k) => format!(
+                "band {}",
+                band_names.get(k).cloned().unwrap_or(k.to_string())
+            ),
+        };
+        let pick = |b: &[(f64, f64)], g: Option<usize>| g.map_or((0.0, 0.0), |k| b[k + 1]);
+        let at = |v: &[f64], g: Option<usize>| g.map_or(0.0, |k| v[k + 1]);
+        let tol = |v: f64| 1e-9 * (1.0 + v.abs());
+        let le = |x: f64, y: f64| x <= y || (y.is_finite() && x <= y + tol(y));
+        // No decay against a decay design: `λ = 1` only as `logit λ → +∞` on
+        // every group at once, so the intercept unbounded above, or every
+        // group's band (and no row without one).
         let limit = match (&full_model.decay_features, &sub_model.decay_features) {
             (None, Some(_)) => {
                 return refuse(
@@ -2723,30 +2807,17 @@ impl LogisticCredibilityFit {
                         .into(),
                 );
             }
-            (Some(full), None) => {
-                let carriers: Vec<usize> = self
-                    .names
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, n)| {
-                        if full.intercept {
-                            *n == "decay.intercept"
-                        } else {
-                            n.starts_with("decay.band:")
-                        }
-                    })
-                    .map(|(j, _)| j)
-                    .collect();
-                let reaches = (full.intercept || complete(full))
-                    && !carriers.is_empty()
-                    && carriers
+            (Some(_), None) => {
+                let (full_levels, _) = self.level_box("decay", n_bands);
+                let reaches = full_levels[0].1 == f64::INFINITY
+                    || groups
                         .iter()
-                        .all(|&j| !self.fixed_mask[j] && self.upper[j] == f64::INFINITY);
+                        .all(|g| g.is_some_and(|k| full_levels[k + 1].1 == f64::INFINITY));
                 if !reaches {
-                    let hi = carriers
+                    let hi = groups
                         .iter()
-                        .map(|&j| self.upper[j])
-                        .fold(f64::NEG_INFINITY, f64::max);
+                        .map(|&g| full_levels[0].1 + pick(&full_levels, g).1)
+                        .fold(f64::INFINITY, f64::min);
                     return refuse(format!(
                         "the restricted model has no decay (λ = 1), which the full model's decay design cannot reach: \
                          its decay level is bounded above by {hi} (λ ≤ {:.6}) or fixed; set an infinite upper bound on \
@@ -2758,42 +2829,73 @@ impl LogisticCredibilityFit {
             }
             _ => false,
         };
-        // The range of each full coefficient over the restricted family, and
-        // its value at the restricted fit.
+        let mut on_bound = limit;
+        // The level vector of every member of the restricted family has a
+        // representation in the full family's box exactly when each `η_g`
+        // lies in `[L_I + L_g, U_I + U_g]` and each difference `η_g - η_h`
+        // is at most `U_g - L_h` (the intervals `[η_g - U_g, η_g - L_g]`
+        // and the intercept's then meet pairwise, so all meet). Over the
+        // restricted family `η_g` ranges over the sum of its intercept's and
+        // band's ranges, and `η_g - η_h` over the difference of the bands'
+        // ranges, the common intercept cancelling.
+        for (part, design) in designs(full_model) {
+            if design.is_none() || (limit && part == "decay") {
+                continue;
+            }
+            let (full_levels, _) = self.level_box(part, n_bands);
+            let (sub_levels, sub_values) = restricted.level_box(part, n_bands);
+            for &g in &groups {
+                let (fg, sg) = (pick(&full_levels, g), pick(&sub_levels, g));
+                let (a, b) = (sub_levels[0].0 + sg.0, sub_levels[0].1 + sg.1);
+                let (l, u) = (full_levels[0].0 + fg.0, full_levels[0].1 + fg.1);
+                if !(le(l, a) && le(b, u)) {
+                    return refuse(format!(
+                        "the restricted family's {part} level for {} ranges over [{a}, {b}], outside the full \
+                         model's [{l}, {u}]; the families are not nested",
+                        label(g)
+                    ));
+                }
+                let v = sub_values[0] + at(&sub_values, g);
+                if (l.is_finite() && v <= l + tol(l)) || (u.is_finite() && v >= u - tol(u)) {
+                    on_bound = true;
+                }
+                for &h in &groups {
+                    if h == g {
+                        continue;
+                    }
+                    let spread = sg.1 - pick(&sub_levels, h).0;
+                    let allowed = fg.1 - pick(&full_levels, h).0;
+                    if !le(spread, allowed) {
+                        return refuse(format!(
+                            "the restricted family's {part} levels for {} and {} differ by up to {spread}, more than \
+                             the full model's {allowed}; the families are not nested",
+                            label(g),
+                            label(h)
+                        ));
+                    }
+                    let d = at(&sub_values, g) - at(&sub_values, h);
+                    if allowed.is_finite() && d >= allowed - tol(allowed) {
+                        on_bound = true;
+                    }
+                }
+            }
+        }
+        // Other coefficients map by name: the range of each over the
+        // restricted family, and its value at the restricted fit.
         let p_full = self.names.len();
         let mut lo = vec![0.0; p_full];
         let mut hi = vec![0.0; p_full];
         let mut at_fit = vec![0.0; p_full];
         for (j, name) in restricted.names.iter().enumerate() {
+            if restricted.level_of(name).is_some() {
+                continue;
+            }
             let (a, b) = if restricted.fixed_mask[j] {
                 (restricted.params[j], restricted.params[j])
             } else {
                 (restricted.lower[j], restricted.upper[j])
             };
-            let targets: Vec<usize> = if let Some(k) = self.names.iter().position(|n| n == name) {
-                vec![k]
-            } else {
-                let full_design = name.strip_suffix(".intercept").and_then(|part| match part {
-                    "complement" => match &full_model.complement {
-                        Complement::LogLinear(d) => Some((part, d)),
-                        Complement::Fixed(_) => None,
-                    },
-                    "z" => Some((part, &full_model.z_features)),
-                    "decay" => full_model.decay_features.as_ref().map(|d| (part, d)),
-                    _ => None,
-                });
-                match full_design {
-                    Some((part, d)) if complete(d) => self
-                        .names
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, n)| n.starts_with(&format!("{part}.band:")))
-                        .map(|(k, _)| k)
-                        .collect(),
-                    _ => Vec::new(),
-                }
-            };
-            if targets.is_empty() {
+            let Some(k) = self.names.iter().position(|n| n == name) else {
                 if restricted.fixed_mask[j] && restricted.params[j] == 0.0 {
                     continue; // a column fixed at 0 contributes nothing
                 }
@@ -2805,20 +2907,16 @@ impl LogisticCredibilityFit {
                         "free".to_string()
                     }
                 ));
-            }
-            for k in targets {
-                lo[k] += a;
-                hi[k] += b;
-                at_fit[k] += restricted.params[j];
-            }
+            };
+            lo[k] += a;
+            hi[k] += b;
+            at_fit[k] += restricted.params[j];
         }
-        let mut on_bound = limit;
         for (k, name) in self.names.iter().enumerate() {
-            if limit && name.starts_with("decay.") {
+            if (limit && name.starts_with("decay.")) || self.level_of(name).is_some() {
                 continue;
             }
             let (a, b) = (lo[k], hi[k]);
-            let tol = |v: f64| 1e-9 * (1.0 + v.abs());
             if self.fixed_mask[k] {
                 let c = self.params[k];
                 if (a - c).abs() > tol(c) || (b - c).abs() > tol(c) {
@@ -2829,9 +2927,7 @@ impl LogisticCredibilityFit {
                 }
             } else {
                 let (l, u) = (self.lower[k], self.upper[k]);
-                let inside_low = a >= l || (l.is_finite() && a >= l - tol(l));
-                let inside_high = b <= u || (u.is_finite() && b <= u + tol(u));
-                if !(inside_low && inside_high) {
+                if !(le(l, a) && le(b, u)) {
                     return refuse(format!(
                         "the restricted family ranges over [{a}, {b}] for {name:?}, outside the full model's \
                          bounds [{l}, {u}]; the families are not nested"
@@ -2884,18 +2980,6 @@ impl LogisticCredibilityFit {
             boundary,
         })
     }
-}
-
-fn band_count(design: &FeatureDesign) -> usize {
-    design
-        .features
-        .iter()
-        .filter_map(|f| match f {
-            CredibilityFeature::ExposureBand(k) => Some(*k),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>()
-        .len()
 }
 
 /// Field-by-field equality treating two `NaN`s as equal.

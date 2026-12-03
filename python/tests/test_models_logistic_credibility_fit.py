@@ -251,14 +251,14 @@ def test_likelihood_ratio_test_needs_the_restricted_family_inside_the_full_one()
     ).fit(p)
     c = sub.coefficients["complement.intercept"]
     crossed = LogisticCredibility(n_starts=3, fixed={"complement.intercept": c}).fit(p)
-    with pytest.raises(ValueError, match='fixes "complement.intercept"'):
+    with pytest.raises(ValueError, match="complement level for band Small"):
         crossed.likelihood_ratio_test(sub)
     # A stricter full interval than the restricted [-2, 2], the optimum inside it.
     v = slope.coefficients["complement.intercept"]
     narrow = LogisticCredibility(
         n_starts=3, bounds={"complement_intercept": (v - 0.2, v + 0.2)}
     ).fit(p)
-    with pytest.raises(ValueError, match="outside the full model's bounds"):
+    with pytest.raises(ValueError, match="complement level for band Small"):
         narrow.likelihood_ratio_test(slope)
     # An extra column fixed at 0 is inert; fixed elsewhere it is not.
     lags = ["intercept", "log_lookback_exposure", "lag_count"]
@@ -359,10 +359,25 @@ def test_likelihood_ratio_test_imposes_fixed_constraints():
     assert lr_two["df"] == lr["df"] == 2
     assert lr_two["statistic"] == pytest.approx(0.0029284, abs=1e-6)
     assert lr["statistic"] == pytest.approx(lr_two["statistic"], rel=1e-6, abs=1e-6)
-    with pytest.raises(ValueError, match='fixes "decay.band:Small"'):
-        LogisticCredibility(
-            n_starts=3, decay_features=three, fixed={"decay.band:Small": 0.5}
-        ).fit(p).likelihood_ratio_test(full)
+    # Levels, not one parametrisation: Small fixed at 0.5 beside a free
+    # intercept nests a scalar decay in [-4, 4] but not one in [-6, 6], with
+    # the statistic of the design that omits Small and shifts the bounds.
+    shifted = LogisticCredibility(
+        n_starts=3, decay_features=three, fixed={"decay.band:Small": 0.5}
+    ).fit(p)
+    with pytest.raises(ValueError, match="decay level for band Small"):
+        shifted.likelihood_ratio_test(full)
+    scalar = LogisticCredibility(n_starts=3, bounds={"decay_level": (-4.0, 4.0)}).fit(p)
+    lr = shifted.likelihood_ratio_test(scalar)
+    assert lr["df"] == 2 and lr["statistic"] == pytest.approx(0.019391213938, abs=1e-8)
+    omitted = LogisticCredibility(
+        n_starts=3, decay_features=["intercept", "band:Mid", "band:Large"],
+        bounds={"decay_level": (-5.5, 6.5), "decay_slope": (-5.5, 4.5)},
+    ).fit(p)
+    assert omitted.log_likelihood == pytest.approx(shifted.log_likelihood, abs=1e-9)
+    assert omitted.likelihood_ratio_test(scalar)["statistic"] == pytest.approx(
+        lr["statistic"], rel=1e-6, abs=1e-6
+    )
     with pytest.raises(ValueError, match="full fit is aliased"):
         LogisticCredibility(n_starts=3, decay_features=three).fit(p).likelihood_ratio_test(full)
 

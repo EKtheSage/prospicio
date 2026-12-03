@@ -1450,13 +1450,14 @@ impl PyLogisticCredibilityFit {
     /// the same rows (in any order), responses, case weights, histories and
     /// values of the features and bands either model reads (a column fixed
     /// at 0 is not read), neither design is aliased (a repeated column, or a
-    /// free intercept with every band free), and the whole restricted family lies in the full one:
-    /// each restricted coefficient maps to the full coefficient of its
-    /// column (an intercept onto a complete set of bands), a column the full
-    /// design lacks must be fixed at 0, and the range of every full
-    /// coefficient over the restricted family (fixed values as points, free
-    /// ones over their bounds, infinite ones included) must lie within its
-    /// bounds or equal its fixed value. No decay (``λ = 1``) against a decay
+    /// free intercept with every band free), and the whole restricted family
+    /// lies in the full one, judged on what the likelihood reads: the levels
+    /// ``intercept + band`` of each band in the rows (and the intercept for
+    /// rows without a band), and their differences, must stay within what
+    /// the full model's bounds and fixed values allow (fixed values as
+    /// points, free ones over their bounds, infinite ones included); other
+    /// coefficients map by name, and a column the full design lacks must be
+    /// fixed at 0. No decay (``λ = 1``) against a decay
     /// bounded above, as under the default bounds, is refused. ``weighted``
     /// is set when the case weights differ by more than a relative ``1e-12``.
     fn likelihood_ratio_test<'py>(

@@ -108,10 +108,10 @@ sub <- logistic_credibility(panel, n_starts = 3,
                             fixed = c(z.log_lookback_exposure = s$sd, decay.intercept = 0))
 crossed <- logistic_credibility(panel, n_starts = 3,
                                 fixed = c(complement.intercept = sub$coefficients[["complement.intercept"]]))
-expect_error_like(logistic_credibility_lrt(crossed, sub), "fixes \"complement.intercept\"")
+expect_error_like(logistic_credibility_lrt(crossed, sub), "complement level for band Small")
 v <- restricted$coefficients[["complement.intercept"]]
 narrow <- logistic_credibility(panel, n_starts = 3, bounds = list(complement_intercept = c(v - 0.2, v + 0.2)))
-expect_error_like(logistic_credibility_lrt(narrow, restricted), "outside the full model's bounds")
+expect_error_like(logistic_credibility_lrt(narrow, restricted), "complement level for band Small")
 lags <- c("intercept", "log_lookback_exposure", "lag_count")
 inert <- logistic_credibility(panel, n_starts = 3, z_features = lags,
                               fixed = c(z.lag_count = 0, z.log_lookback_exposure = s$sd))
@@ -158,8 +158,20 @@ near(lr_ref$statistic, lr_two$statistic, rel = 1e-6, abs = 1e-6)
 expect_error_like(
   logistic_credibility_lrt(logistic_credibility(panel, n_starts = 3, decay_features = three,
                                                 fixed = c(`decay.band:Small` = 0.5)), full),
-  "fixes \"decay.band:Small\""
+  "decay level for band Small"
 )
+# Levels, not one parametrisation: the intercept fixed at 0 with three free
+# bands nests a scalar decay in [-4, 4], as the pure band design in [-5, 5].
+scalar <- logistic_credibility(panel, n_starts = 3, bounds = list(decay_level = c(-4, 4)))
+pinned <- logistic_credibility(panel, n_starts = 3, decay_features = three,
+                               fixed = c(decay.intercept = 0))
+lr_pinned <- logistic_credibility_lrt(pinned, scalar)
+stopifnot(lr_pinned$df == 2)
+near(lr_pinned$statistic, 0.012574922160, rel = 0, abs = 1e-8)
+pure <- logistic_credibility(panel, n_starts = 3, decay_features = "bands",
+                             bounds = list(decay_level = c(-5, 5)))
+near(logistic_credibility_lrt(pure, scalar)$statistic, lr_pinned$statistic, rel = 1e-6, abs = 1e-6)
+expect_error_like(logistic_credibility_lrt(pinned, full), "outside the full model's [-5, 5]")
 expect_error_like(
   logistic_credibility_lrt(logistic_credibility(panel, n_starts = 3, decay_features = three), full),
   "full fit is aliased"
