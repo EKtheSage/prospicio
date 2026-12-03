@@ -119,6 +119,16 @@ sources:
   difference of levels, the restricted intercept cancelling in the
   differences, and still refuses a scalar decay in [-6, 6] against the
   Small-shifted design, whose Small level cannot go below -5.5.[^test]
+* **Identification depends on the rows each part acts on.** `Z` moves no
+  mean on a row without history and the decay none on a row with one
+  usable lag or equal lag values. On the eight-account panel with A, D and
+  G training only in their first year (so no Small row has a history), a
+  free `z.band:Small` left the likelihood ratio against `z.intercept = 0`
+  at 21.4034033 but counted 2 df (p = 2.25e-5) where the identified test
+  has 1 (p = 3.72e-6); it is now refused. Band levels equal throughout the
+  full family because no column reads the bands are a structural equality,
+  not a boundary: one and three bands both give 4.2809463 on 1 df with
+  `boundary` false.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

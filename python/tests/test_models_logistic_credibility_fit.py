@@ -382,6 +382,39 @@ def test_likelihood_ratio_test_imposes_fixed_constraints():
         LogisticCredibility(n_starts=3, decay_features=three).fit(p).likelihood_ratio_test(full)
 
 
+def test_likelihood_ratio_test_judges_identification_and_edges():
+    def trained(mask, bands=3):
+        return ExperiencePanel(
+            ACCOUNTS, PERIODS, EXPOSURE, RATIOS, [mask(a, q) for a, q in zip(ACCOUNTS, PERIODS)],
+            max_lags=3, exposure_bands=bands,
+        )
+
+    opts = dict(n_starts=3, weight_exponent=0.0, bounds={"log_shape": (-5.0, 12.0)}, decay_features=None)
+    # No Small training row has a history, so a free z.band:Small moves no mean.
+    q = trained(lambda a, y: y == 2000 if a in "ADG" else y > 2000)
+    null = LogisticCredibility(**opts, z_features=["intercept"], fixed={"z.intercept": 0.0}).fit(q)
+    lr = LogisticCredibility(**opts, z_features=["intercept"]).fit(q).likelihood_ratio_test(null)
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(21.4034033028, abs=1e-7)
+    assert lr["p_value"] == pytest.approx(3.72110088851e-6, abs=1e-12)
+    inert = LogisticCredibility(**opts, z_features=["intercept", "band:Small"]).fit(q)
+    with pytest.raises(ValueError, match="z.band:Small is free but no estimation row"):
+        inert.likelihood_ratio_test(null)
+    mid = LogisticCredibility(**opts, z_features=["intercept", "band:Mid"]).fit(q)
+    assert mid.likelihood_ratio_test(null)["df"] == 2
+    # Band levels that are equal throughout the full family are no boundary.
+    flat = dict(opts, complement_features=["intercept"], z_features=["intercept"])
+    for bands in (1, 3):
+        q = trained(lambda a, y: y > 2000, bands)
+        full = LogisticCredibility(**flat).fit(q)
+        lr = full.likelihood_ratio_test(LogisticCredibility(**flat, fixed={"z.intercept": 0.0}).fit(q))
+        assert lr["statistic"] == pytest.approx(4.2809462710427, abs=1e-7)
+        assert lr["p_value"] == pytest.approx(0.0385418854658, abs=1e-10)
+        assert lr["boundary"] is False and lr["df"] == 1
+        edge = LogisticCredibility(**flat, fixed={"z.intercept": -6.0}).fit(q)
+        assert full.likelihood_ratio_test(edge)["boundary"] is True
+
+
 def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
     # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
     rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),

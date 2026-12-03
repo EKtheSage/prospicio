@@ -903,10 +903,35 @@ impl LogisticCredibilityFit {
         (used, bands)
     }
 
-    /// The exposure bands of the estimation rows (`None` for a row without
-    /// a band): the groups whose levels the likelihood reads.
-    fn level_groups(&self) -> BTreeSet<Option<usize>> {
-        self.estimation.iter().map(|r| r.band).collect()
+    /// The exposure bands (`None` for a row without a band) of the
+    /// estimation rows whose mean a part's coefficients can move: the groups
+    /// whose levels of that part the likelihood reads. The complement acts
+    /// on every row (`Z < 1`); `Z` only on a row with a usable lag (positive
+    /// exposure and a finite value), since a row without one has `Z = 0`;
+    /// the decay only on a row whose usable lags take at least two values,
+    /// since with one usable lag, or equal lag values, the decayed rate is
+    /// that value whatever `λ`.
+    fn level_groups(&self, part: &str) -> BTreeSet<Option<usize>> {
+        self.estimation
+            .iter()
+            .filter(|r| {
+                let mut values = r
+                    .lag_exposures
+                    .iter()
+                    .zip(&r.lag_responses)
+                    .filter(|(e, v)| **e > 0.0 && v.is_finite())
+                    .map(|(_, v)| *v);
+                match part {
+                    "complement" => true,
+                    "z" => values.next().is_some(),
+                    _ => match values.next() {
+                        Some(first) => values.any(|v| v != first),
+                        None => false,
+                    },
+                }
+            })
+            .map(|r| r.band)
+            .collect()
     }
 
     /// The part (`complement`, `z` or `decay`) and band (`None` for the
@@ -955,22 +980,33 @@ impl LogisticCredibilityFit {
         (range, value)
     }
 
-    /// Why a design of this fit is aliased or not identified, if it is: a
-    /// repeated column; a free band column that no estimation row has; or a
-    /// free intercept with a free column for every band the estimation rows
-    /// have, when every row has a band. A column fixed at any value is an
-    /// offset, not a direction of the fit, so it does not alias.
+    /// Why a design of this fit is aliased or not identified, if it is, on
+    /// the estimation rows each part acts on ([`Self::level_groups`]): a
+    /// repeated column; a free coefficient of a part that acts on no row; a
+    /// free band column of a band none of those rows has; or a free
+    /// intercept with a free column for every band of those rows, when each
+    /// of them has a band. A column fixed at any value is an offset, not a
+    /// direction of the fit, so it does not alias. Collinearity between
+    /// distinct continuous features is not detected.
     fn aliased(&self) -> Option<String> {
         let band_names = &self.standardization.exposure_band_names;
-        let groups = self.level_groups();
         for (prefix, design) in designs(&self.model) {
             let Some(design) = design else { continue };
+            let groups = self.level_groups(prefix);
             let distinct: BTreeSet<String> =
                 design.features.iter().map(|f| f.name(band_names)).collect();
             if distinct.len() != design.features.len() {
                 return Some(format!("the {prefix} design repeats a column"));
             }
             let free = |column: &str| self.fixed_at(&format!("{prefix}.{column}")).is_none();
+            if groups.is_empty() {
+                if let Some(column) = design.names(band_names).into_iter().find(|c| free(c)) {
+                    return Some(format!(
+                        "{prefix}.{column} is free but no estimation row has a history that the {prefix} part acts on"
+                    ));
+                }
+                continue;
+            }
             let mut free_bands = BTreeSet::new();
             for feature in &design.features {
                 if let CredibilityFeature::ExposureBand(k) = feature {
@@ -978,7 +1014,7 @@ impl LogisticCredibilityFit {
                     if free(&name) {
                         if !groups.contains(&Some(*k)) {
                             return Some(format!(
-                                "the {prefix} column {name} is free but no estimation row has that band"
+                                "{prefix}.{name} is free but no estimation row that the {prefix} part acts on has that band"
                             ));
                         }
                         free_bands.insert(*k);
@@ -2692,16 +2728,21 @@ impl LogisticCredibilityFit {
     ///   to a relative `1e-9` (a feature or band partition that neither model
     ///   reads may differ; a column whose coefficient is fixed at 0 is not
     ///   read, one fixed elsewhere is an offset and is);
-    /// - the same blend and complement kind, and no aliased design (a
-    ///   repeated column, or a free intercept with a free column for every
-    ///   exposure band; a column fixed at any value is an offset and does
-    ///   not alias);
+    /// - the same blend and complement kind, and no aliased or unidentified
+    ///   design, judged on the rows each part acts on (the complement every
+    ///   row; `Z` a row with a usable lag; the decay a row whose usable lags
+    ///   take two or more values): a repeated column, a free coefficient of
+    ///   a part that acts on no row, a free band column of a band none of
+    ///   those rows has, or a free intercept with a free column for every
+    ///   band of those rows. A column fixed at any value is an offset and
+    ///   does not alias; collinearity between distinct continuous features
+    ///   is not detected;
     /// - the whole restricted family lies in the full family, judged on
     ///   what the likelihood reads rather than on one parametrisation. In
     ///   each part (complement, `Z`, decay) the intercept `I` and band
     ///   coefficients `B_g` enter only as the levels `η_g = I + B_g` of the
-    ///   groups of estimation rows (each band present, and rows without a
-    ///   band, where `B = 0`); an absent coefficient is 0, a fixed one a
+    ///   groups of the estimation rows the part acts on (each band present,
+    ///   and rows without a band, where `B = 0`); an absent coefficient is 0, a fixed one a
     ///   point and a free one its bounds, infinite ones included. A level
     ///   vector has a representation in the full model's box exactly when
     ///   every `η_g` lies in `[L_I + L_g, U_I + U_g]` and every `η_g - η_h`
@@ -2723,8 +2764,13 @@ impl LogisticCredibilityFit {
     ///   log-likelihood not above the full one beyond `1e-6 (1 + |ℓ|)`.
     ///
     /// The caller remains responsible for the restriction being the
-    /// hypothesis of interest. The p-value is approximate with unequal case
-    /// weights (`weighted`, case weights spread by more than a relative
+    /// hypothesis of interest. `boundary` is set when either fit has a
+    /// parameter at a bound, the restricted fit lies on a real edge of the
+    /// full family (a constraint that every member of the full family meets
+    /// with equality, such as equal band levels where no column reads the
+    /// bands, is not an edge), or for the `λ = 1` limit. The p-value is
+    /// approximate with unequal case weights (`weighted`, case weights
+    /// spread by more than a relative
     /// `1e-12`) and on a boundary (`boundary`).
     pub fn likelihood_ratio_test(
         &self,
@@ -2779,7 +2825,8 @@ impl LogisticCredibilityFit {
         // Levels: a part's intercept `I` and band coefficients `B_b` enter
         // the likelihood only as `η_g = I + B_g` for each group `g` of the
         // estimation rows (a band, or rows without one, where `B = 0`).
-        let groups: Vec<Option<usize>> = self.level_groups().into_iter().collect();
+        let groups_of =
+            |part: &str| -> Vec<Option<usize>> { self.level_groups(part).into_iter().collect() };
         let n_bands = self
             .standardization
             .exposure_band_names
@@ -2809,6 +2856,7 @@ impl LogisticCredibilityFit {
             }
             (Some(_), None) => {
                 let (full_levels, _) = self.level_box("decay", n_bands);
+                let groups = groups_of("decay");
                 let reaches = full_levels[0].1 == f64::INFINITY
                     || groups
                         .iter()
@@ -2844,6 +2892,11 @@ impl LogisticCredibilityFit {
             }
             let (full_levels, _) = self.level_box(part, n_bands);
             let (sub_levels, sub_values) = restricted.level_box(part, n_bands);
+            // A constraint that every member of the full family meets with
+            // equality (fixed or absent coefficients) is a structural
+            // equality of the family, not a boundary of it.
+            let point = |r: (f64, f64)| r.0 == r.1;
+            let groups = groups_of(part);
             for &g in &groups {
                 let (fg, sg) = (pick(&full_levels, g), pick(&sub_levels, g));
                 let (a, b) = (sub_levels[0].0 + sg.0, sub_levels[0].1 + sg.1);
@@ -2856,7 +2909,9 @@ impl LogisticCredibilityFit {
                     ));
                 }
                 let v = sub_values[0] + at(&sub_values, g);
-                if (l.is_finite() && v <= l + tol(l)) || (u.is_finite() && v >= u - tol(u)) {
+                if !(point(full_levels[0]) && point(fg))
+                    && ((l.is_finite() && v <= l + tol(l)) || (u.is_finite() && v >= u - tol(u)))
+                {
                     on_bound = true;
                 }
                 for &h in &groups {
@@ -2874,7 +2929,10 @@ impl LogisticCredibilityFit {
                         ));
                     }
                     let d = at(&sub_values, g) - at(&sub_values, h);
-                    if allowed.is_finite() && d >= allowed - tol(allowed) {
+                    if !(point(fg) && point(pick(&full_levels, h)))
+                        && allowed.is_finite()
+                        && d >= allowed - tol(allowed)
+                    {
                         on_bound = true;
                     }
                 }

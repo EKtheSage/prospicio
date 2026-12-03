@@ -330,6 +330,26 @@ fn small_panel(order: &[usize]) -> ExperiencePanel {
     small_panel_with(order, &SMALL_EXPOSURE, &SMALL_RATIOS, 3)
 }
 
+/// The eight-account panel with another training mask (by account and
+/// period) and band count.
+fn small_panel_trained(train: impl Fn(&str, i64) -> bool, bands: usize) -> ExperiencePanel {
+    let accounts: Vec<String> = (0..40)
+        .map(|i| ["A", "B", "C", "D", "E", "F", "G", "H"][i / 5].to_string())
+        .collect();
+    let periods: Vec<i64> = (0..40).map(|i| 2000 + (i % 5) as i64).collect();
+    let is_train: Vec<bool> = accounts.iter().zip(&periods).map(|(a, &p)| train(a, p)).collect();
+    ExperiencePanel::new(
+        &accounts,
+        &periods,
+        &SMALL_EXPOSURE,
+        &SMALL_RATIOS,
+        ExperienceInput::Ratio,
+        &is_train,
+        ExperiencePanelOptions::new().max_lags(3).exposure_bands(bands),
+    )
+    .unwrap()
+}
+
 /// The eight-account panel with other exposures, ratios or band count.
 fn small_panel_with(
     order: &[usize],
@@ -701,6 +721,91 @@ fn logistic_credibility_likelihood_ratio_test_imposes_fixed_constraints() {
     let aliased = three.fit(&panel).unwrap();
     let err = aliased.likelihood_ratio_test(&full).unwrap_err().to_string();
     assert!(err.contains("full fit is aliased"), "{err}");
+}
+
+/// Identification is judged on the rows each part acts on, and `boundary`
+/// on the full family's real edges, not on its structural equalities.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_judges_identification_and_edges() {
+    let mut bounds = LogisticCredibilityBounds::default();
+    bounds.set("log_shape", (-5.0, 12.0)).unwrap();
+    let model = LogisticCredibility::new()
+        .starts(3, 48)
+        .weight_exponent(0.0)
+        .bounds(bounds)
+        .decay_features(None);
+    let z = |bands: Vec<usize>| {
+        model.clone().z_features(FeatureDesign::new(
+            true,
+            bands.into_iter().map(CredibilityFeature::ExposureBand).collect(),
+        ))
+    };
+    let err_of = |full: &LogisticCredibilityFit, restricted: &LogisticCredibilityFit| {
+        full.likelihood_ratio_test(restricted).unwrap_err().to_string()
+    };
+
+    // A, D and G (the Small band) train only in their first year, so no
+    // Small training row has a history and `Z` is 0 on all of them: a free
+    // `z.band:Small` cannot move any mean. The LR is the same as without it,
+    // but its df and p-value would be wrong, so it is refused.
+    let cold_small = small_panel_trained(
+        |a, p| if matches!(a, "A" | "D" | "G") { p == 2000 } else { p > 2000 },
+        3,
+    );
+    let plain = z(vec![]).fit(&cold_small).unwrap();
+    let null = z(vec![]).fix("z.intercept", 0.0).fit(&cold_small).unwrap();
+    let lr = plain.likelihood_ratio_test(&null).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!((lr.statistic - 21.4034033028).abs() < 1e-7, "{}", lr.statistic);
+    assert!((lr.p_value - 3.72110088851e-6).abs() < 1e-12, "{}", lr.p_value);
+    let inert = z(vec![0]).fit(&cold_small).unwrap();
+    assert!((inert.log_likelihood() - plain.log_likelihood()).abs() < 1e-9);
+    let err = err_of(&inert, &null);
+    assert!(err.contains("full fit is aliased (z.band:Small is free but no estimation row"), "{err}");
+    let err = err_of(&plain, &inert);
+    assert!(err.contains("restricted fit is aliased"), "{err}");
+    // The Mid band has histories, so its column is identified.
+    let mid = z(vec![1]).fit(&cold_small).unwrap();
+    assert_eq!(mid.likelihood_ratio_test(&null).unwrap().df, 2);
+    // A part that acts on no row: with one year of history per training
+    // row, a decay cannot move the decayed rate; with two or more it can.
+    let one_lag = small_panel_trained(|_, p| p == 2001, 3);
+    let scalar = LogisticCredibility::new().starts(3, 48);
+    let decayed = scalar.fit(&one_lag).unwrap();
+    let flat = scalar.clone().decay_features(None).fit(&one_lag).unwrap();
+    let err = err_of(&decayed, &flat);
+    assert!(err.contains("decay.intercept is free but no estimation row has a history that the decay part acts on"), "{err}");
+    let mut open = LogisticCredibilityBounds::default();
+    open.set("decay_level", (-6.0, f64::INFINITY)).unwrap();
+    let later = small_panel_trained(|_, p| p > 2001, 3);
+    let lr = scalar.clone().bounds(open).fit(&later).unwrap().likelihood_ratio_test(
+        &scalar.clone().bounds(open).decay_features(None).fit(&later).unwrap(),
+    );
+    assert_eq!(lr.unwrap().df, 1);
+
+    // No design reads the bands, so the band levels are equal throughout
+    // the full family: a structural equality, not a boundary. One or three
+    // bands give the same interior test.
+    let scalar_z = model
+        .clone()
+        .complement(Complement::LogLinear(FeatureDesign::intercept_only()))
+        .z_features(FeatureDesign::intercept_only());
+    for bands in [1, 3] {
+        let p = small_panel_trained(|_, p| p > 2000, bands);
+        let a = scalar_z.fit(&p).unwrap();
+        let b = scalar_z.clone().fix("z.intercept", 0.0).fit(&p).unwrap();
+        assert!(a.at_bound().iter().chain(b.at_bound()).all(|x| !x));
+        let lr = a.likelihood_ratio_test(&b).unwrap();
+        assert_eq!(lr.df, 1);
+        assert!((lr.statistic - 4.2809462710427).abs() < 1e-7, "{bands} bands: {}", lr.statistic);
+        assert!((lr.p_value - 0.0385418854658).abs() < 1e-10, "{bands} bands: {}", lr.p_value);
+        assert!(!lr.boundary, "{bands} bands: an interior test flagged as on a boundary");
+        assert!(!lr.weighted);
+        // A real edge: the restriction at the full model's lower bound of
+        // the Z intercept.
+        let edge = scalar_z.clone().fix("z.intercept", -6.0).fit(&p).unwrap();
+        assert!(a.likelihood_ratio_test(&edge).unwrap().boundary, "{bands} bands");
+    }
 }
 
 /// What defines the two likelihoods is compared, not metadata the models do

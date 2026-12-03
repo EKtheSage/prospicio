@@ -417,8 +417,10 @@ signal_check <- function(panel, training_only = TRUE) {
 #' nested model on the same estimation rows. It stops unless both fits
 #' converged without priors, use the same rows (in any order), responses,
 #' case weights, histories and values of the features and bands either model
-#' reads (a column fixed at 0 is not read), neither design is aliased (a
-#' repeated column, or a free intercept with every band free), and the whole
+#' reads (a column fixed at 0 is not read), neither design is aliased or
+#' unidentified on the rows each part acts on (a repeated column, a free
+#' coefficient that moves no row's mean, such as `Z` on rows without history
+#' or a decay with one usable lag, or a free intercept with every band free), and the whole
 #' restricted family lies in the full one, judged on what the likelihood
 #' reads: the levels `intercept + band` of each band in the rows (and the
 #' intercept for rows without a band), and their differences, must stay

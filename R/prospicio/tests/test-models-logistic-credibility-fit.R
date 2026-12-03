@@ -176,6 +176,33 @@ expect_error_like(
   logistic_credibility_lrt(logistic_credibility(panel, n_starts = 3, decay_features = three), full),
   "full fit is aliased"
 )
+# Identification on the rows each part acts on, and boundaries only at real
+# edges of the full family.
+rfit <- function(q, ...) logistic_credibility(q, n_starts = 3, weight_exponent = 0,
+  bounds = list(log_shape = c(-5, 12)), decay_features = NULL, ...)
+trained <- function(mask, b = 3L) {
+  experience_panel(accounts, periods, exposure, ratios, is_train = mask, max_lags = 3, exposure_bands = b)
+}
+q <- trained(ifelse(accounts %in% c("A", "D", "G"), periods == 2000, periods > 2000))
+null <- rfit(q, z_features = "intercept", fixed = c(z.intercept = 0))
+lr_plain <- logistic_credibility_lrt(rfit(q, z_features = "intercept"), null)
+stopifnot(lr_plain$df == 1)
+near(lr_plain$statistic, 21.4034033028, rel = 0, abs = 1e-7)
+near(lr_plain$p_value, 3.72110088851e-6, rel = 0, abs = 1e-12)
+expect_error_like(logistic_credibility_lrt(rfit(q, z_features = c("intercept", "band:Small")), null),
+                  "z.band:Small is free but no estimation row")
+stopifnot(logistic_credibility_lrt(rfit(q, z_features = c("intercept", "band:Mid")), null)$df == 2)
+for (b in c(1L, 3L)) {
+  q <- trained(periods > 2000, b)
+  a <- rfit(q, complement_features = "intercept", z_features = "intercept")
+  t <- logistic_credibility_lrt(a, rfit(q, complement_features = "intercept", z_features = "intercept",
+                                       fixed = c(z.intercept = 0)))
+  near(t$statistic, 4.2809462710427, rel = 0, abs = 1e-7)
+  near(t$p_value, 0.0385418854658, rel = 0, abs = 1e-10)
+  stopifnot(t$df == 1, isFALSE(t$boundary))
+  edge <- rfit(q, complement_features = "intercept", z_features = "intercept", fixed = c(z.intercept = -6))
+  stopifnot(isTRUE(logistic_credibility_lrt(a, edge)$boundary))
+}
 flat <- function(q, w = 1, fixed = NULL) {
   logistic_credibility(q, complement_features = "intercept", z_features = "intercept",
                        decay_features = NULL, weight_exponent = w, fixed = fixed, n_starts = 3)
