@@ -264,24 +264,48 @@ def trim_lock(rust: Path, offline: bool) -> dict:
 
 
 def built_packages(rust: Path, offline: bool) -> set[tuple[str, str]]:
-    """Packages (name, version) some target in PLATFORMS builds: the normal
-    and build dependencies of prospicio-r with its default features, as
-    cargo's feature resolver sees them (`cargo tree`; the resolve graph of
-    `cargo metadata` also holds every optional dependency some feature
-    could turn on)."""
+    """Packages (name, version) that a build of prospicio-r with its default
+    features can compile when the target, and the host that runs build
+    scripts and proc macros, are any of PLATFORMS. Two cargo views,
+    intersected, so the answer does not depend on the machine running this:
+
+    - `cargo tree --target all` applies the feature resolver (only the
+      optional dependencies the default features turn on) but keeps every
+      platform's dependencies;
+    - `cargo metadata --filter-platform <p>` keeps the dependencies of
+      platform p, build dependencies included, but also every optional
+      dependency some feature could turn on. (`cargo tree --target <p>`
+      would judge build dependencies by this machine's host, and leave out,
+      for instance, the MSVC host's crates when run on Linux.)"""
     flags = ["--offline"] if offline else []
-    found: set[tuple[str, str]] = set()
+    out = subprocess.run(
+        ["cargo", "tree", "-p", "prospicio-r", "-e", "normal,build", "--target", "all",
+         "--prefix", "none", "-f", "{p}", *flags],
+        cwd=rust, check=True, capture_output=True, text=True, encoding="utf-8",
+    ).stdout
+    resolved = set()
+    for line in out.splitlines():
+        m = re.match(r"(\S+) v(\S+)", line)
+        if m:
+            resolved.add((m.group(1), m.group(2)))
+    on_platforms: set[tuple[str, str]] = set()
     for target in PLATFORMS:
-        out = subprocess.run(
-            ["cargo", "tree", "-p", "prospicio-r", "-e", "normal,build", "--target", target,
-             "--prefix", "none", "-f", "{p}", *flags],
+        meta = json.loads(subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--filter-platform", target, *flags],
             cwd=rust, check=True, capture_output=True, text=True, encoding="utf-8",
-        ).stdout
-        for line in out.splitlines():
-            m = re.match(r"(\S+) v(\S+)", line)
-            if m:
-                found.add((m.group(1), m.group(2)))
-    return found
+        ).stdout)
+        names = {p["id"]: (p["name"], p["version"]) for p in meta["packages"]}
+        nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+        root = next(i for i, nv in names.items() if nv[0] == "prospicio-r")
+        seen, queue = {root}, [root]
+        while queue:
+            for dep in nodes[queue.pop()]["deps"]:
+                if {k["kind"] for k in dep["dep_kinds"]} <= {"dev"} or dep["pkg"] in seen:
+                    continue
+                seen.add(dep["pkg"])
+                queue.append(dep["pkg"])
+        on_platforms |= {names[i] for i in seen}
+    return resolved & on_platforms
 
 
 def vendor(rust: Path, work: Path, offline: bool, reuse: Path | None) -> tuple[Path, list[dict], list[dict]]:
