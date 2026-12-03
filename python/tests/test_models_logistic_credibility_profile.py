@@ -7,7 +7,7 @@ prospicio."""
 import math
 
 import pytest
-from scipy import optimize, special
+from scipy import optimize, special, stats
 
 from prospicio.credibility import ExperiencePanel, LogisticCredibility
 from prospicio.distributions import Tweedie
@@ -91,6 +91,15 @@ def test_profile_is_open_and_the_lrt_refuses_where_no_exposure_identifies_the_sl
         slope.likelihood_ratio_test(constant)
     with pytest.raises(ValueError, match="moves no shape"):
         constant.likelihood_ratio_test(slope)
+    # Finite bounds far beyond the unbounded search's reach are the ends.
+    far = LogisticCredibility(
+        complement="fixed", z_features=["intercept"], decay_features=None,
+        fixed={"z.intercept": 0.0}, weight_exponent=0.0, dispersion="by_exposure",
+        bounds={"log_shape": (-INF, INF), "log_shape_slope": (-1e9, 1e9)},
+    ).fit(panel, fixed_complement=[1.0] * 80)
+    iv = far.profile_interval(panel, "log_shape.log_exposure")
+    assert iv["lower_open"] and iv["upper_open"]
+    assert (iv["lower"], iv["upper"]) == (-1e9, 1e9)
     near = one_period_panel(1.001)
     full = gamma_model("by_exposure").fit(near, fixed_complement=[1.0] * 80)
     restricted = gamma_model().fit(near, fixed_complement=[1.0] * 80)
@@ -164,3 +173,69 @@ def test_tweedie_at_power_one_minus_1e6_from_2():
     assert y.cdf(100.0) == pytest.approx(1.0, abs=1e-12)
     assert y.quantile(0.975) == pytest.approx(1.4835426568, rel=1e-9)
     assert y.quantile(0.025) == pytest.approx(0.6108259554, rel=1e-9)
+
+
+def test_profile_of_a_poisson_complement_slope_against_refits():
+    # Counts equal to exposures 1, 10000, 1, 10000. Refits that stalled on
+    # rounding gave [-0.8692, 0.5638]; the lower end is where a refit with the
+    # slope fixed drops the log-likelihood by half the chi-square quantile,
+    # and the upper side stays above it up to the default bound 1.
+    accounts, exposure = ["a", "b", "c", "d"], [1.0, 10000.0, 1.0, 10000.0]
+    panel = ExperiencePanel(accounts, [2000] * 4, exposure, exposure, [True] * 4, input="count")
+
+    def model(fixed):
+        return LogisticCredibility(
+            family="poisson", z_features=["intercept"], decay_features=None,
+            fixed={"z.intercept": 0.0, **fixed}, n_starts=1,
+        )
+
+    fit = model({}).fit(panel)
+    iv = fit.profile_interval(panel, "complement.log_exposure")
+    assert not iv["lower_open"] and iv["upper_open"]
+    assert iv["lower"] == pytest.approx(-0.651005, abs=1e-5)
+    assert iv["upper"] == 1.0
+    for v, drop in ((iv["lower"], HALF_CHI2_95), (-0.8692, None), (1.0, None)):
+        refit = model({"complement.log_exposure": v}).fit(panel)
+        assert refit.converged
+        d = fit.log_likelihood - refit.log_likelihood
+        if drop is not None:
+            assert d == pytest.approx(drop, abs=1e-5)
+        elif v < 0:
+            assert d > HALF_CHI2_95 + 2.0
+        else:
+            assert d < HALF_CHI2_95 - 0.1
+
+
+@pytest.mark.parametrize(("power", "want"), [(1.99999, 1.0353067177e-31), (1.9999, 8.1449510630e-32)])
+def test_tweedie_lower_quantile_far_below_the_mean(power, want):
+    # Mean 1, dispersion 20: reference values from a SciPy mixture searched in
+    # log y (validation/scripts/tweedie_large_lambda.py, part 2).
+    y = Tweedie(1.0, 20.0, power)
+    q = y.quantile(0.025)
+    assert q == pytest.approx(want, rel=1e-8)
+    assert y.cdf(q) == pytest.approx(0.025, abs=1e-12)
+    lam = 1.0 / (20.0 * (2.0 - power))
+    lo, hi = max(1, int(lam - 40 * lam**0.5)), int(lam + 40 * lam**0.5 + 40)
+    alpha, theta = (2 - power) / (power - 1), 20.0 * (power - 1)
+    total = math.exp(-lam)
+    for n in range(lo, hi + 1):
+        total += math.exp(n * math.log(lam) - lam - math.lgamma(n + 1)) * special.gammainc(n * alpha, 1e-10 / theta)
+    assert y.cdf(1e-10) == pytest.approx(total, abs=1e-11)
+
+
+@pytest.mark.parametrize("k", [52, 50, 45, 40])
+def test_tweedie_at_the_largest_double_below_2_tends_to_its_gamma_limit(k):
+    # p = 2 - 2^-52 is the largest double below 2 (lambda = 9e16 at
+    # dispersion 1/20); the mixture is Gamma(lambda alpha, theta) to within
+    # about alpha.
+    p = 2.0 - 2.0**-k
+    assert k != 52 or p == math.nextafter(2.0, 1.0)
+    y = Tweedie(1.0, 0.05, p)
+    lam, alpha, theta = 1.0 / (0.05 * (2 - p)), (2 - p) / (p - 1), 0.05 * (p - 1)
+    g = stats.gamma(lam * alpha, scale=theta)
+    for x in (0.05, 0.5, 1.0, 1.5, 5.0):
+        assert y.cdf(x) == pytest.approx(g.cdf(x), rel=1e-8, abs=1e-11)
+        assert y.survival(x) == pytest.approx(g.sf(x), rel=1e-8, abs=1e-11)
+        assert y.ln_pdf(x) == pytest.approx(g.logpdf(x), abs=1e-9)
+    for level in (0.025, 0.5, 0.975):
+        assert y.quantile(level) == pytest.approx(g.ppf(level), rel=1e-9)

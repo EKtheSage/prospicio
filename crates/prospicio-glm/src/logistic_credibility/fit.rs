@@ -1552,112 +1552,79 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// The largest value of a concave function of the integer `n` over
-/// `[lo, hi]` (integers), and where it is taken, by ternary search: about
-/// `2 log_{3/2}(hi - lo)` evaluations instead of a walk of `hi - lo` steps.
-/// The terms of the Tweedie series are concave in `n` (a Poisson log-weight
-/// plus `-ln Γ(nα)` and terms linear in `n`), so this finds their peak even
-/// when it lies millions of terms from the starting guess.
-fn integer_concave_max(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> (f64, f64) {
-    let (mut a, mut b) = (lo, hi.max(lo));
-    while b - a > 2.0 {
-        let third = ((b - a) / 3.0).floor();
-        let (m1, m2) = (a + third, b - third);
-        if f(m1) < f(m2) {
-            a = m1 + 1.0;
-        } else {
-            b = m2;
-        }
+/// `ln P(N = n)` for `N ~ Poisson(m)` in Loader's (2000) saddle-point form
+/// `-½ ln(2π n) - stirlerr(n) - bd0(n, m)` (R's `dpois`): with counts and
+/// means in the thousands `n ln m - m - ln n!` sums terms of about `1e5` to
+/// a few units and loses about `1e-11` to rounding, which stalled
+/// constrained refits short of their optimum; here the parameter-dependent
+/// part `bd0` is small near the fit and keeps its relative precision.
+/// `-m` at `n = 0`.
+fn ln_poisson_count(n: f64, m: f64) -> f64 {
+    if n == 0.0 {
+        return -m;
     }
-    let mut best = (a, f(a));
-    let mut n = a + 1.0;
-    while n <= b {
-        let v = f(n);
-        if v > best.1 {
-            best = (n, v);
-        }
-        n += 1.0;
+    -0.5 * (2.0 * std::f64::consts::PI * n).ln() - stirlerr(n) - bd0(n, m)
+}
+
+/// `ln n! - [(n + ½) ln n - n + ½ ln 2π]`: the asymptotic series above 15
+/// (its error below `1e-16` there), the direct difference below.
+fn stirlerr(n: f64) -> f64 {
+    if n > 15.0 {
+        let n2 = 1.0 / (n * n);
+        (1.0 / 12.0 - n2 * (1.0 / 360.0 - n2 * (1.0 / 1260.0 - n2 * (1.0 / 1680.0 - n2 / 1188.0))))
+            / n
+    } else {
+        ln_gamma(n + 1.0) - (n + 0.5) * n.ln() + n - 0.5 * (2.0 * std::f64::consts::PI).ln()
     }
-    best
+}
+
+/// The deviance term `n ln(n / m) + m - n`, as `m Σ_{k≥2} (-1)^k d^k /
+/// (k (k - 1))` with `d = n / m - 1` when `|d| < 0.1`, so that it keeps its
+/// relative precision near `n = m`.
+fn bd0(n: f64, m: f64) -> f64 {
+    let d = (n - m) / m;
+    if d.abs() < 0.1 {
+        let (mut sum, mut power, mut k) = (0.0, d * d, 2.0);
+        loop {
+            let term = power / (k * (k - 1.0));
+            sum += term;
+            if term.abs() <= 1e-17 * sum.abs() {
+                break;
+            }
+            power *= -d;
+            k += 1.0;
+        }
+        m * sum
+    } else {
+        n * (n / m).ln() + m - n
+    }
 }
 
 /// The Tweedie log-density `ln f(y; μ, φ, p)` for `1 < p < 2` and its
-/// derivative in `ln φ` at fixed `μ`, by Dunn and Smyth's series over the
-/// number of claims `n` of the compound Poisson-gamma: Poisson mean
-/// `λ = μ^(2-p) / (φ (2-p))`, gamma shape `α = (2-p) / (p-1)` and scale
-/// `θ = φ (p-1) μ^(p-1)`. Term `n` is `ln Pois(n; λ) + ln Gamma(y; nα, θ)`,
-/// whose derivative in `ln φ` is `λ + y / θ - n (1 + α)`, so the score is
-/// that expression at the terms' weighted mean `n`. (The derivative in `μ`
-/// is `(y - μ) / (φ μ^p)` exactly, and the caller uses it.) At `y = 0` the
-/// density is `exp(-λ)`. The value agrees with
-/// [`prospicio_prob::Tweedie::ln_pdf`].
+/// derivative in `ln φ` at fixed `μ`, from
+/// [`prospicio_prob::Tweedie::ln_pdf_with_claim_excess`] (Dunn and Smyth's series
+/// over the number of claims `n` of the compound Poisson-gamma, with
+/// Poisson mean `λ = μ^(2-p) / (φ (2-p))`, gamma shape `α = (2-p) / (p-1)`
+/// and scale `θ = φ (p-1) μ^(p-1)`). Term `n`'s derivative in `ln φ` is
+/// `λ + y / θ - n (1 + α)`, so the score is that expression at the expected
+/// claim count given `y`, taken as its excess over `λ` so that `λ` cancels
+/// exactly. (The derivative in `μ` is `(y - μ) / (φ μ^p)`
+/// exactly, and the caller uses it.) At `y = 0` the density is `exp(-λ)`.
+/// Parameters the distribution refuses (a Poisson mean the sums cannot
+/// resolve) give NaN, which the optimiser treats as an infeasible point.
 fn tweedie_ln_density(y: f64, mu: f64, phi: f64, p: f64) -> (f64, f64) {
-    let lambda = mu.powf(2.0 - p) / (phi * (2.0 - p));
+    let Ok(tweedie) = Tweedie::new(mu, phi, p) else {
+        return (f64::NAN, f64::NAN);
+    };
+    let lambda = tweedie.lambda();
     if y == 0.0 {
         return (-lambda, lambda);
     }
-    let alpha = (2.0 - p) / (p - 1.0);
-    let theta = phi * (p - 1.0) * mu.powf(p - 1.0);
-    let (ln_lambda, ln_y, ln_theta) = (lambda.ln(), y.ln(), theta.ln());
-    let ln_term = |n: f64| {
-        n * ln_lambda - lambda - ln_gamma(n + 1.0) + (n * alpha - 1.0) * ln_y
-            - y / theta
-            - ln_gamma(n * alpha)
-            - n * alpha * ln_theta
-    };
-    // Walk uphill from the balance of the Poisson and gamma pulls.
-    let guess = (y / (alpha * theta)).max(lambda).max(1.0);
-    let (mut n0, mut v0) = integer_concave_max(ln_term, 1.0, (2.0 * guess).ceil() + 10.0);
-    for n in [
-        guess.floor().max(1.0),
-        guess.ceil().max(1.0),
-        lambda.floor().max(1.0),
-    ] {
-        let v = ln_term(n);
-        if v > v0 {
-            (n0, v0) = (n, v);
-        }
-    }
-    loop {
-        let up = ln_term(n0 + 1.0);
-        if up > v0 {
-            (n0, v0) = (n0 + 1.0, up);
-            continue;
-        }
-        if n0 > 1.0 {
-            let down = ln_term(n0 - 1.0);
-            if down > v0 {
-                (n0, v0) = (n0 - 1.0, down);
-                continue;
-            }
-        }
-        break;
-    }
-    let (mut sum, mut sum_n) = (1.0, n0);
-    let mut n = n0 + 1.0;
-    loop {
-        let r = (ln_term(n) - v0).exp();
-        sum += r;
-        sum_n += r * n;
-        if r <= 1e-17 * sum {
-            break;
-        }
-        n += 1.0;
-    }
-    let mut n = n0 - 1.0;
-    while n >= 1.0 {
-        let r = (ln_term(n) - v0).exp();
-        sum += r;
-        sum_n += r * n;
-        if r <= 1e-17 * sum {
-            break;
-        }
-        n -= 1.0;
-    }
-    (
-        v0 + sum.ln(),
-        lambda + y / theta - (1.0 + alpha) * sum_n / sum,
-    )
+    let (alpha, theta) = (tweedie.severity().shape(), tweedie.severity().scale());
+    // λ + y/θ - (1 + α) E[N | y], with E[N | y] = λ + excess, so that λ
+    // (near 1e17 as p nears 2) cancels exactly.
+    let (ln_f, excess) = tweedie.ln_pdf_with_claim_excess(y);
+    (ln_f, y / theta - alpha * lambda - (1.0 + alpha) * excess)
 }
 
 impl LogisticCredibility {
@@ -2258,12 +2225,7 @@ impl Objective<'_> {
                     let n = self.prep.counts.as_ref().expect("a count panel")[i];
                     let scale = self.prep.exposure[i] * self.prep.period_mean[i];
                     let m = scale * mu;
-                    let ll = if n == 0.0 {
-                        -m
-                    } else {
-                        n * m.ln() - m - ln_gamma(n + 1.0)
-                    };
-                    (ll, w * (n / m - 1.0) * scale, 0.0)
+                    (ln_poisson_count(n, m), w * (n / m - 1.0) * scale, 0.0)
                 }
                 LikelihoodFamily::NegativeBinomial => {
                     let n = self.prep.counts.as_ref().expect("a count panel")[i];
@@ -2574,47 +2536,6 @@ fn minimize_box(obj: &Objective<'_>, x0: &[f64], tolerance: f64, max_iterations:
         iterations,
         gradient_norm: pg_norm,
     }
-}
-
-/// Half the Newton decrement, `½ gᵀ H⁻¹ g`, of the negative objective at
-/// the free parameters `x`, on the coordinates not held at a bound by the
-/// gradient: the local quadratic model's estimate of how far the objective
-/// can still fall from `x`. `None` when the Hessian there is not positive
-/// definite or the objective is not finite.
-fn newton_decrement(obj: &Objective<'_>, x: &[f64]) -> Option<f64> {
-    let k = x.len();
-    if k == 0 {
-        return Some(0.0);
-    }
-    let (lo, hi) = obj.free_bounds();
-    let mut g = vec![0.0; k];
-    if !obj.negative(x, Some(&mut g)).is_finite() {
-        return None;
-    }
-    let free: Vec<usize> = (0..k)
-        .filter(|&j| {
-            let at_lo = x[j] <= lo[j] + 1e-12 * (1.0 + lo[j].abs()) && g[j] > 0.0;
-            let at_hi = x[j] >= hi[j] - 1e-12 * (1.0 + hi[j].abs()) && g[j] < 0.0;
-            !(at_lo || at_hi)
-        })
-        .collect();
-    let m = free.len();
-    if m == 0 {
-        return Some(0.0);
-    }
-    let h = obj.hessian(x);
-    let mut hf = vec![0.0; m * m];
-    let mut gf = vec![0.0; m];
-    for (a, &i) in free.iter().enumerate() {
-        gf[a] = g[i];
-        for (b, &j) in free.iter().enumerate() {
-            hf[a * m + b] = h[i * k + j];
-        }
-    }
-    let l = cholesky(&hf, m)?;
-    let d = cholesky_solve(&l, &gf);
-    let decrement = 0.5 * dot(&gf, &d);
-    (decrement.is_finite() && decrement >= 0.0).then_some(decrement)
 }
 
 impl LogisticCredibility {
@@ -4162,18 +4083,17 @@ impl LogisticCredibilityFit {
     /// the threshold, then bisects; the end is the first crossing outwards,
     /// so a profile that crosses more than once is reported at its inner
     /// crossing. An end is open when the profile does not cross: on a
-    /// finite bound the end is the bound; on an unbounded side the search
-    /// stops at `|v - estimate| = 1e6 (1 + |estimate|)` and the end is
-    /// `±∞` (the data do not bound the parameter within that range). A
-    /// refit stopped early only bounds the profile from below: one at or
-    /// above the threshold shows its point inside; one below it is first
-    /// continued from where it stopped with at least 2,000 iterations (ten
-    /// times the model's limit), and if it still has not converged, as when
-    /// rounding in a log-likelihood of large cancelling terms stalls it, its
-    /// point counts as outside only when its log-likelihood plus its Newton
-    /// decrement `½ gᵀ H⁻¹ g` (the local quadratic estimate of the rise
-    /// left) is still below the threshold; otherwise the interval is
-    /// refused.
+    /// finite bound, however far, the search runs to the bound and the end
+    /// is the bound; on an unbounded side the search stops at
+    /// `|v - estimate| = 1e6 (1 + |estimate|)` and the end is `±∞` (the
+    /// data do not bound the parameter within that range). A refit stopped
+    /// early only bounds the profile from below: one at or above the
+    /// threshold shows its point inside; one below it is continued from
+    /// where it stopped with at least 2,000 iterations (ten times the
+    /// model's limit), and only a converged refit below the threshold puts
+    /// its point outside. If the continued refit has still not converged,
+    /// the interval is refused, since nothing then bounds how far the
+    /// profile could still rise there.
     ///
     /// `panel` must be the fit's training panel: the same lags, calendar
     /// normalisation and standardisation (training means, bands and period
@@ -4251,11 +4171,9 @@ impl LogisticCredibilityFit {
         let target = self.log_likelihood - crit;
         let mut evaluations = 0;
         // Profile log-likelihood at `v`, warm-started from `warm`: the best
-        // refit's value, its full parameter vector, and the most it could
-        // still rise: 0 for a converged refit, otherwise the Newton
-        // decrement at the point reached (infinite when the Hessian there is
-        // not positive definite).
-        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>, f64)> {
+        // refit's value, its full parameter vector, and whether it
+        // converged.
+        let mut profile = |v: f64, warm: &[f64]| -> Result<(f64, Vec<f64>, bool)> {
             let model = self.model.clone().fix(name, v);
             let obj = model.objective(panel)?;
             let mut best: Option<(f64, Vec<f64>, bool)> = None;
@@ -4291,30 +4209,21 @@ impl LogisticCredibilityFit {
                     "profile interval: no finite refit at {name} = {v}"
                 )));
             };
-            let slack = if converged {
-                0.0
-            } else {
-                let free_x: Vec<f64> = obj.free.iter().map(|&k| theta[k]).collect();
-                newton_decrement(&obj, &free_x).unwrap_or(f64::INFINITY)
-            };
-            Ok((ll, theta, slack))
+            Ok((ll, theta, converged))
         };
         // Whether a point lies outside the interval. A refit's value bounds
         // the profile from below, so one at or above the threshold is
-        // inside; one below it is outside when even its remaining rise
-        // (`slack`) leaves it below, and otherwise the crossing is not
-        // established.
-        let outside = |ll: f64, slack: f64, v: f64| -> Result<bool> {
-            if ll >= target {
-                return Ok(false);
-            }
-            if ll + slack < target {
-                return Ok(true);
+        // inside; one below it is outside only if it converged, and
+        // otherwise the crossing is not established.
+        let outside = |ll: f64, converged: bool, v: f64| -> Result<bool> {
+            if let Some(out) = profile_point_outside(ll, converged, target) {
+                return Ok(out);
             }
             Err(Error::Data(format!(
-                "profile interval: the refit with {name} = {v} did not converge (log-likelihood {ll}, \
-                 possible rise {slack:.3e}, threshold {target}), so whether the profile crosses there \
-                 is not established"
+                "profile interval: the refit with {name} = {v} did not converge even when continued \
+                 (log-likelihood {ll}, threshold {target}); a refit stopped early only bounds the \
+                 profile from below, so whether the profile crosses there is not established \
+                 (raise max_iterations or loosen the tolerance)"
             )))
         };
         let estimate = self.params[j];
@@ -4344,8 +4253,8 @@ impl LogisticCredibilityFit {
                 if hit_bound {
                     v = bound;
                 }
-                let (ll, theta, slack) = profile(v, &warm)?;
-                if outside(ll, slack, v)? {
+                let (ll, theta, converged) = profile(v, &warm)?;
+                if outside(ll, converged, v)? {
                     found = Some(v);
                     break;
                 }
@@ -4355,7 +4264,9 @@ impl LogisticCredibilityFit {
                     at_bound = true;
                     break;
                 }
-                if (inside - estimate).abs() >= reach {
+                // A finite bound is searched to the bound itself; only an
+                // unbounded side stops at `reach`.
+                if !finite && (inside - estimate).abs() >= reach {
                     break;
                 }
                 step *= 2.0;
@@ -4372,8 +4283,8 @@ impl LogisticCredibilityFit {
                             break;
                         }
                         let m = 0.5 * (a + b);
-                        let (ll, theta, slack) = profile(m, &warm)?;
-                        if outside(ll, slack, m)? {
+                        let (ll, theta, converged) = profile(m, &warm)?;
+                        if outside(ll, converged, m)? {
                             b = m;
                         } else {
                             a = m;
@@ -4401,6 +4312,23 @@ impl LogisticCredibilityFit {
             weighted: w_max - w_min > 1e-12 * w_max,
             evaluations,
         })
+    }
+}
+
+/// Whether a profile point at refit log-likelihood `ll` lies outside the
+/// interval whose threshold is `target`: a refit's value bounds the profile
+/// from below, so one at or above the threshold is inside whether or not it
+/// converged, and one below it is outside only when it converged. `None`
+/// when that is not established (a refit below the threshold that did not
+/// converge): no local estimate, such as a Newton decrement, bounds how far
+/// the profile could still rise there.
+fn profile_point_outside(ll: f64, converged: bool, target: f64) -> Option<bool> {
+    if ll >= target {
+        Some(false)
+    } else if converged {
+        Some(true)
+    } else {
+        None
     }
 }
 

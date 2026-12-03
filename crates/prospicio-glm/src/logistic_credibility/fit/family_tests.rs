@@ -184,8 +184,31 @@ fn gradients_match_finite_differences_for_every_family_and_dispersion() {
     }
 }
 
+/// The Tweedie series written out: `Σ_n Pois(n; λ) Gamma(y; nα, θ)` over
+/// every count to `n_max`, in the direct form, for Poisson means small
+/// enough that the direct form is exact to rounding.
+fn tweedie_series(y: f64, mu: f64, phi: f64, p: f64, n_max: u32) -> f64 {
+    let lambda = mu.powf(2.0 - p) / (phi * (2.0 - p));
+    let alpha = (2.0 - p) / (p - 1.0);
+    let theta = phi * (p - 1.0) * mu.powf(p - 1.0);
+    let terms: Vec<f64> = (1..=n_max)
+        .map(|n| {
+            let n = f64::from(n);
+            n * lambda.ln() - lambda - ln_gamma(n + 1.0) + (n * alpha - 1.0) * y.ln()
+                - y / theta
+                - ln_gamma(n * alpha)
+                - n * alpha * theta.ln()
+        })
+        .collect();
+    let top = terms.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+    top + terms.iter().map(|t| (t - top).exp()).sum::<f64>().ln()
+}
+
 #[test]
-fn the_tweedie_series_matches_prospicio_prob_and_its_dispersion_score_its_difference() {
+fn the_tweedie_density_matches_its_series_and_its_dispersion_score_its_difference() {
+    // Poisson means from 0.6 to 5000, and 9e16 at the largest double
+    // below 2, where the density is the gamma limit's to within about α.
+    let near_two = 2.0 - 2f64.powi(-52);
     for &(y, mu, phi, p) in &[
         (0.0, 0.7, 0.3, 1.5),
         (0.4, 0.7, 0.3, 1.5),
@@ -193,9 +216,20 @@ fn the_tweedie_series_matches_prospicio_prob_and_its_dispersion_score_its_differ
         (0.01, 1.3, 2.0, 1.8),
         (1.0, 1.0, 0.02, 1.99),
         (7.0, 0.5, 1.0, 1.05),
+        (1.2, 1.0, 0.05, 1.996),
+        (0.8, 1.0, 0.05, near_two),
     ] {
         let (ll, d) = tweedie_ln_density(y, mu, phi, p);
-        let reference = Tweedie::new(mu, phi, p).unwrap().ln_pdf(y);
+        let lambda = mu.powf(2.0 - p) / (phi * (2.0 - p));
+        let reference = if y == 0.0 {
+            -lambda
+        } else if lambda < 1e4 {
+            tweedie_series(y, mu, phi, p, 40_000)
+        } else {
+            let alpha = (2.0 - p) / (p - 1.0);
+            let theta = phi * (p - 1.0) * mu.powf(p - 1.0);
+            Gamma::new(lambda * alpha, theta).unwrap().ln_pdf(y)
+        };
         assert!(
             (ll - reference).abs() <= 1e-10 * (1.0 + reference.abs()),
             "y {y} mu {mu} phi {phi} p {p}: {ll} against {reference}"
@@ -209,6 +243,52 @@ fn the_tweedie_series_matches_prospicio_prob_and_its_dispersion_score_its_differ
             "y {y} mu {mu} phi {phi} p {p}: score {d} against {fd}"
         );
     }
+}
+
+#[test]
+fn a_profile_point_below_the_threshold_is_outside_only_when_its_refit_converged() {
+    // A refit bounds the profile from below: at or above the threshold its
+    // point is inside either way; below it, only a converged refit places
+    // the point outside, and an unconverged one leaves it undecided (a
+    // Newton decrement is no bound on the rise left: for one Poisson count
+    // of 1 at mean 100 it gives 49.005 where the rise is 94.39).
+    assert_eq!(profile_point_outside(-1.0, false, -2.0), Some(false));
+    assert_eq!(profile_point_outside(-2.0, false, -2.0), Some(false));
+    assert_eq!(profile_point_outside(-3.0, true, -2.0), Some(true));
+    assert_eq!(profile_point_outside(-3.0, false, -2.0), None);
+    let (n, m) = (1.0f64, 100.0f64);
+    let rise = ln_poisson_count(n, n) - ln_poisson_count(n, m);
+    assert!((rise - 94.394_829).abs() < 1e-5, "{rise}");
+    // In η = ln m: gradient n - m, Hessian m, so ½ g² / H = (n - m)² / 2m.
+    let half_decrement = (n - m).powi(2) / (2.0 * m);
+    assert!((half_decrement - 49.005).abs() < 1e-12);
+    assert!(half_decrement < rise);
+}
+
+#[test]
+fn poisson_counts_keep_their_precision_in_loaders_form() {
+    for (n, m) in [
+        (1.0, 0.3),
+        (3.0, 3.0),
+        (17.0, 12.5),
+        (10_000.0, 9_990.0),
+        (10_000.0, 10_000.0),
+    ] {
+        let direct = n * f64::ln(m) - m - ln_gamma(n + 1.0);
+        let got = ln_poisson_count(n, m);
+        // The direct form carries rounding of about 1e-16 of its largest
+        // term, n ln m.
+        let tolerance = 1e-14 * (1.0 + n * f64::ln(m).abs());
+        assert!(
+            (got - direct).abs() <= tolerance,
+            "{n} {m}: {got} against {direct}"
+        );
+    }
+    assert_eq!(ln_poisson_count(0.0, 2.5), -2.5);
+    // At n = m = 10000 the probability is 1 / sqrt(2π n) to O(1 / n).
+    let at_mode = ln_poisson_count(10_000.0, 10_000.0);
+    let stirling = -0.5 * (2.0 * std::f64::consts::PI * 10_000.0).ln() - 1.0 / 120_000.0;
+    assert!((at_mode - stirling).abs() < 1e-12, "{at_mode}");
 }
 
 #[test]

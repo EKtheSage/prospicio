@@ -97,3 +97,58 @@ near_abs(survival(y, 1), 1 - 0.52974271847, 1e-10)
 near_abs(cdf(y, 100), 1, 1e-12)
 near(quantile(y, 0.975), 1.4835426568, 1e-9)
 near(quantile(y, 0.025), 0.6108259554, 1e-9)
+
+# Finite bounds far beyond the unbounded search's reach are the ends.
+far <- logistic_credibility(flat, complement = "fixed", z_features = "intercept",
+                            decay_features = NULL, weight_exponent = 0,
+                            fixed = c(z.intercept = 0),
+                            bounds = list(log_shape = c(-Inf, Inf), log_shape_slope = c(-1e9, 1e9)),
+                            fixed_complement = rep(1, flat$n_rows), dispersion = "by_exposure")
+iv <- logistic_credibility_profile(far, flat, "log_shape.log_exposure")
+stopifnot(iv$lower_open, iv$upper_open, iv$lower == -1e9, iv$upper == 1e9)
+
+# A Poisson complement slope with counts equal to exposures 1, 10000, 1, 10000:
+# refits that stalled on rounding gave [-0.8692, 0.5638]. The lower end is
+# where a refit with the slope fixed drops the log-likelihood by half the
+# chi-square quantile; the upper side stays above it up to the bound 1.
+four <- experience_panel(c("a", "b", "c", "d"), rep(2000, 4), c(1, 1e4, 1, 1e4),
+                         c(1, 1e4, 1, 1e4), rep(TRUE, 4), input = "count")
+poisson_fit <- function(more = NULL) {
+  logistic_credibility(four, family = "poisson", z_features = "intercept",
+                       decay_features = NULL, fixed = c(z.intercept = 0, more), n_starts = 1)
+}
+top <- poisson_fit()
+iv <- logistic_credibility_profile(top, four, "complement.log_exposure")
+stopifnot(!iv$lower_open, iv$upper_open, iv$upper == 1)
+near_abs(iv$lower, -0.651005, 1e-5)
+drop_at <- function(v) {
+  refit <- poisson_fit(c(complement.log_exposure = v))
+  stopifnot(refit$converged)
+  top$log_likelihood - refit$log_likelihood
+}
+near_abs(drop_at(iv$lower), half_chi2, 1e-5)
+stopifnot(drop_at(-0.8692) > half_chi2 + 2, drop_at(1) < half_chi2 - 0.1)
+
+# Dispersion 20 at 1 - 1e-5 from 2: a 2.5% quantile near 1e-31 (reference:
+# validation/scripts/tweedie_large_lambda.py, part 2).
+for (case in list(c(1.99999, 1.0353067177e-31), c(1.9999, 8.1449510630e-32))) {
+  y <- tweedie(1, 20, case[1])
+  q <- quantile(y, 0.025)
+  near(q, case[2], 1e-8)
+  near_abs(cdf(y, q), 0.025, 1e-12)
+}
+
+# The largest double below 2 (lambda = 9e16): the gamma limit, to about alpha.
+for (k in c(52, 45, 40)) {
+  p <- 2 - 2^-k
+  y <- tweedie(1, 0.05, p)
+  lam <- 1 / (0.05 * (2 - p))
+  shape <- lam * (2 - p) / (p - 1)
+  scale <- 0.05 * (p - 1)
+  for (x in c(0.05, 0.5, 1, 1.5, 5)) {
+    near(cdf(y, x), pgamma(x, shape, scale = scale), 1e-8, 1e-11)
+    near(survival(y, x), pgamma(x, shape, scale = scale, lower.tail = FALSE), 1e-8, 1e-11)
+    near_abs(log_density(y, x), dgamma(x, shape, scale = scale, log = TRUE), 1e-9)
+  }
+  for (level in c(0.025, 0.5, 0.975)) near(quantile(y, level), qgamma(level, shape, scale = scale), 1e-9)
+}

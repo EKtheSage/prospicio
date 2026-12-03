@@ -153,6 +153,27 @@ fn logistic_credibility_profile_is_open_where_the_data_do_not_bound_the_paramete
         .unwrap();
     assert!(iv.lower_open && iv.upper_open, "{iv:?}");
     assert_eq!((iv.lower, iv.upper), (-3.0, 3.0));
+    // Bounds far beyond the search's reach for an unbounded side
+    // (`1e6 (1 + |estimate|)`) are still the ends: the search runs to them
+    // (it returned ±∞).
+    let mut far = gamma_model(n, Dispersion::ByExposure);
+    far.bounds.log_shape_slope = (-1e9, 1e9);
+    let fit = far.fit(&panel).unwrap();
+    let iv = fit
+        .profile_interval(&panel, "log_shape.log_exposure", 0.95)
+        .unwrap();
+    assert!(iv.lower_open && iv.upper_open, "{iv:?}");
+    assert_eq!((iv.lower, iv.upper), (-1e9, 1e9));
+    // One side bounded, the other not.
+    let mut half = gamma_model(n, Dispersion::ByExposure);
+    half.bounds.log_shape_slope = (-1e9, f64::INFINITY);
+    let iv = half
+        .fit(&panel)
+        .unwrap()
+        .profile_interval(&panel, "log_shape.log_exposure", 0.95)
+        .unwrap();
+    assert!(iv.lower_open && iv.upper_open, "{iv:?}");
+    assert_eq!((iv.lower, iv.upper), (-1e9, f64::INFINITY));
 }
 
 #[test]
@@ -161,7 +182,12 @@ fn logistic_credibility_profile_continues_refits_stopped_early() {
     // 10000; the Poisson with the default log-linear complement and no
     // decay. One Newton iteration per refit stopped the constrained refits
     // short and gave [-0.1768, 0.1768]; the profile now continues them and
-    // matches the fit with the default 200 iterations.
+    // matches the fit with the default 200 iterations. That interval was
+    // [-0.8692, 0.5638] while the Poisson log-likelihood summed terms of
+    // about 1e5 to a few units: rounding of about 1e-11 stalled the refits
+    // short of a converged optimum. In Loader's form they converge, and the
+    // interval agrees with a golden-section search over the one free
+    // parameter written out below.
     let accounts: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
     let exposure = [1.0, 10000.0, 1.0, 10000.0];
     let panel = ExperiencePanel::new(
@@ -184,6 +210,35 @@ fn logistic_credibility_profile_continues_refits_stopped_early() {
     assert!(reference.converged());
     let name = "complement.log_exposure";
     let want = reference.profile_interval(&panel, name, 0.95).unwrap();
+    // The profile at v: the complement intercept maximised by golden
+    // section over [-5, 5], from the log-likelihood at given parameters.
+    let profile = |v: f64| {
+        let ll = |c0: f64| model.log_likelihood(&panel, &[c0, v, 0.0]).unwrap();
+        let (mut a, mut b) = (-5.0f64, 5.0f64);
+        let g = 0.5 * (5f64.sqrt() - 1.0);
+        for _ in 0..200 {
+            let (m1, m2) = (b - g * (b - a), a + g * (b - a));
+            if ll(m1) < ll(m2) {
+                a = m1;
+            } else {
+                b = m2;
+            }
+        }
+        ll(0.5 * (a + b))
+    };
+    assert_eq!(
+        reference.names(),
+        ["complement.intercept", "complement.log_exposure", "z.intercept"]
+    );
+    let target = reference.log_likelihood() - HALF_CHI2_95;
+    assert!(!want.lower_open && want.upper_open, "{want:?}");
+    assert!((want.lower + 0.651005).abs() < 1e-5, "{want:?}");
+    assert!((profile(want.lower) - target).abs() < 1e-5);
+    // The lower end the stalled refits gave lies outside, by 2.08.
+    assert!(profile(-0.8692) < target - 2.0);
+    // Open at the default bound 1: the profile is still above the threshold.
+    assert_eq!(want.upper, 1.0);
+    assert!(profile(1.0) > target + 0.1);
     let mut short = model.clone();
     short.max_iterations = 1;
     let fit = short.fit(&panel).unwrap();
@@ -261,8 +316,7 @@ fn logistic_credibility_tweedie_predictive_near_power_2_matches_an_independent_m
     // compound Poisson has λ = 2e7 claims, beyond the old summation cap,
     // whose distribution function and survival function were both 0 there.
     // The reference quantiles are an independent mode-centred Poisson
-    // mixture (validation/scripts/tweedie_large_lambda.py). Four rows,
-    // since each costs O(√λ) gamma evaluations per distribution function.
+    // mixture (validation/scripts/tweedie_large_lambda.py).
     let panel = one_period_panel_of(4, std::f64::consts::E);
     let n = panel.n_rows();
     let power = 1.999_999;
@@ -288,4 +342,45 @@ fn logistic_credibility_tweedie_predictive_near_power_2_matches_an_independent_m
         .coverage(&panel, &vec![true; n], 0.95, Some(&ones))
         .unwrap();
     assert_eq!(cov.covered, 0);
+
+    // Dispersion 20 at 1 - 1e-5 from 2: the 2.5% quantile is 1.0353e-31,
+    // where a search from a linear bracket stopped at 2.9e-16, and the
+    // largest double below 2 (λ = 9e16, where a floating-point claim count
+    // no longer moves by 1), against the gamma limit. Same reference script.
+    for (power, log_shape, quantiles) in [
+        (
+            1.99999,
+            -(20f64.ln()),
+            [1.0353067177e-31, 1.1138510905e-05, 1.1343516543e+01],
+        ),
+        (
+            2.0 - 2f64.powi(-52),
+            20f64.ln(),
+            [0.61082597927, 0.983383621165, 1.48354267858],
+        ),
+    ] {
+        let fit = gamma_model(n, Dispersion::Constant)
+            .family(LikelihoodFamily::Tweedie { power })
+            .fix("log_shape", log_shape)
+            .fit(&panel)
+            .unwrap();
+        let p = fit.predictive(&panel, 0.95, Some(&ones)).unwrap();
+        let q = fit
+            .predictive_quantiles(&panel, &[0.025, 0.5, 0.975], Some(&ones))
+            .unwrap();
+        for i in 0..n {
+            assert!((p.lower[i] / quantiles[0] - 1.0).abs() < 1e-8, "{power}: {:e}", p.lower[i]);
+            assert!((p.upper[i] / quantiles[2] - 1.0).abs() < 1e-9, "{power}: {}", p.upper[i]);
+            for (k, want) in quantiles.iter().enumerate() {
+                let got = q[3 * i + k];
+                assert!((got / want - 1.0).abs() < 1e-8, "{power}: q{k} {got:e} against {want:e}");
+            }
+        }
+        // At dispersion 20 the ratios 0.5 and 1.5 lie inside the interval;
+        // at 1/20 outside it.
+        let cov = fit
+            .coverage(&panel, &vec![true; n], 0.95, Some(&ones))
+            .unwrap();
+        assert_eq!(cov.covered, if power < 1.999999 { n } else { 0 }, "{power}");
+    }
 }

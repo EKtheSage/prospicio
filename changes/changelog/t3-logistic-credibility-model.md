@@ -24,7 +24,11 @@
   10 million expected claims, as at mean 1, dispersion 0.05 and power
   1.999999) gave a distribution and survival function of 0 and a quantile
   that never returned. Above a Poisson mean of 1,000 the mixture is now
-  summed from its mode with saddle-point Poisson weights and the quantile
-  is a root search from a bounded bracket; smaller means are unchanged.
-  Rust `prospicio_prob::Tweedie`, Python `prospicio.distributions.Tweedie`,
-  R `tweedie()` (#1235).
+  summed from its mode with saddle-point Poisson weights, above 1e6 by a
+  quadrature over real claim counts (so the largest power below 2 works),
+  and the quantile is a root search from a bounded bracket, in log scale
+  for lower quantiles near 0 (the 2.5% quantile at mean 1, dispersion 20,
+  power 1.99999 is 1.04e-31, not 2.9e-16); smaller means are unchanged.
+  Means and dispersions whose Poisson mean exceeds about 1e28 are refused.
+  Rust `prospicio_prob::Tweedie` (and `Tweedie::ln_pdf_with_claim_excess`),
+  Python `prospicio.distributions.Tweedie`, R `tweedie()` (#1235).

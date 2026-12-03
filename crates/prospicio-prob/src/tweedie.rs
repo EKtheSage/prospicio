@@ -2,8 +2,8 @@
 //! gamma severities.
 
 use prospicio_core::{Error, Result};
-use prospicio_math::roots::{bisect, illinois};
-use prospicio_math::special::ln_gamma;
+use prospicio_math::roots::bisect;
+use prospicio_math::special::{ln_gamma, trigamma};
 
 use crate::distribution::{Distribution, check_probability};
 use crate::gamma::Gamma;
@@ -34,26 +34,50 @@ use crate::severity::Severity;
 /// # Numerical regimes
 ///
 /// With `λ ≤ 1000` the Poisson-weighted sums run from `n = 1` upwards past
-/// the Poisson mode, with weights `exp(n ln λ - λ - ln n!)`. Above that,
-/// as when the power nears 2 (`λ = 2e7` at `μ = 1`, `φ = 1/20`,
-/// `p = 1 - 1e-6`), that form loses about `λ ε` to cancellation and
-/// underflows away from the mode, and summing from `n = 1` costs `O(λ)`
-/// gamma evaluations: the sums instead start at the Poisson mode and walk
-/// outwards in each direction until the terms, past their largest, fall
-/// below `1e-17` of the sum (or the Poisson weight underflows), with the
-/// weights in Loader's (2000) saddle-point form
-/// `-½ ln(2π n) - stirlerr(n) - bd0(n, λ)`, accurate to a few units of
-/// `1e-11` in their logarithm at `λ = 2e7`. A call then costs `O(√λ)`
-/// gamma evaluations, and the distribution function, the survival
-/// function and their quantiles agree with an independent SciPy sum over
-/// `±40` Poisson standard deviations (`validation/scripts/tweedie_large_lambda.py`)
-/// to `1e-10` from `p = 1.5` to `p = 1 - 1e-6`. The density keeps its
-/// series in either regime. The quantile's search for an upper bracket
-/// doubles at most 2,000 times and fails rather than looping when no
-/// finite bound is found; above `λ = 1000` the quantile is the Illinois
-/// root of the distribution (or survival) function from a bracket of four
-/// standard deviations about the mean, about ten evaluations where
-/// bisection takes fifty.
+/// the Poisson mode, with weights `exp(n ln λ - λ - ln n!)`. Above that, as
+/// when the power nears 2 (`λ = 2e7` at `μ = 1`, `φ = 1/20`, `p = 1 - 1e-6`;
+/// `9e16` at the largest double below 2), that form loses about `λ ε` to
+/// cancellation and underflows away from the mode: the weights are taken in
+/// Loader's (2000) saddle-point form `-½ ln(2π n) - stirlerr(n) - bd0(n, λ)`
+/// and the sums start at the Poisson mode and walk outwards in each
+/// direction until the terms, past their largest, fall below `1e-17` of the
+/// sum (or the Poisson weight underflows).
+///
+/// - For `1000 < λ ≤ 1e6` the walk takes every count, about `18 √λ` terms.
+/// - Above `1e6` a floating-point count stops moving by 1 near `9e15`, and
+///   every count would cost `O(√λ)` gamma evaluations, so the sums over `n`
+///   become trapezoidal sums of the integral over real `n` on a grid of
+///   power-of-two step between `s / 32` and `s / 16`,
+///   `s = min(√λ, √(λ / (1 + 2α)))` the scale over which the terms change
+///   (every grid point exact in floating point). Poisson summation bounds
+///   both the gap between the integer sum and the integral and the rule's
+///   error by about `exp(-2π² 256)`, and a call takes a few hundred terms.
+/// - The density finds its terms' peak and width by ternary search and
+///   curvature, sums every count below a width of 32 and integrates on such
+///   a grid above it, and returns `E[N | Y = y] - λ` with it for scores.
+/// - The constructor refuses what these cannot resolve: a Poisson mean
+///   beyond about `1e28` (the grid's points would no longer be exact) and a
+///   power so close to 1 for the mean and dispersion that `s < 32` while
+///   `λ > 1e10` (every count needed, more than two million terms).
+///
+/// Quantiles are roots of the distribution (or, in the upper half, the
+/// survival) function. With `λ ≤ 1000` they are bisected from 0 to a
+/// bracket doubled at most 2,000 times. Above it they use the Illinois
+/// method with a bisection step whenever the secant stalls on an end, from
+/// a bracket four standard deviations about the mean; when the lower end
+/// would not be positive the search runs in `ln y`, down to the smallest
+/// positive double, so a 2.5% quantile near `1e-31` (mean 1, dispersion 20,
+/// power 1.99999) keeps its relative precision.
+///
+/// Accuracy is checked against independent SciPy computations
+/// (`validation/scripts/tweedie_large_lambda.py`): a sum over every count
+/// within 40 Poisson standard deviations of the mode, from `p = 1.5` to
+/// `1 - 1e-8` from 2, within `1e-10`; the dispersion-20 lower tail, within
+/// `1e-11` and quantiles to `1e-8` relative; and, at `p = 2 - 2^-40` to
+/// `2 - 2^-52`, the gamma limit `Gamma(λα, θ)`, which the mixture meets to
+/// within about `α ≤ 1e-12`, within `1e-11` absolute, `1e-8` relative in
+/// the tails, `1e-9` in log density and quantiles. The quadrature agrees
+/// with the sum over every count to `1e-11` relative where both run.
 ///
 /// # Example
 ///
@@ -90,15 +114,44 @@ impl Tweedie {
             });
         }
         let lambda = mean.powf(2.0 - power) / (dispersion * (2.0 - power));
+        if !lambda.is_finite() {
+            return Err(Error::InvalidParameter {
+                name: "power",
+                value: power,
+                reason: "gives an infinite Poisson mean λ = μ^(2-p) / (φ (2-p)) for this mean and dispersion",
+            });
+        }
         let shape = (2.0 - power) / (power - 1.0);
         let scale = dispersion * (power - 1.0) * mean.powf(power - 1.0);
-        Ok(Self {
+        let tweedie = Self {
             mean,
             dispersion,
             power,
             lambda,
             severity: Gamma::new(shape, scale)?,
-        })
+        };
+        if lambda > QUADRATURE_LAMBDA {
+            match tweedie.quadrature_step() {
+                None if lambda > MAX_WALK_LAMBDA => {
+                    return Err(Error::InvalidParameter {
+                        name: "power",
+                        value: power,
+                        reason: "is so close to 1 for this mean and dispersion that the gamma severities are nearly degenerate \
+                                 and the sums over the claim count would need more than ten million terms",
+                    });
+                }
+                Some(h) if lambda + 64.0 * lambda.sqrt() >= 2f64.powi(52) * h => {
+                    return Err(Error::InvalidParameter {
+                        name: "power",
+                        value: power,
+                        reason: "gives a Poisson mean λ beyond about 1e28, where the claim-count quadrature cannot resolve \
+                                 the Poisson spread in double precision",
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(tweedie)
     }
 
     /// The Tweedie equal to a Poisson(`lambda`) number of
@@ -258,11 +311,35 @@ impl Tweedie {
     /// assert!((y.ln_pdf(2.0) - (-3.0 + f64::ln(series))).abs() < 1e-13);
     /// ```
     pub fn ln_pdf(&self, y: f64) -> f64 {
+        self.ln_pdf_with_claim_excess(y).0
+    }
+
+    /// The log density at `y` (as [`Tweedie::ln_pdf`]) and the expected
+    /// number of claims given the total in excess of its prior mean,
+    /// `E[N | Y = y] - λ`: the series' terms' mean claim count, which gives
+    /// the density's derivatives in its parameters (a GLM score). It is
+    /// returned as an excess because `λ` can be near `1e17` while the excess
+    /// is a few units, which a difference of the two would lose. At `y = 0`,
+    /// `(-λ, -λ)`; below 0, `(-inf, NaN)`.
+    ///
+    /// ```
+    /// use prospicio_prob::Tweedie;
+    ///
+    /// let y = Tweedie::new(10.0, 2.0, 1.4).unwrap();
+    /// let (ln_f, excess) = y.ln_pdf_with_claim_excess(12.0);
+    /// assert_eq!(ln_f, y.ln_pdf(12.0));
+    /// // Above the mean, more claims than the prior's λ are expected.
+    /// assert!(excess > 0.0 && excess < y.lambda());
+    /// ```
+    pub fn ln_pdf_with_claim_excess(&self, y: f64) -> (f64, f64) {
         if y < 0.0 || y.is_nan() {
-            return f64::NEG_INFINITY;
+            return (f64::NEG_INFINITY, f64::NAN);
         }
         if y == 0.0 {
-            return -self.lambda;
+            return (-self.lambda, -self.lambda);
+        }
+        if self.lambda > LARGE_LAMBDA {
+            return self.ln_pdf_large_lambda(y);
         }
         // ln of term n: ln Pois(n; λ) + ln Gamma(nα, θ).pdf(y). Terms rise to
         // a maximum and fall; sum them relative to the largest.
@@ -302,11 +379,12 @@ impl Tweedie {
             }
         };
         let (n0, v0) = peak;
-        let mut sum = 1.0;
+        let (mut sum, mut sum_n) = (1.0, n0 - self.lambda);
         let mut n = n0 + 1.0;
         loop {
             let r = (ln_term(n) - v0).exp();
             sum += r;
+            sum_n += r * (n - self.lambda);
             if r <= 1e-17 * sum {
                 break;
             }
@@ -316,12 +394,81 @@ impl Tweedie {
         while n >= 1.0 {
             let r = (ln_term(n) - v0).exp();
             sum += r;
+            sum_n += r * (n - self.lambda);
             if r <= 1e-17 * sum {
                 break;
             }
             n -= 1.0;
         }
-        v0 + sum.ln()
+        (v0 + sum.ln(), sum_n / sum)
+    }
+
+    /// The density above `λ = LARGE_LAMBDA`. Term `n` of the series is
+    /// `ln Pois(n; λ) + ln(nα / y) + ln Pois(nα; y / θ)` (the gamma density
+    /// as a Poisson probability of a real count), each in Loader's form, so
+    /// nothing cancels at large `n`. The terms are log-concave in `n`; the
+    /// peak `n₀` is found by ternary search on the real line and the width
+    /// `w = (ψ'(n₀ + 1) + α² ψ'(n₀ α))^(-1/2)` from their curvature there.
+    /// Below `w = 32` the series is summed over every count from the peak
+    /// outwards. Above it the sum over the integers equals the integral of
+    /// the terms over `n` to within about `exp(-2π² w²)` (Poisson
+    /// summation: the terms are analytic and Gaussian-like with width `w`),
+    /// and the integral is taken by the trapezoidal rule on a grid of
+    /// power-of-two step `h` between `w / 32` and `w / 16`, whose error is
+    /// about `exp(-2π² (w / h)²)`, below `1e-100`; every grid point is exact
+    /// in floating point. Where even that grid cannot be represented
+    /// (`n₀` beyond about `1e28`), the Laplace approximation, exact to
+    /// `O(1 / w²)`, is used.
+    fn ln_pdf_large_lambda(&self, y: f64) -> (f64, f64) {
+        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
+        let (x, ln_y) = (y / theta, y.ln());
+        let ln_term = |n: f64| {
+            ln_poisson_pmf(n, self.lambda) + (n * alpha).ln() - ln_y + ln_poisson_pmf(n * alpha, x)
+        };
+        let guess = (y / (alpha * theta)).max(self.lambda).max(1.0);
+        let (n0, v0) = real_concave_max(ln_term, 1.0, 4.0 * guess + 10.0);
+        let curvature = trigamma(n0 + 1.0) + alpha * alpha * trigamma(n0 * alpha);
+        let width = curvature.sqrt().recip();
+        let (centre, step) = if width < 32.0 {
+            (n0.round().max(1.0), 1.0)
+        } else {
+            let h = pow2_floor(width / 16.0);
+            if n0 + 64.0 * width >= 2f64.powi(52) * h {
+                return (
+                    v0 + 0.5 * (2.0 * std::f64::consts::PI / curvature).ln(),
+                    n0 - self.lambda,
+                );
+            }
+            ((n0 / h).round() * h, h)
+        };
+        let v_ref = ln_term(centre);
+        // Offsets from λ, exact on the grid: `centre - λ` is exact for
+        // nearby doubles, and `k step` is a multiple of a power of two.
+        let offset = centre - self.lambda;
+        let (mut sum, mut sum_n) = (1.0, offset);
+        let mut terms = 0usize;
+        for dir in [1.0, -1.0] {
+            let (mut k, mut previous) = (1.0, 1.0);
+            loop {
+                let n = centre + dir * k * step;
+                if n < 1.0 {
+                    break;
+                }
+                terms += 1;
+                if terms > MAX_TERMS {
+                    return (f64::NAN, f64::NAN);
+                }
+                let r = (ln_term(n) - v_ref).exp();
+                sum += r;
+                sum_n += r * (offset + dir * k * step);
+                if r <= previous && r <= 1e-17 * sum {
+                    break;
+                }
+                previous = r;
+                k += 1.0;
+            }
+        }
+        (v_ref + (step * sum).ln(), sum_n / sum)
     }
 
     /// `Σ_{n≥1} Pois(n; λ) g(Gamma(nα, θ))` for a `g` that grows with `n`
@@ -331,7 +478,12 @@ impl Tweedie {
     /// ([`Tweedie::poisson_sum_from_mode`]).
     fn poisson_sum(&self, beyond: f64, mut g: impl FnMut(&Gamma) -> f64) -> f64 {
         if self.lambda > LARGE_LAMBDA {
-            return self.poisson_sum_from_mode(g);
+            let step = if self.lambda > QUADRATURE_LAMBDA {
+                self.quadrature_step().unwrap_or(1.0)
+            } else {
+                1.0
+            };
+            return self.poisson_sum_from_mode(step, g);
         }
         let (alpha, theta) = (self.severity.shape(), self.severity.scale());
         let ln_lambda = self.lambda.ln();
@@ -359,7 +511,12 @@ impl Tweedie {
     /// `1e-17` of the sum, or when the weight underflows (every further
     /// weight in that direction is smaller). A term that is 0 while the sum
     /// is still 0 (a tail underflowing at the mode) does not stop the walk.
-    fn poisson_sum_from_mode(&self, mut g: impl FnMut(&Gamma) -> f64) -> f64 {
+    /// With `step = 1` it is the sum over every count; with a larger power
+    /// of two (from [`Tweedie::quadrature_step`]) it is the trapezoidal
+    /// rule for the integral over real `n`, on grid points that are exact
+    /// in floating point. More than `MAX_TERMS` terms give NaN rather than
+    /// a value.
+    fn poisson_sum_from_mode(&self, step: f64, mut g: impl FnMut(&Gamma) -> f64) -> f64 {
         let (alpha, theta) = (self.severity.shape(), self.severity.scale());
         let mut term = |n: f64| -> (f64, f64) {
             let w = ln_poisson_pmf(n, self.lambda).exp();
@@ -369,30 +526,71 @@ impl Tweedie {
             let gamma = Gamma::new(n * alpha, theta).expect("valid shape and scale");
             (w * g(&gamma), w)
         };
-        let mode = self.lambda.floor().max(1.0);
+        let mode = if step == 1.0 {
+            self.lambda.floor().max(1.0)
+        } else {
+            (self.lambda / step).round() * step
+        };
         let (first, _) = term(mode);
         let mut sum = first;
+        let mut terms = 0usize;
         for dir in [1.0, -1.0] {
-            let (mut n, mut previous) = (mode + dir, first);
-            while n >= 1.0 {
+            let (mut k, mut previous) = (1.0, first);
+            loop {
+                let n = mode + dir * k * step;
+                if n < 1.0 {
+                    break;
+                }
+                terms += 1;
+                if terms > MAX_TERMS {
+                    return f64::NAN;
+                }
                 let (t, w) = term(n);
                 sum += t;
                 if w == 0.0 || (sum > 0.0 && t <= previous && t <= 1e-17 * sum) {
                     break;
                 }
                 previous = t;
-                n += dir;
+                k += 1.0;
             }
         }
-        sum
+        step * sum
+    }
+
+    /// The step of the claim-count quadrature above `QUADRATURE_LAMBDA`: a
+    /// power of two between `1/32` and `1/16` of the scale
+    /// `s = min(√λ, √(λ / (1 + 2α)))` over which the terms `w_n g_n` change
+    /// near the Poisson mode (the Poisson's standard deviation, and the
+    /// claim-count width `√(n / α)` of a gamma distribution or density in
+    /// its shape `nα`), or `None` when `s < 32` and the sum runs over every
+    /// count. With `s ≥ 32` the sum over the integers equals the integral
+    /// over real `n` to within about `exp(-2π² s²)` and the trapezoidal rule
+    /// at step `h` has error about `exp(-2π² (s / h)²)`, both below
+    /// `1e-100` (Poisson summation; the terms are analytic and
+    /// Gaussian-like). Terms far from the mode, where a tail probability
+    /// could change faster, carry Poisson weights below `e^(-0.4 λ)`, which
+    /// underflow above `QUADRATURE_LAMBDA`.
+    fn quadrature_step(&self) -> Option<f64> {
+        let alpha = self.severity.shape();
+        let s = self
+            .lambda
+            .sqrt()
+            .min((self.lambda / (1.0 + 2.0 * alpha)).sqrt());
+        (s >= 32.0).then(|| pow2_floor(s / 16.0))
     }
 
     /// The quantile above `λ = LARGE_LAMBDA`, where each distribution
-    /// function costs `O(√λ)` gamma evaluations: the root of `F(y) - p` (or
-    /// of `1 - p - S(y)` in the upper half, keeping the tail's precision)
-    /// by the Illinois method, from a bracket four standard deviations
-    /// either side of the mean (0 below when that is not below the root;
-    /// above, doubled at most 2,000 times).
+    /// function costs many gamma evaluations: the root of `F(y) - p` (or of
+    /// `1 - p - S(y)` in the upper half, keeping the tail's precision) by
+    /// the Illinois method, from a bracket four standard deviations either
+    /// side of the mean (above, doubled at most 2,000 times). When the
+    /// lower end of that bracket is not above 0 or not below the root, the
+    /// root lies in `(0, hi]` and may be far smaller than the mean (with
+    /// severity shapes near 0, the 2.5% quantile of mean 1, dispersion 20,
+    /// power 1.99999 is about `1e-31`), so the search runs in `t = ln y`,
+    /// stepping the lower end down until it is below the root, at most to
+    /// the smallest positive double, which is returned when even it is not
+    /// below the root.
     fn quantile_large_lambda(&self, p: f64) -> Result<f64> {
         let f = |y: f64| {
             if p <= 0.5 {
@@ -402,14 +600,7 @@ impl Tweedie {
             }
         };
         let sd = self.variance().sqrt();
-        let (mut lo, mut hi) = ((self.mean - 4.0 * sd).max(0.0), self.mean + 4.0 * sd);
-        let mut f_lo = f(lo);
-        if f_lo > 0.0 {
-            // At 0 both forms equal `e^(-λ) - p < 0`, since `p` lies above
-            // the atom here.
-            lo = 0.0;
-            f_lo = f(0.0);
-        }
+        let mut hi = self.mean + 4.0 * sd;
         let mut f_hi = f(hi);
         let mut doublings = 0;
         while f_hi < 0.0 {
@@ -424,13 +615,34 @@ impl Tweedie {
             }
             f_hi = f(hi);
         }
-        if f_lo == 0.0 {
-            return Ok(lo);
-        }
         if f_hi == 0.0 {
             return Ok(hi);
         }
-        Ok(illinois(lo, hi, f_lo, f_hi, f))
+        let lo = self.mean - 4.0 * sd;
+        if lo > 0.0 && lo < hi {
+            let f_lo = f(lo);
+            if f_lo == 0.0 {
+                return Ok(lo);
+            }
+            if f_lo < 0.0 {
+                return Ok(bracketed_root(lo, hi, f_lo, f_hi, f));
+            }
+        }
+        let tiny = f64::from_bits(1);
+        let (t_hi, t_min) = (hi.ln(), tiny.ln());
+        let mut t_lo = t_hi - 8.0;
+        let mut f_lo = f(t_lo.exp());
+        while f_lo > 0.0 {
+            if t_lo <= t_min {
+                return Ok(tiny);
+            }
+            t_lo = (t_lo - 2.0 * (t_hi - t_lo)).max(t_min);
+            f_lo = f(t_lo.exp());
+        }
+        if f_lo == 0.0 {
+            return Ok(t_lo.exp());
+        }
+        Ok(bracketed_root(t_lo, t_hi, f_lo, f_hi, |t| f(t.exp())).exp())
     }
 
     /// The `n` beyond which `Gamma(nα, θ)` sits mostly above `y`.
@@ -597,6 +809,92 @@ fn integer_concave_max(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> (f64, f64) {
 /// ([`Tweedie::poisson_sum_from_mode`]); at or below it they run from
 /// `n = 1` as before.
 const LARGE_LAMBDA: f64 = 1000.0;
+
+/// Above this Poisson mean the distribution function, survival function
+/// and layer moments are trapezoidal sums over real `n`
+/// ([`Tweedie::quadrature_step`]); from `LARGE_LAMBDA` to here they sum
+/// every count from the mode, about `18 √λ` terms.
+const QUADRATURE_LAMBDA: f64 = 1e6;
+
+/// Above this Poisson mean the constructor refuses a power so close to 1
+/// that the quadrature's scale stays below 32 and every count would be
+/// summed (more than about `2e6` terms per call).
+const MAX_WALK_LAMBDA: f64 = 1e10;
+
+/// The most terms a sum from the mode takes before it gives NaN: a
+/// backstop the constructor's refusals keep out of reach.
+const MAX_TERMS: usize = 10_000_000;
+
+/// The root of an increasing `f` in `[a, b]`, `f(a) < 0 < f(b)`, by the
+/// Illinois method, with a bisection step whenever the secant point does
+/// not fall strictly inside the bracket (as when `f` rounds to a tiny
+/// nonzero value at the root and the secant stays on that end), until the
+/// bracket is a few units in the last place wide. `prospicio_math`'s
+/// `illinois` returns the bracket's midpoint in that case, which for the
+/// Tweedie's median at `p = 2 - 2^-45` was 6e-7 from the root.
+fn bracketed_root(a: f64, b: f64, fa: f64, fb: f64, mut f: impl FnMut(f64) -> f64) -> f64 {
+    let (mut a, mut b, mut fa, mut fb) = (a, b, fa, fb);
+    let mut side = 0;
+    for _ in 0..400 {
+        if b - a <= 4.0 * f64::EPSILON * a.abs().max(b.abs()) {
+            break;
+        }
+        let secant = (a * fb - b * fa) / (fb - fa);
+        let x = if secant > a && secant < b {
+            secant
+        } else {
+            side = 0;
+            0.5 * (a + b)
+        };
+        if x <= a || x >= b {
+            break;
+        }
+        let fx = f(x);
+        if fx == 0.0 {
+            return x;
+        }
+        if fx < 0.0 {
+            (a, fa) = (x, fx);
+            if side == -1 {
+                fb *= 0.5;
+            }
+            side = -1;
+        } else {
+            (b, fb) = (x, fx);
+            if side == 1 {
+                fa *= 0.5;
+            }
+            side = 1;
+        }
+    }
+    if fb.abs() < fa.abs() { b } else { a }
+}
+
+/// `2^⌊log₂ x⌋` for `x > 0`.
+fn pow2_floor(x: f64) -> f64 {
+    x.log2().floor().exp2()
+}
+
+/// The largest value of a concave function over the real interval
+/// `[lo, hi]` and where it is taken, by ternary search to within a quarter
+/// (or `1e-12` relative) of the argument.
+fn real_concave_max(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> (f64, f64) {
+    let (mut a, mut b) = (lo, hi.max(lo));
+    for _ in 0..400 {
+        if b - a <= 0.25 + 1e-12 * b {
+            break;
+        }
+        let third = (b - a) / 3.0;
+        let (m1, m2) = (a + third, b - third);
+        if f(m1) < f(m2) {
+            a = m1;
+        } else {
+            b = m2;
+        }
+    }
+    let m = 0.5 * (a + b);
+    (m, f(m))
+}
 
 /// `ln Pois(n; λ)` for `n ≥ 1` in Loader's (2000) saddle-point form,
 /// `-½ ln(2π n) - stirlerr(n) - bd0(n, λ)`, which avoids the cancellation
@@ -816,5 +1114,227 @@ mod tests {
             let x = y.quantile(p).unwrap();
             assert!((y.cdf(x) - p).abs() < 1e-12, "{p}");
         }
+    }
+
+    /// Mean 1, dispersion 20: `(p, [q at 0.025, 0.5, 0.975], [(y, cdf, sf)])`
+    /// from part 2 of `validation/scripts/tweedie_large_lambda.py` (a root
+    /// search in `ln y` of a SciPy mixture sum). The severity shapes near 0
+    /// put the lower quantiles near `1e-31`; at `p = 1.99999` (`λ = 5000`)
+    /// the search from a linear bracket had stopped at `2.9e-16`.
+    #[allow(clippy::type_complexity)]
+    const TINY_TAIL: [(f64, [f64; 3], [(f64, f64, f64); 4]); 2] = [
+        (
+            1.99999,
+            [1.0353067177e-31, 1.1138510905e-05, 1.1343516543e+01],
+            [
+                (1e-31, 2.495669697588e-02, 9.750433030241e-01),
+                (1e-10, 2.796893158235e-01, 7.203106841765e-01),
+                (1.0, 8.822439694293e-01, 1.177560305707e-01),
+                (50.0, 9.986433777432e-01, 1.356622256833e-03),
+            ],
+        ),
+        (
+            1.9999,
+            [8.1449510630e-32, 1.1055562549e-05, 1.1343888331e+01],
+            [
+                (1e-31, 2.525591940612e-02, 9.747440805939e-01),
+                (1e-10, 2.800674053624e-01, 7.199325946376e-01),
+                (1.0, 8.822476196278e-01, 1.177523803722e-01),
+                (50.0, 9.986434351766e-01, 1.356564823427e-03),
+            ],
+        ),
+    ];
+
+    #[test]
+    fn lower_quantiles_far_below_the_mean() {
+        for (p, q, points) in TINY_TAIL {
+            let y = Tweedie::new(1.0, 20.0, p).unwrap();
+            for (x, cdf, sf) in points {
+                assert!(
+                    (y.cdf(x) - cdf).abs() < 1e-11,
+                    "p {p}: cdf({x}) {}",
+                    y.cdf(x)
+                );
+                assert!(
+                    (y.survival(x) - sf).abs() < 1e-11,
+                    "p {p}: sf({x}) {}",
+                    y.survival(x)
+                );
+            }
+            for (level, want) in [0.025, 0.5, 0.975].into_iter().zip(q) {
+                let got = y.quantile(level).unwrap();
+                assert!(
+                    (got / want - 1.0).abs() < 1e-8,
+                    "p {p}: q({level}) {got:e} against {want:e}"
+                );
+                assert!((y.cdf(got) - level).abs() < 1e-12, "p {p}: F(q({level}))");
+            }
+        }
+    }
+
+    /// The gamma limit `Gamma(λα, θ)` of part 3 of
+    /// `validation/scripts/tweedie_large_lambda.py` at mean 1, dispersion
+    /// 1/20, which the mixture approaches to within about `α`: at
+    /// `0.05, 0.5, 1, 1.5, 5`, the distribution function, survival function
+    /// and log density, then the 2.5%, 50% and 97.5% quantiles.
+    const LIMIT: ([f64; 5], [f64; 5], [f64; 5], [f64; 3]) = (
+        [
+            1.587527601073e-19,
+            3.454341975857e-03,
+            5.297427331608e-01,
+            9.781265315586e-01,
+            1.0,
+        ],
+        [
+            1.0,
+            9.965456580241e-01,
+            4.702572668392e-01,
+            2.187346844139e-02,
+            3.764893576001e-23,
+        ],
+        [
+            -37.344151913646,
+            -2.595035146759,
+            0.574761283880,
+            -1.721401662065,
+            -48.845918379872,
+        ],
+        [0.61082597927, 0.983383621165, 1.48354267858],
+    );
+
+    fn close(got: f64, want: f64, abs: f64, rel: f64) -> bool {
+        (got - want).abs() <= abs.max(rel * want.abs())
+    }
+
+    #[test]
+    fn the_power_at_the_largest_double_below_2() {
+        // `p = 2 - 2^-52` is the largest double below 2 (λ = 9e16, where a
+        // floating-point count no longer moves by 1).
+        assert_eq!(2.0 - 2f64.powi(-52), f64::from_bits(2f64.to_bits() - 1));
+        let points = [0.05, 0.5, 1.0, 1.5, 5.0];
+        for k in [52, 51, 50, 45, 40] {
+            let p = 2.0 - 2f64.powi(-k);
+            let y = Tweedie::new(1.0, 0.05, p).unwrap();
+            let (cdf, sf, ln_pdf, q) = LIMIT;
+            for (i, x) in points.into_iter().enumerate() {
+                let (c, s, l) = (y.cdf(x), y.survival(x), y.ln_pdf(x));
+                assert!(close(c, cdf[i], 1e-11, 1e-8), "2^-{k}: cdf({x}) {c:e}");
+                assert!(close(s, sf[i], 1e-11, 1e-8), "2^-{k}: sf({x}) {s:e}");
+                assert!((l - ln_pdf[i]).abs() < 1e-9, "2^-{k}: ln pdf({x}) {l}");
+                assert!((c + s - 1.0).abs() < 1e-14, "2^-{k}: cdf + sf at {x}");
+            }
+            for (level, want) in [0.025, 0.5, 0.975].into_iter().zip(q) {
+                let got = y.quantile(level).unwrap();
+                assert!(close(got, want, 0.0, 1e-9), "2^-{k}: q({level}) {got}");
+            }
+            let grid: Vec<f64> = (1..=100).map(|i| 0.05 * f64::from(i)).collect();
+            for w in grid.windows(2) {
+                assert!(y.cdf(w[0]) <= y.cdf(w[1]), "2^-{k}: cdf at {w:?}");
+                assert!(y.survival(w[0]) >= y.survival(w[1]), "2^-{k}: sf at {w:?}");
+            }
+        }
+        // At 1 - 1e-8 from 2 (λ = 2e9), part 1's mixture sum.
+        let y = Tweedie::new(1.0, 0.05, 1.99999999).unwrap();
+        for (x, want) in
+            [0.5, 1.0, 1.5]
+                .into_iter()
+                .zip([3.4543420090e-03, 5.2974273301e-01, 9.7812653160e-01])
+        {
+            assert!((y.cdf(x) - want).abs() < 1e-10, "cdf({x}) {}", y.cdf(x));
+        }
+    }
+
+    /// `F'(x)` by Richardson's fourth-order central difference, step
+    /// `x / 1000`: error of order `1e-12` relative for these densities.
+    fn cdf_slope(y: &Tweedie, x: f64) -> f64 {
+        let h = 1e-3 * x;
+        let d = |h: f64| y.cdf(x + h) - y.cdf(x - h);
+        (8.0 * d(h) - d(2.0 * h)) / (12.0 * h)
+    }
+
+    #[test]
+    fn the_distribution_function_moves_steadily_as_the_power_nears_2() {
+        // From λ = 320 to 9e16 through both switches (λ = 1000 and 1e6):
+        // F(1) rises towards its gamma limit, and the density is the
+        // distribution function's derivative.
+        let mut previous = 0.0;
+        for k in 4..=52 {
+            let p = 2.0 - 2f64.powi(-k);
+            let y = Tweedie::new(1.0, 0.05, p).unwrap();
+            let c = y.cdf(1.0);
+            assert!(c >= previous - 1e-12, "2^-{k}: F(1) {c} after {previous}");
+            assert!(c <= LIMIT.0[2] + 1e-12, "2^-{k}: F(1) {c}");
+            previous = c;
+            for x in [0.3, 1.0, 2.5] {
+                let slope = cdf_slope(&y, x);
+                let f = y.ln_pdf(x).exp();
+                assert!(
+                    (f / slope - 1.0).abs() < 1e-6,
+                    "2^-{k}: f({x}) {f} against {slope}"
+                );
+            }
+        }
+        // Across the density's switch to quadrature (width 32, λ near 1024)
+        // and the distribution function's (λ = 1e6), in fine steps.
+        for lambda in [995.0, 1000.0, 1005.0, 1030.0, 1e6 - 1.0, 1e6 + 1.0] {
+            let p = 2.0 - 1.0 / (0.05 * lambda);
+            let y = Tweedie::new(1.0, 0.05, p).unwrap();
+            for x in [0.5, 1.0, 1.5] {
+                let slope = cdf_slope(&y, x);
+                let f = y.ln_pdf(x).exp();
+                assert!(
+                    (f / slope - 1.0).abs() < 1e-6,
+                    "λ {lambda}: f({x}) {f} against {slope}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_quadrature_matches_the_sum_over_every_count() {
+        // Where both can run: λ from 2e6 to 7e6, severity shapes from 1e-5 to 2.3.
+        for (mu, phi, p) in [
+            (1.0, 0.05, 1.99999),
+            (1.0, 1e-6, 1.5),
+            (10.0, 1e-6, 1.3),
+            (1.0, 0.01, 1.99995),
+        ] {
+            let y = Tweedie::new(mu, phi, p).unwrap();
+            assert!(y.lambda() > QUADRATURE_LAMBDA);
+            let h = y.quadrature_step().unwrap();
+            assert!(h >= 2.0, "step {h}");
+            for level in [1e-9, 0.01, 0.5, 0.99, 1.0 - 1e-9] {
+                let x = y.quantile(level).unwrap();
+                for (name, every, quad) in [
+                    (
+                        "cdf",
+                        y.poisson_sum_from_mode(1.0, |g| g.cdf(x)),
+                        y.poisson_sum_from_mode(h, |g| g.cdf(x)),
+                    ),
+                    (
+                        "sf",
+                        y.poisson_sum_from_mode(1.0, |g| g.survival(x)),
+                        y.poisson_sum_from_mode(h, |g| g.survival(x)),
+                    ),
+                ] {
+                    assert!(
+                        close(quad, every, 1e-14, 1e-11),
+                        "{mu} {phi} {p}: {name}({x}) every {every:e}, quadrature {quad:e}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ranges_the_sums_cannot_resolve_are_refused() {
+        // A Poisson mean beyond the quadrature's floating-point range.
+        assert!(Tweedie::new(1.0, 1e-14, 2.0 - 2f64.powi(-52)).is_err());
+        // Nearly degenerate severities with λ = 2e12, every count needed.
+        assert!(Tweedie::new(1e6, 1e-9, 1.0 + 1e-14).is_err());
+        // An infinite Poisson mean.
+        assert!(Tweedie::new(1.0, 1e-300, 2.0 - 2f64.powi(-52)).is_err());
+        // Both sides of those limits stay usable.
+        assert!(Tweedie::new(1.0, 1e-6, 2.0 - 2f64.powi(-52)).is_ok());
     }
 }

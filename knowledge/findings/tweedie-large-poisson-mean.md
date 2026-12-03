@@ -1,7 +1,7 @@
 ---
 type: Finding
-title: A Tweedie with power near 2 has a Poisson mean in the millions, where summing the Poisson-gamma mixture from one claim underflows; summing from the Poisson mode with saddle-point weights matches an independent sum to 1e-10
-description: At mean 1, dispersion 1/20 and power 1.999999 the compound Poisson-gamma has lambda = 2e7 expected claims. prospicio_prob::Tweedie summed at most 1e7 terms from one claim, so its distribution and survival functions were both 0 and its quantile never ended. Sums from the Poisson mode with Loader's saddle-point weights give cdf(1) = 0.52974271847 and the 97.5% quantile 1.4835426568, within 1e-10 and 1e-9 of an independent windowed SciPy sum at powers 1.5 to 1.999999.
+title: A Tweedie with power near 2 has a Poisson mean up to 9e16, where summing the Poisson-gamma mixture claim by claim underflows or never ends; sums from the Poisson mode, then a power-of-two quadrature over real claim counts, match independent sums and the gamma limit
+description: At mean 1, dispersion 1/20 the compound Poisson-gamma has lambda = 2e7 expected claims at power 1.999999 and 9e16 at the largest double below 2, where a floating-point claim count no longer moves by 1. Summing from one claim gave cdf = sf = 0; summing every count from the mode never ended at 9e16. Loader's weights from the mode, every count up to lambda = 1e6 and a trapezoidal rule over real counts above it, give values within 1e-10 of independent SciPy sums and of the gamma limit; lower quantiles near 1e-31 need a search in log y.
 tags: [probability, tweedie, numerics, logistic-credibility]
 status: draft
 verified: { by: process:ci, at: 2026-12-03T18:00:00Z }
@@ -49,7 +49,30 @@ sources:
   integer ternary search finds the peak in `O(log λ)` evaluations where a
   linear scan took `O(λ)`: a logistic credibility fit with the Tweedie at
   `p = 1.999999` went from minutes per row set to seconds.[^public]
+* **At the largest double below 2.** At `p = 2 - 2⁻⁵²`, `λ = 9·10¹⁶`, above
+  `2⁵³`, so `n + 1 == n` and a walk over every count never ends. The sum
+  over the integers equals the integral over real `n` to about
+  `exp(-2π² s²)` and the trapezoidal rule at step `h` has error about
+  `exp(-2π² (s/h)²)` (Poisson summation), where `s = min(√λ, √(λ/(1+2α)))`
+  is the scale over which the terms change; with `h` a power of two between
+  `s/32` and `s/16` every grid point is exact and a call takes a few hundred
+  terms. Up to `λ = 10⁶` every count is still summed; where both run they
+  agree to `10⁻¹¹` relative. The mixture tends to `Gamma(λα, θ)` with an
+  error of order `α` (`4.5·10⁻⁸` at `α = 10⁻⁶`), an independent check at
+  `α ≤ 10⁻¹²`, met within `10⁻¹¹`.[^script][^unit]
+* **The score's cancellation.** The density's derivative in `ln φ` is
+  `λ + y/θ - (1+α) E[N | y]`; at `λ = 9·10¹⁶` that difference rounded to
+  -16 against the true -0.04. Returned as the posterior excess
+  `E[N | y] - λ`, from exact grid offsets, it keeps its precision.[^unit]
+* **Tiny lower tails.** At mean 1, dispersion 20 and power 1.99999 the
+  severity shape is `10⁻⁵` and the 2.5% quantile `1.0353·10⁻³¹`; a root
+  search on `y` from a linear bracket stops near `10⁻¹⁶` (absolute
+  tolerance), so it searches in `ln y`. `prospicio_math`'s `illinois`
+  returns the midpoint of its bracket when the secant point stalls on an
+  end, as when the distribution function rounds to `1e-16` above the
+  target at the root: 6e-7 from the median at `p = 2 - 2⁻⁴⁵`. A bisection
+  step there keeps the bracket closing.[^script][^unit]
 
-[^script]: `validation/scripts/tweedie_large_lambda.py`, run 2026-12-03 (`uv run`).
+[^script]: `validation/scripts/tweedie_large_lambda.py`, run 2026-12-03 (`uv run`), parts 1 to 3.
 [^unit]: `crates/prospicio-prob/src/tweedie.rs` unit tests, run 2026-12-03 in debug and release on Windows.
 [^public]: `validation/tests/models_logistic_credibility_profile.rs`, run 2026-12-03 in release on Windows.
