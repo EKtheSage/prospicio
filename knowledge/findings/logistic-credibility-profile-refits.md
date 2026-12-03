@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A Poisson log-likelihood of large cancelling terms stalls constrained refits short of convergence, and a Newton decrement does not bound the rise they leave, so a profile interval needs converged refits
-description: On four Poisson accounts with counts equal to exposures 1, 10000, 1, 10000, n ln m - m - ln n! sums terms near 1e5 to about -15 and rounds by 1e-11, enough to stop a one-parameter refit short of its optimum; with the Newton decrement as a bound the 95% profile interval of the complement slope was [-0.869, 0.564], while golden-section search gives [-0.651, 1] (open at the bound). Loader's form of the Poisson probability lets the refits converge. For one count of 1 at mean 100 half the Newton decrement is 49.005 against a rise of 94.39.
+description: Four Poisson accounts give a 95% complement intercept interval of [-0.869152, 0.563787] and a log-exposure slope interval of [-0.651005, 1], open at the upper bound. Loader's Poisson log probability improves precision near the optimum. For one count at mean 100, half the Newton decrement is 49.005 while optimizing the log mean gains 94.39.
 tags: [models, credibility, logistic-credibility, profile-likelihood, poisson, numerics]
 status: draft
 verified: { by: process:ci, at: 2026-12-03T22:00:00Z }
@@ -27,13 +27,15 @@ sources:
   `10⁻¹¹`, more than the last Newton step's gain, and the line search finds
   no decrease. In Loader's form `-½ ln(2πn) - stirlerr(n) - bd0(n, m)` the
   parameter-dependent part is small and the refit converges.[^test][^unit]
-* **The interval.** The 95% profile interval of the complement slope is
-  [-0.651005, 1], open at its default bound 1 (the profile there is still
-  0.10 above the threshold), by the profile search, by golden-section
-  search over the free parameter and by refits with the slope fixed. With
-  refits that stalled, and the Newton decrement standing in for
-  convergence, it had been [-0.869, 0.564]; at -0.869 the profile is 2.08
-  below the threshold.[^test]
+* **The two intervals.** With four rows and standardized log exposures
+  `z = ±√3/2`, each exposure group occurs twice. For intercept `a` and
+  slope `b` the log-likelihood drop from the maximum is
+  `2 Σ E [expm1(a + b z) − (a + b z)]`, summing over the two groups.
+  Optimizing the slope at each intercept gives closed 95% endpoints
+  [-0.869152, 0.563787]. Optimizing the intercept at each slope gives
+  [-0.651005, 1]. The upper end is open because the drop at the slope
+  bound is 1.817876, below the 1.920729 cutoff. Both profiles agree
+  across iteration budgets of 1 and 200 when nuisance refits converge.[^test]
 * **A Newton decrement is no bound.** Half the decrement `½ gᵀ H⁻¹ g` is the
   rise of the local quadratic model, not of the likelihood: for one Poisson
   count of 1 at mean 100, in `ln m`, it is 49.005 where the rise to the

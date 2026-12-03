@@ -107,10 +107,8 @@ far <- logistic_credibility(flat, complement = "fixed", z_features = "intercept"
 iv <- logistic_credibility_profile(far, flat, "log_shape.log_exposure")
 stopifnot(iv$lower_open, iv$upper_open, iv$lower == -1e9, iv$upper == 1e9)
 
-# A Poisson complement slope with counts equal to exposures 1, 10000, 1, 10000:
-# refits that stalled on rounding gave [-0.8692, 0.5638]. The lower end is
-# where a refit with the slope fixed drops the log-likelihood by half the
-# chi-square quantile; the upper side stays above it up to the bound 1.
+# With four accounts and counts equal to exposures, the Poisson complement
+# slope reaches its upper bound before the likelihood drops to the cutoff.
 four <- experience_panel(c("a", "b", "c", "d"), rep(2000, 4), c(1, 1e4, 1, 1e4),
                          c(1, 1e4, 1, 1e4), rep(TRUE, 4), input = "count")
 poisson_fit <- function(more = NULL) {

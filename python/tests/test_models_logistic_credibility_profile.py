@@ -175,11 +175,9 @@ def test_tweedie_at_power_one_minus_1e6_from_2():
     assert y.quantile(0.025) == pytest.approx(0.6108259554, rel=1e-9)
 
 
-def test_profile_of_a_poisson_complement_slope_against_refits():
-    # Counts equal to exposures 1, 10000, 1, 10000. Refits that stalled on
-    # rounding gave [-0.8692, 0.5638]; the lower end is where a refit with the
-    # slope fixed drops the log-likelihood by half the chi-square quantile,
-    # and the upper side stays above it up to the default bound 1.
+def test_poisson_complement_intercept_and_slope_profiles():
+    # The design has two log exposures, standardized to +/-sqrt(3)/2.
+    # The endpoints come from profiling the grouped Poisson likelihood.
     accounts, exposure = ["a", "b", "c", "d"], [1.0, 10000.0, 1.0, 10000.0]
     panel = ExperiencePanel(accounts, [2000] * 4, exposure, exposure, [True] * 4, input="count")
 
@@ -190,6 +188,11 @@ def test_profile_of_a_poisson_complement_slope_against_refits():
         )
 
     fit = model({}).fit(panel)
+    intercept = fit.profile_interval(panel, "complement.intercept")
+    assert not intercept["lower_open"] and not intercept["upper_open"]
+    assert intercept["lower"] == pytest.approx(-0.86915173, abs=1e-5)
+    assert intercept["upper"] == pytest.approx(0.56378726, abs=1e-5)
+
     iv = fit.profile_interval(panel, "complement.log_exposure")
     assert not iv["lower_open"] and iv["upper_open"]
     assert iv["lower"] == pytest.approx(-0.651005, abs=1e-5)

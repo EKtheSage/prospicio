@@ -178,16 +178,9 @@ fn logistic_credibility_profile_is_open_where_the_data_do_not_bound_the_paramete
 
 #[test]
 fn logistic_credibility_profile_continues_refits_stopped_early() {
-    // Four one-period accounts with counts equal to exposures 1, 10000, 1,
-    // 10000; the Poisson with the default log-linear complement and no
-    // decay. One Newton iteration per refit stopped the constrained refits
-    // short and gave [-0.1768, 0.1768]; the profile now continues them and
-    // matches the fit with the default 200 iterations. That interval was
-    // [-0.8692, 0.5638] while the Poisson log-likelihood summed terms of
-    // about 1e5 to a few units: rounding of about 1e-11 stalled the refits
-    // short of a converged optimum. In Loader's form they converge, and the
-    // interval agrees with a golden-section search over the one free
-    // parameter written out below.
+    // The Poisson complement slope and intercept have different profiles on
+    // these four accounts. The check below fixes the slope and optimizes
+    // the intercept. Its upper endpoint reaches the default slope bound.
     let accounts: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
     let exposure = [1.0, 10000.0, 1.0, 10000.0];
     let panel = ExperiencePanel::new(
@@ -234,7 +227,7 @@ fn logistic_credibility_profile_continues_refits_stopped_early() {
     assert!(!want.lower_open && want.upper_open, "{want:?}");
     assert!((want.lower + 0.651005).abs() < 1e-5, "{want:?}");
     assert!((profile(want.lower) - target).abs() < 1e-5);
-    // The lower end the stalled refits gave lies outside, by 2.08.
+    // This fixed slope is outside its 95% interval.
     assert!(profile(-0.8692) < target - 2.0);
     // Open at the default bound 1: the profile is still above the threshold.
     assert_eq!(want.upper, 1.0);
