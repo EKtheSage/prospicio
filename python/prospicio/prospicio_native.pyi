@@ -25649,8 +25649,9 @@ class LogisticCredibilityFit:
         rows without a band), and their differences, must stay within what
         the full model's bounds and fixed values allow (fixed values as
         points, free ones over their bounds, infinite ones included); other
-        coefficients map by name, and a column the full design lacks must be
-        fixed at 0. No decay (``λ = 1``) against a decay
+        coefficients map by name. An absent column takes zero. A fixed continuous
+        offset also takes zero when its design entry is exactly zero on every row
+        where the component acts in either fit. No decay (``λ = 1``) against a decay
         bounded above, as under the default bounds, is refused. ``weighted``
         is set when the case weights differ by more than a relative ``1e-12``.
         """

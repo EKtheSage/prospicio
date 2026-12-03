@@ -137,8 +137,9 @@ reads: the levels \code{intercept + band} of each band in the rows (and the
 intercept for rows without a band), and their differences, must stay
 within what the full model's bounds and fixed values allow (fixed values
 as points, free ones over their bounds, infinite ones included); other
-coefficients map by name, and a column the full design lacks must be fixed
-at 0. No decay (\code{lambda = 1}) against a decay bounded above, as
+coefficients map by name. An absent column takes zero. A fixed continuous
+offset also takes zero when its design entry is exactly zero on every row
+where the component acts in either fit. No decay (\code{lambda = 1}) against a decay bounded above, as
 under the default bounds, is refused. The p-value is approximate under
 unequal case weights (a relative spread above \code{1e-12}) and on a boundary.
 \code{logistic_credibility_evaluate()} gives the weighted
