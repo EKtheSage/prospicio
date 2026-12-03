@@ -115,7 +115,10 @@ without the configure-time templating.
   Rtools' make started from R and a profile path with a space; a shell
   started from Git Bash does not pass `USERPROFILE` on to Rtools' make,
   so such a test has to start make from R. CI's CRAN checks take
-  `.cargo/bin` off the PATH on all three systems.
+  the rustup directories (`.cargo/bin`, and Homebrew's `rustup/bin` on
+  macOS, whose proxies the macOS runner links into `~/.cargo/bin` first)
+  off the PATH on all three systems and fail if `cargo` or `rustc` is
+  still found there.
 - `R CMD build` on Windows corrects `configure`'s missing execute bit and
   CRLF line endings, but `.gitattributes` keeps `configure` and
   `src/Makevars*` LF in every checkout anyway.
