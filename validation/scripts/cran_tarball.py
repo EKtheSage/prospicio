@@ -121,9 +121,10 @@ SLOW_TESTS = {
 }
 
 # A test file that reads files of the checkout outside the package:
-# `validation()` and `reference()` (helper.R) read validation/, and the
+# `validation()` and `reference()` (helper.R) and paths built from
+# "validation" read validation/data and validation/reference, and the
 # guides and notebooks live in docs/ and examples/.
-NEEDS_CHECKOUT = re.compile(r"\bvalidation\(|\breference\(|\bdataset\(|examples/|docs/guides")
+NEEDS_CHECKOUT = re.compile(r'"validation"|validation/|\bvalidation\(|\breference\(|examples/|docs/guides')
 
 # How each test file finds helper.R: next to itself when run as
 # `Rscript tests/test-x.R`, else under R/prospicio/tests of the checkout.
