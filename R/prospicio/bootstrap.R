@@ -22,8 +22,13 @@ if (!file.exists(file.path(root, "crates", "prospicio-r", "Cargo.toml"))) {
   stop("bootstrap.R must run in R/prospicio of a prospicio checkout")
 }
 
-out <- Sys.getenv("PROSPICIO_BOOTSTRAP_OUT", file.path("src", "rust"))
-unlink(out, recursive = TRUE)
+out <- Sys.getenv("PROSPICIO_BOOTSTRAP_OUT", unset = NA_character_)
+if (is.na(out)) {
+  out <- file.path("src", "rust")
+  unlink(out, recursive = TRUE)
+} else if (!dir.create(out, recursive = TRUE, showWarnings = FALSE)) {
+  stop("PROSPICIO_BOOTSTRAP_OUT must name a new directory: ", out)
+}
 dir.create(file.path(out, "crates"), recursive = TRUE)
 
 # The workspace crates prospicio-r needs: its [dependencies] that are
@@ -78,4 +83,4 @@ toml <- c(
 writeLines(toml, file.path(out, "Cargo.toml"))
 file.copy(file.path(root, "Cargo.lock"), file.path(out, "Cargo.lock"))
 
-message("bootstrap.R: copied ", paste(sort(needed), collapse = ", "), " into src/rust")
+message("bootstrap.R: copied ", paste(sort(needed), collapse = ", "), " into ", out)

@@ -393,7 +393,8 @@ checks the file (#1276):
   same, and runs `R CMD check --as-cran --no-manual` on it on Linux (in a
   network namespace with no network), Windows and macOS, each in a
   directory outside the checkout with an empty `CARGO_HOME`. A WARNING or
-  an ERROR fails the job; the NOTEs are in each check's `00check.log`.
+  an ERROR fails the job. The weekly release report includes the CRAN result.
+  The NOTEs are in each check's `00check.log`.
 - Its artifacts are the tarball with `inst/AUTHORS` (`cran-tarball`) and
   each platform's check logs and example timings (`cran-check-<os>`), kept
   30 days.

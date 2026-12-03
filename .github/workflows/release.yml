@@ -291,7 +291,7 @@ jobs:
   # it when a scheduled run passes. It runs only on the schedule, whatever
   # the other jobs did, and never fails the run itself (continue-on-error).
   report:
-    needs: [version, wheels, sdist, crates, npm-package, semver, pypi, crates-io, npm]
+    needs: [version, wheels, sdist, crates, npm-package, semver, pypi, crates-io, npm, cran]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     continue-on-error: true
