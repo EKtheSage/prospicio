@@ -446,9 +446,10 @@ To submit a release:
    "New submission"; the installed size (Burn and the other crates make
    the compiled library large); and the source tarball's size, if it is
    over CRAN's 10 MB guideline (the vendored crates; CRAN's Rust policy
-   asks that they be included). The Linux check in CI, which has no
-   network, also NOTEs that it cannot verify the time ("future file
-   timestamps"); that NOTE is the check's, not the package's.
+   asks that they be included). A check that cannot reach a time server
+   (CI's Linux check runs with no network) also NOTEs "unable to verify
+   current time" under "future file timestamps"; that NOTE is the check
+   machine's, not the package's.
    `knowledge/environment/cran-tarball.md` has the latest results.
 4. Confirm the e-mail CRAN sends the maintainer, and answer the reviewers'
    comments in a new version if they ask for changes.

@@ -146,9 +146,16 @@ Linux, macOS and Windows. The NOTEs:
 - CRAN incoming feasibility: the source tarball is 18.5 MB, over the
   10 MB guideline (the vendored crates). A check with CRAN's network
   access would also say "New submission".
-- Future file timestamps, on Linux only: the check, run without a
-  network, cannot read the time from a server. It does not appear where
-  the network is up.
+- Future file timestamps ("unable to verify current time"), on CI's
+  Linux check, which runs with no network, and on the local Windows
+  check; not on CI's Windows and macOS runners. The check could not read
+  the time from a server; the NOTE is the check machine's, not the
+  package's.
+
+A local offline check on Windows 11 (R 4.5.3) of a tarball built there at
+e6a1bea8, with an explicit `--run-donttest`, gave the same: 0 ERRORs,
+0 WARNINGs and those two NOTEs, the install taking 25 min, the 432
+examples 21.9 s in total and the 23 test files 47 s.
 
 The installed size, 69.2 MB on Linux, 56.5 MB on macOS (51.6 MB of it
 the compiled library) and 43.8 MB on Windows, is reported as INFO, not as
