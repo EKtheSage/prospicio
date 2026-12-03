@@ -7,9 +7,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use numpy::PyArray2;
 use prospicio_glm::logistic_credibility::{
-    BandCalibrationSlope, BandScore, BootstrapInterval, CalendarNormalization, CalibrationReport,
-    ExperienceInput, ExperiencePanel, ExperiencePanelOptions, FeatureScale, HeldOutScore, MseScale,
-    PanelStandardization, SignalBand, SignalCheck, calibration_slope as core_calibration_slope,
+    BandCalibrationSlope, BandScore, Blend, BootstrapInterval, CalendarNormalization,
+    CalibrationReport, Complement, CredibilityComponents, CredibilityFeature, ExperienceInput,
+    ExperiencePanel, ExperiencePanelOptions, FeatureDesign, FeatureScale, FitStart, HeldOutScore,
+    LikelihoodRatioTest, LogisticCredibility, LogisticCredibilityBounds, LogisticCredibilityFit,
+    LogisticCredibilityPriors, MseScale, NormalPrior, PanelStandardization, SignalBand,
+    SignalCheck, calibration_slope as core_calibration_slope,
     score_predictions as core_score_predictions, signal_check as core_signal_check,
     weighted_mse as core_weighted_mse,
 };
@@ -875,4 +878,615 @@ pub(crate) fn signal_check<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let report = core_signal_check(&panel.inner, training_only).map_err(to_py)?;
     signal_check_dict(py, report)
+}
+
+// ---------------------------------------------------------------------------
+// The joint gamma fit (#1234)
+// ---------------------------------------------------------------------------
+
+fn parse_blend(name: &str) -> PyResult<Blend> {
+    Blend::NAMES
+        .iter()
+        .find_map(|&(k, v)| (k == name).then_some(v))
+        .ok_or_else(|| unknown_name("blend", name, Blend::NAMES))
+}
+
+/// A design from a list of names (``"intercept"`` and feature names).
+fn parse_design(names: &[String], band_names: &[String]) -> PyResult<FeatureDesign> {
+    let features = names
+        .iter()
+        .filter(|n| n.as_str() != "intercept")
+        .map(|n| CredibilityFeature::parse(n, band_names))
+        .collect::<prospicio_core::Result<Vec<_>>>()
+        .map_err(to_py)?;
+    Ok(FeatureDesign::new(
+        names.iter().any(|n| n == "intercept"),
+        features,
+    ))
+}
+
+/// The decay design: ``None`` for ``λ = 1``, a preset name, or a list of names.
+#[derive(Clone)]
+enum DecaySpec {
+    Preset(String),
+    Names(Vec<String>),
+}
+
+/// The ``decay_features`` argument: a preset or feature name, or a list.
+#[derive(FromPyObject)]
+pub(crate) enum DecayArg {
+    Name(String),
+    Names(Vec<String>),
+}
+
+fn parse_decay(arg: Option<DecayArg>) -> DecaySpec {
+    match arg {
+        None => DecaySpec::Preset("none".into()),
+        Some(DecayArg::Name(s)) if FeatureDesign::DECAY_PRESETS.contains(&s.as_str()) => {
+            DecaySpec::Preset(s)
+        }
+        Some(DecayArg::Name(s)) => DecaySpec::Names(vec![s]),
+        Some(DecayArg::Names(v)) => DecaySpec::Names(v),
+    }
+}
+
+fn normal_prior(obj: &Bound<'_, PyAny>, key: &str) -> PyResult<Option<NormalPrior>> {
+    if obj.is_none() {
+        return Ok(None);
+    }
+    let (mean, sd): (f64, f64) = obj.extract().map_err(|_| {
+        PyValueError::new_err(format!(
+            "the prior for {key:?} must be None or a (mean, sd) pair"
+        ))
+    })?;
+    Ok(Some(NormalPrior::new(mean, sd)))
+}
+
+fn parse_priors(obj: Option<&Bound<'_, PyAny>>) -> PyResult<LogisticCredibilityPriors> {
+    let Some(obj) = obj else {
+        return Ok(LogisticCredibilityPriors::none());
+    };
+    if obj.is_none() {
+        return Ok(LogisticCredibilityPriors::none());
+    }
+    if let Ok(name) = obj.extract::<String>() {
+        return LogisticCredibilityPriors::preset(&name).map_err(to_py);
+    }
+    let dict = obj.cast::<PyDict>().map_err(|_| {
+        PyValueError::new_err(
+            "priors must be None, a preset name or a dict of (mean, sd) pairs by class or parameter name",
+        )
+    })?;
+    let mut priors = match dict.get_item("preset")? {
+        Some(p) => LogisticCredibilityPriors::preset(&p.extract::<String>()?).map_err(to_py)?,
+        None => LogisticCredibilityPriors::none(),
+    };
+    for (k, v) in dict.iter() {
+        let key: String = k.extract()?;
+        if key == "preset" {
+            continue;
+        }
+        priors.set(&key, normal_prior(&v, &key)?);
+    }
+    Ok(priors)
+}
+
+fn parse_bounds(
+    bounds: Option<HashMap<String, (f64, f64)>>,
+) -> PyResult<LogisticCredibilityBounds> {
+    let mut out = LogisticCredibilityBounds::default();
+    for (class, b) in bounds.unwrap_or_default() {
+        out.set(&class, b).map_err(to_py)?;
+    }
+    Ok(out)
+}
+
+fn components_dict<'py>(
+    py: Python<'py>,
+    c: &CredibilityComponents,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("z", &c.z)?;
+    d.set_item("complement", &c.complement)?;
+    d.set_item("experience", &c.experience)?;
+    d.set_item("decay", &c.decay)?;
+    d.set_item("rate", &c.rate)?;
+    d.set_item("absolute_rate", &c.absolute_rate)?;
+    d.set_item("implied_k", &c.implied_k)?;
+    d.set_item("effective_lookback", &c.effective_lookback)?;
+    d.set_item("mean_memory", &c.mean_memory)?;
+    Ok(d)
+}
+
+fn start_dict<'py>(py: Python<'py>, s: &FitStart) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("kind", &s.kind)?;
+    d.set_item("start", &s.start)?;
+    d.set_item("estimate", &s.estimate)?;
+    d.set_item("objective", s.objective)?;
+    d.set_item("converged", s.converged)?;
+    d.set_item("iterations", s.iterations)?;
+    Ok(d)
+}
+
+fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("statistic", t.statistic)?;
+    d.set_item("df", t.df)?;
+    d.set_item("p_value", t.p_value)?;
+    d.set_item("weighted", t.weighted)?;
+    d.set_item("boundary", t.boundary)?;
+    Ok(d)
+}
+
+/// Logistic credibility with temporal decay (Morris 2026): the joint gamma fit
+/// of the credibility weight ``Z = logistic(z · x)``, the decayed experience
+/// with ``logit(λ) = d · x`` and a fixed or log-linear complement, blended
+/// arithmetically ``(1 - Z) μ + Z f`` or geometrically ``μ**(1 - Z) f**Z``
+/// (the same decayed rate ``f``, floored at ``1e-8`` before its logarithm),
+/// as the mean of an exposure-weighted gamma likelihood with one
+/// ``log_shape``. Case weights are
+/// ``E**weight_exponent`` normalised to mean 1 on the training rows. Without
+/// priors the fit is maximum likelihood; with priors it is the posterior mode
+/// (MAP). Rolling Bühlmann-Straub is nested (``decay_features=None``, a flat
+/// complement and the B-S slope), so restricted fits give likelihood-ratio
+/// tests. The method and formulas are documented in the `Rust reference
+/// <https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.LogisticCredibility.html>`_.
+///
+/// Parameters
+/// ----------
+/// blend : {"arithmetic", "geometric"}, default "arithmetic"
+/// complement : {"loglinear", "fixed"}, default "loglinear"
+///     ``"fixed"`` takes the complement per row from ``fixed_complement`` in
+///     :meth:`fit` (on the panel's modelling scale).
+/// complement_features : list of str, default ["intercept", "log_exposure"]
+///     Design of the log-linear complement's ``log μ``.
+/// z_features : list of str, default ["intercept", "log_lookback_exposure"]
+///     Design of ``logit(Z)``.
+/// decay_features : str, list of str or None, default "scalar"
+///     ``"scalar"``, ``"continuous"`` (intercept and
+///     ``log_account_mean_exposure``), ``"bands"`` (one level per exposure
+///     band), ``"none"`` or ``None`` (``λ = 1``), or a list of names.
+///     Feature names: ``log_lookback_exposure``, ``log_exposure``,
+///     ``lag_count``, ``prior_periods``, ``cv``, ``period``,
+///     ``log_account_mean_exposure``, ``band:<label>``; ``"intercept"`` adds
+///     the intercept.
+/// weight_exponent : float, default 1.0
+///     ``ω`` in the case weights ``E**ω / mean(E**ω)``.
+/// priors : str, dict or None, default None
+///     None (maximum likelihood), a preset (``"listing_2"``, ``"listing_4"``,
+///     ``"companion_map"``) or a dict of ``(mean, sd)`` pairs keyed by class
+///     (``complement_intercept``, ``complement_slope``, ``z_intercept``,
+///     ``z_slope``, ``log_shape``, ``decay_level``, ``decay_slope``) or
+///     parameter name, with an optional ``"preset"`` key to start from.
+/// bounds : dict, optional
+///     ``(lower, upper)`` by class, replacing the companion code's defaults.
+/// fixed : dict, optional
+///     Parameters held at values, by name (see :meth:`parameter_names`).
+/// n_starts : int, default 5
+/// seed : int, default 48
+/// tolerance : float, default 1e-8
+/// max_iterations : int, default 200
+///
+/// Examples
+/// --------
+/// >>> from prospicio.credibility import ExperiencePanel, LogisticCredibility
+/// >>> accounts = [a for a in "ABCDEF" for _ in range(4)]
+/// >>> periods = [2000, 2001, 2002, 2003] * 6
+/// >>> exposure = [100, 110, 120, 130, 300, 310, 320, 330, 900, 950, 1000, 1050,
+/// ...             150, 160, 170, 180, 600, 620, 640, 660, 2000, 2100, 2200, 2300]
+/// >>> ratios = [0.9, 0.8, 1.0, 0.95, 0.6, 0.7, 0.65, 0.7, 0.75, 0.72, 0.78, 0.74,
+/// ...           1.1, 1.2, 1.0, 1.15, 0.5, 0.55, 0.6, 0.52, 0.7, 0.71, 0.69, 0.7]
+/// >>> panel = ExperiencePanel(accounts, periods, exposure, ratios,
+/// ...                         [p > 2000 for p in periods], max_lags=3)
+/// >>> fit = LogisticCredibility(n_starts=2).fit(panel)
+/// >>> fit.names[:3]
+/// ['complement.intercept', 'complement.log_exposure', 'z.intercept']
+#[pyclass(name = "LogisticCredibility", module = "prospicio.credibility", frozen)]
+pub(crate) struct PyLogisticCredibility {
+    blend: Blend,
+    fixed_complement: bool,
+    complement_features: Vec<String>,
+    z_features: Vec<String>,
+    decay: DecaySpec,
+    weight_exponent: f64,
+    priors: LogisticCredibilityPriors,
+    bounds: LogisticCredibilityBounds,
+    fixed: BTreeMap<String, f64>,
+    n_starts: usize,
+    seed: u64,
+    tolerance: f64,
+    max_iterations: usize,
+}
+
+impl PyLogisticCredibility {
+    fn build(
+        &self,
+        panel: &ExperiencePanel,
+        fixed_complement: Option<Vec<f64>>,
+    ) -> PyResult<LogisticCredibility> {
+        let bands = &panel.standardization().exposure_band_names;
+        let complement = if self.fixed_complement {
+            let values = fixed_complement.ok_or_else(|| {
+                PyValueError::new_err(
+                    "complement=\"fixed\" needs fixed_complement, one value per panel row",
+                )
+            })?;
+            Complement::Fixed(values)
+        } else {
+            Complement::LogLinear(parse_design(&self.complement_features, bands)?)
+        };
+        let decay = match &self.decay {
+            DecaySpec::Preset(name) => {
+                FeatureDesign::decay_preset(name, bands.len()).map_err(to_py)?
+            }
+            DecaySpec::Names(names) => Some(parse_design(names, bands)?),
+        };
+        let mut model = LogisticCredibility::new()
+            .blend(self.blend)
+            .complement(complement)
+            .z_features(parse_design(&self.z_features, bands)?)
+            .decay_features(decay)
+            .weight_exponent(self.weight_exponent)
+            .priors(self.priors.clone())
+            .bounds(self.bounds)
+            .starts(self.n_starts, self.seed);
+        model.fixed = self.fixed.clone();
+        model.tolerance = self.tolerance;
+        model.max_iterations = self.max_iterations;
+        Ok(model)
+    }
+}
+
+#[pymethods]
+impl PyLogisticCredibility {
+    #[new]
+    #[pyo3(signature = (
+        blend = "arithmetic",
+        complement = "loglinear",
+        complement_features = None,
+        z_features = None,
+        decay_features = Some(DecayArg::Name(String::from("scalar"))),
+        weight_exponent = 1.0,
+        priors = None,
+        bounds = None,
+        fixed = None,
+        n_starts = 5,
+        seed = 48,
+        tolerance = 1e-8,
+        max_iterations = 200,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        blend: &str,
+        complement: &str,
+        complement_features: Option<Vec<String>>,
+        z_features: Option<Vec<String>>,
+        decay_features: Option<DecayArg>,
+        weight_exponent: f64,
+        priors: Option<&Bound<'_, PyAny>>,
+        bounds: Option<HashMap<String, (f64, f64)>>,
+        fixed: Option<HashMap<String, f64>>,
+        n_starts: usize,
+        seed: u64,
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> PyResult<Self> {
+        let fixed_complement = match complement {
+            "loglinear" => false,
+            "fixed" => true,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "complement must be \"loglinear\" or \"fixed\", got {other:?}"
+                )));
+            }
+        };
+        Ok(Self {
+            blend: parse_blend(blend)?,
+            fixed_complement,
+            complement_features: complement_features
+                .unwrap_or_else(|| vec!["intercept".into(), "log_exposure".into()]),
+            z_features: z_features
+                .unwrap_or_else(|| vec!["intercept".into(), "log_lookback_exposure".into()]),
+            decay: parse_decay(decay_features),
+            weight_exponent,
+            priors: parse_priors(priors)?,
+            bounds: parse_bounds(bounds)?,
+            fixed: fixed.unwrap_or_default().into_iter().collect(),
+            n_starts,
+            seed,
+            tolerance,
+            max_iterations,
+        })
+    }
+
+    /// Parameter names, in order, for this model on ``panel``.
+    fn parameter_names(&self, panel: &PyExperiencePanel) -> PyResult<Vec<String>> {
+        let model = self.build(&panel.inner, Some(vec![1.0; panel.inner.n_rows()]))?;
+        Ok(model.parameter_names(&panel.inner))
+    }
+
+    /// Fit on the panel's training rows (``is_train`` and positive exposure)
+    /// by bounded projected Newton on analytic gradients from several starts.
+    ///
+    /// Parameters
+    /// ----------
+    /// panel : ExperiencePanel
+    /// fixed_complement : array-like of float, optional
+    ///     Complement per panel row, required for ``complement="fixed"``.
+    ///
+    /// Returns
+    /// -------
+    /// LogisticCredibilityFit
+    #[pyo3(signature = (panel, fixed_complement = None))]
+    fn fit(
+        &self,
+        panel: &PyExperiencePanel,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<PyLogisticCredibilityFit> {
+        let model = self.build(&panel.inner, fixed_complement.map(Vector::into_vec))?;
+        let inner = model.fit(&panel.inner).map_err(to_py)?;
+        Ok(PyLogisticCredibilityFit { inner })
+    }
+
+    /// Weighted gamma log-likelihood on the panel's training rows at
+    /// ``params`` (in the order of :meth:`parameter_names`).
+    #[pyo3(signature = (panel, params, fixed_complement = None))]
+    fn log_likelihood(
+        &self,
+        panel: &PyExperiencePanel,
+        params: Vec<f64>,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<f64> {
+        let model = self.build(&panel.inner, fixed_complement.map(Vector::into_vec))?;
+        model.log_likelihood(&panel.inner, &params).map_err(to_py)
+    }
+
+    /// Per-row components at ``params`` on every panel row: a dict of lists
+    /// ``z``, ``complement``, ``experience``, ``decay``, ``rate``,
+    /// ``absolute_rate``, ``implied_k``, ``effective_lookback`` and
+    /// ``mean_memory``.
+    #[pyo3(signature = (panel, params, fixed_complement = None))]
+    fn components<'py>(
+        &self,
+        py: Python<'py>,
+        panel: &PyExperiencePanel,
+        params: Vec<f64>,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let model = self.build(&panel.inner, fixed_complement.map(Vector::into_vec))?;
+        let c = model
+            .components(&panel.inner, &params, None)
+            .map_err(to_py)?;
+        components_dict(py, &c)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "LogisticCredibility(blend={:?}, weight_exponent={})",
+            self.blend.name(),
+            self.weight_exponent
+        )
+    }
+}
+
+/// A fitted :class:`LogisticCredibility` model: estimates, account-clustered
+/// sandwich standard errors (``NaN`` for fixed parameters and parameters at a
+/// bound), the weighted log-likelihood, per-row components, prediction for new
+/// rows and likelihood-ratio tests against restricted fits.
+#[pyclass(
+    name = "LogisticCredibilityFit",
+    module = "prospicio.credibility",
+    frozen
+)]
+pub(crate) struct PyLogisticCredibilityFit {
+    inner: LogisticCredibilityFit,
+}
+
+#[pymethods]
+impl PyLogisticCredibilityFit {
+    /// Parameter names, in order.
+    #[getter]
+    fn names(&self) -> Vec<String> {
+        self.inner.names().to_vec()
+    }
+
+    /// Parameter estimates (fixed parameters at their values).
+    #[getter]
+    fn params(&self) -> Vec<f64> {
+        self.inner.params().to_vec()
+    }
+
+    /// Estimates as a dict by name.
+    #[getter]
+    fn coefficients(&self) -> BTreeMap<String, f64> {
+        self.inner
+            .names()
+            .iter()
+            .cloned()
+            .zip(self.inner.params().iter().copied())
+            .collect()
+    }
+
+    /// Account-clustered sandwich standard errors.
+    #[getter]
+    fn standard_errors(&self) -> Vec<f64> {
+        self.inner.standard_errors()
+    }
+
+    /// Model-based standard errors (inverse Hessian; ignore the clustering
+    /// and the pseudo-likelihood of the case weights).
+    #[getter]
+    fn model_standard_errors(&self) -> Vec<f64> {
+        self.inner.model_standard_errors()
+    }
+
+    /// Sandwich covariance as a list of rows.
+    #[getter]
+    fn covariance(&self) -> Vec<Vec<f64>> {
+        let p = self.inner.params().len();
+        self.inner
+            .covariance()
+            .chunks(p.max(1))
+            .map(<[f64]>::to_vec)
+            .collect()
+    }
+
+    /// Whether each parameter was held fixed.
+    #[getter]
+    fn fixed(&self) -> Vec<bool> {
+        self.inner.fixed().to_vec()
+    }
+
+    /// Whether each estimated parameter ended at a bound.
+    #[getter]
+    fn at_bound(&self) -> Vec<bool> {
+        self.inner.at_bound().to_vec()
+    }
+
+    /// Weighted log-likelihood at the estimate.
+    #[getter]
+    fn log_likelihood(&self) -> f64 {
+        self.inner.log_likelihood()
+    }
+
+    /// Log prior at the estimate (0 without priors).
+    #[getter]
+    fn log_prior(&self) -> f64 {
+        self.inner.log_prior()
+    }
+
+    /// Log posterior, the maximised objective.
+    #[getter]
+    fn log_posterior(&self) -> f64 {
+        self.inner.log_posterior()
+    }
+
+    /// Number of estimation rows.
+    #[getter]
+    fn n_obs(&self) -> usize {
+        self.inner.n_obs()
+    }
+
+    /// Number of accounts among the estimation rows.
+    #[getter]
+    fn n_accounts(&self) -> usize {
+        self.inner.n_accounts()
+    }
+
+    /// Number of estimated parameters.
+    #[getter]
+    fn n_estimated(&self) -> usize {
+        self.inner.n_estimated()
+    }
+
+    /// Whether the best start converged.
+    #[getter]
+    fn converged(&self) -> bool {
+        self.inner.converged()
+    }
+
+    /// Newton iterations of the best start.
+    #[getter]
+    fn iterations(&self) -> usize {
+        self.inner.iterations()
+    }
+
+    /// Largest projected-gradient component at the estimate.
+    #[getter]
+    fn gradient_norm(&self) -> f64 {
+        self.inner.gradient_norm()
+    }
+
+    /// Every start: a list of dicts with ``kind``, ``start``, ``estimate``,
+    /// ``objective``, ``converged`` and ``iterations``.
+    #[getter]
+    fn starts<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.inner
+            .starts()
+            .iter()
+            .map(|s| start_dict(py, s))
+            .collect()
+    }
+
+    /// ``(a, b)`` with ``Z = logistic(a + b ln Ẽ)`` on the raw scale, when
+    /// ``Z``'s design is an intercept and ``log_lookback_exposure``; else None.
+    #[getter]
+    fn raw_z_coefficients(&self) -> Option<(f64, f64)> {
+        self.inner.raw_z_coefficients()
+    }
+
+    /// Per-row components on the fitted panel (see
+    /// :meth:`LogisticCredibility.components`).
+    #[getter]
+    fn components<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        components_dict(py, self.inner.components())
+    }
+
+    /// Components for the rows of a panel built with the training
+    /// standardisation (``train_panel.score_new(...)``) or the training panel.
+    /// A row without history takes ``Z = 0`` and the complement.
+    #[pyo3(signature = (panel, fixed_complement = None))]
+    fn predict<'py>(
+        &self,
+        py: Python<'py>,
+        panel: &PyExperiencePanel,
+        fixed_complement: Option<Vector<'_>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let fc = fixed_complement.map(Vector::into_vec);
+        let c = self
+            .inner
+            .predict(&panel.inner, fc.as_deref())
+            .map_err(to_py)?;
+        components_dict(py, &c)
+    }
+
+    /// Likelihood-ratio test against a restricted fit of a nested model on
+    /// the same estimation rows: a dict with ``statistic``, ``df``,
+    /// ``p_value``, ``weighted`` and ``boundary`` (the p-value is approximate
+    /// when either flag is set).
+    ///
+    /// Raises ``ValueError`` unless both fits converged without priors, use
+    /// the same rows (in any order), responses, case weights, histories and
+    /// values of the features and bands either model reads (a column fixed
+    /// at 0 is not read), neither design is aliased or unidentified on the
+    /// rows each part acts on (a repeated column, a free coefficient that
+    /// moves no row's mean anywhere in the family, such as ``Z`` on rows
+    /// without history or where the complement and the historical rate are
+    /// one constant on the row, the complement fixed or its free columns all
+    /// 0 there (such as another band's indicator), or a decay with one
+    /// usable lag, or a free column whose design entry is exactly 0 on every
+    /// row its part acts on, such as ``z.period`` when ``Z`` acts only on
+    /// rows at the training mean period, or a free intercept
+    /// with every band free; a fixed part that moves no row is ignored), and the whole restricted family
+    /// lies in the full one, judged on what the likelihood reads: the levels
+    /// ``intercept + band`` of each band in the rows (and the intercept for
+    /// rows without a band), and their differences, must stay within what
+    /// the full model's bounds and fixed values allow (fixed values as
+    /// points, free ones over their bounds, infinite ones included); other
+    /// coefficients map by name. An absent column takes zero. A fixed continuous
+    /// offset also takes zero when its design entry is exactly zero on every row
+    /// where the component acts in either fit. No decay (``λ = 1``) against a decay
+    /// bounded above, as under the default bounds, is refused. ``weighted``
+    /// is set when the case weights differ by more than a relative ``1e-12``.
+    fn likelihood_ratio_test<'py>(
+        &self,
+        py: Python<'py>,
+        restricted: &PyLogisticCredibilityFit,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let t = self
+            .inner
+            .likelihood_ratio_test(&restricted.inner)
+            .map_err(to_py)?;
+        lr_dict(py, t)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "LogisticCredibilityFit(n_obs={}, log_likelihood={:.6}, converged={})",
+            self.inner.n_obs(),
+            self.inner.log_likelihood(),
+            self.inner.converged()
+        )
+    }
 }

@@ -40,6 +40,13 @@ sources:
   to `validation/reference/logistic_credibility_comauto.csv`. The Rust parity
   test `logistic_credibility_comauto_matches_morris_2026` is `#[ignore]`d in CI
   and fails loudly if the runtime extract is missing.
+* The joint fit's parity (#1234) follows the same rule:
+  `validation/scripts/logistic_credibility_fit_comauto.py` reads the runtime
+  extract and commits only parameters, objectives and size-band aggregates to
+  `validation/reference/logistic_credibility_fit_comauto.csv`, writing
+  row-level predictions to the gitignored
+  `target/logistic_credibility/fit_rows.csv`; its Rust tests are `#[ignore]`d
+  in CI too.
 
 # Selection and measured panel facts
 

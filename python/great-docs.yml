@@ -384,13 +384,15 @@ reference:
       - pricing.ParetoAnchor
       - pricing.poisson_tail
   - title: Credibility
-    desc: Classical credibility, the limited fluctuation standards and the Bühlmann–Straub model, Bayesian hierarchical credibility sampled with NUTS, and logistic credibility experience panels and scoring.
+    desc: "Classical credibility, the limited fluctuation standards and the Bühlmann–Straub model, Bayesian hierarchical credibility sampled with NUTS, and logistic credibility with temporal decay: experience panels, scoring and the joint gamma fit."
     contents:
       - credibility.BuhlmannStraubFit
       - credibility.ExperiencePanel
       - credibility.HachemeisterFit
       - credibility.HierarchicalCredibilityFit
       - credibility.LimitedFluctuation
+      - credibility.LogisticCredibility
+      - credibility.LogisticCredibilityFit
       - credibility.PanelStandardization
       - credibility.buhlmann_straub
       - credibility.calibration_slope

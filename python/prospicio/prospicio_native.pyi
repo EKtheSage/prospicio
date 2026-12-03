@@ -25474,6 +25474,258 @@ class LogAffinePareto:
         """
 
 @final
+class LogisticCredibility:
+    """
+    Logistic credibility with temporal decay (Morris 2026): the joint gamma fit
+    of the credibility weight ``Z = logistic(z · x)``, the decayed experience
+    with ``logit(λ) = d · x`` and a fixed or log-linear complement, blended
+    arithmetically ``(1 - Z) μ + Z f`` or geometrically ``μ**(1 - Z) f**Z``
+    (the same decayed rate ``f``, floored at ``1e-8`` before its logarithm),
+    as the mean of an exposure-weighted gamma likelihood with one
+    ``log_shape``. Case weights are
+    ``E**weight_exponent`` normalised to mean 1 on the training rows. Without
+    priors the fit is maximum likelihood; with priors it is the posterior mode
+    (MAP). Rolling Bühlmann-Straub is nested (``decay_features=None``, a flat
+    complement and the B-S slope), so restricted fits give likelihood-ratio
+    tests. The method and formulas are documented in the `Rust reference
+    <https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.LogisticCredibility.html>`_.
+    
+    Parameters
+    ----------
+    blend : {"arithmetic", "geometric"}, default "arithmetic"
+    complement : {"loglinear", "fixed"}, default "loglinear"
+        ``"fixed"`` takes the complement per row from ``fixed_complement`` in
+        :meth:`fit` (on the panel's modelling scale).
+    complement_features : list of str, default ["intercept", "log_exposure"]
+        Design of the log-linear complement's ``log μ``.
+    z_features : list of str, default ["intercept", "log_lookback_exposure"]
+        Design of ``logit(Z)``.
+    decay_features : str, list of str or None, default "scalar"
+        ``"scalar"``, ``"continuous"`` (intercept and
+        ``log_account_mean_exposure``), ``"bands"`` (one level per exposure
+        band), ``"none"`` or ``None`` (``λ = 1``), or a list of names.
+        Feature names: ``log_lookback_exposure``, ``log_exposure``,
+        ``lag_count``, ``prior_periods``, ``cv``, ``period``,
+        ``log_account_mean_exposure``, ``band:<label>``; ``"intercept"`` adds
+        the intercept.
+    weight_exponent : float, default 1.0
+        ``ω`` in the case weights ``E**ω / mean(E**ω)``.
+    priors : str, dict or None, default None
+        None (maximum likelihood), a preset (``"listing_2"``, ``"listing_4"``,
+        ``"companion_map"``) or a dict of ``(mean, sd)`` pairs keyed by class
+        (``complement_intercept``, ``complement_slope``, ``z_intercept``,
+        ``z_slope``, ``log_shape``, ``decay_level``, ``decay_slope``) or
+        parameter name, with an optional ``"preset"`` key to start from.
+    bounds : dict, optional
+        ``(lower, upper)`` by class, replacing the companion code's defaults.
+    fixed : dict, optional
+        Parameters held at values, by name (see :meth:`parameter_names`).
+    n_starts : int, default 5
+    seed : int, default 48
+    tolerance : float, default 1e-8
+    max_iterations : int, default 200
+    
+    Examples
+    --------
+    >>> from prospicio.credibility import ExperiencePanel, LogisticCredibility
+    >>> accounts = [a for a in "ABCDEF" for _ in range(4)]
+    >>> periods = [2000, 2001, 2002, 2003] * 6
+    >>> exposure = [100, 110, 120, 130, 300, 310, 320, 330, 900, 950, 1000, 1050,
+    ...             150, 160, 170, 180, 600, 620, 640, 660, 2000, 2100, 2200, 2300]
+    >>> ratios = [0.9, 0.8, 1.0, 0.95, 0.6, 0.7, 0.65, 0.7, 0.75, 0.72, 0.78, 0.74,
+    ...           1.1, 1.2, 1.0, 1.15, 0.5, 0.55, 0.6, 0.52, 0.7, 0.71, 0.69, 0.7]
+    >>> panel = ExperiencePanel(accounts, periods, exposure, ratios,
+    ...                         [p > 2000 for p in periods], max_lags=3)
+    >>> fit = LogisticCredibility(n_starts=2).fit(panel)
+    >>> fit.names[:3]
+    ['complement.intercept', 'complement.log_exposure', 'z.intercept']
+    """
+    def __new__(cls, /, blend: str = "arithmetic", complement: str = "loglinear", complement_features: Sequence[str] |None = None, z_features: Sequence[str] |None = None, decay_features: str |Sequence[str] |None = ..., weight_exponent: float = 1.0, priors: Any |None = None, bounds: dict[str, tuple[float, float]] |None = None, fixed: dict[str, float] |None = None, n_starts: int = 5, seed: int = 48, tolerance: float = 1e-8, max_iterations: int = 200) -> LogisticCredibility: ...
+    def __repr__(self, /) -> str: ...
+    def components(self, /, panel: ExperiencePanel, params: Sequence[float], fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        Per-row components at ``params`` on every panel row: a dict of lists
+        ``z``, ``complement``, ``experience``, ``decay``, ``rate``,
+        ``absolute_rate``, ``implied_k``, ``effective_lookback`` and
+        ``mean_memory``.
+        """
+    def fit(self, /, panel: ExperiencePanel, fixed_complement: Incomplete |Sequence[float] |None = None) -> LogisticCredibilityFit:
+        """
+        Fit on the panel's training rows (``is_train`` and positive exposure)
+        by bounded projected Newton on analytic gradients from several starts.
+        
+        Parameters
+        ----------
+        panel : ExperiencePanel
+        fixed_complement : array-like of float, optional
+            Complement per panel row, required for ``complement="fixed"``.
+        
+        Returns
+        -------
+        LogisticCredibilityFit
+        """
+    def log_likelihood(self, /, panel: ExperiencePanel, params: Sequence[float], fixed_complement: Incomplete |Sequence[float] |None = None) -> float:
+        """
+        Weighted gamma log-likelihood on the panel's training rows at
+        ``params`` (in the order of :meth:`parameter_names`).
+        """
+    def parameter_names(self, /, panel: ExperiencePanel) -> list[str]:
+        """
+        Parameter names, in order, for this model on ``panel``.
+        """
+
+@final
+class LogisticCredibilityFit:
+    """
+    A fitted :class:`LogisticCredibility` model: estimates, account-clustered
+    sandwich standard errors (``NaN`` for fixed parameters and parameters at a
+    bound), the weighted log-likelihood, per-row components, prediction for new
+    rows and likelihood-ratio tests against restricted fits.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def at_bound(self, /) -> list[bool]:
+        """
+        Whether each estimated parameter ended at a bound.
+        """
+    @property
+    def coefficients(self, /) -> dict[str, float]:
+        """
+        Estimates as a dict by name.
+        """
+    @property
+    def components(self, /) -> dict:
+        """
+        Per-row components on the fitted panel (see
+        :meth:`LogisticCredibility.components`).
+        """
+    @property
+    def converged(self, /) -> bool:
+        """
+        Whether the best start converged.
+        """
+    @property
+    def covariance(self, /) -> list[list[float]]:
+        """
+        Sandwich covariance as a list of rows.
+        """
+    @property
+    def fixed(self, /) -> list[bool]:
+        """
+        Whether each parameter was held fixed.
+        """
+    @property
+    def gradient_norm(self, /) -> float:
+        """
+        Largest projected-gradient component at the estimate.
+        """
+    @property
+    def iterations(self, /) -> int:
+        """
+        Newton iterations of the best start.
+        """
+    def likelihood_ratio_test(self, /, restricted: LogisticCredibilityFit) -> dict:
+        """
+        Likelihood-ratio test against a restricted fit of a nested model on
+        the same estimation rows: a dict with ``statistic``, ``df``,
+        ``p_value``, ``weighted`` and ``boundary`` (the p-value is approximate
+        when either flag is set).
+        
+        Raises ``ValueError`` unless both fits converged without priors, use
+        the same rows (in any order), responses, case weights, histories and
+        values of the features and bands either model reads (a column fixed
+        at 0 is not read), neither design is aliased or unidentified on the
+        rows each part acts on (a repeated column, a free coefficient that
+        moves no row's mean anywhere in the family, such as ``Z`` on rows
+        without history or where the complement and the historical rate are
+        one constant on the row, the complement fixed or its free columns all
+        0 there (such as another band's indicator), or a decay with one
+        usable lag, or a free column whose design entry is exactly 0 on every
+        row its part acts on, such as ``z.period`` when ``Z`` acts only on
+        rows at the training mean period, or a free intercept
+        with every band free; a fixed part that moves no row is ignored), and the whole restricted family
+        lies in the full one, judged on what the likelihood reads: the levels
+        ``intercept + band`` of each band in the rows (and the intercept for
+        rows without a band), and their differences, must stay within what
+        the full model's bounds and fixed values allow (fixed values as
+        points, free ones over their bounds, infinite ones included); other
+        coefficients map by name. An absent column takes zero. A fixed continuous
+        offset also takes zero when its design entry is exactly zero on every row
+        where the component acts in either fit. No decay (``λ = 1``) against a decay
+        bounded above, as under the default bounds, is refused. ``weighted``
+        is set when the case weights differ by more than a relative ``1e-12``.
+        """
+    @property
+    def log_likelihood(self, /) -> float:
+        """
+        Weighted log-likelihood at the estimate.
+        """
+    @property
+    def log_posterior(self, /) -> float:
+        """
+        Log posterior, the maximised objective.
+        """
+    @property
+    def log_prior(self, /) -> float:
+        """
+        Log prior at the estimate (0 without priors).
+        """
+    @property
+    def model_standard_errors(self, /) -> list[float]:
+        """
+        Model-based standard errors (inverse Hessian; ignore the clustering
+        and the pseudo-likelihood of the case weights).
+        """
+    @property
+    def n_accounts(self, /) -> int:
+        """
+        Number of accounts among the estimation rows.
+        """
+    @property
+    def n_estimated(self, /) -> int:
+        """
+        Number of estimated parameters.
+        """
+    @property
+    def n_obs(self, /) -> int:
+        """
+        Number of estimation rows.
+        """
+    @property
+    def names(self, /) -> list[str]:
+        """
+        Parameter names, in order.
+        """
+    @property
+    def params(self, /) -> list[float]:
+        """
+        Parameter estimates (fixed parameters at their values).
+        """
+    def predict(self, /, panel: ExperiencePanel, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        Components for the rows of a panel built with the training
+        standardisation (``train_panel.score_new(...)``) or the training panel.
+        A row without history takes ``Z = 0`` and the complement.
+        """
+    @property
+    def raw_z_coefficients(self, /) -> tuple[float, float] |None:
+        """
+        ``(a, b)`` with ``Z = logistic(a + b ln Ẽ)`` on the raw scale, when
+        ``Z``'s design is an intercept and ``log_lookback_exposure``; else None.
+        """
+    @property
+    def standard_errors(self, /) -> list[float]:
+        """
+        Account-clustered sandwich standard errors.
+        """
+    @property
+    def starts(self, /) -> list[dict]:
+        """
+        Every start: a list of dicts with ``kind``, ``start``, ``estimate``,
+        ``objective``, ``converged`` and ``iterations``.
+        """
+
+@final
 class Loglogistic:
     """
     Loglogistic (Fisk) distribution with shape ``alpha`` and scale
