@@ -121,10 +121,16 @@ a row without history takes \code{Z = 0} and the complement.
 \code{logistic_credibility_lrt()} compares a fit with a restricted fit of a
 nested model on the same estimation rows. It stops unless both fits
 converged without priors, use the same rows (in any order), responses,
-case weights, histories and features, and the restricted model maps into
-the full one within its bounds; no decay (\code{lambda = 1}) against a decay
-bounded above, as under the default bounds, is refused. The p-value is
-approximate under case weights and on a boundary.
+case weights, histories and values of the features and bands either model
+reads, neither design is aliased, and the whole restricted family lies in
+the full one: each restricted coefficient maps to the full coefficient of
+its column (an intercept onto a complete set of bands), a column the full
+design lacks must be fixed at 0, and the range of every full coefficient
+over the restricted family (fixed values as points, free ones over their
+bounds, infinite ones included) must lie within its bounds or equal its
+fixed value. No decay (\code{lambda = 1}) against a decay bounded above, as
+under the default bounds, is refused. The p-value is approximate under
+unequal case weights (a relative spread above \code{1e-12}) and on a boundary.
 \code{logistic_credibility_evaluate()} gives the weighted
 log-likelihood and the per-row components at given parameters.
 }

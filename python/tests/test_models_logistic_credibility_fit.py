@@ -231,6 +231,99 @@ def test_likelihood_ratio_test_refuses_what_it_cannot_establish():
     assert lr["df"] == 1 and lr["boundary"] is True
 
 
+def make_panel(exposure=EXPOSURE, ratios=RATIOS, bands=3):
+    return ExperiencePanel(
+        ACCOUNTS, PERIODS, exposure, ratios, [q > 2000 for q in PERIODS],
+        max_lags=3, exposure_bands=bands,
+    )
+
+
+def test_likelihood_ratio_test_needs_the_restricted_family_inside_the_full_one():
+    p = panel()
+    sd = p.standardization.log_lookback_exposure["sd"]
+    full = LogisticCredibility(n_starts=3).fit(p)
+    slope = LogisticCredibility(n_starts=3, fixed={"z.log_lookback_exposure": sd}).fit(p)
+    base = full.likelihood_ratio_test(slope)
+    # Crossed fixed coefficients: the full fit fixes the complement at the
+    # restricted fit's value, where the restricted fit leaves it free.
+    sub = LogisticCredibility(
+        n_starts=3, fixed={"z.log_lookback_exposure": sd, "decay.intercept": 0.0}
+    ).fit(p)
+    c = sub.coefficients["complement.intercept"]
+    crossed = LogisticCredibility(n_starts=3, fixed={"complement.intercept": c}).fit(p)
+    with pytest.raises(ValueError, match='fixes "complement.intercept"'):
+        crossed.likelihood_ratio_test(sub)
+    # A stricter full interval than the restricted [-2, 2], the optimum inside it.
+    v = slope.coefficients["complement.intercept"]
+    narrow = LogisticCredibility(
+        n_starts=3, bounds={"complement_intercept": (v - 0.2, v + 0.2)}
+    ).fit(p)
+    with pytest.raises(ValueError, match="outside the full model's bounds"):
+        narrow.likelihood_ratio_test(slope)
+    # An extra column fixed at 0 is inert; fixed elsewhere it is not.
+    lags = ["intercept", "log_lookback_exposure", "lag_count"]
+    inert = LogisticCredibility(
+        n_starts=3, z_features=lags, fixed={"z.lag_count": 0.0, "z.log_lookback_exposure": sd}
+    ).fit(p)
+    lr = full.likelihood_ratio_test(inert)
+    assert lr["df"] == 1
+    assert lr["statistic"] == pytest.approx(base["statistic"], rel=1e-6, abs=1e-6)
+    active = LogisticCredibility(
+        n_starts=3, z_features=lags, fixed={"z.lag_count": 0.25, "z.log_lookback_exposure": sd}
+    ).fit(p)
+    with pytest.raises(ValueError, match="no counterpart"):
+        full.likelihood_ratio_test(active)
+    # A scalar decay maps onto every band of a complete band design.
+    banded = LogisticCredibility(n_starts=3, decay_features="bands").fit(p)
+    assert banded.likelihood_ratio_test(full)["df"] == 2
+
+
+def test_likelihood_ratio_test_compares_what_defines_the_likelihoods():
+    p = panel()
+    sd = p.standardization.log_lookback_exposure["sd"]
+    full = LogisticCredibility(n_starts=3).fit(p)
+    base = full.likelihood_ratio_test(
+        LogisticCredibility(n_starts=3, fixed={"z.log_lookback_exposure": sd}).fit(p)
+    )
+    # A band partition that neither model reads.
+    lr = full.likelihood_ratio_test(
+        LogisticCredibility(n_starts=3, fixed={"z.log_lookback_exposure": sd}).fit(make_panel(bands=2))
+    )
+    assert lr["statistic"] == pytest.approx(base["statistic"], rel=1e-6, abs=1e-6)
+    # Equal exposures give equal case weights: not weighted.
+    flat = dict(
+        complement_features=["intercept"], z_features=["intercept"], decay_features=None, n_starts=3
+    )
+    stats = []
+    for e in (0.1, 1.0):
+        q = make_panel(exposure=[e] * 40)
+        lr = LogisticCredibility(**flat).fit(q).likelihood_ratio_test(
+            LogisticCredibility(**flat, fixed={"z.intercept": 0.0}).fit(q)
+        )
+        assert lr["weighted"] is False and lr["df"] == 1
+        stats.append(lr["statistic"])
+    assert stats[0] == pytest.approx(4.172748, abs=1e-5)
+    assert stats[1] == pytest.approx(stats[0], abs=1e-8)
+    # A tiny weight is unequal, and tiny differences still differ.
+    tiny = [1.0] * 40
+    tiny[1] = 1e-14
+    q = make_panel(exposure=tiny)
+    unrestricted = LogisticCredibility(**flat).fit(q)
+    assert unrestricted.likelihood_ratio_test(
+        LogisticCredibility(**flat, fixed={"z.intercept": 0.0}).fit(q)
+    )["weighted"] is True
+    with pytest.raises(ValueError, match="case weights"):
+        unrestricted.likelihood_ratio_test(
+            LogisticCredibility(**flat, weight_exponent=0.98, fixed={"z.intercept": 0.0}).fit(q)
+        )
+    a, b = RATIOS[:], RATIOS[:]
+    a[-1], b[-1] = 1e-12, 2e-12
+    with pytest.raises(ValueError, match="different responses"):
+        LogisticCredibility(**flat).fit(make_panel(ratios=a)).likelihood_ratio_test(
+            LogisticCredibility(**flat, fixed={"z.intercept": 0.0}).fit(make_panel(ratios=b))
+        )
+
+
 def test_geometric_blend_logs_the_decayed_rate_and_cold_starts_keep_the_complement():
     # Lags 1 and 9 at equal exposure, lambda = 1, Z = 1/2, complement 1.
     rows = [("A", 1, 1.0), ("A", 2, 9.0), ("A", 3, 2.0), ("B", 1, 0.0), ("B", 2, 0.0),

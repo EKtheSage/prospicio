@@ -844,8 +844,49 @@ fn estimation_rows(panel: &ExperiencePanel, obj: &Objective<'_>) -> Vec<Estimati
     rows
 }
 
-/// Why two fits' estimation rows differ, if they do.
-fn row_mismatch(a: &[EstimationRow], b: &[EstimationRow]) -> Option<String> {
+/// Which standardised features (in `EstimationRow::features` order) and
+/// whether the exposure bands a model's designs read.
+fn used_inputs(model: &LogisticCredibility) -> ([bool; 7], bool) {
+    let mut used = [false; 7];
+    let mut bands = false;
+    let designs = [
+        match &model.complement {
+            Complement::LogLinear(d) => Some(d),
+            Complement::Fixed(_) => None,
+        },
+        Some(&model.z_features),
+        model.decay_features.as_ref(),
+    ];
+    for design in designs.into_iter().flatten() {
+        for feature in &design.features {
+            let slot = match feature {
+                CredibilityFeature::LogExposure => 0,
+                CredibilityFeature::LogLookbackExposure => 1,
+                CredibilityFeature::LagCount => 2,
+                CredibilityFeature::PriorPeriods => 3,
+                CredibilityFeature::Cv => 4,
+                CredibilityFeature::Period => 5,
+                CredibilityFeature::LogAccountMeanExposure => 6,
+                CredibilityFeature::ExposureBand(_) => {
+                    bands = true;
+                    continue;
+                }
+            };
+            used[slot] = true;
+        }
+    }
+    (used, bands)
+}
+
+/// Why two fits' estimation rows differ in what defines their likelihoods
+/// (responses, case weights, fixed complements, histories, and the
+/// standardised features and bands that either model reads), if they do.
+fn row_mismatch(
+    a: &[EstimationRow],
+    b: &[EstimationRow],
+    used: [bool; 7],
+    bands: bool,
+) -> Option<String> {
     if a.len() != b.len() {
         return Some(format!(
             "the fits have {} and {} estimation rows",
@@ -884,8 +925,9 @@ fn row_mismatch(a: &[EstimationRow], b: &[EstimationRow]) -> Option<String> {
             .features
             .iter()
             .zip(&y.features)
-            .all(|(p, q)| close(*p, *q))
-            || x.band != y.band
+            .zip(used)
+            .all(|((p, q), u)| !u || close(*p, *q))
+            || (bands && x.band != y.band)
         {
             Some("standardised features")
         } else {
@@ -2516,31 +2558,43 @@ impl LogisticCredibilityFit {
     /// with `df` the difference in estimated parameters and the `χ²(df)`
     /// upper tail as the p-value.
     ///
-    /// Before it returns any inference it checks what it can establish and
-    /// fails otherwise:
+    /// It returns inference only for what it can establish, and fails
+    /// otherwise:
     ///
     /// - both fits converged and are maximum-likelihood fits (no priors: a
     ///   difference of posterior modes is not a likelihood ratio);
     /// - the same estimation rows, matched by account and period in any
     ///   order, with the same responses, case weights (so the same `ω`),
-    ///   fixed complements, histories and standardised features (to a
-    ///   relative `1e-9`);
-    /// - the same blend and complement kind; each restricted design column
-    ///   is a column of the full design (an intercept counts as spanned by a
-    ///   complete set of exposure-band columns); each restricted parameter
-    ///   maps onto the full model's parameters, inside the full model's
-    ///   bounds and at its fixed values; `λ = 1` (no decay) is accepted
-    ///   against a decay design only as a limit, when the full model can
-    ///   reach it (an intercept or complete bands, unbounded above), and is
-    ///   refused under finite bounds such as the default `logit λ ≤ 6`;
+    ///   fixed complements and histories, and the same values of the
+    ///   standardised features and exposure bands that either model reads,
+    ///   to a relative `1e-9` (an unused feature or band partition may
+    ///   differ);
+    /// - the same blend and complement kind, and no aliased design (a
+    ///   repeated column, or an intercept with every exposure band);
+    /// - the whole restricted family lies in the full family. Each
+    ///   restricted coefficient maps to the full coefficient of the same
+    ///   column, or, for an intercept the full design lacks, to every column
+    ///   of a complete set of exposure bands (one that covers every
+    ///   estimation row); a column the full design lacks is allowed only
+    ///   when the restricted model fixes its coefficient at 0, and a full
+    ///   column the restricted design lacks takes the value 0. Every full
+    ///   coefficient is then a sum of restricted coefficients, fixed values
+    ///   and zeros, whose range over the restricted family (fixed values as
+    ///   points, free ones over their whole bounds, infinite ones included)
+    ///   is computed exactly; it must lie inside the full coefficient's
+    ///   bounds, or equal its fixed value. Since the full family is a box,
+    ///   this is containment, not a check at the fitted point;
+    /// - `λ = 1` (no decay) against a decay design is a limit, accepted only
+    ///   when the column carrying the constant (the intercept, or a complete
+    ///   set of bands) is free and unbounded above, and flagged `boundary`;
+    ///   under finite bounds such as the default `logit λ ≤ 6` it is refused;
     /// - fewer estimated parameters in the restricted fit, and a restricted
     ///   log-likelihood not above the full one beyond `1e-6 (1 + |ℓ|)`.
     ///
-    /// The caller remains responsible for the rest: that the restricted model
-    /// is the hypothesis of interest, and that `df` counts the restrictions
-    /// (a reparametrisation with collinear columns is not detected). The
-    /// p-value is approximate with case weights (`weighted`) and on a
-    /// boundary (`boundary`).
+    /// The caller remains responsible for the restriction being the
+    /// hypothesis of interest. The p-value is approximate with unequal case
+    /// weights (`weighted`, case weights spread by more than a relative
+    /// `1e-12`) and on a boundary (`boundary`).
     pub fn likelihood_ratio_test(
         &self,
         restricted: &LogisticCredibilityFit,
@@ -2561,41 +2615,62 @@ impl LogisticCredibilityFit {
                 ));
             }
         }
-        if let Some(why) = row_mismatch(&self.estimation, &restricted.estimation) {
+        let (full_model, sub_model) = (&self.model, &restricted.model);
+        let (mut used, mut bands) = used_inputs(full_model);
+        let (sub_used, sub_bands) = used_inputs(sub_model);
+        for (u, v) in used.iter_mut().zip(sub_used) {
+            *u |= v;
+        }
+        bands |= sub_bands;
+        if let Some(why) = row_mismatch(&self.estimation, &restricted.estimation, used, bands) {
             return refuse(why);
         }
-        let (full_model, sub_model) = (&self.model, &restricted.model);
         if full_model.blend != sub_model.blend {
             return refuse("the fits blend differently, so the models are not nested".into());
         }
+        let (full_fixed_complement, sub_fixed_complement) = (
+            matches!(full_model.complement, Complement::Fixed(_)),
+            matches!(sub_model.complement, Complement::Fixed(_)),
+        );
+        if full_fixed_complement != sub_fixed_complement {
+            return refuse(
+                "one complement is fixed and the other estimated, so the models are not nested"
+                    .into(),
+            );
+        }
+        // Bands span the constant only when they are all present and every
+        // estimation row has one.
         let n_bands = self.standardization.exposure_band_names.len();
-        match (&full_model.complement, &sub_model.complement) {
-            (Complement::Fixed(_), Complement::Fixed(_)) => {}
-            (Complement::LogLinear(full), Complement::LogLinear(sub)) => {
-                if let Some(why) = design_not_spanned(full, sub, n_bands) {
-                    return refuse(format!("complement: {why}"));
+        let rows_banded = self.estimation.iter().all(|r| r.band.is_some());
+        let complete =
+            |design: &FeatureDesign| rows_banded && n_bands > 0 && band_count(design) == n_bands;
+        for (fit, label) in [(self, "full"), (restricted, "restricted")] {
+            let designs = [
+                (
+                    "complement",
+                    match &fit.model.complement {
+                        Complement::LogLinear(d) => Some(d),
+                        Complement::Fixed(_) => None,
+                    },
+                ),
+                ("Z", Some(&fit.model.z_features)),
+                ("decay", fit.model.decay_features.as_ref()),
+            ];
+            for (part, design) in designs {
+                let Some(design) = design else { continue };
+                let distinct: BTreeSet<String> =
+                    design.features.iter().map(|f| format!("{f:?}")).collect();
+                if distinct.len() != design.features.len() || (design.intercept && complete(design))
+                {
+                    return refuse(format!(
+                        "the {label} {part} design is aliased (a repeated column, or an intercept with every exposure band), \
+                         so its parameters and degrees of freedom are not identified"
+                    ));
                 }
             }
-            _ => {
-                return refuse(
-                    "one complement is fixed and the other estimated, so the models are not nested"
-                        .into(),
-                );
-            }
         }
-        if let Some(why) =
-            design_not_spanned(&full_model.z_features, &sub_model.z_features, n_bands)
-        {
-            return refuse(format!("Z: {why}"));
-        }
-        let mut limit = false;
-        match (&full_model.decay_features, &sub_model.decay_features) {
-            (None, None) => {}
-            (Some(full), Some(sub)) => {
-                if let Some(why) = design_not_spanned(full, sub, n_bands) {
-                    return refuse(format!("decay: {why}"));
-                }
-            }
+        // No decay against a decay design: `λ = 1` only as `logit λ → +∞`.
+        let limit = match (&full_model.decay_features, &sub_model.decay_features) {
             (None, Some(_)) => {
                 return refuse(
                     "the restricted model estimates a decay that the full model fixes at λ = 1"
@@ -2603,11 +2678,7 @@ impl LogisticCredibilityFit {
                 );
             }
             (Some(full), None) => {
-                // `λ = 1` is reached only as `logit λ → +∞` on every row.
-                let spans_constant = full.intercept || (n_bands > 0 && band_count(full) == n_bands);
-                // The columns that carry the constant: the intercept, or else
-                // the complete set of band columns.
-                let level: Vec<usize> = self
+                let carriers: Vec<usize> = self
                     .names
                     .iter()
                     .enumerate()
@@ -2620,84 +2691,119 @@ impl LogisticCredibilityFit {
                     })
                     .map(|(j, _)| j)
                     .collect();
-                let reaches = spans_constant
-                    && !level.is_empty()
-                    && level
+                let reaches = (full.intercept || complete(full))
+                    && !carriers.is_empty()
+                    && carriers
                         .iter()
                         .all(|&j| !self.fixed_mask[j] && self.upper[j] == f64::INFINITY);
                 if !reaches {
-                    let hi = level
+                    let hi = carriers
                         .iter()
                         .map(|&j| self.upper[j])
                         .fold(f64::NEG_INFINITY, f64::max);
                     return refuse(format!(
                         "the restricted model has no decay (λ = 1), which the full model's decay design cannot reach: \
-                         its decay level is bounded above by {hi} (λ ≤ {:.6}); set an infinite upper bound on \
+                         its decay level is bounded above by {hi} (λ ≤ {:.6}) or fixed; set an infinite upper bound on \
                          decay_level to test λ = 1 as a boundary limit",
                         logistic(hi)
                     ));
                 }
-                limit = true;
+                true
             }
-        }
-        // Map the restricted parameters onto the full model's.
-        let mut mapped = vec![0.0; self.names.len()];
-        for (name, &value) in restricted.names.iter().zip(&restricted.params) {
-            if let Some(j) = self.names.iter().position(|n| n == name) {
-                mapped[j] += value;
-                continue;
-            }
-            let prefix = name.strip_suffix("intercept").filter(|p| p.ends_with('.'));
-            let bands: Vec<usize> = prefix
-                .map(|p| {
-                    self.names
+            _ => false,
+        };
+        // The range of each full coefficient over the restricted family, and
+        // its value at the restricted fit.
+        let p_full = self.names.len();
+        let mut lo = vec![0.0; p_full];
+        let mut hi = vec![0.0; p_full];
+        let mut at_fit = vec![0.0; p_full];
+        for (j, name) in restricted.names.iter().enumerate() {
+            let (a, b) = if restricted.fixed_mask[j] {
+                (restricted.params[j], restricted.params[j])
+            } else {
+                (restricted.lower[j], restricted.upper[j])
+            };
+            let targets: Vec<usize> = if let Some(k) = self.names.iter().position(|n| n == name) {
+                vec![k]
+            } else {
+                let full_design = name.strip_suffix(".intercept").and_then(|part| match part {
+                    "complement" => match &full_model.complement {
+                        Complement::LogLinear(d) => Some((part, d)),
+                        Complement::Fixed(_) => None,
+                    },
+                    "z" => Some((part, &full_model.z_features)),
+                    "decay" => full_model.decay_features.as_ref().map(|d| (part, d)),
+                    _ => None,
+                });
+                match full_design {
+                    Some((part, d)) if complete(d) => self
+                        .names
                         .iter()
                         .enumerate()
-                        .filter(|(_, n)| n.starts_with(p) && n[p.len()..].starts_with("band:"))
-                        .map(|(j, _)| j)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if n_bands > 0 && bands.len() == n_bands {
-                for j in bands {
-                    mapped[j] += value;
+                        .filter(|(_, n)| n.starts_with(&format!("{part}.band:")))
+                        .map(|(k, _)| k)
+                        .collect(),
+                    _ => Vec::new(),
                 }
-            } else {
+            };
+            if targets.is_empty() {
+                if restricted.fixed_mask[j] && restricted.params[j] == 0.0 {
+                    continue; // a column fixed at 0 contributes nothing
+                }
                 return refuse(format!(
-                    "the restricted parameter {name:?} has no counterpart in the full model"
+                    "the restricted parameter {name:?} ({}) has no counterpart in the full model",
+                    if restricted.fixed_mask[j] {
+                        format!("fixed at {}", restricted.params[j])
+                    } else {
+                        "free".to_string()
+                    }
                 ));
+            }
+            for k in targets {
+                lo[k] += a;
+                hi[k] += b;
+                at_fit[k] += restricted.params[j];
             }
         }
         let mut on_bound = limit;
-        for (j, name) in self.names.iter().enumerate() {
+        for (k, name) in self.names.iter().enumerate() {
             if limit && name.starts_with("decay.") {
                 continue;
             }
-            let v = mapped[j];
-            let tol = 1e-9 * (1.0 + v.abs());
-            if self.fixed_mask[j] {
-                if (v - self.params[j]).abs() > tol {
+            let (a, b) = (lo[k], hi[k]);
+            let tol = |v: f64| 1e-9 * (1.0 + v.abs());
+            if self.fixed_mask[k] {
+                let c = self.params[k];
+                if (a - c).abs() > tol(c) || (b - c).abs() > tol(c) {
                     return refuse(format!(
-                        "the full model fixes {name:?} at {}, where the restricted model has {v}",
-                        self.params[j]
+                        "the full model fixes {name:?} at {c}, where the restricted family ranges over [{a}, {b}]; \
+                         the families are not nested"
                     ));
                 }
-            } else if v < self.lower[j] - tol || v > self.upper[j] + tol {
-                return refuse(format!(
-                    "the restricted model's {name:?} = {v} lies outside the full model's bounds [{}, {}]",
-                    self.lower[j], self.upper[j]
-                ));
-            } else if v <= self.lower[j] + tol || v >= self.upper[j] - tol {
-                on_bound = true;
+            } else {
+                let (l, u) = (self.lower[k], self.upper[k]);
+                let inside_low = a >= l || (l.is_finite() && a >= l - tol(l));
+                let inside_high = b <= u || (u.is_finite() && b <= u + tol(u));
+                if !(inside_low && inside_high) {
+                    return refuse(format!(
+                        "the restricted family ranges over [{a}, {b}] for {name:?}, outside the full model's \
+                         bounds [{l}, {u}]; the families are not nested"
+                    ));
+                }
+                let v = at_fit[k];
+                if (l.is_finite() && v <= l + tol(l)) || (u.is_finite() && v >= u - tol(u)) {
+                    on_bound = true;
+                }
             }
         }
-        let (a, b) = (self.n_estimated(), restricted.n_estimated());
-        if a <= b {
+        let (n_full, n_sub) = (self.n_estimated(), restricted.n_estimated());
+        if n_full <= n_sub {
             return refuse(format!(
-                "the restricted fit estimates {b} parameters, not fewer than the full fit's {a}"
+                "the restricted fit estimates {n_sub} parameters, not fewer than the full fit's {n_full}"
             ));
         }
-        let df = a - b;
+        let df = n_full - n_sub;
         let mut statistic = 2.0 * (self.log_likelihood - restricted.log_likelihood);
         let tol = 1e-6 * (1.0 + self.log_likelihood.abs());
         if statistic < -2.0 * tol {
@@ -2714,11 +2820,21 @@ impl LogisticCredibilityFit {
         };
         let boundary =
             on_bound || self.at_bound.iter().any(|b| *b) || restricted.at_bound.iter().any(|b| *b);
+        // Case weights are normalised to mean 1, so equal exposures give
+        // weights within a few ulps of 1: unequal means a relative spread
+        // above `1e-12`, which a genuinely small weight still shows.
+        let (w_min, w_max) = self
+            .estimation
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), r| {
+                (a.min(r.weight), b.max(r.weight))
+            });
+        let weighted = w_max - w_min > 1e-12 * w_max;
         Ok(LikelihoodRatioTest {
             statistic,
             df,
             p_value,
-            weighted: self.estimation.iter().any(|r| r.weight != 1.0),
+            weighted,
             boundary,
         })
     }
@@ -2734,17 +2850,6 @@ fn band_count(design: &FeatureDesign) -> usize {
         })
         .collect::<BTreeSet<_>>()
         .len()
-}
-
-/// Why the restricted design's columns are not columns of the full design.
-fn design_not_spanned(full: &FeatureDesign, sub: &FeatureDesign, n_bands: usize) -> Option<String> {
-    if sub.intercept && !full.intercept && !(n_bands > 0 && band_count(full) == n_bands) {
-        return Some("the restricted design has an intercept that the full design lacks".into());
-    }
-    sub.features
-        .iter()
-        .find(|f| !full.features.contains(f))
-        .map(|f| format!("the restricted design uses {f:?}, which the full design does not"))
 }
 
 /// Field-by-field equality treating two `NaN`s as equal.

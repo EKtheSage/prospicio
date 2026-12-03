@@ -103,6 +103,57 @@ lr_open <- logistic_credibility_lrt(
 )
 stopifnot(lr_open$df == 1, isTRUE(lr_open$boundary))
 
+# The whole restricted family must lie in the full one.
+sub <- logistic_credibility(panel, n_starts = 3,
+                            fixed = c(z.log_lookback_exposure = s$sd, decay.intercept = 0))
+crossed <- logistic_credibility(panel, n_starts = 3,
+                                fixed = c(complement.intercept = sub$coefficients[["complement.intercept"]]))
+expect_error_like(logistic_credibility_lrt(crossed, sub), "fixes \"complement.intercept\"")
+v <- restricted$coefficients[["complement.intercept"]]
+narrow <- logistic_credibility(panel, n_starts = 3, bounds = list(complement_intercept = c(v - 0.2, v + 0.2)))
+expect_error_like(logistic_credibility_lrt(narrow, restricted), "outside the full model's bounds")
+lags <- c("intercept", "log_lookback_exposure", "lag_count")
+inert <- logistic_credibility(panel, n_starts = 3, z_features = lags,
+                              fixed = c(z.lag_count = 0, z.log_lookback_exposure = s$sd))
+lr_inert <- logistic_credibility_lrt(full, inert)
+stopifnot(lr_inert$df == 1)
+near(lr_inert$statistic, lr$statistic, rel = 1e-6, abs = 1e-6)
+active <- logistic_credibility(panel, n_starts = 3, z_features = lags,
+                               fixed = c(z.lag_count = 0.25, z.log_lookback_exposure = s$sd))
+expect_error_like(logistic_credibility_lrt(full, active), "no counterpart")
+
+# What defines the likelihoods is compared: an unused band partition is not.
+mk <- function(e = exposure, y = ratios, b = 3L) {
+  experience_panel(accounts, periods, e, y, is_train = periods > 2000, max_lags = 3, exposure_bands = b)
+}
+lr_bands <- logistic_credibility_lrt(
+  full, logistic_credibility(mk(b = 2L), n_starts = 3, fixed = c(z.log_lookback_exposure = s$sd))
+)
+near(lr_bands$statistic, lr$statistic, rel = 1e-6, abs = 1e-6)
+flat <- function(q, w = 1, fixed = NULL) {
+  logistic_credibility(q, complement_features = "intercept", z_features = "intercept",
+                       decay_features = NULL, weight_exponent = w, fixed = fixed, n_starts = 3)
+}
+uniform <- vapply(c(0.1, 1), function(value) {
+  q <- mk(e = rep(value, 40))
+  t <- logistic_credibility_lrt(flat(q), flat(q, fixed = c(z.intercept = 0)))
+  stopifnot(isFALSE(t$weighted), t$df == 1)
+  t$statistic
+}, numeric(1))
+near(uniform[1], 4.172748, rel = 0, abs = 1e-5)
+near(uniform[2], uniform[1], rel = 0, abs = 1e-8)
+tiny <- rep(1, 40)
+tiny[2] <- 1e-14
+q <- mk(e = tiny)
+stopifnot(isTRUE(logistic_credibility_lrt(flat(q), flat(q, fixed = c(z.intercept = 0)))$weighted))
+expect_error_like(logistic_credibility_lrt(flat(q), flat(q, w = 0.98, fixed = c(z.intercept = 0))),
+                  "case weights")
+a <- b <- ratios
+a[40] <- 1e-12
+b[40] <- 2e-12
+expect_error_like(logistic_credibility_lrt(flat(mk(y = a)), flat(mk(y = b), fixed = c(z.intercept = 0))),
+                  "different responses")
+
 slope <- logistic_credibility(
   panel, complement_features = "intercept", decay_features = NULL,
   fixed = c(z.log_lookback_exposure = s$sd)

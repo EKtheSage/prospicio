@@ -86,6 +86,20 @@ sources:
   both are now refused, as are posterior modes, different samples of the
   same size and no decay against a decay bounded by `logit λ ≤ 6`. Table
   13's slope test passes every check.[^test]
+* **Nesting is a property of the families, not of the fitted point.** A
+  check that only placed the restricted fit's estimate inside the full
+  model's bounds and fixed values passed comparisons whose families cross.
+  On the high-exposure panel (seed 1, 1,000 accounts, fixed complement, no
+  decay, `ω = 0`), a restricted fit with `Z` fixed at 1/2 and the gamma
+  shape free (log shape 2.17187) against a full fit with that shape fixed
+  and `Z` free gave a statistic of 371.0 on `df = 1`; a restricted
+  intercept free over [-2, 2] against a full interval of width 0.4
+  containing its optimum also passed. The test now computes the range of
+  every full coefficient over the whole restricted family (fixed values as
+  points, free ones over their bounds, an intercept onto each band of a
+  complete band set) and refuses both, while a column fixed at 0, an
+  unused band partition and equal exposures (statistic 4.172748, not
+  weighted, at exposure 0.1 or 1 throughout) are accepted.[^test]
 
 [^paper]: Morris (2026), Tables 10 and 13 and Section 5.3.
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.

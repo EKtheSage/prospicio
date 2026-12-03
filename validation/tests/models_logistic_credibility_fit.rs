@@ -313,19 +313,30 @@ fn logistic_credibility_s1_appendix_f_over_eight_seeds() {
     eprintln!("{met} of 8 seeds met both thresholds");
 }
 
+const SMALL_EXPOSURE: [f64; 40] = [
+    100.0, 110.0, 120.0, 130.0, 140.0, 300.0, 310.0, 320.0, 330.0, 340.0, 900.0, 950.0, 1000.0,
+    1050.0, 1100.0, 150.0, 160.0, 170.0, 180.0, 190.0, 600.0, 620.0, 640.0, 660.0, 680.0, 2000.0,
+    2100.0, 2200.0, 2300.0, 2400.0, 50.0, 55.0, 60.0, 65.0, 70.0, 4000.0, 4100.0, 4200.0, 4300.0,
+    4400.0,
+];
+const SMALL_RATIOS: [f64; 40] = [
+    0.9, 0.8, 1.0, 0.95, 0.85, 0.6, 0.7, 0.65, 0.7, 0.66, 0.75, 0.72, 0.78, 0.74, 0.77, 1.1, 1.2,
+    1.0, 1.15, 1.05, 0.5, 0.55, 0.6, 0.52, 0.58, 0.7, 0.71, 0.69, 0.7, 0.72, 1.4, 0.6, 1.1, 0.9,
+    1.3, 0.65, 0.66, 0.64, 0.67, 0.65,
+];
+
 /// The eight-account panel of the Python and R tests.
 fn small_panel(order: &[usize]) -> ExperiencePanel {
-    let exposure = [
-        100.0, 110.0, 120.0, 130.0, 140.0, 300.0, 310.0, 320.0, 330.0, 340.0, 900.0, 950.0,
-        1000.0, 1050.0, 1100.0, 150.0, 160.0, 170.0, 180.0, 190.0, 600.0, 620.0, 640.0, 660.0,
-        680.0, 2000.0, 2100.0, 2200.0, 2300.0, 2400.0, 50.0, 55.0, 60.0, 65.0, 70.0, 4000.0,
-        4100.0, 4200.0, 4300.0, 4400.0,
-    ];
-    let ratios = [
-        0.9, 0.8, 1.0, 0.95, 0.85, 0.6, 0.7, 0.65, 0.7, 0.66, 0.75, 0.72, 0.78, 0.74, 0.77, 1.1,
-        1.2, 1.0, 1.15, 1.05, 0.5, 0.55, 0.6, 0.52, 0.58, 0.7, 0.71, 0.69, 0.7, 0.72, 1.4, 0.6,
-        1.1, 0.9, 1.3, 0.65, 0.66, 0.64, 0.67, 0.65,
-    ];
+    small_panel_with(order, &SMALL_EXPOSURE, &SMALL_RATIOS, 3)
+}
+
+/// The eight-account panel with other exposures, ratios or band count.
+fn small_panel_with(
+    order: &[usize],
+    exposure: &[f64],
+    ratios: &[f64],
+    bands: usize,
+) -> ExperiencePanel {
     let accounts: Vec<String> = order
         .iter()
         .map(|&i| ["A", "B", "C", "D", "E", "F", "G", "H"][i / 5].to_string())
@@ -339,7 +350,7 @@ fn small_panel(order: &[usize]) -> ExperiencePanel {
         &order.iter().map(|&i| ratios[i]).collect::<Vec<_>>(),
         ExperienceInput::Ratio,
         &is_train,
-        ExperiencePanelOptions::new().max_lags(3),
+        ExperiencePanelOptions::new().max_lags(3).exposure_bands(bands),
     )
     .unwrap()
 }
@@ -427,7 +438,7 @@ fn logistic_credibility_likelihood_ratio_test_refuses_what_it_cannot_establish()
         ))
         .fit(&panel)
         .unwrap();
-    refused(&richer, "LagCount");
+    refused(&richer, "\"z.lag_count\" (free) has no counterpart");
     refused(&full, "not fewer");
 
     // With the decay unbounded above, λ = 1 is a boundary limit: the test
@@ -440,6 +451,202 @@ fn logistic_credibility_likelihood_ratio_test_refuses_what_it_cannot_establish()
     let lr = open_full.likelihood_ratio_test(&open_none).unwrap();
     assert_eq!(lr.df, 1);
     assert!(lr.boundary);
+}
+
+/// The test establishes that the whole restricted family (fixed values as
+/// points, free coefficients over their bounds) lies in the full family,
+/// not only the restricted fit's point.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_checks_the_families_nest() {
+    let natural: Vec<usize> = (0..40).collect();
+    let panel = small_panel(&natural);
+    let full_model = LogisticCredibility::new().starts(3, 48);
+    let full = full_model.fit(&panel).unwrap();
+    let sd = panel.standardization().log_lookback_exposure.sd;
+    let slope = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&panel).unwrap();
+    let base = full.likelihood_ratio_test(&slope).unwrap();
+    let refused = |full: &LogisticCredibilityFit, restricted: &LogisticCredibilityFit, why: &str| {
+        let err = full.likelihood_ratio_test(restricted).unwrap_err().to_string();
+        assert!(err.contains(why), "expected {why:?} in {err:?}");
+    };
+
+    // Crossed fixed coefficients (high-exposure panel, fixed complement, no
+    // decay, ω = 0): the restricted fit fixes Z at 1/2 and frees the shape,
+    // the full fit fixes the shape at the restricted value and frees Z.
+    let (high, mu0, _) = high_exposure_panel(1, 1000);
+    let crossed = LogisticCredibility::new()
+        .weight_exponent(0.0)
+        .decay_features(None)
+        .complement(Complement::Fixed(vec![mu0; high.n_rows()]));
+    let z_fixed = crossed
+        .clone()
+        .fix("z.intercept", 0.0)
+        .fix("z.log_lookback_exposure", 0.0)
+        .fit(&high)
+        .unwrap();
+    let shape = z_fixed.param("log_shape").unwrap();
+    assert!((shape - 2.1718661125700325).abs() < 1e-6, "log shape {shape}");
+    let shape_fixed = crossed.clone().fix("log_shape", shape).fit(&high).unwrap();
+    refused(&shape_fixed, &z_fixed, "fixes \"log_shape\"");
+
+    // A free restricted intercept over [-2, 2] against a stricter full
+    // interval, though the restricted optimum lies inside it.
+    let v = slope.param("complement.intercept").unwrap();
+    let mut strict = LogisticCredibilityBounds::default();
+    strict.set("complement_intercept", (v - 0.2, v + 0.2)).unwrap();
+    let narrow = full_model.clone().bounds(strict).fit(&panel).unwrap();
+    assert!(narrow.converged());
+    refused(&narrow, &slope, "outside the full model's bounds");
+
+    // Crossed fixed complement and decay: the restricted fit fixes the Z
+    // slope and the decay and frees the complement; the full fit fixes the
+    // complement at the restricted value.
+    let sub = full_model
+        .clone()
+        .fix("z.log_lookback_exposure", sd)
+        .fix("decay.intercept", 0.0)
+        .fit(&panel)
+        .unwrap();
+    let c = sub.param("complement.intercept").unwrap();
+    let complement_fixed = full_model.clone().fix("complement.intercept", c).fit(&panel).unwrap();
+    refused(&complement_fixed, &sub, "fixes \"complement.intercept\"");
+
+    // A column the full design lacks is inert when fixed at 0, and refused
+    // otherwise; a full column fixed at 0 is a restriction the restricted
+    // design meets by omitting it.
+    let with_lags = full_model.clone().z_features(FeatureDesign::new(
+        true,
+        vec![CredibilityFeature::LogLookbackExposure, CredibilityFeature::LagCount],
+    ));
+    let inert = with_lags
+        .clone()
+        .fix("z.lag_count", 0.0)
+        .fix("z.log_lookback_exposure", sd)
+        .fit(&panel)
+        .unwrap();
+    let lr = full.likelihood_ratio_test(&inert).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!((lr.statistic - base.statistic).abs() <= 1e-6 * (1.0 + base.statistic));
+    let lag_fixed = with_lags.clone().fix("z.lag_count", 0.0).fit(&panel).unwrap();
+    let lr = lag_fixed.likelihood_ratio_test(&slope).unwrap();
+    assert_eq!(lr.df, 1);
+    assert!((lr.statistic - base.statistic).abs() <= 1e-6 * (1.0 + base.statistic));
+    let active = with_lags
+        .clone()
+        .fix("z.lag_count", 0.25)
+        .fix("z.log_lookback_exposure", sd)
+        .fit(&panel)
+        .unwrap();
+    refused(&full, &active, "\"z.lag_count\" (fixed at 0.25) has no counterpart");
+
+    // Infinite bounds: a restricted family inside an unbounded full one
+    // nests; an unbounded restricted family inside a bounded one does not.
+    let mut open = LogisticCredibilityBounds::default();
+    open.set("complement_intercept", (f64::NEG_INFINITY, f64::INFINITY)).unwrap();
+    let open_full = full_model.clone().bounds(open).fit(&panel).unwrap();
+    let lr = open_full.likelihood_ratio_test(&slope).unwrap();
+    assert_eq!(lr.df, 1);
+    let open_slope = full_model
+        .clone()
+        .bounds(open)
+        .fix("z.log_lookback_exposure", sd)
+        .fit(&panel)
+        .unwrap();
+    refused(&full, &open_slope, "[-inf, inf]");
+
+    // Table 13's comparison: a scalar decay maps onto every band of a
+    // complete band design; a fixed band breaks the nesting.
+    let banded = full_model.clone().decay_features(Some(FeatureDesign::exposure_bands(3)));
+    let banded_full = banded.fit(&panel).unwrap();
+    let lr = banded_full.likelihood_ratio_test(&full).unwrap();
+    assert_eq!(lr.df, 2);
+    let mid = banded_full.param("decay.band:Mid").unwrap();
+    let mid_fixed = banded.clone().fix("decay.band:Mid", mid).fit(&panel).unwrap();
+    refused(&mid_fixed, &full, "fixes \"decay.band:Mid\"");
+    // An intercept with every band is aliased.
+    let aliased = full_model
+        .clone()
+        .decay_features(Some(FeatureDesign::new(
+            true,
+            (0..3).map(CredibilityFeature::ExposureBand).collect(),
+        )))
+        .fit(&panel)
+        .unwrap();
+    refused(&aliased, &full, "aliased");
+}
+
+/// What defines the two likelihoods is compared, not metadata the models do
+/// not read; and equal case weights are not flagged as weighted.
+#[test]
+fn logistic_credibility_likelihood_ratio_test_compares_the_likelihoods_inputs() {
+    let natural: Vec<usize> = (0..40).collect();
+    let panel = small_panel(&natural);
+    let full_model = LogisticCredibility::new().starts(3, 48);
+    let full = full_model.fit(&panel).unwrap();
+    let sd = panel.standardization().log_lookback_exposure.sd;
+    let slope = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&panel).unwrap();
+    let base = full.likelihood_ratio_test(&slope).unwrap();
+
+    // Another band partition that neither model reads.
+    let two_bands = small_panel_with(&natural, &SMALL_EXPOSURE, &SMALL_RATIOS, 2);
+    let slope_two = full_model.clone().fix("z.log_lookback_exposure", sd).fit(&two_bands).unwrap();
+    let lr = full.likelihood_ratio_test(&slope_two).unwrap();
+    assert!((lr.statistic - base.statistic).abs() <= 1e-6 * (1.0 + base.statistic));
+    // A model that reads the bands sees the other partition.
+    let banded = full_model.clone().decay_features(Some(FeatureDesign::exposure_bands(2)));
+    let banded_two = banded.fit(&two_bands).unwrap();
+    let scalar_three = full_model.clone().fit(&panel).unwrap();
+    let err = banded_two.likelihood_ratio_test(&scalar_three).unwrap_err().to_string();
+    assert!(err.contains("standardised features"), "{err}");
+
+    // Equal exposures (0.1 or 1 throughout) give equal case weights: the
+    // same statistic, and not weighted.
+    let flat = LogisticCredibility::new()
+        .starts(3, 48)
+        .complement(Complement::LogLinear(FeatureDesign::intercept_only()))
+        .z_features(FeatureDesign::intercept_only())
+        .decay_features(None);
+    let mut statistics = Vec::new();
+    for e in [0.1, 1.0] {
+        let p = small_panel_with(&natural, &[e; 40], &SMALL_RATIOS, 3);
+        let lr = flat
+            .fit(&p)
+            .unwrap()
+            .likelihood_ratio_test(&flat.clone().fix("z.intercept", 0.0).fit(&p).unwrap())
+            .unwrap();
+        assert!(!lr.weighted, "exposure {e}: equal weights flagged as weighted");
+        assert_eq!(lr.df, 1);
+        statistics.push(lr.statistic);
+    }
+    assert!((statistics[0] - 4.172748).abs() < 1e-5, "{statistics:?}");
+    assert!((statistics[1] - statistics[0]).abs() < 1e-8, "{statistics:?}");
+
+    // A genuinely small weight is still unequal; and tiny differences in a
+    // response or in a weight are still differences.
+    let mut tiny = [1.0; 40];
+    tiny[1] = 1e-14;
+    let p = small_panel_with(&natural, &tiny, &SMALL_RATIOS, 3);
+    let lr = flat
+        .fit(&p)
+        .unwrap()
+        .likelihood_ratio_test(&flat.clone().fix("z.intercept", 0.0).fit(&p).unwrap())
+        .unwrap();
+    assert!(lr.weighted);
+    let lighter = flat.clone().weight_exponent(0.98).fix("z.intercept", 0.0).fit(&p).unwrap();
+    let err = flat.fit(&p).unwrap().likelihood_ratio_test(&lighter).unwrap_err().to_string();
+    assert!(err.contains("case weights"), "{err}");
+    let (mut a, mut b) = (SMALL_RATIOS, SMALL_RATIOS);
+    a[39] = 1e-12;
+    b[39] = 2e-12;
+    let pa = small_panel_with(&natural, &SMALL_EXPOSURE, &a, 3);
+    let pb = small_panel_with(&natural, &SMALL_EXPOSURE, &b, 3);
+    let err = flat
+        .fit(&pa)
+        .unwrap()
+        .likelihood_ratio_test(&flat.clone().fix("z.intercept", 0.0).fit(&pb).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("different responses"), "{err}");
 }
 
 // ---------------------------------------------------------------------------
