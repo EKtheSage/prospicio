@@ -60,6 +60,8 @@ This script does not use prospicio. The unit tests of
 crates/prospicio-prob/src/tweedie.rs carry the printed values.
 """
 
+import math
+
 import mpmath as mp
 
 mp.mp.dps = 90
@@ -194,6 +196,11 @@ def part5():
         (1.0, 1e-9, 1.0000001, (0.9999, 1.0, 1.0002)),
         (1.0, 0.5, 1.0000000000001, (1.0, 2.5)),
         (1.0, 2.0, 1.5, (0.3, 1.0, 4.0)),
+        # Subnormal theta (2^-1074 and about 2.2e-316), y / theta near 4.5e15.
+        (2.0 ** -1022, 2.0 ** -1022, p52, (2.2250738585068516e-308, 2.225073858506851e-308,
+                                            2.225073858506852e-308, 2.0 ** -1022, 1.1125369292536007e-308)),
+        (1e-300, 1e-300, p52, (1e-300, math.nextafter(1e-300, 0), math.nextafter(1e-300, 1), 2e-300)),
+        (1e-300, math.nextafter(1e-300, 1), p52, (1e-300,)),
     ):
         for y in ys:
             ln_f, _, exact = log_density(y, mu, phi, p, with_score=True)

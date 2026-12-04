@@ -139,7 +139,18 @@ sources:
   power `1 + 10⁻⁷`. It then matches the sums at the exact parameters to
   `10⁻¹⁴` relative at powers `1 + 2⁻⁵²` to 1.5, and to `10⁻⁸` at power
   `1 + 10⁻⁷`, dispersion `10⁻⁹`, where `(1 + α)` multiplies a mean over ten
-  counts.[^unit] The score is ill-conditioned there in its inputs: one unit
+  counts.[^unit] A subnormal `θ` is rounded far beyond `ε` (`1.6·10⁻¹³`
+  relative at mean and dispersion `2⁻¹⁰²²`, power `1 + 2⁻⁵²`; `2·10⁻⁸` at
+  `10⁻³⁰⁰`), which moved `y/θ ≈ 4.5·10¹⁵` by 707 and `4·10⁷`, so `y/θ` is
+  taken at the exact parameters from `y`, `φ`, `p - 1` and `μ^-(p-1)` with a
+  double-double significand, not from the stored `θ`; the score then
+  matches the sums to `10⁻¹³` (1.3964185322086123, 691.77552789826684).
+  The same product rounds `θ` and `λ` once near the subnormal range, ties
+  to even, with the fractional powers' mantissas centred in `[√½, √2)` so
+  that a mean next to a power of two decides a near-tie correctly: at mean
+  1, power 1.5, dispersion `2⁻¹⁰⁷⁴`, `θ` is exactly half the smallest
+  subnormal (refused) and at the next mean up the smallest subnormal.[^unit]
+  The score is ill-conditioned there in its inputs: one unit
   in the last place of `y` moves it by about `ε y/θ` (0 and 5.71 either side
   of `y = 3.5` at power `1 + 2⁻⁵²`).[^edges]
 

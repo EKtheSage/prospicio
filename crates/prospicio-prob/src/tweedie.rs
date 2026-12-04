@@ -68,6 +68,12 @@ use crate::severity::Severity;
 ///   `α` are positive finite doubles ([`Tweedie::new`] is otherwise an
 ///   error; an intermediate power or product out of range is formed with
 ///   its binary exponent apart, so only `θ` itself must be representable).
+///   Where a factor or the result is not normal, `θ` and `λ` are rounded
+///   once, to nearest with ties to even, from a double-double significand:
+///   `θ` of exactly half the smallest subnormal is refused, and one just
+///   above it is the smallest subnormal. The density and its score take
+///   `y / θ` at the exact parameters, not from the stored `θ`, whose
+///   rounding when subnormal is far beyond `ε`.
 /// - Where the Poisson-weighted sums are not computed
 ///   ([`Tweedie::unresolved`] gives the reason: an infinite `λ`; no exact
 ///   grid fine enough, as beyond `λ ≈ 1e30`; or more than the chosen budget
@@ -155,7 +161,11 @@ impl Tweedie {
     ///
     /// When a parameter is out of range, or the derived gamma severity is
     /// not representable: shape `α = (2-p)/(p-1)` and scale
-    /// `θ = φ (p-1) μ^(p-1)` must be positive finite doubles.
+    /// `θ = φ (p-1) μ^(p-1)` must be positive finite doubles. Near the
+    /// subnormal range `θ` is rounded once, to nearest with ties to even:
+    /// at mean 1 and power 1.5 a dispersion of the smallest subnormal gives
+    /// `θ` of exactly half of it, which rounds to 0 and is refused, while
+    /// the next mean up gives the smallest subnormal.
     /// Parameters whose sums are not computed still
     /// construct ([`Tweedie::unresolved`]).
     pub fn new(mean: f64, dispersion: f64, power: f64) -> Result<Self> {
@@ -169,24 +179,30 @@ impl Tweedie {
             });
         }
         let shape = (2.0 - power) / (power - 1.0);
+        // The plain formulas where every factor and the result are normal;
+        // otherwise each is formed with its binary exponent apart and
+        // rounded once (ScaledProduct), so that an intermediate out of range
+        // or a result near the subnormal grid's midpoints rounds correctly.
         let frequency_power = mean.powf(2.0 - power);
         let frequency_divisor = dispersion * (2.0 - power);
-        let lambda = if frequency_power.is_normal() && frequency_divisor.is_normal() {
-            frequency_power / frequency_divisor
-        } else {
-            scaled_product_of_powers(&[
-                (mean, 2.0 - power),
-                (dispersion, -1.0),
-                (2.0 - power, -1.0),
-            ])
-        };
+        let lambda = frequency_power / frequency_divisor;
+        let lambda =
+            if frequency_power.is_normal() && frequency_divisor.is_normal() && lambda.is_normal() {
+                lambda
+            } else {
+                ScaledProduct::of(&[(mean, 2.0 - power), (dispersion, -1.0), (2.0 - power, -1.0)])
+                    .to_f64()
+            };
         let severity_power = mean.powf(power - 1.0);
         let severity_factor = dispersion * (power - 1.0);
-        let scale = if severity_power.is_normal() && severity_factor.is_normal() {
-            severity_factor * severity_power
-        } else {
-            scaled_product_of_powers(&[(mean, power - 1.0), (dispersion, 1.0), (power - 1.0, 1.0)])
-        };
+        let scale = severity_factor * severity_power;
+        let scale =
+            if severity_power.is_normal() && severity_factor.is_normal() && scale.is_normal() {
+                scale
+            } else {
+                ScaledProduct::of(&[(mean, power - 1.0), (dispersion, 1.0), (power - 1.0, 1.0)])
+                    .to_f64()
+            };
         Ok(Self {
             mean,
             dispersion,
@@ -473,46 +489,36 @@ impl Tweedie {
         if ln_f.is_nan() {
             return (f64::NAN, f64::NAN);
         }
-        let (x, x_lo, alpha_lo) = self.remainders(y);
+        let (x, x_lo, _, alpha_lo) = self.remainders(y);
         let drift = (-centre).mul_add(alpha, x) + x_lo - centre * alpha_lo;
         (ln_f, drift + (self.lambda - centre) - (1.0 + alpha) * shift)
     }
 
-    /// `x = y / θ` with the amount `x_lo` by which `y / θ` at the exact
-    /// parameters exceeds it, and the amount `α_lo` by which the exact
-    /// `α = (2-p)/(p-1)` exceeds the double. Near power 1, `x` and `nα` are
-    /// near `1e16` while their gap, on which the terms and the score turn,
-    /// is a few units, and rounding `α` or `θ = φ (p-1) μ^(p-1)` by `ε`
-    /// moves it by about `ε x`. `2 - p` and `p - 1` are exact; the
-    /// remainders of the quotient and of the products are taken by fused
-    /// multiply-add, and that of `μ^(p-1)`, near 1 when `p` is, through
-    /// `expm1`.
-    fn remainders(&self, y: f64) -> (f64, f64, f64) {
-        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
-        let x = y / theta;
-        if !x.is_normal() {
-            return (x, 0.0, 0.0);
-        }
+    /// `x = y / θ` at the exact parameters as a double `x` and the amount
+    /// `x_lo` by which it exceeds it, `ln x`, and the amount `α_lo` by which
+    /// the exact `α = (2-p)/(p-1)` exceeds the double. Near power 1, `x`
+    /// and `nα` are near `1e16` while their gap, on which the terms and the
+    /// score turn, is a few units, and rounding `α` or `θ = φ (p-1) μ^(p-1)`
+    /// by `ε` moves it by about `ε x`; a subnormal `θ` is rounded by much
+    /// more (at mean and dispersion `1e-300`, power `1 + 2⁻⁵²`, by `2e-8`
+    /// relative, which moved the score by `4e7`). `x` is therefore formed
+    /// from `y`, `φ`, `p - 1` and `μ^-(p-1)` directly with a double-double
+    /// significand ([`ScaledProduct`]), not from the stored `θ`. `2 - p`
+    /// and `p - 1` are exact, and the remainder of the quotient `α` is
+    /// taken by fused multiply-add.
+    fn remainders(&self, y: f64) -> (f64, f64, f64, f64) {
+        let alpha = self.severity.shape();
         let (a, b) = (2.0 - self.power, self.power - 1.0);
         let alpha_lo = (-alpha).mul_add(b, a) / b;
-        let phi_b = self.dispersion * b;
-        let phi_b_lo = self.dispersion.mul_add(b, -phi_b);
-        let m = self.mean.powf(b);
-        // θ is φ (p-1) times μ^(p-1), left to right, when both are normal
-        // (Tweedie::new); otherwise it was formed with the binary exponents
-        // apart, and its rounding is not followed here.
-        let theta_rel = if phi_b.is_normal() && m.is_normal() {
-            let m_lo = if self.mean == 1.0 {
-                0.0
-            } else {
-                (b * self.mean.ln()).exp_m1() - (m - 1.0)
-            };
-            (phi_b.mul_add(m, -theta) + phi_b_lo * m + phi_b * m_lo) / theta
-        } else {
-            0.0
-        };
-        let x_lo = (-x).mul_add(theta, y) / theta - x * theta_rel;
-        (x, x_lo, alpha_lo)
+        let product = ScaledProduct::of(&[
+            (y, 1.0),
+            (self.dispersion, -1.0),
+            (b, -1.0),
+            (self.mean, -b),
+        ]);
+        let ln_x = product.ln();
+        let (x, x_lo) = product.split();
+        (x, x_lo, ln_x, alpha_lo)
     }
 
     /// The log density at `y > 0`, the central count `c` of its series and
@@ -524,7 +530,12 @@ impl Tweedie {
         // about ε nα of them: with gamma shapes nα beyond 1e4 near the peak
         // (as with powers near 1, where α is large) the saddle-point form
         // is used whatever λ.
-        if self.lambda > LARGE_LAMBDA || (self.lambda * alpha).max(y / theta) > 1e4 {
+        // A subnormal θ carries less than double precision, and the
+        // saddle-point form takes y / θ at the exact parameters.
+        if self.lambda > LARGE_LAMBDA
+            || (self.lambda * alpha).max(y / theta) > 1e4
+            || !theta.is_normal()
+        {
             return self.ln_pdf_large_lambda(y);
         }
         // ln of term n: ln Pois(n; λ) + ln Gamma(nα, θ).pdf(y). Terms rise to
@@ -628,15 +639,14 @@ impl Tweedie {
         if !self.lambda.is_finite() {
             return (f64::NAN, f64::NAN, f64::NAN);
         }
-        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
+        let alpha = self.severity.shape();
         let ln_y = y.ln();
-        let (x, ln_x) = (y / theta, ln_y - theta.ln());
-        // x and each nα with their rounding remainders (by fused
-        // multiply-add), so that nα - x near the peak, where both may be
-        // near 1e16 while their gap is a few units, carries no rounding that
+        // x = y / θ and each nα with their remainders at the exact
+        // parameters, so that nα - x near the peak, where both may be near
+        // 1e16 while their gap is a few units, carries no rounding that
         // varies from count to count: the claim excess, and a score formed
         // from it with weight 1 + α, would amplify it.
-        let (_, x_lo, alpha_lo) = self.remainders(y);
+        let (x, x_lo, ln_x, alpha_lo) = self.remainders(y);
         let ln_term = |n: f64| {
             let shape = n * alpha;
             let shape_lo = n.mul_add(alpha, -shape) + n * alpha_lo;
@@ -950,10 +960,11 @@ impl Distribution for Tweedie {
 
     fn variance(&self) -> f64 {
         let mean_power = self.mean.powf(self.power);
-        if mean_power.is_normal() {
-            return self.dispersion * mean_power;
+        let variance = self.dispersion * mean_power;
+        if mean_power.is_normal() && variance.is_normal() {
+            return variance;
         }
-        scaled_product_of_powers(&[(self.mean, self.power), (self.dispersion, 1.0)])
+        ScaledProduct::of(&[(self.mean, self.power), (self.dispersion, 1.0)]).to_f64()
     }
 
     fn cdf(&self, y: f64) -> f64 {
@@ -1044,10 +1055,11 @@ impl Severity for Tweedie {
         let coefficient = phi * phi * p;
         let exponent = 2.0 * p - 1.0;
         let mean_power = m.powf(exponent);
-        let k3 = if coefficient.is_normal() && mean_power.is_normal() {
-            coefficient * mean_power
+        let k3 = coefficient * mean_power;
+        let k3 = if coefficient.is_normal() && mean_power.is_normal() && k3.is_normal() {
+            k3
         } else {
-            scaled_product_of_powers(&[(m, exponent), (phi, 2.0), (p, 1.0)])
+            ScaledProduct::of(&[(m, exponent), (phi, 2.0), (p, 1.0)]).to_f64()
         };
         Some(k3 + 3.0 * m * k2 + m.powi(3))
     }
@@ -1295,23 +1307,159 @@ fn bd0(n: f64, lambda: f64, ln_lambda: f64, correction: f64) -> f64 {
     }
 }
 
-/// Evaluate a short product of positive factors with small powers when an
-/// intermediate overflows or enters the subnormal range. Only the combined
-/// binary exponent determines whether the final result is representable.
-fn scaled_product_of_powers(factors: &[(f64, f64)]) -> f64 {
-    let mut significand = 1.0;
-    let mut total_exponent = 0;
-    for &(base, power) in factors {
-        let (fraction, exponent) = libm::frexp(base);
-        // Use [1, 2) so powers of two have significand one, including at
-        // exact halfway cases for a subnormal result.
-        let exponent = f64::from(exponent - 1);
-        let whole = (exponent * power).round();
-        let residual = exponent.mul_add(power, -whole);
-        significand *= (2.0 * fraction).powf(power) * residual.exp2();
-        total_exponent += whole as i32;
+/// A positive product of powers of doubles, `Π bᵢ^wᵢ`, as a double-double
+/// significand `hi + lo` (`hi` in `[1, 2)`) times `2^exponent`, so that no
+/// intermediate overflows or underflows and the result is rounded once.
+/// Factors with powers `±1` and `2` enter exactly (by fused multiply-add);
+/// the others through `wᵢ ln mᵢ + wᵢ kᵢ ln 2` for `bᵢ = mᵢ 2^kᵢ` with `mᵢ`
+/// in `[√½, √2)`, summed in double-double, reduced by `ln 2` and taken
+/// through `expm1`, so a factor near a power of two (as `μ^(p-1)` with `μ`
+/// next to 1, or `p` near 1) keeps its relative precision far beyond `ε`.
+/// The significand is exact when every power is an integer, or when each
+/// fractional power's `wᵢ kᵢ` is an integer and its `mᵢ` is 1; otherwise
+/// its error is about `ε` times the size of the reduced logarithm.
+#[derive(Debug, Clone, Copy)]
+struct ScaledProduct {
+    hi: f64,
+    lo: f64,
+    exponent: i32,
+}
+
+const LN2_HI: f64 = std::f64::consts::LN_2;
+const LN2_LO: f64 = 2.319_046_813_846_299_6e-17;
+
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let v = s - a;
+    (s, (a - (s - v)) + (b - v))
+}
+
+impl ScaledProduct {
+    fn of(factors: &[(f64, f64)]) -> Self {
+        let mut product = Self {
+            hi: 1.0,
+            lo: 0.0,
+            exponent: 0,
+        };
+        // The logarithm of the fractional powers, in double-double, and
+        // their binary exponent, as a double-double multiple of ln 2.
+        let (mut log_hi, mut log_lo) = (0.0, 0.0);
+        let (mut bits_hi, mut bits_lo) = (0.0, 0.0);
+        for &(base, power) in factors {
+            let (fraction, exponent) = libm::frexp(base);
+            let (mut m, mut k) = (2.0 * fraction, exponent - 1);
+            if power == 1.0 || power == -1.0 || power == 2.0 {
+                product.exponent += k * power as i32;
+                if power == -1.0 {
+                    product.divide(m);
+                } else {
+                    product.multiply(m);
+                    if power == 2.0 {
+                        product.multiply(m);
+                    }
+                }
+                continue;
+            }
+            if m > std::f64::consts::SQRT_2 {
+                m *= 0.5;
+                k += 1;
+            }
+            let k = f64::from(k);
+            let (b_hi, b_lo) = two_sum(bits_hi, k * power);
+            bits_lo += b_lo + k.mul_add(power, -(k * power));
+            bits_hi = b_hi;
+            let ln_m = (m - 1.0).ln_1p();
+            let term = power * ln_m;
+            let (l_hi, l_lo) = two_sum(log_hi, term);
+            log_lo += l_lo + power.mul_add(ln_m, -term);
+            log_hi = l_hi;
+        }
+        // Whole bits to the exponent; the rest, and the logarithm reduced by
+        // a whole number of ln 2, to the significand.
+        let whole = bits_hi.round();
+        let (r_hi, r_lo) = two_sum(bits_hi - whole, bits_lo);
+        let (l_hi, l_lo) = two_sum(log_hi, r_hi * LN2_HI);
+        log_lo += l_lo + r_hi.mul_add(LN2_HI, -(r_hi * LN2_HI)) + r_hi * LN2_LO + r_lo * LN2_HI;
+        log_hi = l_hi;
+        let n = (log_hi / LN2_HI).round();
+        let (l_hi, l_lo) = two_sum(log_hi, -n * LN2_HI);
+        let reduced_lo = log_lo + l_lo - n.mul_add(LN2_HI, -(n * LN2_HI)) - n * LN2_LO;
+        let (reduced, reduced_lo) = two_sum(l_hi, reduced_lo);
+        let g = reduced.exp_m1();
+        let g = g + reduced_lo * (1.0 + g);
+        product.multiply_one_plus(g);
+        product.exponent += whole as i32 + n as i32;
+        product.normalise();
+        product
     }
-    libm::scalbn(significand, total_exponent)
+
+    fn normalise(&mut self) {
+        let (fraction, exponent) = libm::frexp(self.hi);
+        let shift = exponent - 1;
+        self.hi = 2.0 * fraction;
+        self.lo = libm::scalbn(self.lo, -shift);
+        self.exponent += shift;
+    }
+
+    fn multiply(&mut self, m: f64) {
+        let p = self.hi * m;
+        let e = self.hi.mul_add(m, -p) + self.lo * m;
+        (self.hi, self.lo) = two_sum(p, e);
+        self.normalise();
+    }
+
+    fn divide(&mut self, m: f64) {
+        let q = self.hi / m;
+        let e = ((-q).mul_add(m, self.hi) + self.lo) / m;
+        (self.hi, self.lo) = two_sum(q, e);
+        self.normalise();
+    }
+
+    fn multiply_one_plus(&mut self, g: f64) {
+        let c = self.hi * g;
+        let c_lo = self.hi.mul_add(g, -c) + self.lo * g;
+        let (s, e) = two_sum(self.hi, c);
+        (self.hi, self.lo) = two_sum(s, e + c_lo + self.lo);
+        self.normalise();
+    }
+
+    /// The natural log, to about `ε` absolute plus the rounding of
+    /// `exponent ln 2`.
+    fn ln(&self) -> f64 {
+        f64::from(self.exponent).mul_add(LN2_HI, self.hi.ln() + self.lo / self.hi)
+    }
+
+    /// The value as a double `x` and a remainder `x_lo`, where `x` is
+    /// normal; otherwise the correctly rounded value and 0.
+    fn split(&self) -> (f64, f64) {
+        let x = libm::scalbn(self.hi, self.exponent);
+        if x.is_normal() {
+            (x, libm::scalbn(self.lo, self.exponent))
+        } else {
+            (self.to_f64(), 0.0)
+        }
+    }
+
+    /// The value rounded to the nearest double, ties to even. Below the
+    /// normal range `hi` alone is rounded to the subnormal grid; the grid's
+    /// midpoints lie on `hi`'s own grid there, so `lo` can only break a tie
+    /// that `hi` lands on exactly, and does so by its sign.
+    fn to_f64(self) -> f64 {
+        if self.exponent >= -1022 {
+            return libm::scalbn(self.hi + self.lo, self.exponent);
+        }
+        let rounded = libm::scalbn(self.hi, self.exponent);
+        let gap = self.hi - libm::scalbn(rounded, -self.exponent);
+        let half = libm::scalbn(1.0, -1075 - self.exponent);
+        if gap.abs() == half && self.lo != 0.0 && (self.lo > 0.0) == (gap > 0.0) {
+            return if gap > 0.0 {
+                f64::from_bits(rounded.to_bits() + 1)
+            } else {
+                f64::from_bits(rounded.to_bits() - 1)
+            };
+        }
+        rounded
+    }
 }
 
 fn positive(name: &'static str, value: f64) -> Result<()> {
@@ -1969,6 +2117,137 @@ mod tests {
             assert!((t.variance() / phi - 1.0).abs() < 1e-15);
         }
     }
+
+    #[test]
+    fn a_scale_near_the_subnormal_midpoints_rounds_once() {
+        // θ = φ (p-1) μ^(p-1) in units u = 2⁻¹⁰⁷⁴ for the means just below,
+        // at and just above `mid` (0: refused, θ rounding to 0). Each middle
+        // value is an exact midpoint between subnormals (0.5 u, 1.5 u,
+        // 2.5 u), settled to even; its neighbours lie ε/4 to ε/2 relative
+        // either side and round away from it. Checked independently in
+        // exact rational arithmetic (compare (φ b)^s μ^r with (n + ½)^s for
+        // b = r / s).
+        let u = f64::from_bits(1);
+        for (phi_units, p, mid, want) in [
+            (1.0, 1.5, 1.0f64, [0u64, 0, 1]),
+            (1.0, 1.25, 16.0, [0, 0, 1]),
+            (2.0, 1.25, 1.0, [0, 0, 1]),
+            (4.0, 1.125, 1.0, [0, 0, 1]),
+            (3.0, 1.5, 1.0, [1, 2, 2]),
+            (5.0, 1.5, 1.0, [2, 2, 3]),
+        ] {
+            let phi = phi_units * u;
+            for (mean, units) in [mid.next_down(), mid, mid.next_up()].into_iter().zip(want) {
+                let got = Tweedie::new(mean, phi, p).map(|t| t.severity().scale().to_bits());
+                if units == 0 {
+                    assert!(got.is_err(), "({mean}, {phi_units} u, {p}): {got:?}");
+                } else {
+                    assert_eq!(got.ok(), Some(units), "({mean}, {phi_units} u, {p})");
+                }
+            }
+        }
+        // The ordinary path is unchanged, and so is a normal result formed
+        // with its exponent apart.
+        let t = Tweedie::new(3.0, 2.0, 1.4).unwrap();
+        assert_eq!(
+            t.severity().scale(),
+            2.0 * 0.399_999_999_999_999_9 * 3f64.powf(0.399_999_999_999_999_9)
+        );
+        let t = Tweedie::new(1e300, 5e-324, 1.5).unwrap();
+        assert!((t.severity().scale() / 2.470_328_229_206_232_7e-174 - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_dispersion_score_with_a_subnormal_scale() {
+        // Power 1 + 2⁻⁵², mean and dispersion 2⁻¹⁰²² and 1e-300: θ is
+        // subnormal (2⁻¹⁰⁷⁴ and about 2.2e-316), rounded by 1.6e-13 and
+        // 2e-8 relative, and y / θ near 4.5e15 moved by 707 and 4e7, which
+        // the score had taken whole (-707 against 1.396, 37,233,230.5
+        // against 691.78). 90-digit sums at the exact parameters
+        // (validation/scripts/tweedie_extremes.py, part 5).
+        let p = 1.0f64.next_up();
+        let tiny = f64::MIN_POSITIVE;
+        for (mu, phi, y, ln_f, score) in SUBNORMAL_SCALE_SCORES {
+            let t = Tweedie::new(mu, phi, p).unwrap();
+            let (v, s) = t.ln_pdf_with_dispersion_score(y);
+            assert!(
+                (v - ln_f).abs() <= 1e-14 * ln_f.abs(),
+                "({mu}, {phi}) at {y}: {v} against {ln_f}"
+            );
+            assert!(
+                (s - score).abs() <= 1e-13 * (1.0 + score.abs()),
+                "({mu}, {phi}) at {y}: {s} against {score}"
+            );
+        }
+        assert!(Tweedie::new(tiny, tiny, p).unwrap().severity().scale() == f64::from_bits(1));
+    }
+
+    /// (mean, dispersion, y, ln f, score) at power 1 + 2⁻⁵².
+    const SUBNORMAL_SCALE_SCORES: [(f64, f64, f64, f64, f64); 9] = [
+        (
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE,
+            2.225_073_858_506_851_6e-308,
+            724.499_306_693_618_2,
+            1.396_418_532_208_612_3,
+        ),
+        (
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE,
+            2.225_073_858_506_851e-308,
+            724.499_306_693_618_2,
+            0.396_418_532_208_455,
+        ),
+        (
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE,
+            2.225_073_858_506_852e-308,
+            724.499_306_693_618_2,
+            2.396_418_532_208_769_6,
+        ),
+        (
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE,
+            724.499_306_693_562_1,
+            709.396_418_532_32,
+        ),
+        (
+            1e-300,
+            1e-300,
+            1e-300,
+            706.878_416_059_514_5,
+            691.775_527_898_266_8,
+        ),
+        (
+            1e-300,
+            1e-300,
+            9.999_999_999_999_999e-301,
+            706.878_416_059_514_6,
+            691.028_917_003_464_2,
+        ),
+        (
+            1e-300,
+            1e-300,
+            1.000_000_000_000_000_2e-300,
+            706.878_416_059_514_4,
+            692.522_138_793_069_5,
+        ),
+        (
+            1e-300,
+            1e-300,
+            2e-300,
+            705.838_695_288_621_6,
+            1_382.551_055_796_533_5,
+        ),
+        (
+            1e-300,
+            1.000_000_000_000_000_2e-300,
+            1e-300,
+            706.878_416_059_514_6,
+            691.028_917_003_464_2,
+        ),
+    ];
 
     #[test]
     fn the_dispersion_score_matches_90_digit_sums() {

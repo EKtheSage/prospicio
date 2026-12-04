@@ -74,3 +74,17 @@ stopifnot(cdf(y, 0) == 1, quantile(y, 1 - 2^-53) == 0, quantile(y, 1) == Inf)
 y <- tweedie(1e300, 5e-324, 1.5)
 near(y@severity@scale, 2.4703282292062327e-174, 1e-14)
 stopifnot(y@lambda == Inf)
+
+# The gamma scale near the subnormal midpoints, in units of the smallest
+# subnormal, for the means just below, at and just above 1 (0: refused).
+u <- 2^-1074
+means <- c(1 - 2^-53, 1, 1 + 2^-52)
+for (case in list(list(1, c(0, 0, 1)), list(3, c(1, 2, 2)), list(5, c(2, 2, 3)))) {
+  for (j in 1:3) {
+    if (case[[2]][j] == 0) {
+      expect_error_like(tweedie(means[j], case[[1]] * u, 1.5), "scale")
+    } else {
+      stopifnot(tweedie(means[j], case[[1]] * u, 1.5)@severity@scale == case[[2]][j] * u)
+    }
+  }
+}

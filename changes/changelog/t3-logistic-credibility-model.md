@@ -67,7 +67,14 @@
   had been 4 against 2.857 at mean 1, dispersion 0.7, power 1 + 2^-52,
   y = 3.5, and 4.25 against 4.50 at power 1 + 1e-7, dispersion 1e-9).
   Near power 1 the score is ill-conditioned in its inputs: y one unit in
-  the last place lower or higher gives 0 or 5.71 there. Rust
+  the last place lower or higher gives 0 or 5.71 there. The density and
+  score take y / theta at the exact parameters, not from the stored gamma
+  scale, which when subnormal is rounded far beyond double precision
+  (mean and dispersion 2^-1022 or 1e-300 at power 1 + 2^-52 gave scores of
+  -707 and 37,233,230.5 against 1.396 and 691.78). A gamma scale or Poisson
+  mean near the subnormal range is now rounded once, to nearest with ties
+  to even (a scale of exactly half the smallest subnormal is refused, one
+  just above it is the smallest subnormal). Rust
   `prospicio_prob::Tweedie` (and `Tweedie::ln_pdf_with_claim_excess`,
   `Tweedie::ln_pdf_with_dispersion_score`, `Tweedie::unresolved`), Python
   `prospicio.distributions.Tweedie`, R `tweedie()` (#1235).

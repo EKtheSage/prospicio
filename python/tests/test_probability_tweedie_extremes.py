@@ -112,3 +112,21 @@ def test_gamma_scale_at_the_smallest_dispersion():
     y = Tweedie(1e300, 5e-324, 1.5)
     assert y.severity.scale == pytest.approx(2.4703282292062327e-174, rel=1e-14)
     assert y.lambda_ == math.inf
+
+
+@pytest.mark.parametrize(
+    ("phi_units", "power", "mid", "want"),
+    [(1, 1.5, 1.0, (0, 0, 1)), (1, 1.25, 16.0, (0, 0, 1)), (3, 1.5, 1.0, (1, 2, 2)), (5, 1.5, 1.0, (2, 2, 3))],
+)
+def test_gamma_scale_rounds_once_at_subnormal_midpoints(phi_units, power, mid, want):
+    # theta in units of the smallest subnormal for the means just below, at
+    # and just above mid (0: refused); the middle one is an exact midpoint,
+    # settled to even.
+    u = 5e-324
+    means = (math.nextafter(mid, 0.0), mid, math.nextafter(mid, math.inf))
+    for mean, units in zip(means, want):
+        if units == 0:
+            with pytest.raises(Exception, match="scale"):
+                Tweedie(mean, phi_units * u, power)
+        else:
+            assert Tweedie(mean, phi_units * u, power).severity.scale == units * u

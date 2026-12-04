@@ -286,6 +286,17 @@ fn the_tweedie_dispersion_score_near_power_1_has_no_cancellation() {
         (1.0, 1e-9, 1.000_000_1, 0.9999, 4.500_166_674_932_725, 1e-7),
         (1.0, 1e-9, 1.000_000_1, 1.0002, 19.498_666_799_762_966, 1e-7),
         (1.0, 2.0, 1.5, 0.3, -0.986_041_760_907_588, 1e-14),
+        // A subnormal θ (2⁻¹⁰⁷⁴, rounded by 1.6e-13 relative): -707 before
+        // y / θ was taken at the exact parameters.
+        (
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE,
+            p52,
+            2.225_073_858_506_851_6e-308,
+            1.396_418_532_208_612_3,
+            1e-13,
+        ),
+        (1e-300, 1e-300, p52, 1e-300, 691.775_527_898_266_8, 1e-13),
     ] {
         let (_, d) = tweedie_ln_density(y, mu, phi, p);
         assert!(
