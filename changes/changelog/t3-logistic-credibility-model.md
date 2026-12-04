@@ -20,6 +20,7 @@
 
 ### Fixes
 
+- Excel triangle imports use Calamine 0.39.0, which fixes denial-of-service issues in the XLS, XLSB and ODS readers. [RUSTSEC-2026-0628](https://rustsec.org/advisories/RUSTSEC-2026-0628.html)
 - The Tweedie distribution with power near 2 (a Poisson mean above
   10 million expected claims, as at mean 1, dispersion 0.05 and power
   1.999999) gave a distribution and survival function of 0 and a quantile
