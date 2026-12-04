@@ -6685,9 +6685,9 @@ incurred residuals of one draw come from the same cell.
      where the fit and R estimate it from two cells (paid 0.467, incurred
      0.460); against the default `sigma*` there (mean 0.027) the fixed 0.1
      is about four times larger, so the paid change below runs through 0.1
-     over a filled `rho*` and holds under that convention only. Each run's generator is
-     built twice from one seed, so the arms share picks and normals; the
-     script asserts that the generators end in the same state and that
+     over a filled `rho*` and holds under that convention. Each pair shares one set of residual picks. Both projections
+     start from the same generator state and draw process normals in the same order.
+     The script checks that the generators end in the same state and that
      every resampled parameter but the last sigma is equal. Its checks of
      the 0.1 arm: the fit projected without process error equals R's
      `est.sigma=0.1` rows on Lloyd's and Quarg and Mack's data (lambdas
@@ -6699,17 +6699,19 @@ incurred residuals of one draw come from the same cell.
      paid and incurred within four Monte Carlo errors. The default arm
      agrees with the public bootstrap (`table_9_diagnostic` with
      `LLOYDS_RUNS=400`: paid 572.08, 2048.31, 2190.68; incurred 600.70,
-     2119.62, 2281.69) within 1.8 combined Monte Carlo errors on all six
-     columns, all six slightly below; against the 100-run figures above
-     the totals agree within about 1 and the 2009 columns are 2.4 (paid)
-     and 2.6 (incurred) combined errors below. Paired changes, 0.1 less log-linear,
+     2119.62, 2281.69). The paired study reports within-run sample SDs
+     (divisor 9,999). For comparison with Rust's empirical SDs (divisor
+     10,000), it multiplies the port's SDs by `sqrt(9999/10000)`. The
+     largest difference across the six columns is 1.81 combined Monte Carlo
+     standard errors (incurred 2009). Against the earlier 100-run figures,
+     the totals differ by under one combined standard error and the 2009
+     columns are about 2.4 (paid) and 2.7 (incurred) standard errors lower. Paired changes, 0.1 less log-linear,
      in the mean within-run SD (paired standard error): paid 2009 +12.00
      (0.64), 2010 +13.20 (0.36), total +34.77 (1.21); incurred 2009 +0.32
      (0.07), 2010 -0.40 (0.05), total -0.63 (0.17). The paid total's
      prediction error goes from 2190.35 to 2225.12 against the printed
-     1911, so the gap widens from 279 to 314: within this replication the
-     0.1 convention explains none of the gap and moves the paid column
-     away from print, and the incurred gap (287) is unchanged. The paid
+     1911. The paid gap widens from 279 to 314. The incurred gap
+     narrows by 0.63 and rounds to 287 in both arms. The paid
      per-run changes are skewed (paid 2009 median +8.66, largest +162),
      consistent with a fixed `sigma*` over a resampled `rho*` in the
      correction. The mean paid total rises by 15.14 (0.16), to 16393.73

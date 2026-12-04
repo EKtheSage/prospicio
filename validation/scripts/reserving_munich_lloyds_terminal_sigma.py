@@ -44,10 +44,9 @@ Everything else is held fixed in both arms, including the terminal step's rho*
 (age 108), which each refit fills log-linearly (no residual is drawn at the
 last link) where the fit estimates it from two cells. The paid change runs
 through 0.1 over that filled rho* and holds under this convention only.
-The arms are paired: each run's generator is built twice from
-the same seed, so both arms use the same picks and the same normals (the
-number of draws does not depend on sigma; asserted by comparing the
-generators' states after each run). Every resampled parameter but the last
+Each pair shares one set of residual picks. Both projections start from the
+same generator state and draw process normals in the same order. The script
+also checks that the generators end in the same state. Every resampled parameter but the last
 sigma is asserted equal across the arms.
 
 Before the study the script checks the fixed arm three ways:
@@ -85,6 +84,7 @@ TABLE_9 = {"paid": (573.0, 1762.0, 1911.0), "incurred": (592.0, 1818.0, 1994.0)}
 # each; reserving-v02.md decision 39 item 9), the mean over runs and the
 # between-run SD.
 PROSPICIO_RUNS = 400
+PROSPICIO_SIMS = 10_000
 PROSPICIO = {
     "paid": ((572.08, 4.52), (2048.31, 17.11), (2190.68, 18.22)),
     "incurred": ((600.70, 4.91), (2119.62, 17.63), (2281.69, 19.14)),
@@ -272,10 +272,18 @@ def report(sd, mean, runs, sims):
             d, f = mean["default"][name][:, j], mean["fixed"][name][:, j]
             diff = f - d
             print(f"  {name:9s} {label:6s}  {d.mean():9.2f}  {f.mean():9.2f}  {diff.mean():+7.2f} ({diff.std(ddof=1) / math.sqrt(runs):.2f})")
-    print(f"\nDefault arm against prospicio's public bootstrap ({PROSPICIO_RUNS} runs of 10,000, seeds from 1000):")
+    if sims != PROSPICIO_SIMS:
+        print(f"\nThe public bootstrap reference uses {PROSPICIO_SIMS:,} simulations per run. "
+              f"The comparison was skipped for {sims:,} simulations per run.")
+        return
+    # The port reports sample SD. Rust uses the empirical distribution's SD
+    # with divisor n, so put the port on that scale for this comparison.
+    to_empirical_sd = math.sqrt((sims - 1) / sims)
+    print(f"\nDefault arm against prospicio's public bootstrap "
+          f"({PROSPICIO_RUNS} runs of {PROSPICIO_SIMS:,}, within-run SD with divisor n):")
     for name in ("paid", "incurred"):
         for j, label in enumerate(labels):
-            d = sd["default"][name][:, j]
+            d = sd["default"][name][:, j] * to_empirical_sd
             rs, between = PROSPICIO[name][j]
             se = math.sqrt(d.var(ddof=1) / runs + between**2 / PROSPICIO_RUNS)
             print(f"  {name:9s} {label:6s}  port {d.mean():8.2f}  prospicio {rs:8.2f}  z {(d.mean() - rs) / se:+5.2f}")
@@ -284,6 +292,8 @@ def report(sd, mean, runs, sims):
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     sims = int(sys.argv[2]) if len(sys.argv) > 2 else 10_000
+    if runs < 2 or sims < 2:
+        sys.exit("Use at least two runs and two simulations per run to estimate both standard deviations.")
     check_fit_against_r()
     _, P, I = load(DATA)
     m = Munich(P, I)

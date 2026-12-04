@@ -81,12 +81,12 @@ Mack's rule and 0.1, against the paper's 776), so it does not explain the
 bootstrap gap. On the Lloyd's data a paired study of the same port[^sigma]
 (400 runs of 10,000 sharing picks and normals; 0.1 at the fit, the refit and
 the prediction, the pseudo history having no residual at the one-ratio last
-link; the default arm within 1.8 Monte Carlo errors of the public
-bootstrap) moves the total paid prediction error from 2190.35 to 2225.12
+link; the largest default-arm difference from the public bootstrap is
+1.81 combined Monte Carlo standard errors on the same SD convention) moves the total paid prediction error from 2190.35 to 2225.12
 (paired change +34.77, standard error 1.21) and the total incurred by -0.63
 (0.17), against Table 9's 1911 and 1994: within this replication the 0.1
-last sigma widens the paid gap (279 to 314) and leaves the incurred one,
-so it explains none of the Lloyd's gap. The terminal step's `rho*` is
+last sigma widens the paid gap from 279 to 314. The incurred gap narrows
+by 0.63 and rounds to 287 in both arms. The terminal step's `rho*` is
 filled log-linearly in each refit (no residual is drawn at that link; mean
 0.21 against the fit's 0.467 paid), so the paid change holds under that
 convention of the port. The authors' bootstrap conventions remain unknown.
