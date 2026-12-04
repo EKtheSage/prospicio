@@ -27,7 +27,9 @@ sources:
   interval of `b` covers 1 in 47 of 50 seeds. A stricter criterion that
   #1235's PR added beyond the issue's simulation requirement, at least
   40 of 50 seeds each within `|b - 1| < 0.2` and `|a + ln K| < 1`, is
-  attained by only 21 of 50 panels. Under the coded S1 design the expected Poisson
+  attained by only 21 of 50 panels. For v0.6.0 the maintainer accepted
+  approximate population recovery for #1235 and retained the individual-panel
+  result as a diagnostic. Under the coded S1 design the expected Poisson
   score vanishes at `a + ln K = +0.016`, `b - 1 = -0.010`. That slope
   displacement is small beside the observed across-panel SD of 0.380.
   [Population calculation and controls](logistic-credibility-s1-population.md).
