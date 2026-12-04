@@ -42,8 +42,9 @@ mod fit;
 pub use fit::{
     BandCoverage, Blend, Complement, CredibilityComponents, CredibilityFeature, Dispersion,
     FeatureDesign, FitStart, LikelihoodFamily, LikelihoodRatioTest, LogisticCredibility,
-    LogisticCredibilityBounds, LogisticCredibilityFit, LogisticCredibilityPriors, NormalPrior,
-    PredictiveCoverage, PredictiveIntervals, ProfileInterval,
+    LogisticCredibilityBounds, LogisticCredibilityFit, LogisticCredibilityPosterior,
+    LogisticCredibilityPriors, NormalPrior, PredictiveCoverage, PredictiveIntervals,
+    ProfileInterval,
 };
 
 /// Semantic kind of the observed response values passed to [`ExperiencePanel`].

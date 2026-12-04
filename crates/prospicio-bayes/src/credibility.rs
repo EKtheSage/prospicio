@@ -27,6 +27,11 @@
 //! Bühlmann–Gisler's hierarchical model with more), and the Bayesian
 //! premium is that formula averaged over the posterior of the structure
 //! parameters.
+//!
+//! [`BayesLogisticCredibility`] is a different model: Morris (2026)'s
+//! logistic credibility with temporal decay, whose credibility weight
+//! depends on account features, sampled from the likelihood of
+//! [`prospicio_glm::logistic_credibility`].
 
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::special::norm_quantile;
@@ -34,6 +39,12 @@ use prospicio_prob::{KeyValue, PredictiveDistribution, Provenance};
 
 use crate::nuts::{LogDensity, sample};
 pub use crate::nuts::{ParamSummary, PosteriorDraws, Sampler};
+
+mod logistic;
+pub use logistic::{
+    AccountPosterior, BayesLogisticCredibility, BayesLogisticCredibilityFit, ConservativeRate,
+    LooComparison, ParameterInterval, RowIntervals, SamplerDiagnostics,
+};
 
 /// A prior on a standard deviation.
 #[derive(Debug, Clone, Copy, PartialEq)]

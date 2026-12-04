@@ -312,6 +312,7 @@ reference:
       - tower_model
   - title: Credibility
     contents:
+      - bayes_logistic_credibility
       - bonus_malus
       - bonus_malus_portfolio
       - bonus_malus_transition

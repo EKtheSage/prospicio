@@ -77,6 +77,7 @@ c = [
     "reserving_compartmental_subannual",
     "reserving_compartmental_gm2",
     "reserving_compartmental_segments",
+    "models_bayes_logistic_credibility",
 ]
 unit-tests = "c"
 

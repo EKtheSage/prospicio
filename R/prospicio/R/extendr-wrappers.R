@@ -57,6 +57,8 @@ bayes_glm_fit_design <- function(x, names, y, offset, weights, family_name, link
 
 bayes_glmm_fit_design <- function(x, names, y, offset, weights, family_name, power, group_names, group_labels, intercepts, slope_factor, slope_names, slope_values, priors, sampler) rust_native_result(.Call(wrap__bayes_glmm_fit_design, x, names, y, offset, weights, family_name, power, group_names, group_labels, intercepts, slope_factor, slope_names, slope_values, priors, sampler))
 
+bayes_logistic_credibility_rust <- function(panel, family, power, dispersion, blend, complement, complement_features, z_features, decay, weight_exponent, prior_preset, prior_keys, prior_means, prior_sds, fixed_names, fixed_values, fixed_complement, n_starts, seed, tolerance, max_iterations, chains, tune, draws, sampler_seed, target_accept, max_depth) rust_native_result(.Call(wrap__bayes_logistic_credibility_rust, panel, family, power, dispersion, blend, complement, complement_features, z_features, decay, weight_exponent, prior_preset, prior_keys, prior_means, prior_sds, fixed_names, fixed_values, fixed_complement, n_starts, seed, tolerance, max_iterations, chains, tune, draws, sampler_seed, target_accept, max_depth))
+
 bayes_stacking_rust <- function(lpd, k, concentration, sampler) rust_native_result(.Call(wrap__bayes_stacking_rust, lpd, k, concentration, sampler))
 
 benchmark_curve_rust <- function(ages, values, kind, curve, weights, max_age, origin_width) rust_native_result(.Call(wrap__benchmark_curve_rust, ages, values, kind, curve, weights, max_age, origin_width))
@@ -958,6 +960,44 @@ BayesGlmmModel$to_json <- function() .Call(wrap__BayesGlmmModel__to_json, self)
 
 #' @export
 `[[.BayesGlmmModel` <- `$.BayesGlmmModel`
+
+BayesLogisticCredibilityFitPtr <- new.env(parent = emptyenv())
+
+BayesLogisticCredibilityFitPtr$account_posterior <- function(panel, rows, level, fixed_complement) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__account_posterior, self, panel, rows, level, fixed_complement))
+
+BayesLogisticCredibilityFitPtr$compare <- function(other) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__compare, self, other))
+
+BayesLogisticCredibilityFitPtr$conservative_rate <- function(panel, q, rows, fixed_complement) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__conservative_rate, self, panel, q, rows, fixed_complement))
+
+BayesLogisticCredibilityFitPtr$coverage <- function(panel, rows, level, seed, fixed_complement) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__coverage, self, panel, rows, level, seed, fixed_complement))
+
+BayesLogisticCredibilityFitPtr$diagnostics <- function() rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__diagnostics, self))
+
+BayesLogisticCredibilityFitPtr$draws <- function() .Call(wrap__BayesLogisticCredibilityFitPtr__draws, self)
+
+BayesLogisticCredibilityFitPtr$intervals <- function(level) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__intervals, self, level))
+
+BayesLogisticCredibilityFitPtr$log_likelihood <- function() .Call(wrap__BayesLogisticCredibilityFitPtr__log_likelihood, self)
+
+BayesLogisticCredibilityFitPtr$loo <- function() rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__loo, self))
+
+BayesLogisticCredibilityFitPtr$map <- function() .Call(wrap__BayesLogisticCredibilityFitPtr__map, self)
+
+BayesLogisticCredibilityFitPtr$plug_in <- function(panel, fixed_complement) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__plug_in, self, panel, fixed_complement))
+
+BayesLogisticCredibilityFitPtr$predictive <- function(panel, rows, n_sims, seed, fixed_complement) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__predictive, self, panel, rows, n_sims, seed, fixed_complement))
+
+BayesLogisticCredibilityFitPtr$predictive_intervals <- function(panel, level, seed, fixed_complement) rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__predictive_intervals, self, panel, level, seed, fixed_complement))
+
+BayesLogisticCredibilityFitPtr$summary <- function() rust_native_result(.Call(wrap__BayesLogisticCredibilityFitPtr__summary, self))
+
+BayesLogisticCredibilityFitPtr$values <- function() .Call(wrap__BayesLogisticCredibilityFitPtr__values, self)
+
+#' @export
+`$.BayesLogisticCredibilityFitPtr` <- function (self, name) { func <- BayesLogisticCredibilityFitPtr[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.BayesLogisticCredibilityFitPtr` <- `$.BayesLogisticCredibilityFitPtr`
 
 BayesNewYear <- new.env(parent = emptyenv())
 

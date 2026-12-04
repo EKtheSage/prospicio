@@ -17,6 +17,8 @@ Config/roxygen2/version: 8.1.1
 Collate: 
     'distributions.R'
     'aggregate.R'
+    'logistic_credibility.R'
+    'bayes_logistic_credibility.R'
     'bonus_malus.R'
     'book.R'
     'models.R'
@@ -35,7 +37,6 @@ Collate:
     'excess.R'
     'extendr-wrappers.R'
     'hawkes.R'
-    'logistic_credibility.R'
     'multivariate.R'
     'nn.R'
     'odp_glm.R'

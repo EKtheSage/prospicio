@@ -962,13 +962,36 @@ fn parse_priors(obj: Option<&Bound<'_, PyAny>>) -> PyResult<LogisticCredibilityP
         Some(p) => LogisticCredibilityPriors::preset(&p.extract::<String>()?).map_err(to_py)?,
         None => LogisticCredibilityPriors::none(),
     };
+    let mut shape = None;
+    let mut shape_gamma = None;
     for (k, v) in dict.iter() {
         let key: String = k.extract()?;
         if key == "preset" {
             continue;
         }
-        priors.set(&key, normal_prior(&v, &key)?);
+        if key == "log_shape_gamma" {
+            let gamma = if v.is_none() {
+                None
+            } else {
+                Some(v.extract::<(f64, f64)>().map_err(|_| {
+                    PyValueError::new_err(
+                        "the prior for \"log_shape_gamma\" must be None or a (shape, rate) pair",
+                    )
+                })?)
+            };
+            shape_gamma = Some(gamma);
+            continue;
+        }
+        let prior = normal_prior(&v, &key)?;
+        if key == "log_shape" {
+            shape = Some(prior);
+        } else {
+            priors.set(&key, prior);
+        }
     }
+    priors
+        .set_named_shape_priors(shape, shape_gamma)
+        .map_err(to_py)?;
     Ok(priors)
 }
 
@@ -982,7 +1005,7 @@ fn parse_bounds(
     Ok(out)
 }
 
-fn components_dict<'py>(
+pub(crate) fn components_dict<'py>(
     py: Python<'py>,
     c: &CredibilityComponents,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -1018,7 +1041,10 @@ fn parse_dispersion(dispersion: &str) -> PyResult<Dispersion> {
     Dispersion::parse(dispersion).map_err(to_py)
 }
 
-fn predictive_dict<'py>(py: Python<'py>, p: &PredictiveIntervals) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn predictive_dict<'py>(
+    py: Python<'py>,
+    p: &PredictiveIntervals,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("level", p.level)?;
     d.set_item("target", p.target)?;
@@ -1039,7 +1065,10 @@ fn band_coverage_dict<'py>(py: Python<'py>, b: &BandCoverage) -> PyResult<Bound<
     Ok(d)
 }
 
-fn coverage_dict<'py>(py: Python<'py>, c: &PredictiveCoverage) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn coverage_dict<'py>(
+    py: Python<'py>,
+    c: &PredictiveCoverage,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("level", c.level)?;
     d.set_item("n", c.n)?;
@@ -1136,7 +1165,12 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 ///     (``complement_intercept``, ``complement_slope``, ``z_intercept``,
 ///     ``z_slope``, ``log_shape``, ``log_shape_slope``, ``decay_level``,
 ///     ``decay_slope``) or
-///     parameter name, with an optional ``"preset"`` key to start from.
+///     parameter name, with an optional ``"preset"`` key to start from, and
+///     ``"log_shape_gamma"``: a ``(shape, rate)`` pair for a gamma prior on
+///     the natural shape ``exp(log_shape)``, applied on ``log_shape`` with
+///     its Jacobian, in place of a normal prior there. ``"listing_2"`` puts
+///     brms's default ``Gamma(0.01, 0.01)`` there; a normal prior given for
+///     ``log_shape`` replaces it.
 /// bounds : dict, optional
 ///     ``(lower, upper)`` by class, replacing the companion code's defaults.
 /// fixed : dict, optional
@@ -1160,7 +1194,13 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 /// >>> fit = LogisticCredibility(n_starts=2).fit(panel)
 /// >>> fit.names[:3]
 /// ['complement.intercept', 'complement.log_exposure', 'z.intercept']
-#[pyclass(name = "LogisticCredibility", module = "prospicio.credibility", frozen)]
+#[pyclass(
+    name = "LogisticCredibility",
+    module = "prospicio.credibility",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
 pub(crate) struct PyLogisticCredibility {
     family: LikelihoodFamily,
     dispersion: Dispersion,
@@ -1180,7 +1220,30 @@ pub(crate) struct PyLogisticCredibility {
 }
 
 impl PyLogisticCredibility {
-    fn build(
+    /// The model of :meth:`BayesLogisticCredibility.paper`: tercile decay,
+    /// ``weight_exponent=1`` and the given priors, the rest at the defaults.
+    pub(crate) fn paper_model(priors: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::new(
+            "gamma",
+            None,
+            "constant",
+            "arithmetic",
+            "loglinear",
+            None,
+            None,
+            Some(DecayArg::Name(String::from("bands"))),
+            1.0,
+            Some(priors),
+            None,
+            None,
+            5,
+            48,
+            1e-8,
+            200,
+        )
+    }
+
+    pub(crate) fn build(
         &self,
         panel: &ExperiencePanel,
         fixed_complement: Option<Vec<f64>>,
@@ -1352,6 +1415,12 @@ impl PyLogisticCredibility {
     }
 
     fn __repr__(&self) -> String {
+        self.repr()
+    }
+}
+
+impl PyLogisticCredibility {
+    pub(crate) fn repr(&self) -> String {
         let family = match self.family.power() {
             Some(p) => format!("family=\"tweedie\", power={p}"),
             None => format!("family={:?}", self.family.name()),
@@ -1375,7 +1444,7 @@ impl PyLogisticCredibility {
     frozen
 )]
 pub(crate) struct PyLogisticCredibilityFit {
-    inner: LogisticCredibilityFit,
+    pub(crate) inner: LogisticCredibilityFit,
 }
 
 #[pymethods]

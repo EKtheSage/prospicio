@@ -15,6 +15,7 @@ use pyo3::prelude::*;
 
 mod aggregate;
 mod arrays;
+mod bayes_logistic_credibility;
 mod bonus_malus;
 mod book;
 mod boosting;
@@ -92,6 +93,10 @@ mod prospicio_native {
         occurrence_exceedance, occurrence_pml, panjer, recommend_grid, recommend_portfolio_grid,
         round_bucket, simulate_events, simulate_events_weighted, validate_grid, wiener_hopf,
         year_correlation_for_ratio, ylt_hash,
+    };
+    #[pymodule_export]
+    use super::bayes_logistic_credibility::{
+        PyBayesLogisticCredibility, PyBayesLogisticCredibilityFit,
     };
     #[pymodule_export]
     use super::bonus_malus::PyBonusMalus;

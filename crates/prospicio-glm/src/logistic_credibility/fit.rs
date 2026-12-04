@@ -540,6 +540,15 @@ pub struct LogisticCredibilityPriors {
     pub z_slope: Option<NormalPrior>,
     /// Prior on `log_shape` (`φ0` under [`Dispersion::ByExposure`]).
     pub log_shape: Option<NormalPrior>,
+    /// A gamma prior `Gamma(a, rate b)` on the natural shape `exp(log_shape)`
+    /// (the gamma shape, the negative binomial's size, or `1/φ` for the
+    /// Tweedie), applied on the `log_shape` coordinate with its Jacobian:
+    /// `ln p(s) = a s - b e^s + a ln b - ln Γ(a)`. It is brms's default prior
+    /// on a gamma's shape, `Gamma(0.01, 0.01)`, which
+    /// [`LogisticCredibilityPriors::listing_2`] sets. It acts on the
+    /// parameter named `log_shape` only, and excludes a normal prior there
+    /// (class `log_shape` or an override named `log_shape`).
+    pub log_shape_gamma: Option<(f64, f64)>,
     /// Prior on the dispersion slope `log_shape.log_exposure` (`φ1`, under
     /// [`Dispersion::ByExposure`]).
     pub log_shape_slope: Option<NormalPrior>,
@@ -563,9 +572,13 @@ impl LogisticCredibilityPriors {
 
     /// Morris (2026) Appendix G, Listing 2 (the brms fit): `α, β ~ N(0, 0.3)`,
     /// `a_Z ~ N(-0.5, 1)`, `b_Z ~ N(0.5, 0.5)`, each decay logit `N(0, 1.5)`.
-    /// The listing leaves the gamma shape at brms's default prior on the shape
-    /// (not on `log_shape`), so this preset puts none on `log_shape`; decay
-    /// slopes, which the listing does not have, get `N(0, 1.5)` too.
+    /// The listing leaves the gamma shape at brms's default prior,
+    /// `Gamma(0.01, 0.01)` on the shape itself, so this preset puts that
+    /// prior on `exp(log_shape)` ([`LogisticCredibilityPriors::log_shape_gamma`],
+    /// with its Jacobian on `log_shape`) and no normal prior on `log_shape`;
+    /// the dispersion slope `log_shape.log_exposure`, which the listing does
+    /// not have, gets none. Decay slopes, which the listing does not have
+    /// either, get `N(0, 1.5)`.
     pub fn listing_2() -> Self {
         Self {
             complement_intercept: Some(NormalPrior::new(0.0, 0.3)),
@@ -573,6 +586,7 @@ impl LogisticCredibilityPriors {
             z_intercept: Some(NormalPrior::new(-0.5, 1.0)),
             z_slope: Some(NormalPrior::new(0.5, 0.5)),
             log_shape: None,
+            log_shape_gamma: Some((0.01, 0.01)),
             log_shape_slope: None,
             decay_level: Some(NormalPrior::new(0.0, 1.5)),
             decay_slope: Some(NormalPrior::new(0.0, 1.5)),
@@ -590,6 +604,7 @@ impl LogisticCredibilityPriors {
             z_intercept: unit,
             z_slope: unit,
             log_shape: Some(NormalPrior::new(2.0, 1.0)),
+            log_shape_gamma: None,
             log_shape_slope: None,
             decay_level: unit,
             decay_slope: unit,
@@ -637,7 +652,12 @@ impl LogisticCredibilityPriors {
     /// Sets (or with `None` removes) the prior of a class (one of
     /// [`LogisticCredibilityPriors::CLASSES`]) or, for any other key, of the
     /// parameter with that name.
+    /// Setting `log_shape` (the class or the parameter name) replaces any
+    /// [`LogisticCredibilityPriors::log_shape_gamma`] prior.
     pub fn set(&mut self, key: &str, prior: Option<NormalPrior>) {
+        if key == "log_shape" {
+            self.log_shape_gamma = None;
+        }
         let slot = match key {
             "complement_intercept" => &mut self.complement_intercept,
             "complement_slope" => &mut self.complement_slope,
@@ -658,10 +678,48 @@ impl LogisticCredibilityPriors {
         *slot = prior;
     }
 
-    /// Adds or replaces the prior on one parameter by name.
+    /// Adds or replaces the prior on one parameter by name (on `log_shape`,
+    /// replacing any [`LogisticCredibilityPriors::log_shape_gamma`] prior).
     pub fn with_prior(mut self, name: &str, prior: NormalPrior) -> Self {
+        if name == "log_shape" {
+            self.log_shape_gamma = None;
+        }
         self.overrides.insert(name.to_string(), prior);
         self
+    }
+
+    /// Sets (or with `None` removes) the `Gamma(a, rate b)` prior on the
+    /// natural shape ([`LogisticCredibilityPriors::log_shape_gamma`]),
+    /// replacing any normal prior on `log_shape`, by class or by name.
+    pub fn set_log_shape_gamma(&mut self, prior: Option<(f64, f64)>) {
+        if prior.is_some() {
+            self.log_shape = None;
+            self.overrides.remove("log_shape");
+        }
+        self.log_shape_gamma = prior;
+    }
+
+    /// Applies the explicitly named shape priors to a preset. Each outer
+    /// option records whether the key was supplied, including an explicit null.
+    /// Supplying both a normal and a gamma prior is an error in any order.
+    pub fn set_named_shape_priors(
+        &mut self,
+        normal: Option<Option<NormalPrior>>,
+        gamma: Option<Option<(f64, f64)>>,
+    ) -> Result<()> {
+        if matches!(normal, Some(Some(_))) && matches!(gamma, Some(Some(_))) {
+            return Err(Error::Data(
+                "log_shape and log_shape_gamma specify competing priors on the shape; supply one"
+                    .into(),
+            ));
+        }
+        if let Some(prior) = normal {
+            self.set("log_shape", prior);
+        }
+        if let Some(prior) = gamma {
+            self.set_log_shape_gamma(prior);
+        }
+        Ok(())
     }
 
     /// Whether any prior is set.
@@ -671,6 +729,7 @@ impl LogisticCredibilityPriors {
             && self.z_intercept.is_none()
             && self.z_slope.is_none()
             && self.log_shape.is_none()
+            && self.log_shape_gamma.is_none()
             && self.log_shape_slope.is_none()
             && self.decay_level.is_none()
             && self.decay_slope.is_none()
@@ -1910,6 +1969,20 @@ impl LogisticCredibility {
                 )));
             }
         }
+        if let Some((a, b)) = self.priors.log_shape_gamma {
+            if !(a.is_finite() && a > 0.0 && b.is_finite() && b > 0.0) {
+                return Err(Error::Data(format!(
+                    "a gamma prior on the shape needs a finite positive shape and rate, got \
+                     Gamma({a}, {b})"
+                )));
+            }
+            if self.priors.log_shape.is_some() || self.priors.overrides.contains_key("log_shape") {
+                return Err(Error::Data(
+                    "log_shape has both a normal prior and a gamma prior on the shape; set one"
+                        .into(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -2122,6 +2195,8 @@ struct Objective<'a> {
     clusters: Vec<usize>,
     n_clusters: usize,
     priors: Vec<Option<NormalPrior>>,
+    /// `log_shape`'s index and its `Gamma(a, rate b)` prior on the shape.
+    shape_gamma: Option<(usize, (f64, f64))>,
     free: Vec<usize>,
     fixed_values: Vec<Option<f64>>,
     lo: Vec<f64>,
@@ -2135,8 +2210,20 @@ impl Objective<'_> {
     fn log_likelihood(
         &self,
         theta: &[f64],
+        grad: Option<&mut [f64]>,
+        row_scores: Option<&mut Vec<f64>>,
+    ) -> f64 {
+        self.log_likelihood_rows(theta, grad, row_scores, None)
+    }
+
+    /// [`Objective::log_likelihood`], also writing each estimation row's
+    /// weighted log density `w ln f(y)` to `pointwise` when given.
+    fn log_likelihood_rows(
+        &self,
+        theta: &[f64],
         mut grad: Option<&mut [f64]>,
         mut row_scores: Option<&mut Vec<f64>>,
+        mut pointwise: Option<&mut Vec<f64>>,
     ) -> f64 {
         let layout = &self.layout;
         let p = layout.p();
@@ -2244,6 +2331,9 @@ impl Objective<'_> {
                 }
             };
             total += w * ll;
+            if let Some(out) = pointwise.as_deref_mut() {
+                out.push(w * ll);
+            }
             if !want {
                 continue;
             }
@@ -2298,6 +2388,17 @@ impl Objective<'_> {
                 if let Some(g) = grad.as_deref_mut() {
                     g[j] += dlp;
                 }
+            }
+        }
+        if let Some((j, (a, b))) = self.shape_gamma
+            && self.fixed_values[j].is_none()
+        {
+            // Gamma(a, rate b) on k = e^s, on the s scale with its Jacobian
+            // e^s: a s - b e^s + a ln b - ln Γ(a).
+            let k = theta[j].exp();
+            total += a * theta[j] - b * k + a * b.ln() - ln_gamma(a);
+            if let Some(g) = grad {
+                g[j] += a - b * k;
             }
         }
         total
@@ -2372,6 +2473,25 @@ struct Minimum {
     converged: bool,
     iterations: usize,
     gradient_norm: f64,
+}
+
+/// Among numerically tied starts, prefer a solution that met the gradient test.
+/// Anchor the tie window to the global best so selection is independent of order.
+fn best_minimum(minima: &[Minimum]) -> Option<&Minimum> {
+    let by_value = |a: &&Minimum, b: &&Minimum| a.value.total_cmp(&b.value);
+    let best = minima
+        .iter()
+        .filter(|m| m.value.is_finite())
+        .min_by(by_value)?;
+    if best.converged {
+        return Some(best);
+    }
+    let roundoff = 1e-12 * best.value.abs().max(1.0);
+    let converged = minima
+        .iter()
+        .filter(|m| m.converged && (m.value - best.value).abs() <= roundoff)
+        .min_by(by_value);
+    Some(converged.unwrap_or(best))
 }
 
 fn project(x: &mut [f64], lo: &[f64], hi: &[f64]) {
@@ -2641,6 +2761,13 @@ impl LogisticCredibility {
                     .or_else(|| self.priors.for_class(layout.classes[j]))
             })
             .collect();
+        let shape_gamma = self.priors.log_shape_gamma.and_then(|g| {
+            layout
+                .names
+                .iter()
+                .position(|n| n == "log_shape")
+                .map(|j| (j, g))
+        });
         let fixed_values: Vec<Option<f64>> = layout
             .names
             .iter()
@@ -2666,6 +2793,7 @@ impl LogisticCredibility {
             clusters,
             n_clusters,
             priors,
+            shape_gamma,
             free,
             fixed_values,
             lo,
@@ -2844,7 +2972,8 @@ impl LogisticCredibility {
 
     /// Fits the model on the panel's estimation rows (`is_train` and positive
     /// exposure) by bounded projected Newton from several starts, keeping the
-    /// best objective.
+    /// best objective. Within a relative tolerance of 1e-12 (absolute below
+    /// unit magnitude), a start that met the convergence test takes precedence.
     ///
     /// Fails when an estimation row has a response the family cannot take (a
     /// non-positive one for the gamma, a negative one for the Tweedie, a
@@ -2857,8 +2986,8 @@ impl LogisticCredibility {
         let p = layout.p();
         let starts = self.start_points(&obj, panel);
         let mut summaries = Vec::with_capacity(starts.len());
-        let mut best: Option<(usize, Minimum)> = None;
-        for (s, (kind, x)) in starts.into_iter().enumerate() {
+        let mut minima = Vec::with_capacity(starts.len());
+        for (kind, x) in starts {
             let free_x: Vec<f64> = obj.free.iter().map(|&j| x[j]).collect();
             let m = minimize_box(&obj, &free_x, self.tolerance, self.max_iterations);
             summaries.push(FitStart {
@@ -2869,15 +2998,9 @@ impl LogisticCredibility {
                 converged: m.converged,
                 iterations: m.iterations,
             });
-            let better = match &best {
-                None => m.value.is_finite(),
-                Some((_, b)) => m.value.is_finite() && m.value < b.value,
-            };
-            if better {
-                best = Some((s, m));
-            }
+            minima.push(m);
         }
-        let Some((_, best)) = best else {
+        let Some(best) = best_minimum(&minima) else {
             return Err(Error::Data(
                 "logistic credibility: no start reached a finite objective".into(),
             ));
@@ -3020,6 +3143,158 @@ impl LogisticCredibility {
             });
         }
         Ok(out)
+    }
+}
+
+/// The log posterior of a [`LogisticCredibility`] model on one panel's
+/// estimation rows, prepared once so it can be evaluated many times (by a
+/// sampler, for instance): the objective that [`LogisticCredibility::fit`]
+/// maximises, without its box bounds.
+///
+/// Positions are the free parameters (those not held by
+/// [`LogisticCredibility::fix`]), in the order of
+/// [`LogisticCredibilityPosterior::free_names`];
+/// [`LogisticCredibilityPosterior::expand`] puts the fixed values back. The
+/// log posterior is the weighted log-likelihood of
+/// [`LogisticCredibility::log_likelihood`] plus the normal log priors of the
+/// free parameters (a parameter without a prior adds nothing: a flat prior on
+/// its scale), so with priors its maximum is the MAP fit of an unbounded
+/// model.
+#[derive(Debug)]
+pub struct LogisticCredibilityPosterior<'a> {
+    obj: Objective<'a>,
+}
+
+impl std::fmt::Debug for Objective<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Objective")
+            .field("names", &self.layout.names)
+            .field("rows", &self.rows.len())
+            .finish()
+    }
+}
+
+impl LogisticCredibility {
+    /// The model's log posterior on `panel`'s estimation rows (training rows
+    /// with positive exposure), prepared for repeated evaluation. Fails as
+    /// [`LogisticCredibility::fit`] does on rows the family cannot take or an
+    /// invalid specification.
+    pub fn posterior(&self, panel: &ExperiencePanel) -> Result<LogisticCredibilityPosterior<'_>> {
+        Ok(LogisticCredibilityPosterior {
+            obj: self.objective(panel)?,
+        })
+    }
+}
+
+impl LogisticCredibilityPosterior<'_> {
+    /// Every parameter's name, fixed ones included, in model order.
+    pub fn names(&self) -> &[String] {
+        &self.obj.layout.names
+    }
+
+    /// Indices (into [`LogisticCredibilityPosterior::names`]) of the free
+    /// parameters, the coordinates of a position.
+    pub fn free(&self) -> &[usize] {
+        &self.obj.free
+    }
+
+    /// Names of the free parameters, in position order.
+    pub fn free_names(&self) -> Vec<String> {
+        self.obj
+            .free
+            .iter()
+            .map(|&j| self.obj.layout.names[j].clone())
+            .collect()
+    }
+
+    /// The normal prior of parameter `j` (model order), `None` for none
+    /// (a flat prior, or the gamma prior of
+    /// [`LogisticCredibilityPosterior::shape_gamma`]).
+    pub fn prior(&self, j: usize) -> Option<NormalPrior> {
+        self.obj.priors.get(j).copied().flatten()
+    }
+
+    /// The `Gamma(a, rate b)` prior on the shape `exp(log_shape)`, when the
+    /// model has a `log_shape` and the priors set one, with `log_shape`'s
+    /// index (model order).
+    pub fn shape_gamma(&self) -> Option<(usize, (f64, f64))> {
+        self.obj.shape_gamma
+    }
+
+    /// Whether parameter `j` (model order) has a proper prior: a normal one
+    /// or the gamma prior on the shape.
+    pub fn has_prior(&self, j: usize) -> bool {
+        self.prior(j).is_some() || self.obj.shape_gamma.is_some_and(|(k, _)| k == j)
+    }
+
+    /// The outcome each estimation row's likelihood scores, in the order of
+    /// [`LogisticCredibilityPosterior::rows`]: the observed count for the
+    /// count families, otherwise the response on the modelling scale (the
+    /// ratio, divided by its calendar period's mean when the panel
+    /// normalises).
+    pub fn scored_outcomes(&self) -> Vec<f64> {
+        let o = &self.obj;
+        match (o.model.family.is_count(), o.prep.counts.as_ref()) {
+            (true, Some(counts)) => o.rows.iter().map(|&i| counts[i]).collect(),
+            _ => o.rows.iter().map(|&i| o.prep.response[i]).collect(),
+        }
+    }
+
+    /// The full parameter vector (model order) of a position.
+    pub fn expand(&self, position: &[f64]) -> Vec<f64> {
+        self.obj.expand(position)
+    }
+
+    /// The log posterior at a position (free parameters), up to the priors'
+    /// normalising constants (included) and none other, with its gradient
+    /// written to `gradient` when given (length `free().len()`).
+    pub fn log_density(&self, position: &[f64], gradient: Option<&mut [f64]>) -> f64 {
+        match gradient {
+            Some(g) => {
+                let v = -self.obj.negative(position, Some(&mut *g));
+                for gk in g.iter_mut() {
+                    *gk = -*gk;
+                }
+                v
+            }
+            None => -self.obj.negative(position, None),
+        }
+    }
+
+    /// The weighted log-likelihood at a full parameter vector (model order).
+    pub fn log_likelihood(&self, params: &[f64]) -> Result<f64> {
+        check_len(params, self.obj.layout.p())?;
+        Ok(self.obj.log_likelihood(params, None, None))
+    }
+
+    /// The log prior (the normal priors of the free parameters) at a full
+    /// parameter vector.
+    pub fn log_prior(&self, params: &[f64]) -> Result<f64> {
+        check_len(params, self.obj.layout.p())?;
+        Ok(self.obj.log_prior(params, None))
+    }
+
+    /// Each estimation row's weighted log density `w ln f(y)` at a full
+    /// parameter vector, in the order of
+    /// [`LogisticCredibilityPosterior::rows`]; they sum to
+    /// [`LogisticCredibilityPosterior::log_likelihood`].
+    pub fn pointwise_log_likelihood(&self, params: &[f64]) -> Result<Vec<f64>> {
+        check_len(params, self.obj.layout.p())?;
+        let mut out = Vec::with_capacity(self.obj.rows.len());
+        self.obj
+            .log_likelihood_rows(params, None, None, Some(&mut out));
+        Ok(out)
+    }
+
+    /// The panel rows that are estimation rows, in likelihood order.
+    pub fn rows(&self) -> &[usize] {
+        &self.obj.rows
+    }
+
+    /// The case weights of the estimation rows (mean 1; 1 for the count
+    /// families).
+    pub fn weights(&self) -> &[f64] {
+        &self.obj.weights
     }
 }
 
@@ -4387,6 +4662,26 @@ mod family_tests;
 mod tests {
     use super::*;
     use crate::logistic_credibility::{ExperienceInput, ExperiencePanelOptions};
+
+    #[test]
+    fn convergence_breaks_only_objective_ties() {
+        let minimum = |value, converged| Minimum {
+            x: vec![],
+            value,
+            converged,
+            iterations: 0,
+            gradient_norm: 0.0,
+        };
+        let mut tied = [minimum(-140.0 - 2e-11, false), minimum(-140.0, true)];
+        assert!(best_minimum(&tied).unwrap().converged);
+        tied.reverse();
+        assert!(best_minimum(&tied).unwrap().converged);
+
+        let distinct = [minimum(-140.01, false), minimum(-140.0, true)];
+        assert_eq!(best_minimum(&distinct).unwrap().value, -140.01);
+        assert!(!best_minimum(&distinct).unwrap().converged);
+        assert!(best_minimum(&[minimum(f64::NAN, false)]).is_none());
+    }
 
     /// A small panel with a missing period, an explicit zero-loss year, a
     /// one-lag account and an account without history in training.

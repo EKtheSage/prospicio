@@ -2,9 +2,11 @@
 model and Hachemeister's regression model, Bayesian hierarchical credibility
 (Bühlmann–Straub's model and Jewell's hierarchy of it, sampled with NUTS),
 and logistic credibility with temporal decay (Morris 2026): experience
-panels, scoring and the joint gamma fit."""
+panels, scoring, the joint fit and its Bayesian fit by NUTS."""
 
 from .prospicio_native import (
+    BayesLogisticCredibility,
+    BayesLogisticCredibilityFit,
     BuhlmannStraubFit,
     ExperiencePanel,
     HachemeisterFit,
@@ -40,4 +42,6 @@ __all__ = [
     "signal_check",
     "LogisticCredibility",
     "LogisticCredibilityFit",
+    "BayesLogisticCredibility",
+    "BayesLogisticCredibilityFit",
 ]

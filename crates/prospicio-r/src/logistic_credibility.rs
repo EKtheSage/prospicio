@@ -237,7 +237,7 @@ fn panel_values_list(p: &ExperiencePanel) -> List {
 /// the exact Rust panel and its stored training standardisation.
 #[extendr]
 pub(crate) struct ExperiencePanelPtr {
-    inner: ExperiencePanel,
+    pub(crate) inner: ExperiencePanel,
 }
 
 #[extendr]
@@ -453,7 +453,7 @@ fn parse_design(names: &[String], band_names: &[String]) -> Result<FeatureDesign
 /// an empty `decay` for `λ = 1` and an empty `fixed_complement` for a
 /// log-linear complement.
 #[allow(clippy::too_many_arguments)]
-fn build_model(
+pub(crate) fn build_model(
     panel: &ExperiencePanel,
     family: &str,
     power: f64,
@@ -517,14 +517,29 @@ fn build_model(
             "prior keys, means and sds must have the same length".into(),
         ));
     }
+    let mut shape = None;
+    let mut shape_gamma = None;
     for ((key, &mean), &sd) in prior_keys.iter().zip(prior_means).zip(prior_sds) {
-        let prior = if mean.is_nan() && sd.is_nan() {
+        let unset = mean.is_nan() && sd.is_nan();
+        if key == "log_shape_gamma" {
+            // c(shape, rate) of a gamma prior on exp(log_shape).
+            shape_gamma = Some((!unset).then_some((mean, sd)));
+            continue;
+        }
+        let prior = if unset {
             None
         } else {
             Some(NormalPrior::new(mean, sd))
         };
-        priors.set(key, prior);
+        if key == "log_shape" {
+            shape = Some(prior);
+        } else {
+            priors.set(key, prior);
+        }
     }
+    priors
+        .set_named_shape_priors(shape, shape_gamma)
+        .map_err(to_r)?;
     let mut bounds = LogisticCredibilityBounds::default();
     if bound_classes.len() != bound_lower.len() || bound_classes.len() != bound_upper.len() {
         return Err(Error::Other(
@@ -561,7 +576,7 @@ fn build_model(
     Ok(model)
 }
 
-fn components_list(c: &CredibilityComponents) -> List {
+pub(crate) fn components_list(c: &CredibilityComponents) -> List {
     list!(
         z = c.z.clone(),
         complement = c.complement.clone(),
@@ -587,7 +602,7 @@ fn starts_list(starts: &[FitStart]) -> List {
     )
 }
 
-fn predictive_list(p: &PredictiveIntervals) -> List {
+pub(crate) fn predictive_list(p: &PredictiveIntervals) -> List {
     list!(
         level = p.level,
         target = p.target,
@@ -608,7 +623,7 @@ fn band_coverage_list(bands: &[BandCoverage]) -> List {
     )
 }
 
-fn coverage_list(c: &PredictiveCoverage) -> List {
+pub(crate) fn coverage_list(c: &PredictiveCoverage) -> List {
     list!(
         level = c.level,
         n = c.n as f64,
@@ -646,7 +661,7 @@ fn lr_list(t: LikelihoodRatioTest) -> List {
 /// `logistic_credibility_predict()` and `logistic_credibility_lrt()`.
 #[extendr]
 pub(crate) struct LogisticCredibilityFitPtr {
-    inner: LogisticCredibilityFit,
+    pub(crate) inner: LogisticCredibilityFit,
 }
 
 #[extendr]

@@ -2834,6 +2834,235 @@ class BayesGlmmFit:
         """
 
 @final
+class BayesLogisticCredibility:
+    """
+    Logistic credibility (Morris 2026) sampled with NUTS: the joint model of
+    :class:`LogisticCredibility` (same likelihood, case weights and analytic
+    gradient) with its normal priors, started from the MAP fit of the model
+    without box bounds (the brms fit has none), so the start is the
+    posterior mode.
+    
+    Priors are required on every free complement, ``Z`` and decay
+    coefficient; only the dispersion may stay flat on its log scale. With
+    ``weight_exponent != 0`` the weighted likelihood is a pseudo-likelihood
+    and the posterior a pseudo-posterior, as in the paper.
+    
+    Parameters
+    ----------
+    model : LogisticCredibility
+        The joint model, with priors (``priors="listing_2"`` is the
+        paper's). Every sampled coefficient needs a prior; the gamma's and
+        Tweedie's ``log_shape`` may be left flat, the negative binomial's
+        size may not (a proper prior, normal or ``log_shape_gamma``, or a
+        fixed value). The MAP fit the chains start from must converge. Its
+        bounds are not used.
+    chains, tune, draws : int
+        Chains, warm-up and kept draws per chain (default the paper's 4,
+        1000 and 1000).
+    seed : int
+        Chain ``c`` takes stream ``c`` of the seed (default 48).
+    target_accept : float
+        Step-size adaptation target (default 0.97, the paper's
+        ``adapt_delta``).
+    max_depth : int
+        Largest tree depth (default 10).
+    
+    Examples
+    --------
+    >>> from prospicio.credibility import (BayesLogisticCredibility,
+    ...     ExperiencePanel, LogisticCredibility)
+    >>> acc = [f"A{a}" for a in range(12) for t in range(6)]
+    >>> per = [2000 + t for a in range(12) for t in range(6)]
+    >>> expo = [10.0 * (1 + a) for a in range(12) for t in range(6)]
+    >>> ratio = [0.6 + 0.02 * a + 0.05 * (((a * 7 + t * 3) % 5) - 2)
+    ...          for a in range(12) for t in range(6)]
+    >>> train = [t < 5 for a in range(12) for t in range(6)]
+    >>> panel = ExperiencePanel(acc, per, expo, ratio, train, max_lags=3)
+    >>> spec = BayesLogisticCredibility(
+    ...     LogisticCredibility(priors="listing_2"), chains=2, tune=200, draws=200, seed=1)
+    >>> fit = spec.fit(panel)
+    >>> held = [t == 2005 for t in per]
+    >>> post = fit.account_posterior(panel, rows=held, level=0.95)
+    >>> len(post["rows"])
+    12
+    """
+    def __new__(cls, /, model: LogisticCredibility, chains: int = 4, tune: int = 1000, draws: int = 1000, seed: int = 48, target_accept: float = 0.97, max_depth: int = 10) -> BayesLogisticCredibility: ...
+    def __repr__(self, /) -> str: ...
+    def fit(self, /, panel: ExperiencePanel, fixed_complement: Incomplete |Sequence[float] |None = None) -> BayesLogisticCredibilityFit:
+        """
+        Fit on the panel's training rows with positive exposure: the MAP fit
+        of the unbounded model, then NUTS from it.
+        
+        Parameters
+        ----------
+        panel : ExperiencePanel
+        fixed_complement : array-like of float, optional
+            Complement per panel row, required for ``complement="fixed"``.
+        
+        Returns
+        -------
+        BayesLogisticCredibilityFit
+        """
+    @property
+    def model(self, /) -> LogisticCredibility:
+        """
+        The joint model.
+        """
+    @staticmethod
+    def paper(chains: int = 4, tune: int = 1000, draws: int = 1000, seed: int = 48, target_accept: float = 0.97, max_depth: int = 10) -> BayesLogisticCredibility:
+        """
+        Morris (2026), Listing 2: the gamma likelihood with constant shape,
+        a decay rate per exposure tercile, ``weight_exponent=1``, the
+        ``"listing_2"`` priors (with brms's default ``Gamma(0.01, 0.01)`` on
+        the shape ``exp(log_shape)``), and the paper's sampler unless the
+        arguments say otherwise. The panel needs three exposure bands.
+        """
+    @property
+    def sampler(self, /) -> dict:
+        """
+        The NUTS settings as a dict.
+        """
+
+@final
+class BayesLogisticCredibilityFit:
+    """
+    A fitted :class:`BayesLogisticCredibility`: posterior draws and
+    diagnostics, each row's posterior of ``Z``, the decay rate and the rate,
+    the conservative rate ``R*(q)``, the posterior predictive, PSIS-LOO and
+    the comparison of two fits.
+    """
+    def __repr__(self, /) -> str: ...
+    def account_posterior(self, /, panel: ExperiencePanel, rows: Sequence[bool] |None = None, level: float = 0.95, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        Each chosen row's posterior of ``z``, ``decay``, ``rate`` and
+        ``absolute_rate`` (dicts of ``mean``, ``sd``, ``lower``, ``upper``)
+        at nominal coverage ``level``, with ``rows``, ``accounts``,
+        ``periods`` and the plug-in absolute rate.
+        
+        Parameters
+        ----------
+        panel : ExperiencePanel
+            The training panel or one scored with its standardisation.
+        rows : list of bool, optional
+            The rows to summarise (default all).
+        level : float
+        fixed_complement : array-like of float, optional
+        """
+    @property
+    def chains(self, /) -> int:
+        """
+        Chains.
+        """
+    def compare(self, /, other: BayesLogisticCredibilityFit) -> dict:
+        """
+        The PSIS-LOO comparison with ``other`` on the same estimation rows,
+        outcomes (the scored counts or ratios, matched after aligning the
+        account and period keys) and case weights: ``elpd_diff`` (this minus
+        other), ``se``, ``ratio`` and ``n``.
+        """
+    def conservative_rate(self, /, panel: ExperiencePanel, q: float = 0.95, rows: Sequence[bool] |None = None, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        The conservative rate ``R*(q)`` of each chosen row: the ``q``
+        quantile of its rate's posterior (Morris 2026, equation 9), as a dict
+        with ``q``, ``rows``, ``rate`` (modelling scale) and
+        ``absolute_rate``.
+        """
+    def coverage(self, /, panel: ExperiencePanel, rows: Sequence[bool], level: float = 0.95, seed: int = 0, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        Coverage of the posterior predictive intervals on the rows where
+        ``rows`` is true, overall and by exposure band.
+        """
+    def diagnostics(self, /) -> dict:
+        """
+        Divergences per chain, the largest R̂ and the smallest bulk and tail
+        ESS, as a dict.
+        """
+    @property
+    def divergences(self, /) -> int:
+        """
+        Divergent transitions over all chains.
+        """
+    @property
+    def draws(self, /) -> list[list[float]]:
+        """
+        Posterior draws of the sampled parameters on the model's scales, one
+        list per draw (chain-major).
+        """
+    @property
+    def estimation_rows(self, /) -> list[tuple[str, int]]:
+        """
+        The estimation rows as ``(account, period)`` pairs, in the order of
+        :attr:`log_likelihood`.
+        """
+    @property
+    def free_names(self, /) -> list[str]:
+        """
+        Names of the sampled parameters (the columns of :attr:`draws`).
+        """
+    def intervals(self, /, level: float = 0.95) -> list[dict]:
+        """
+        Equal-tailed intervals of each sampled parameter, then of the decay
+        rates on their natural scale (``lambda``, ``lambda.band:<label>``)
+        when the decay design has only an intercept and band columns.
+        """
+    @property
+    def log_likelihood(self, /) -> list[list[float]]:
+        """
+        The weighted pointwise log-likelihood of the estimation rows, one
+        list per draw.
+        """
+    def loo(self, /) -> Elpd:
+        """
+        PSIS-LOO on the weighted pointwise log-likelihood (observation-level,
+        so optimistic for panel data).
+        """
+    @property
+    def map(self, /) -> LogisticCredibilityFit:
+        """
+        The MAP fit the chains started from (the posterior mode).
+        """
+    @property
+    def map_log_density(self, /) -> float:
+        """
+        The log posterior at the MAP fit.
+        """
+    @property
+    def names(self, /) -> list[str]:
+        """
+        Every parameter's name, fixed ones included.
+        """
+    def plug_in(self, /, panel: ExperiencePanel, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        Components of every row of ``panel`` at the posterior mean
+        parameters (the companion code's plug-in prediction), as
+        :meth:`LogisticCredibility.components` gives them.
+        """
+    @property
+    def posterior_mean(self, /) -> list[float]:
+        """
+        Posterior mean of every parameter (fixed ones at their values).
+        """
+    def predictive(self, /, panel: ExperiencePanel, rows: Sequence[bool] |None = None, n_sims: int = 10000, seed: int = 0, fixed_complement: Incomplete |Sequence[float] |None = None) -> PredictiveDistribution:
+        """
+        The posterior predictive distribution of each chosen row's outcome
+        (the response for the gamma and Tweedie, the count for the count
+        families), keyed by account and period, with parameter and process
+        uncertainty.
+        """
+    def predictive_intervals(self, /, panel: ExperiencePanel, level: float = 0.95, seed: int = 0, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        Each row's posterior predictive interval (one outcome per posterior
+        draw), as :meth:`LogisticCredibilityFit.predictive` returns its
+        plug-in intervals.
+        """
+    def summary(self, /) -> list[dict]:
+        """
+        Posterior summaries of the sampled parameters: dicts with ``name``,
+        ``mean``, ``sd``, ``q05``, ``q50``, ``q95``, ``rhat``, ``ess_bulk``
+        and ``ess_tail``.
+        """
+
+@final
 class BayesOdp:
     """
     The Bayesian chain ladder of England and Verrall (2002, 2006): the
@@ -25534,7 +25763,12 @@ class LogisticCredibility:
         (``complement_intercept``, ``complement_slope``, ``z_intercept``,
         ``z_slope``, ``log_shape``, ``log_shape_slope``, ``decay_level``,
         ``decay_slope``) or
-        parameter name, with an optional ``"preset"`` key to start from.
+        parameter name, with an optional ``"preset"`` key to start from, and
+        ``"log_shape_gamma"``: a ``(shape, rate)`` pair for a gamma prior on
+        the natural shape ``exp(log_shape)``, applied on ``log_shape`` with
+        its Jacobian, in place of a normal prior there. ``"listing_2"`` puts
+        brms's default ``Gamma(0.01, 0.01)`` there; a normal prior given for
+        ``log_shape`` replaces it.
     bounds : dict, optional
         ``(lower, upper)`` by class, replacing the companion code's defaults.
     fixed : dict, optional
