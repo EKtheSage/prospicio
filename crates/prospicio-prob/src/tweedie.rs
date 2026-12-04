@@ -57,7 +57,10 @@ use crate::severity::Severity;
 /// - The density finds its terms' peak and width by ternary search and
 ///   curvature, sums every count below a width of 32 (from the largest
 ///   term, rescaling whenever a later one is larger) and integrates on such
-///   a grid above it, and returns `E[N | Y = y] - λ` with it for scores.
+///   a grid above it, and returns `E[N | Y = y] - λ` with it, or the
+///   dispersion score, formed about the central count with the rounding
+///   remainders of `y / θ`, `α` and `θ` so that nothing of size `α`
+///   cancels ([`Tweedie::ln_pdf_with_dispersion_score`]).
 ///   The gamma density's Poisson mean `y / θ` enters through its log, so a
 ///   subnormal `y` keeps its density.
 /// - Every mean, dispersion and power in range constructs, as before,
@@ -405,6 +408,93 @@ impl Tweedie {
         if y == 0.0 {
             return (-self.lambda, -self.lambda);
         }
+        let (ln_f, centre, shift) = self.ln_pdf_about(y);
+        (ln_f, (centre - self.lambda) + shift)
+    }
+
+    /// The log density at `y` (as [`Tweedie::ln_pdf`]) and its derivative
+    /// in the log dispersion at a fixed mean and power, the GLM dispersion
+    /// score. Each term `n` of the series contributes
+    /// `(λ - n) + (y / θ - nα)`, and the score is their mean under the
+    /// claim count given `y`. It is formed about the series' central count
+    /// `c` as `(y / θ - cα) + (λ - c) - (1 + α) E[N - c | y]`, with
+    /// `y / θ - cα` by fused multiply-add and the rounding remainder of
+    /// `y / θ`, so that nothing of size `α` cancels: with powers near 1
+    /// (`α` up to `4.5e15`) one count carries the posterior and
+    /// `E[N - c | y]` is near 0, where a score formed as
+    /// `y / θ - αλ - (1 + α) (E[N | y] - λ)` would multiply the rounding of
+    /// the excess by `α` (4 against 2.857 at mean 1, dispersion 0.7, power
+    /// `1 + 2⁻⁵²`, `y = 3.5`). The score is taken at the mean, dispersion
+    /// and power as given: `y / θ - cα` carries the rounding remainders of
+    /// `α = (2-p)/(p-1)` and `θ = φ (p-1) μ^(p-1)`, which near power 1 move
+    /// it by about `ε cα` (`2e-3` at `α = 1e13`) while barely moving the
+    /// density. The score is ill-conditioned there in its inputs: a change
+    /// of `y` or `φ` in its last bit moves it by about `ε y / θ` (2.86 at
+    /// power `1 + 2⁻⁵²`). At `y = 0`, `(-λ, λ)`; below 0, `(-inf, NaN)`;
+    /// NaN with the density where it is NaN.
+    ///
+    /// ```
+    /// use prospicio_prob::Tweedie;
+    ///
+    /// let y = Tweedie::new(1.0, 2.0, 1.5).unwrap();
+    /// let (ln_f, score) = y.ln_pdf_with_dispersion_score(4.0);
+    /// let h = 1e-6;
+    /// let up = Tweedie::new(1.0, 2.0 * h.exp(), 1.5).unwrap().ln_pdf(4.0);
+    /// let down = Tweedie::new(1.0, 2.0 * (-h).exp(), 1.5).unwrap().ln_pdf(4.0);
+    /// assert_eq!(ln_f, y.ln_pdf(4.0));
+    /// assert!((score - (up - down) / (2.0 * h)).abs() < 1e-8);
+    /// ```
+    pub fn ln_pdf_with_dispersion_score(&self, y: f64) -> (f64, f64) {
+        if y < 0.0 || y.is_nan() {
+            return (f64::NEG_INFINITY, f64::NAN);
+        }
+        if y == 0.0 {
+            return (-self.lambda, self.lambda);
+        }
+        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
+        let (ln_f, centre, shift) = self.ln_pdf_about(y);
+        if ln_f.is_nan() {
+            return (f64::NAN, f64::NAN);
+        }
+        let (x, x_lo, alpha_lo) = self.remainders(y);
+        let drift = (-centre).mul_add(alpha, x) + x_lo - centre * alpha_lo;
+        (ln_f, drift + (self.lambda - centre) - (1.0 + alpha) * shift)
+    }
+
+    /// `x = y / θ` with the amount `x_lo` by which `y / θ` at the exact
+    /// parameters exceeds it, and the amount `α_lo` by which the exact
+    /// `α = (2-p)/(p-1)` exceeds the double. Near power 1, `x` and `nα` are
+    /// near `1e16` while their gap, on which the terms and the score turn,
+    /// is a few units, and rounding `α` or `θ = φ (p-1) μ^(p-1)` by `ε`
+    /// moves it by about `ε x`. `2 - p` and `p - 1` are exact; the
+    /// remainders of the quotient and of the products are taken by fused
+    /// multiply-add, and that of `μ^(p-1)`, near 1 when `p` is, through
+    /// `expm1`.
+    fn remainders(&self, y: f64) -> (f64, f64, f64) {
+        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
+        let x = y / theta;
+        if !x.is_normal() {
+            return (x, 0.0, 0.0);
+        }
+        let (a, b) = (2.0 - self.power, self.power - 1.0);
+        let alpha_lo = (-alpha).mul_add(b, a) / b;
+        let phi_b = self.dispersion * b;
+        let phi_b_lo = self.dispersion.mul_add(b, -phi_b);
+        let m = self.mean.powf(b);
+        let m_lo = if self.mean == 1.0 {
+            0.0
+        } else {
+            (b * self.mean.ln()).exp_m1() - (m - 1.0)
+        };
+        let theta_rel = (phi_b.mul_add(m, -theta) + phi_b_lo * m + phi_b * m_lo) / theta;
+        let x_lo = (-x).mul_add(theta, y) / theta - x * theta_rel;
+        (x, x_lo, alpha_lo)
+    }
+
+    /// The log density at `y > 0`, the central count `c` of its series and
+    /// `E[N - c | Y = y]`, from which the claim excess and the dispersion
+    /// score are formed without cancellation.
+    fn ln_pdf_about(&self, y: f64) -> (f64, f64, f64) {
         let (alpha, theta) = (self.severity.shape(), self.severity.scale());
         // The direct terms below cancel parts of size nα ln(...) and lose
         // about ε nα of them: with gamma shapes nα beyond 1e4 near the peak
@@ -450,12 +540,12 @@ impl Tweedie {
             }
         };
         let (n0, v0) = peak;
-        let (mut sum, mut sum_n) = (1.0, n0 - self.lambda);
+        let (mut sum, mut sum_n) = (1.0, 0.0);
         let mut n = n0 + 1.0;
         loop {
             let r = (ln_term(n) - v0).exp();
             sum += r;
-            sum_n += r * (n - self.lambda);
+            sum_n += r * (n - n0);
             if r <= 1e-17 * sum {
                 break;
             }
@@ -465,13 +555,13 @@ impl Tweedie {
         while n >= 1.0 {
             let r = (ln_term(n) - v0).exp();
             sum += r;
-            sum_n += r * (n - self.lambda);
+            sum_n += r * (n - n0);
             if r <= 1e-17 * sum {
                 break;
             }
             n -= 1.0;
         }
-        (v0 + sum.ln(), sum_n / sum)
+        (v0 + sum.ln(), n0, sum_n / sum)
     }
 
     /// The density above `λ = LARGE_LAMBDA`. Term `n` of the series is
@@ -510,9 +600,9 @@ impl Tweedie {
     /// differ by thousands in log, so the rounded peak can be far below its
     /// neighbour. The sums are rescaled whenever a term exceeds the
     /// reference, so none overflows.
-    fn ln_pdf_large_lambda(&self, y: f64) -> (f64, f64) {
+    fn ln_pdf_large_lambda(&self, y: f64) -> (f64, f64, f64) {
         if !self.lambda.is_finite() {
-            return (f64::NAN, f64::NAN);
+            return (f64::NAN, f64::NAN, f64::NAN);
         }
         let (alpha, theta) = (self.severity.shape(), self.severity.scale());
         let ln_y = y.ln();
@@ -522,14 +612,10 @@ impl Tweedie {
         // near 1e16 while their gap is a few units, carries no rounding that
         // varies from count to count: the claim excess, and a score formed
         // from it with weight 1 + α, would amplify it.
-        let x_lo = if x.is_normal() {
-            (-x).mul_add(theta, y) / theta
-        } else {
-            0.0
-        };
+        let (_, x_lo, alpha_lo) = self.remainders(y);
         let ln_term = |n: f64| {
             let shape = n * alpha;
-            let shape_lo = n.mul_add(alpha, -shape);
+            let shape_lo = n.mul_add(alpha, -shape) + n * alpha_lo;
             ln_poisson_pmf(n, self.lambda) + shape.ln() - ln_y
                 + ln_poisson_pmf_corrected(shape, x, ln_x, shape_lo - x_lo)
         };
@@ -542,6 +628,7 @@ impl Tweedie {
                 } else {
                     f64::NAN
                 },
+                f64::NAN,
                 f64::NAN,
             );
         }
@@ -574,7 +661,7 @@ impl Tweedie {
                 h *= 2.0;
             }
             if n0 + 64.0 * width >= 2f64.powi(52) * h {
-                return (f64::NAN, f64::NAN);
+                return (f64::NAN, f64::NAN, f64::NAN);
             }
             ((n0 / h).round() * h, h)
         };
@@ -586,12 +673,11 @@ impl Tweedie {
         let shape = centre * alpha;
         let rounding = 4.0 * f64::EPSILON * ((shape - x).abs() + 5.0 * shape.sqrt());
         if rounding > 1e-6 + 1e-12 * v_ref.abs() {
-            return (f64::NAN, f64::NAN);
+            return (f64::NAN, f64::NAN, f64::NAN);
         }
-        // Offsets from λ, exact on the grid: `centre - λ` is exact for
-        // nearby doubles, and `k step` is a multiple of a power of two.
-        let offset = centre - self.lambda;
-        let (mut sum, mut sum_n) = (1.0, offset);
+        // Offsets from the centre, exact on the grid (`k step` is a
+        // multiple of a power of two).
+        let (mut sum, mut sum_n) = (1.0, 0.0);
         let mut terms = 0usize;
         for dir in [1.0, -1.0] {
             let (mut k, mut previous) = (1.0, 1.0);
@@ -602,7 +688,7 @@ impl Tweedie {
                 }
                 terms += 1;
                 if terms > MAX_TERMS {
-                    return (f64::NAN, f64::NAN);
+                    return (f64::NAN, f64::NAN, f64::NAN);
                 }
                 let mut ln_r = ln_term(n) - v_ref;
                 if ln_r > 0.0 {
@@ -616,7 +702,7 @@ impl Tweedie {
                 }
                 let r = ln_r.exp();
                 sum += r;
-                sum_n += r * (offset + dir * k * step);
+                sum_n += r * (dir * k * step);
                 if r <= previous && r <= 1e-17 * sum {
                     break;
                 }
@@ -624,7 +710,7 @@ impl Tweedie {
                 k += 1.0;
             }
         }
-        (v_ref + (step * sum).ln(), sum_n / sum)
+        (v_ref + (step * sum).ln(), centre, sum_n / sum)
     }
 
     /// `Σ_{n≥1} Pois(n; λ) g(Gamma(nα, θ))` for a `g` that grows with `n`
@@ -1828,6 +1914,104 @@ mod tests {
             assert!(v.is_nan() && e.is_nan(), "{phi}: {v} {e}");
             assert!((t.variance() / phi - 1.0).abs() < 1e-15);
         }
+    }
+
+    #[test]
+    fn the_dispersion_score_matches_90_digit_sums() {
+        // validation/scripts/tweedie_extremes.py, part 5: the posterior mean
+        // of (λ - n) + (y / θ - nα) at the parameters derived exactly from
+        // the doubles (mean, dispersion, power, y, score). Near power 1 + 2⁻⁵²
+        // (α = 4.5e15) one count carries the posterior and the score moves by
+        // 2.86 per unit in the last place of y: a score formed as
+        // y / θ - αλ - (1 + α) (E[N | y] - λ) gave 4 at y = 3.5.
+        let p52 = 1.0 + f64::EPSILON;
+        let cases: [(f64, f64, f64, f64, f64, f64); 18] = [
+            (1.0, 0.7, p52, 3.5, 2.857_142_857_142_857_6, 1e-14),
+            (
+                1.0,
+                0.7,
+                p52,
+                3.499_999_999_999_999_6,
+                3.172_065_784_643_305_3e-16,
+                1e-14,
+            ),
+            (
+                1.0,
+                0.7,
+                p52,
+                3.500_000_000_000_000_4,
+                5.714_285_714_285_715,
+                1e-14,
+            ),
+            (1.0, 0.7, p52, 0.7, 1.428_571_428_571_429, 1e-14),
+            (1.0, 0.7, p52, 2.8, 1.428_571_428_571_429, 1e-14),
+            (1.0, 0.7, p52, 4.2, 4.285_714_285_714_286, 1e-14),
+            (1.0, 0.7, p52, 7.0, 4.285_714_285_714_286, 1e-14),
+            (
+                1.0,
+                0.7,
+                1.0 + 2f64.powi(-40),
+                3.5,
+                1.428_920_200_894_156_5,
+                1e-14,
+            ),
+            (
+                2.5,
+                0.3,
+                1.000_000_000_001,
+                3.0,
+                -0.829_203_943_958_679_6,
+                1e-14,
+            ),
+            (
+                2.5,
+                0.3,
+                1.000_000_000_001,
+                1.2,
+                4.668_170_405_839_09,
+                1e-14,
+            ),
+            (1.0, 1e-9, 1.000_000_1, 0.9999, 4.500_166_674_932_725, 1e-7),
+            (1.0, 1e-9, 1.000_000_1, 1.0, -0.500_000_000_083_333_3, 1e-7),
+            (1.0, 1e-9, 1.000_000_1, 1.0002, 19.498_666_799_762_966, 1e-7),
+            (
+                1.0,
+                0.5,
+                1.000_000_000_000_1,
+                1.0,
+                2.000_000_000_000_2,
+                1e-14,
+            ),
+            (
+                1.0,
+                0.5,
+                1.000_000_000_000_1,
+                2.5,
+                2.000_000_000_000_2,
+                1e-14,
+            ),
+            (1.0, 2.0, 1.5, 0.3, -0.986_041_760_907_588, 1e-14),
+            (1.0, 2.0, 1.5, 1.0, -0.866_254_853_444_623_5, 1e-14),
+            (1.0, 2.0, 1.5, 4.0, 0.367_810_930_562_561_66, 1e-14),
+        ];
+        for (mu, phi, p, y, want, tol) in cases {
+            let t = Tweedie::new(mu, phi, p).unwrap();
+            let (ln_f, score) = t.ln_pdf_with_dispersion_score(y);
+            assert_eq!(ln_f, t.ln_pdf(y));
+            assert!(
+                (score - want).abs() <= tol * (1.0 + want.abs()),
+                "({mu}, {phi}, {p}) at {y}: {score} against {want}"
+            );
+        }
+        // y = 0: d(-λ) / d ln φ = λ.
+        let t = Tweedie::new(1.0, 0.7, p52).unwrap();
+        assert_eq!(
+            t.ln_pdf_with_dispersion_score(0.0),
+            (-t.lambda(), t.lambda())
+        );
+        // Undetermined densities give a NaN score.
+        let t = Tweedie::new(1.0, 1e-18, 1.000_000_000_000_1).unwrap();
+        assert!(t.ln_pdf_with_dispersion_score(1.0).1.is_nan());
     }
 
     #[test]

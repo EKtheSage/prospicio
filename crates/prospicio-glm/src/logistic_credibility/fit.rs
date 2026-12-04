@@ -1602,43 +1602,24 @@ fn bd0(n: f64, m: f64) -> f64 {
 
 /// The Tweedie log-density `ln f(y; μ, φ, p)` for `1 < p < 2` and its
 /// derivative in `ln φ` at fixed `μ`, from
-/// [`prospicio_prob::Tweedie::ln_pdf_with_claim_excess`] (Dunn and Smyth's series
-/// over the number of claims `n` of the compound Poisson-gamma, with
-/// Poisson mean `λ = μ^(2-p) / (φ (2-p))`, gamma shape `α = (2-p) / (p-1)`
-/// and scale `θ = φ (p-1) μ^(p-1)`). Term `n`'s derivative in `ln φ` is
-/// `λ + y / θ - n (1 + α)`, so the score is that expression at the expected
-/// claim count given `y`: with `E[N | y] = λ + excess` it is
-/// `(y / θ - αλ) - (1 + α) excess`, so `λ` (near `1e17` as `p` nears 2)
-/// never enters alone, and `y / θ - αλ` (two numbers near `1e16` with a gap
-/// near `1e12` at `p = 1 + 1e-7`) is formed by fused multiply-add from the
-/// distribution's own rounded `λ`, `α` and `θ`, with the rounding remainder
-/// of `y / θ`, as its density uses them: the score is then the derivative
-/// of the density as computed. (The derivative in `μ` is `(y - μ) / (φ μ^p)` exactly, and the
-/// caller uses it.) At `y = 0` the density is `exp(-λ)`. Where the
-/// distribution cannot resolve the density (NaN), the value and score are
-/// NaN, which the optimiser treats as an infeasible point and the
-/// log-likelihood reports.
+/// [`prospicio_prob::Tweedie::ln_pdf_with_dispersion_score`] (Dunn and
+/// Smyth's series over the number of claims `n` of the compound
+/// Poisson-gamma, with Poisson mean `λ = μ^(2-p) / (φ (2-p))`, gamma shape
+/// `α = (2-p) / (p-1)` and scale `θ = φ (p-1) μ^(p-1)`). Term `n`'s
+/// derivative in `ln φ` is `(λ - n) + (y / θ - nα)`, and the score is its
+/// mean under the claim count given `y`, formed about the series' central
+/// count so that nothing of size `α` (up to `4.5e15` near power 1) or `λ`
+/// (near `1e17` near power 2) cancels; it is the derivative of the density
+/// as computed from the distribution's rounded parameters. (The derivative
+/// in `μ` is `(y - μ) / (φ μ^p)` exactly, and the caller uses it.) At
+/// `y = 0` the density is `exp(-λ)`. Where the distribution cannot resolve
+/// the density (NaN), the value and score are NaN, which the optimiser
+/// treats as an infeasible point and the log-likelihood reports.
 fn tweedie_ln_density(y: f64, mu: f64, phi: f64, p: f64) -> (f64, f64) {
     let Ok(tweedie) = Tweedie::new(mu, phi, p) else {
         return (f64::NAN, f64::NAN);
     };
-    let lambda = tweedie.lambda();
-    if y == 0.0 {
-        return (-lambda, lambda);
-    }
-    let (alpha, theta) = (tweedie.severity().shape(), tweedie.severity().scale());
-    let (ln_f, excess) = tweedie.ln_pdf_with_claim_excess(y);
-    if ln_f.is_nan() {
-        return (f64::NAN, f64::NAN);
-    }
-    let x = y / theta;
-    let x_lo = if x.is_normal() {
-        (-x).mul_add(theta, y) / theta
-    } else {
-        0.0
-    };
-    let drift = (-alpha).mul_add(lambda, x) + x_lo;
-    (ln_f, drift - (1.0 + alpha) * excess)
+    tweedie.ln_pdf_with_dispersion_score(y)
 }
 
 impl LogisticCredibility {

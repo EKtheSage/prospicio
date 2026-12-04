@@ -7,7 +7,7 @@
 # exclude-newer = "2026-11-30T00:00:00Z"
 # ///
 """Independent reference values for the Tweedie distribution where the
-mixture's terms are extreme (#1235), in four parts.
+mixture's terms are extreme (#1235), in five parts.
 
     uv run validation/scripts/tweedie_extremes.py
 
@@ -47,6 +47,14 @@ from which a GLM score is formed.
    1e30 (mean 1, dispersions 1e-17 and 1e-18, power 1 + 1e-13), a change of
    theta in its last bit moves y / theta by about a standard deviation, so
    prospicio gives NaN there; the values are printed for the record.
+5. The dispersion score d ln f / d ln phi at fixed mean and power,
+   sum_n w_n (lambda + y / theta - n (1 + alpha)) under the posterior
+   weights w_n of the claim count, at powers from 1 + 2^-52 (alpha =
+   4.5e15, one count carries the posterior and the score moves by 2.86 per
+   unit in the last place of y) to 1.5, once from the parameters derived
+   exactly from the doubles and once from lambda, alpha and theta rounded
+   to doubles as prospicio holds them (its score is the derivative of the
+   density as computed from those).
 
 This script does not use prospicio. The unit tests of
 crates/prospicio-prob/src/tweedie.rs carry the printed values.
@@ -65,8 +73,16 @@ def parameters(mu, phi, p):
     return lam, alpha, theta
 
 
-def log_density(y, mu, phi, p):
-    lam, alpha, theta = parameters(mu, phi, p)
+def rounded_parameters(mu, phi, p):
+    """lambda, alpha and theta rounded to doubles, as prospicio forms them."""
+    lam = mu ** (2 - p) / (phi * (2 - p))
+    alpha = (2 - p) / (p - 1)
+    theta = phi * (p - 1) * mu ** (p - 1)
+    return mp.mpf(lam), mp.mpf(alpha), mp.mpf(theta)
+
+
+def log_density(y, mu, phi, p, params=None, with_score=False):
+    lam, alpha, theta = params or parameters(mu, phi, p)
     y = mp.mpf(y)
     ln_y, ln_lam, ln_theta = mp.log(y), mp.log(lam), mp.log(theta)
 
@@ -88,7 +104,7 @@ def log_density(y, mu, phi, p):
             hi = m2
     best = max(range(lo, hi + 1), key=term)
     top = term(best)
-    total, total_n = mp.mpf(0), mp.mpf(0)
+    total, total_n, total_s = mp.mpf(0), mp.mpf(0), mp.mpf(0)
     for direction in (1, -1):
         n = best if direction == 1 else best - 1
         while n >= 1:
@@ -98,7 +114,10 @@ def log_density(y, mu, phi, p):
             w = mp.exp(t - top)
             total += w
             total_n += w * n
+            total_s += w * (lam + y / theta - n * (1 + alpha))
             n += direction
+    if with_score:
+        return top + mp.log(total), total_n / total - lam, total_s / total
     return top + mp.log(total), total_n / total - lam
 
 
@@ -130,6 +149,9 @@ def bisect_root(f, lo, hi):
 
 
 def main():
+    import sys
+    if sys.argv[1:] == ["5"]:
+        return part5()
     print("1. mean 1, dispersion 20, power 1.99999")
     for y in (1e-300, 1e-310, 1e-320, 5e-324, 1e-5, 0.3):
         ln_f, excess = log_density(y, 1.0, 20.0, 1.99999)
@@ -159,6 +181,24 @@ def main():
         for y in ys:
             ln_f, excess = log_density(y, mu, phi, p)
             print(f"  ({mu!r}, {phi!r}, {p!r}) y = {y!r}: ln f = {mp.nstr(ln_f, 20)}, excess = {mp.nstr(excess, 17)}")
+    part5()
+
+
+def part5():
+    print("5. dispersion score: exact parameters, then rounded lambda, alpha, theta")
+    p52 = 1 + 2.0 ** -52
+    for mu, phi, p, ys in (
+        (1.0, 0.7, p52, (3.5, 3.4999999999999996, 3.5000000000000004, 0.7, 2.8, 4.2, 7.0)),
+        (1.0, 0.7, 1 + 2.0 ** -40, (3.5,)),
+        (2.5, 0.3, 1.000000000001, (3.0, 1.2)),
+        (1.0, 1e-9, 1.0000001, (0.9999, 1.0, 1.0002)),
+        (1.0, 0.5, 1.0000000000001, (1.0, 2.5)),
+        (1.0, 2.0, 1.5, (0.3, 1.0, 4.0)),
+    ):
+        for y in ys:
+            ln_f, _, exact = log_density(y, mu, phi, p, with_score=True)
+            _, _, rounded = log_density(y, mu, phi, p, rounded_parameters(mu, phi, p), with_score=True)
+            print(f"  ({mu!r}, {phi!r}, {p!r}) y = {y!r}: ln f = {mp.nstr(ln_f, 17)}, score = {mp.nstr(exact, 17)}, rounded = {mp.nstr(rounded, 17)}")
 
 
 if __name__ == "__main__":

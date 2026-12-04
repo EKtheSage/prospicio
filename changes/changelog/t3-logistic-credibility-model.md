@@ -54,9 +54,16 @@
   had fallen back on Laplace's approximation; with it the logistic
   credibility Tweedie fit's log-likelihood and score are NaN, and a fit
   with no finite start is an error. The fit's Tweedie dispersion score no
-  longer loses precision near power 1 (4.25 against 4.50 at power
-  1 + 1e-7, dispersion 1e-9). Rust `prospicio_prob::Tweedie` (and
-  `Tweedie::ln_pdf_with_claim_excess`, `Tweedie::unresolved`), Python
+  longer loses precision near power 1: it comes from the new
+  `Tweedie::ln_pdf_with_dispersion_score`, formed about the series'
+  central count with the rounding remainders of y / theta, alpha and
+  theta, and matches 90-digit sums at the exact parameters to 1e-14 (it
+  had been 4 against 2.857 at mean 1, dispersion 0.7, power 1 + 2^-52,
+  y = 3.5, and 4.25 against 4.50 at power 1 + 1e-7, dispersion 1e-9).
+  Near power 1 the score is ill-conditioned in its inputs: y one unit in
+  the last place lower or higher gives 0 or 5.71 there. Rust
+  `prospicio_prob::Tweedie` (and `Tweedie::ln_pdf_with_claim_excess`,
+  `Tweedie::ln_pdf_with_dispersion_score`, `Tweedie::unresolved`), Python
   `prospicio.distributions.Tweedie`, R `tweedie()` (#1235).
 - The regularised incomplete gamma function summed its power series and
   continued fraction for at most 1e5 terms without checking convergence,

@@ -112,12 +112,30 @@ sources:
   term against `10⁻⁶ + 10⁻¹² |ln f|`; at power `1 + 10⁻⁷`, dispersion
   `10⁻⁹` and at power `1 + 10⁻¹³`, dispersion 0.5 it matches the sums to
   within that, its gamma terms carrying the fused multiply-add remainders
-  of `nα` and `y / θ`.[^edges] The GLM dispersion score's drift
-  `y/θ - αλ`, two numbers near `10¹⁶` at power `1 + 10⁻⁷`, is taken by
-  fused multiply-add from the distribution's own rounded parameters: it had
-  been 4.25 against a difference quotient of 4.50.[^unit]
+  of `nα` and `y / θ`.[^edges]
+* **The dispersion score near power 1.** The GLM score in `ln φ` is the
+  posterior mean of `(λ - n) + (y/θ - nα)`. Formed as
+  `y/θ - αλ - (1 + α)(E[N | y] - λ)` it multiplies the rounding of the
+  claim excess by `1 + α`, up to `4.5·10¹⁵` at power `1 + 2⁻⁵²`: at mean 1,
+  dispersion 0.7, `y = 3.5` it gave 4 against 2.8571428571428576 from a
+  90-digit sum. `Tweedie::ln_pdf_with_dispersion_score` forms it about the
+  series' central count `c`, as `(y/θ - cα) + (λ - c) - (1 + α) E[N - c | y]`,
+  where one count carries the posterior and `E[N - c | y]` is near 0. The
+  rounding of `α = (2-p)/(p-1)` and of `θ` also moves `y/θ - nα` by about
+  `ε nα` (`2·10⁻³` at `α = 10¹³`, against an exact-parameter score of
+  -0.829 at mean 2.5, dispersion 0.3, power `1 + 10⁻¹²`), and where the
+  posterior spans several counts the weights shift with it, so the
+  remainders (`2 - p` and `p - 1` are exact; quotient and products by fused
+  multiply-add, `μ^(p-1)` through `expm1`) go into the density's terms as
+  well as the score: correcting the score alone gave 4.60 against 4.50 at
+  power `1 + 10⁻⁷`. It then matches the sums at the exact parameters to
+  `10⁻¹⁴` relative at powers `1 + 2⁻⁵²` to 1.5, and to `10⁻⁸` at power
+  `1 + 10⁻⁷`, dispersion `10⁻⁹`, where `(1 + α)` multiplies a mean over ten
+  counts.[^unit] The score is ill-conditioned there in its inputs: one unit
+  in the last place of `y` moves it by about `ε y/θ` (0 and 5.71 either side
+  of `y = 3.5` at power `1 + 2⁻⁵²`).[^edges]
 
 [^script]: `validation/scripts/tweedie_large_lambda.py`, run 2026-12-03 (`uv run`), parts 1 to 3.
 [^unit]: `crates/prospicio-prob/src/tweedie.rs` unit tests, run 2026-12-03 in debug and release on Windows.
 [^public]: `validation/tests/models_logistic_credibility_profile.rs`, run 2026-12-03 in release on Windows.
-[^edges]: `validation/scripts/tweedie_extremes.py`, parts 1, 2 and 4, run 2026-12-03 (`uv run`).
+[^edges]: `validation/scripts/tweedie_extremes.py`, parts 1, 2, 4 and 5, run 2026-12-03 (`uv run`).

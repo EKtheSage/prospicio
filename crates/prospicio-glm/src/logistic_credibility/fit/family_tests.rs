@@ -247,12 +247,54 @@ fn the_tweedie_density_matches_its_series_and_its_dispersion_score_its_differenc
 
 #[test]
 fn the_tweedie_dispersion_score_near_power_1_has_no_cancellation() {
-    // At power 1 + 1e-7 and dispersion 1e-9, y / θ and αλ are both near
-    // 1e16 with a gap near 1e12, and the claim excess is weighted by
-    // 1 + α = 1e7: formed by fused multiply-add from the density's own
-    // parameters (and nα likewise inside the density), the score matches
-    // the difference quotient of the log density. Subtracting the doubles
-    // gave 4.25 and the exact-parameter identity 4.78 against 4.50.
+    // At power 1 + 1e-7 and dispersion 1e-9, y / θ and nα are both near
+    // 1e16 while their gap is a few units, and at power 1 + 2⁻⁵² α is
+    // 4.5e15: the score is formed about the series' central count, with
+    // the rounding remainders of y / θ, α and θ in the density's terms and
+    // in the score, so nothing of size α cancels. Against 90-digit sums
+    // (validation/scripts/tweedie_extremes.py, part 5); forming it as
+    // y / θ - αλ - (1 + α) (E[N | y] - λ) gave 4 at power 1 + 2⁻⁵², y = 3.5,
+    // and 4.25 at power 1 + 1e-7, y = 0.9999.
+    let p52 = 1.0 + f64::EPSILON;
+    for (mu, phi, p, y, want, tol) in [
+        (1.0, 0.7, p52, 3.5, 2.857_142_857_142_857_6, 1e-14),
+        (
+            1.0,
+            0.7,
+            p52,
+            3.499_999_999_999_999_6,
+            3.172_065_784_643_305_3e-16,
+            1e-14,
+        ),
+        (
+            1.0,
+            0.7,
+            p52,
+            3.500_000_000_000_000_4,
+            5.714_285_714_285_715,
+            1e-14,
+        ),
+        (1.0, 0.7, p52, 2.8, 1.428_571_428_571_429, 1e-14),
+        (
+            2.5,
+            0.3,
+            1.000_000_000_001,
+            3.0,
+            -0.829_203_943_958_679_6,
+            1e-14,
+        ),
+        (1.0, 1e-9, 1.000_000_1, 0.9999, 4.500_166_674_932_725, 1e-7),
+        (1.0, 1e-9, 1.000_000_1, 1.0002, 19.498_666_799_762_966, 1e-7),
+        (1.0, 2.0, 1.5, 0.3, -0.986_041_760_907_588, 1e-14),
+    ] {
+        let (_, d) = tweedie_ln_density(y, mu, phi, p);
+        assert!(
+            (d - want).abs() <= tol * (1.0 + want.abs()),
+            "({mu}, {phi}, {p}) at {y}: score {d} against {want}"
+        );
+    }
+    // And the difference quotient of the log density, where the score is
+    // well conditioned in the dispersion.
     for y in [0.9999, 1.0, 1.0002] {
         let (mu, phi, p) = (1.0, 1e-9, 1.000_000_1);
         let (_, d) = tweedie_ln_density(y, mu, phi, p);
