@@ -2135,8 +2135,20 @@ impl Objective<'_> {
     fn log_likelihood(
         &self,
         theta: &[f64],
+        grad: Option<&mut [f64]>,
+        row_scores: Option<&mut Vec<f64>>,
+    ) -> f64 {
+        self.log_likelihood_rows(theta, grad, row_scores, None)
+    }
+
+    /// [`Objective::log_likelihood`], also writing each estimation row's
+    /// weighted log density `w ln f(y)` to `pointwise` when given.
+    fn log_likelihood_rows(
+        &self,
+        theta: &[f64],
         mut grad: Option<&mut [f64]>,
         mut row_scores: Option<&mut Vec<f64>>,
+        mut pointwise: Option<&mut Vec<f64>>,
     ) -> f64 {
         let layout = &self.layout;
         let p = layout.p();
@@ -2244,6 +2256,9 @@ impl Objective<'_> {
                 }
             };
             total += w * ll;
+            if let Some(out) = pointwise.as_deref_mut() {
+                out.push(w * ll);
+            }
             if !want {
                 continue;
             }
@@ -3020,6 +3035,131 @@ impl LogisticCredibility {
             });
         }
         Ok(out)
+    }
+}
+
+/// The log posterior of a [`LogisticCredibility`] model on one panel's
+/// estimation rows, prepared once so it can be evaluated many times (by a
+/// sampler, for instance): the objective that [`LogisticCredibility::fit`]
+/// maximises, without its box bounds.
+///
+/// Positions are the free parameters (those not held by
+/// [`LogisticCredibility::fix`]), in the order of
+/// [`LogisticCredibilityPosterior::free_names`];
+/// [`LogisticCredibilityPosterior::expand`] puts the fixed values back. The
+/// log posterior is the weighted log-likelihood of
+/// [`LogisticCredibility::log_likelihood`] plus the normal log priors of the
+/// free parameters (a parameter without a prior adds nothing: a flat prior on
+/// its scale), so with priors its maximum is the MAP fit of an unbounded
+/// model.
+#[derive(Debug)]
+pub struct LogisticCredibilityPosterior<'a> {
+    obj: Objective<'a>,
+}
+
+impl std::fmt::Debug for Objective<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Objective")
+            .field("names", &self.layout.names)
+            .field("rows", &self.rows.len())
+            .finish()
+    }
+}
+
+impl LogisticCredibility {
+    /// The model's log posterior on `panel`'s estimation rows (training rows
+    /// with positive exposure), prepared for repeated evaluation. Fails as
+    /// [`LogisticCredibility::fit`] does on rows the family cannot take or an
+    /// invalid specification.
+    pub fn posterior(&self, panel: &ExperiencePanel) -> Result<LogisticCredibilityPosterior<'_>> {
+        Ok(LogisticCredibilityPosterior {
+            obj: self.objective(panel)?,
+        })
+    }
+}
+
+impl LogisticCredibilityPosterior<'_> {
+    /// Every parameter's name, fixed ones included, in model order.
+    pub fn names(&self) -> &[String] {
+        &self.obj.layout.names
+    }
+
+    /// Indices (into [`LogisticCredibilityPosterior::names`]) of the free
+    /// parameters, the coordinates of a position.
+    pub fn free(&self) -> &[usize] {
+        &self.obj.free
+    }
+
+    /// Names of the free parameters, in position order.
+    pub fn free_names(&self) -> Vec<String> {
+        self.obj
+            .free
+            .iter()
+            .map(|&j| self.obj.layout.names[j].clone())
+            .collect()
+    }
+
+    /// The normal prior of parameter `j` (model order), `None` for a flat
+    /// one.
+    pub fn prior(&self, j: usize) -> Option<NormalPrior> {
+        self.obj.priors.get(j).copied().flatten()
+    }
+
+    /// The full parameter vector (model order) of a position.
+    pub fn expand(&self, position: &[f64]) -> Vec<f64> {
+        self.obj.expand(position)
+    }
+
+    /// The log posterior at a position (free parameters), up to the priors'
+    /// normalising constants (included) and none other, with its gradient
+    /// written to `gradient` when given (length `free().len()`).
+    pub fn log_density(&self, position: &[f64], gradient: Option<&mut [f64]>) -> f64 {
+        match gradient {
+            Some(g) => {
+                let v = -self.obj.negative(position, Some(&mut *g));
+                for gk in g.iter_mut() {
+                    *gk = -*gk;
+                }
+                v
+            }
+            None => -self.obj.negative(position, None),
+        }
+    }
+
+    /// The weighted log-likelihood at a full parameter vector (model order).
+    pub fn log_likelihood(&self, params: &[f64]) -> Result<f64> {
+        check_len(params, self.obj.layout.p())?;
+        Ok(self.obj.log_likelihood(params, None, None))
+    }
+
+    /// The log prior (the normal priors of the free parameters) at a full
+    /// parameter vector.
+    pub fn log_prior(&self, params: &[f64]) -> Result<f64> {
+        check_len(params, self.obj.layout.p())?;
+        Ok(self.obj.log_prior(params, None))
+    }
+
+    /// Each estimation row's weighted log density `w ln f(y)` at a full
+    /// parameter vector, in the order of
+    /// [`LogisticCredibilityPosterior::rows`]; they sum to
+    /// [`LogisticCredibilityPosterior::log_likelihood`].
+    pub fn pointwise_log_likelihood(&self, params: &[f64]) -> Result<Vec<f64>> {
+        check_len(params, self.obj.layout.p())?;
+        let mut out = Vec::with_capacity(self.obj.rows.len());
+        self.obj
+            .log_likelihood_rows(params, None, None, Some(&mut out));
+        Ok(out)
+    }
+
+    /// The panel rows that are estimation rows, in likelihood order.
+    pub fn rows(&self) -> &[usize] {
+        &self.obj.rows
+    }
+
+    /// The case weights of the estimation rows (mean 1; 1 for the count
+    /// families).
+    pub fn weights(&self) -> &[f64] {
+        &self.obj.weights
     }
 }
 
