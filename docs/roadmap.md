@@ -730,7 +730,10 @@ what it is aiming for by v1.0.
   Logistic credibility gamma, Tweedie, Poisson and negative-binomial
   likelihoods, dispersion by exposure, plug-in predictive intervals and
   held-out coverage, and profile-likelihood intervals; the Tweedie
-  distribution near power 2 (Rust, Python and R, #1235).
+  distribution near power 2 (Rust, Python and R, #1235). For v0.6.0
+  the S1 Poisson fit meets the approximate population recovery criterion.
+  Its individual-panel result remains a published diagnostic (21 of 50
+  panels met both tolerances, below the original target of 40).
   Bayesian logistic credibility by NUTS from the MAP mode, with account
   posteriors of the credibility weight and rate, the conservative rate,
   the posterior predictive and PSIS-LOO comparison (Rust, Python and R,
@@ -870,9 +873,12 @@ what it is aiming for by v1.0.
    into the tarball, and CI installs it that way. r-universe needs a
    registry repository from the user and has not been tried. The CRAN
    tarball vendors the third-party crates and installs offline (#1276,
-   #1285; `docs/release.md`); its `R CMD check --as-cran` still reports
-   the package's own example and documentation findings, and the
-   submission is the maintainer's).
+   #1285). With the R inputs of #1288, the tarball passed
+   `R CMD check --as-cran --no-manual` on Linux, macOS and Windows with
+   zero errors or warnings. Cargo ran offline on all three, and Linux
+   also had network access disabled. The check NOTEs are recorded in
+   `knowledge/environment/cran-tarball.md`. The maintainer submits the
+   release tarball as described in `docs/release.md`).
 3. Rate indication and credibility in `prospicio-pricing` (credibility
    done: limited fluctuation and Bühlmann–Straub; rate indication done,
    with premium at the current rate level and trend).
