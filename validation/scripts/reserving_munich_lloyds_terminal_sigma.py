@@ -46,8 +46,8 @@ last link) where the fit estimates it from two cells. The paid change runs
 through 0.1 over that filled rho* and holds under this convention only.
 Each pair shares one set of residual picks. Both projections start from the
 same generator state and draw process normals in the same order. The script
-also checks that the generators end in the same state. Every resampled parameter but the last
-sigma is asserted equal across the arms.
+also checks that the generators end in the same state and that the refitted
+parameters agree outside the terminal sigmas.
 
 Before the study the script checks the fixed arm three ways:
 
@@ -77,8 +77,9 @@ PORT_REFERENCE = "validation/reference/reserving_munich_bootstrap_python.csv"
 FIXED = 0.1
 SEED = 1275
 
-# Liu and Verrall (2010), Table 9, MCL prediction errors (2009, 2010, total).
-TABLE_9 = {"paid": (573.0, 1762.0, 1911.0), "incurred": (592.0, 1818.0, 1994.0)}
+# Liu and Verrall (2010), Table 9, MCL prediction errors for these origins and the total.
+REPORT_YEARS = (2002, 2009, 2010)
+TABLE_9 = {"paid": (10, 573, 1762, 1911), "incurred": (10, 592, 1818, 1994)}
 # prospicio's public bootstrap at its defaults: reserving_munich_lloyds.rs's
 # table_9_diagnostic with LLOYDS_RUNS=400 (seeds 1000 to 1399, 10,000 draws
 # each; reserving-v02.md decision 39 item 9), the mean over runs and the
@@ -86,8 +87,8 @@ TABLE_9 = {"paid": (573.0, 1762.0, 1911.0), "incurred": (592.0, 1818.0, 1994.0)}
 PROSPICIO_RUNS = 400
 PROSPICIO_SIMS = 10_000
 PROSPICIO = {
-    "paid": ((572.08, 4.52), (2048.31, 17.11), (2190.68, 18.22)),
-    "incurred": ((600.70, 4.91), (2119.62, 17.63), (2281.69, 19.14)),
+    "paid": {"2009": (572.08, 4.52), "2010": (2048.31, 17.11), "total": (2190.68, 18.22)},
+    "incurred": {"2009": (600.70, 4.91), "2010": (2119.62, 17.63), "total": (2281.69, 19.14)},
 }
 
 
@@ -209,10 +210,10 @@ def check_process(m, P, I, sims=400_000):
         check(f"2002 {name} process variance (4 MC SE {4 * se:.3g})", z2.mean(), FIXED**2 * latest, 4 * se)
 
 
-def study(m, P, runs, sims):
+def study(m, origins, P, runs, sims):
     N = len(m.quad)
     latest = np.array([r[-1] for r in P])
-    cols = [len(P) - 2, len(P) - 1]  # 2009, 2010
+    cols = [origins.index(year) for year in REPORT_YEARS]
     term = terminal(m)
     sd = {arm: {"paid": [], "incurred": []} for arm in ("default", "fixed")}
     mean = {arm: {"paid": [], "incurred": []} for arm in ("default", "fixed")}
@@ -240,7 +241,7 @@ def study(m, P, runs, sims):
         for arm in ("default", "fixed"):
             for name, ult in zip(("paid", "incurred"), out[arm]):
                 r = ult - latest
-                x = np.column_stack([r[:, cols[0]], r[:, cols[1]], r.sum(1)])
+                x = np.column_stack((r[:, cols], r.sum(axis=1)))
                 sd[arm][name].append(x.std(0, ddof=1))
                 mean[arm][name].append(x.mean(0))
     return {a: {n: np.array(v) for n, v in d.items()} for a, d in sd.items()}, {
@@ -249,7 +250,7 @@ def study(m, P, runs, sims):
 
 
 def report(sd, mean, runs, sims):
-    labels = ("2009", "2010", "total")
+    labels = [str(year) for year in REPORT_YEARS] + ["total"]
     print(f"\nMCL prediction errors (within-run SD), {runs} paired runs of {sims}, seeds [{SEED}, run]:")
     print("  column    origin  default (MC se)     fixed 0.1 (MC se)   fixed-default (paired se)  median  max  paper  default-paper  fixed-paper")
     for name in ("paid", "incurred"):
@@ -260,9 +261,9 @@ def report(sd, mean, runs, sims):
             paper = TABLE_9[name][j]
             gap = d.mean() - paper
             print(
-                f"  {name:9s} {label:6s}  {d.mean():8.2f} ({d.std(ddof=1) / sq:4.2f})  "
-                f"{f.mean():8.2f} ({f.std(ddof=1) / sq:4.2f})  "
-                f"{diff.mean():+8.2f} ({diff.std(ddof=1) / sq:4.2f})  "
+                f"  {name:9s} {label:6s}  {d.mean():8.2f} ({d.std(ddof=1) / sq:.3g})  "
+                f"{f.mean():8.2f} ({f.std(ddof=1) / sq:.3g})  "
+                f"{diff.mean():+8.2f} ({diff.std(ddof=1) / sq:.3g})  "
                 f"{np.median(diff):+7.2f} {diff.max():+7.2f}  "
                 f"{paper:5.0f}  {gap:+8.2f}       {f.mean() - paper:+8.2f}"
             )
@@ -271,7 +272,7 @@ def report(sd, mean, runs, sims):
         for j, label in enumerate(labels):
             d, f = mean["default"][name][:, j], mean["fixed"][name][:, j]
             diff = f - d
-            print(f"  {name:9s} {label:6s}  {d.mean():9.2f}  {f.mean():9.2f}  {diff.mean():+7.2f} ({diff.std(ddof=1) / math.sqrt(runs):.2f})")
+            print(f"  {name:9s} {label:6s}  {d.mean():9.2f}  {f.mean():9.2f}  {diff.mean():+7.2f} ({diff.std(ddof=1) / math.sqrt(runs):.3g})")
     if sims != PROSPICIO_SIMS:
         print(f"\nThe public bootstrap reference uses {PROSPICIO_SIMS:,} simulations per run. "
               f"The comparison was skipped for {sims:,} simulations per run.")
@@ -282,9 +283,8 @@ def report(sd, mean, runs, sims):
     print(f"\nDefault arm against prospicio's public bootstrap "
           f"({PROSPICIO_RUNS} runs of {PROSPICIO_SIMS:,}, within-run SD with divisor n):")
     for name in ("paid", "incurred"):
-        for j, label in enumerate(labels):
-            d = sd["default"][name][:, j] * to_empirical_sd
-            rs, between = PROSPICIO[name][j]
+        for label, (rs, between) in PROSPICIO[name].items():
+            d = sd["default"][name][:, labels.index(label)] * to_empirical_sd
             se = math.sqrt(d.var(ddof=1) / runs + between**2 / PROSPICIO_RUNS)
             print(f"  {name:9s} {label:6s}  port {d.mean():8.2f}  prospicio {rs:8.2f}  z {(d.mean() - rs) / se:+5.2f}")
 
@@ -295,11 +295,11 @@ def main():
     if runs < 2 or sims < 2:
         sys.exit("Use at least two runs and two simulations per run to estimate both standard deviations.")
     check_fit_against_r()
-    _, P, I = load(DATA)
+    origins, P, I = load(DATA)
     m = Munich(P, I)
     check_refit_by_hand(m, P, I)
     check_process(m, P, I)
-    sd, mean = study(m, P, runs, sims)
+    sd, mean = study(m, origins, P, runs, sims)
     report(sd, mean, runs, sims)
 
 

@@ -6681,9 +6681,10 @@ incurred residuals of one draw come from the same cell.
      terminal step's lambda correction and process variance. Everything
      else is the port's convention in both arms, including the `rho*` of
      the terminal step (age 108): no residual is drawn at that link, so
-     each refit fills it log-linearly (mean 0.21, 1% to 99% 0.06 to 0.41),
+     each refit fills it log-linearly (paid mean 0.21, paid 1st to 99th
+     percentiles 0.06 to 0.41),
      where the fit and R estimate it from two cells (paid 0.467, incurred
-     0.460); against the default `sigma*` there (mean 0.027) the fixed 0.1
+     0.460); against the default paid `sigma*` there (mean 0.027) the fixed 0.1
      is about four times larger, so the paid change below runs through 0.1
      over a filled `rho*` and holds under that convention. Each pair shares one set of residual picks. Both projections
      start from the same generator state and draw process normals in the same order.
@@ -6710,8 +6711,10 @@ incurred residuals of one draw come from the same cell.
      (0.64), 2010 +13.20 (0.36), total +34.77 (1.21); incurred 2009 +0.32
      (0.07), 2010 -0.40 (0.05), total -0.63 (0.17). The paid total's
      prediction error goes from 2190.35 to 2225.12 against the printed
-     1911. The paid gap widens from 279 to 314. The incurred gap
-     narrows by 0.63 and rounds to 287 in both arms. The paid
+     1911. The total paid gap widens from 279 to 314. The total incurred gap
+     narrows by 0.63 and rounds to 287 in both arms. Origin 2002 improves on
+     both columns. Its paid prediction error moves from 3.39 to 11.47 and
+     its incurred error from 4.43 to 10.05, against 10 for each in Table 9. The paid
      per-run changes are skewed (paid 2009 median +8.66, largest +162),
      consistent with a fixed `sigma*` over a resampled `rho*` in the
      correction. The mean paid total rises by 15.14 (0.16), to 16393.73

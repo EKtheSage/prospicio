@@ -85,10 +85,12 @@ link; the largest default-arm difference from the public bootstrap is
 1.81 combined Monte Carlo standard errors on the same SD convention) moves the total paid prediction error from 2190.35 to 2225.12
 (paired change +34.77, standard error 1.21) and the total incurred by -0.63
 (0.17), against Table 9's 1911 and 1994: within this replication the 0.1
-last sigma widens the paid gap from 279 to 314. The incurred gap narrows
-by 0.63 and rounds to 287 in both arms. The terminal step's `rho*` is
-filled log-linearly in each refit (no residual is drawn at that link; mean
-0.21 against the fit's 0.467 paid), so the paid change holds under that
+last sigma widens the total paid gap from 279 to 314. The total incurred
+gap narrows by 0.63 and rounds to 287 in both arms. For origin 2002 the
+paid error moves from 3.39 to 11.47 and incurred from 4.43 to 10.05.
+Table 9 gives 10 for each. The terminal step's `rho*` is
+filled log-linearly in each refit (paid mean 0.21, compared with 0.467
+in the original paid fit), so the paid change holds under that
 convention of the port. The authors' bootstrap conventions remain unknown.
 
 **Exact answers on small triangles.** Five links give 5^5 = 3125
