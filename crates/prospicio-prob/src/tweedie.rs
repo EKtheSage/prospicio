@@ -438,7 +438,7 @@ impl Tweedie {
     ///
     /// let y = Tweedie::new(1.0, 2.0, 1.5).unwrap();
     /// let (ln_f, score) = y.ln_pdf_with_dispersion_score(4.0);
-    /// let h = 1e-6;
+    /// let h: f64 = 1e-6;
     /// let up = Tweedie::new(1.0, 2.0 * h.exp(), 1.5).unwrap().ln_pdf(4.0);
     /// let down = Tweedie::new(1.0, 2.0 * (-h).exp(), 1.5).unwrap().ln_pdf(4.0);
     /// assert_eq!(ln_f, y.ln_pdf(4.0));
@@ -451,7 +451,7 @@ impl Tweedie {
         if y == 0.0 {
             return (-self.lambda, self.lambda);
         }
-        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
+        let alpha = self.severity.shape();
         let (ln_f, centre, shift) = self.ln_pdf_about(y);
         if ln_f.is_nan() {
             return (f64::NAN, f64::NAN);
