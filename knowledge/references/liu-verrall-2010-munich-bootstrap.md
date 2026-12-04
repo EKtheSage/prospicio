@@ -28,6 +28,9 @@ sources:
   - id: lloyds
     resource: ../validation/tests/reserving_munich_lloyds.rs
     title: The Lloyd's example against Tables 8 and 9, the lloyds rows of reference/reserving_munich_terminal_sigma_r.csv and the opt-in table_9_diagnostic
+  - id: sigma
+    resource: ../validation/scripts/reserving_munich_lloyds_terminal_sigma.py
+    title: The paired study of the Lloyd's prediction errors under the log-linear and the 0.1 last sigma, with its checks of the 0.1 arm
   - id: enum
     resource: ../validation/scripts/reserving_munich_bootstrap_enumeration.py
     title: The exact enumeration of the bootstrap's normal-process moments on two small triangles, reference/reserving_munich_bootstrap_enumeration.csv
@@ -75,7 +78,16 @@ fallback, gives 6918.531 and 7182.824[^r]. prospicio has no fixed sigma. In
 the numpy port the last sigma's convention moves the bootstrap's total
 prediction errors by about 1% (a scratch wrapper around the port) (paid 820.8, 823.1 and 811.5 for log-linear,
 Mack's rule and 0.1, against the paper's 776), so it does not explain the
-bootstrap gap.
+bootstrap gap. On the Lloyd's data a paired study of the same port[^sigma]
+(400 runs of 10,000 sharing picks and normals; 0.1 at the fit, the refit and
+the prediction, the pseudo history having no residual at the one-ratio last
+link; the default arm within 1.8 Monte Carlo errors of the public
+bootstrap) moves the total paid prediction error from 2190.35 to 2225.12
+(paired change +34.77, standard error 1.21) and the total incurred by -0.63
+(0.17), against Table 9's 1911 and 1994: within this replication the 0.1
+last sigma widens the paid gap (279 to 314) and leaves the incurred one,
+so it explains none of the Lloyd's gap. The authors' bootstrap conventions
+remain unknown.
 
 **Exact answers on small triangles.** Five links give 5^5 = 3125
 equiprobable resamples, few enough to enumerate: with one future cell the
@@ -159,4 +171,5 @@ mean, 6871, sits at its point estimate.
 [^design]: `reserving-v02.md` decision 39, items 2, 3, 5, 8 and 9.
 [^r]: `validation/scripts/reserving_munich_terminal_sigma_r.R` and its reference file, checked by `validation/tests/reserving_munich_terminal_sigma.rs`.
 [^lloyds]: `validation/tests/reserving_munich_lloyds.rs` (the `lloyds` rows of the R reference file, and the opt-in `table_9_diagnostic`: `cargo test --release -p prospicio-validation --test validation reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`).
+[^sigma]: `validation/scripts/reserving_munich_lloyds_terminal_sigma.py`, the paired default against 0.1 study on the Lloyd's data, with its checks of the 0.1 arm against R and the committed `resampled` rows (`reserving-v02.md` decision 39 item 9).
 [^enum]: `validation/scripts/reserving_munich_bootstrap_enumeration.py` and its reference file, checked by `validation/tests/reserving_munich_bootstrap_exact.rs`.

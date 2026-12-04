@@ -6668,6 +6668,48 @@ incurred residuals of one draw come from the same cell.
      17218 (between-run SDs about 6, 18 and 20). The authors' bootstrap
      terminal sigmas are unknown. The numpy port's 1% effect for fixed
      terminal sigmas of 0.1 was measured on Quarg and Mack's data.
+   - **The terminal sigmas on Lloyd's** (#1275, opt-in, not in CI):
+     `uv run validation/scripts/reserving_munich_lloyds_terminal_sigma.py`
+     (400 paired runs of 10,000 by default, about a minute). The numpy port
+     is run on the Lloyd's triangle in two arms that differ only in the
+     sigma of the single-ratio last link, paid and incurred: log-linear
+     (the default) or 0.1 (R's `est.sigmaP = est.sigmaI = 0.1`, item 8).
+     Where 0.1 applies: the fit, where it moves the point estimate only
+     (no residual is formed at a one-ratio link); not the pseudo history
+     (the last link keeps its observed ratio); the refit, where it replaces
+     each simulation's log-linear `sigma*`; and the prediction, through the
+     terminal step's lambda correction and process variance. The terminal
+     `rho*` stays log-linear in both arms, as in R. Each run's generator is
+     built twice from one seed, so the arms share picks and normals; the
+     script asserts that the generators end in the same state and that
+     every resampled parameter but the last sigma is equal. Its checks of
+     the 0.1 arm: the fit projected without process error equals R's
+     `est.sigma=0.1` rows on Lloyd's and Quarg and Mack's data (lambdas
+     to 1e-9, reserves to 1e-6); for the three fixed pick vectors, origin
+     2002's one-step projection equals a hand calculation from the
+     committed `resampled` rows (which CI checks against
+     `MunichBootstrapFit::resampled`) with the last sigma set to 0.1; and
+     origin 2002's process noise has mean square 0.01 times its latest
+     paid and incurred within four Monte Carlo errors. The default arm
+     agrees with the public bootstrap (`table_9_diagnostic` with
+     `LLOYDS_RUNS=400`: paid 572.08, 2048.31, 2190.68; incurred 600.70,
+     2119.62, 2281.69) within 1.8 combined Monte Carlo errors on all six
+     columns, all six slightly below. Paired changes, 0.1 less log-linear,
+     in the mean within-run SD (paired standard error): paid 2009 +12.00
+     (0.64), 2010 +13.20 (0.36), total +34.77 (1.21); incurred 2009 +0.32
+     (0.07), 2010 -0.40 (0.05), total -0.63 (0.17). The paid total's
+     prediction error goes from 2190.35 to 2225.12 against the printed
+     1911, so the gap widens from 279 to 314: within this replication the
+     0.1 convention explains none of the gap and moves the paid column
+     away from print, and the incurred gap (287) is unchanged. The paid
+     per-run changes are skewed (paid 2009 median +8.66, largest +162),
+     consistent with a fixed `sigma*` over a resampled `rho*` in the
+     correction. The mean paid total rises by 15.14 (0.16), to 16393.73
+     against Table 8's bootstrap 16451. This settles the convention's
+     effect within this replication only; the authors' bootstrap
+     conventions remain unknown, and the remaining Munich gap (about 280
+     paid and 290 incurred on the totals) is not explained by the
+     terminal sigma.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
