@@ -31,7 +31,7 @@ sources:
   panel, with its small exposures, identifies `b` only to about ±0.4. An
   independent review's estimates on panels of increasing size broadly
   approach (-4.351, 1), consistent with recovery; that is not a proof of
-  consistency. The gamma fit of #1234 on
+  consistency. The expected Poisson score on S1 as coded has its root at a + ln K = +0.016, b - 1 = -0.010, not exactly at (-ln K, 1), a gap far smaller than one panel's noise ([logistic-credibility-s1-population.md](logistic-credibility-s1-population.md)). The gamma fit of #1234 on
   the positive outcomes alone met the thresholds on 2 of 8
   seeds.[^paper][^test]
 * **S2, estimated decay against none.** With ψ uniform on [0.1, 0.6] and a

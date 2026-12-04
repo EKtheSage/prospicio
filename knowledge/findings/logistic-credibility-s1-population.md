@@ -27,7 +27,10 @@ sources:
   constant over the years, and exposure lognormal with an account log-mean
   of `N(1.5, 0.9²)` and annual noise 0.15, independent of `θ`. Entry is
   uniform on years 3 to 7, years 1 to 7 train, the complement is fixed at
-  `μ0 = 0.2`, `λ = 1` and the blend is arithmetic.[^script]
+  `μ0 = 0.2`, `λ = 1` and the blend is arithmetic. The paper's own Appendix F
+  text was not reread for this work. The direction of the gap comes from the
+  lognormal law; its size depends on the coded exposure and entry
+  rules.[^script]
 * **Reduction.** With `λ = 1` a row's experience is `C / Ẽ`. Given `θ`, the
   earlier claims `C` are Poisson with mean `μ0 θ Ẽ` and carry all of the
   history's information on `θ`. The expected score of a row with history is
@@ -40,10 +43,15 @@ sources:
 * **The root.** The lognormal root is `a* = -4.33446` and `b* = 0.98987`,
   so `a* + ln K = +0.01616` and `b* - 1 = -0.01013`. It moves by less than
   1e-15 when the quadrature nodes are doubled, the `ln Ẽ` step is halved,
-  the design nodes are raised from 10 to 16, or the grid is widened. The
-  expected Hessian is negative definite. A multi-start maximisation of the
-  expected log-likelihood finds no other interior maximum. At the target,
-  the score per account is (-2.82e-4, -1.018e-3).[^script]
+  the design nodes are raised from 10 to 16, or the grid is widened. That is
+  invariance under those four changes, not a bound on the error; the Poisson
+  truncation was not varied, but each `Ẽ`'s probabilities sum to 1 within
+  5e-12. The expected Hessian is negative definite there (asserted). A grid
+  scan of the expected log-likelihood over `a ∈ [-10, 1]`,
+  `b ∈ [-0.5, 3]` and a multi-start maximisation found no other interior
+  maximum; that check was run outside the script and is not repeated by
+  it. At the target, the score per account is
+  (-2.82e-4, -1.018e-3).[^script]
 * **Controls.**
   * With gamma risk of the same mean and variance, the same code gives a
     root equal to `(-ln K, 1)` within 6e-13, a score at the target below
@@ -55,7 +63,9 @@ sources:
   * A 40-million-account simulation that shares no code with the
     quadrature gives a score at the target of (-2.67e-4 ± 2.3e-5,
     -9.49e-4 ± 7.5e-5). That is within 0.7 and 0.9 standard errors of the
-    quadrature, and 11.7 and 12.7 standard errors from zero.[^script]
+    quadrature, and 11.7 and 12.7 standard errors from zero. The scores
+    at the target and at the root come from the same draws, so they are one
+    check, not two.[^script]
 * **Systematic gap against panel scatter.**
   * The per-account sandwich sd at the root is 30.4 for `a` and 9.44 for
     `b`, with correlation -0.96. That is 0.96 and 0.30 for a panel of
@@ -64,24 +74,33 @@ sources:
     error of the mean `b` is about 0.054, so the gap is 0.19 of that.
   * The gap reaches two joint standard errors at about 836,000 accounts,
     and two standard errors in `b` alone at about 3.5 million.
-  * An earlier independent run reported `(-4.2895, 0.9767)` at N = 500k. If
-    N counts accounts, that run is 1.0 sd from the root in each coordinate
+  * An earlier independent run reported `(-4.2895, 0.9767)` at N = 500k,
+    with N's unit (accounts or rows) not recorded. If N counts accounts,
+    that run is 1.0 sd from the root in each coordinate
     (joint χ² 1.1) and 1.4 and 1.7 sd from the target (joint χ² 4.0, 2
     degrees of freedom). It cannot separate the two.
   * This does not explain the 21 of 50 seeds that meet the per-seed
     thresholds. Most of the per-seed scatter comes from noise, and the
     population gap adds little to it.[^script][^test]
 * **The fitter.**
-  * One 20,000-account panel at seed 1235 gives `a = -4.437` (se 0.218)
-    and `b = 1.042` (se 0.0675). Both are within one se of the root. The
-    fit's own se of `b` matches the predicted 9.44/√20000 = 0.0668.
-  * One 1,000,000-account panel at seed 1235, fitted in release in 212 s,
-    gives `a = -4.37578` (se 0.0308) and `b = 1.00062` (se 0.00955, against a
-    predicted 0.00944). That is -1.34 and 1.13 se from the root, joint χ² 2.2
-    on 2 degrees of freedom (p ≈ 0.34), and -0.82 and 0.06 se from the
-    target, joint χ² 8.3 (p ≈ 0.016). These use the reference's correlation
-    of -0.96. This is a single panel that agrees with the root. On its own it
-    does not settle the question; the Monte Carlo above does.[^test]
+  * The fitted rate of every training row of a 20,000-account S1 panel
+    matches the formula the script integrates within 1e-12:
+    `μ0 + Λ(a + b ln Ẽ)(C/Ẽ - μ0)`, with `Ẽ` and `C` rebuilt from the
+    account's earlier rows, and `μ0` on an entry row. This checks the
+    transcription. It needs the decay switched off explicitly
+    (`decay_features(None)`), since `LogisticCredibility::new()` estimates a
+    scalar `λ` by default.
+  * The same panel at seed 1235 gives `a = -4.443` (se 0.219) and
+    `b = 1.044` (se 0.0679). Both are within one se of the root. The fit's
+    own se of `b` matches the predicted 9.44/√20000 = 0.0668.
+  * One 1,000,000-account panel at seed 1235, without decay and fitted in
+    release in 81 s, gives `a = -4.37589` (se 0.0308) and `b = 1.00065` (se
+    0.00955, against a predicted 0.00944), correlation -0.965 from the fit's
+    own covariance. That is -1.34 and 1.13 se from the root, joint χ² 2.22
+    on 2 degrees of freedom (p ≈ 0.33), and -0.82 and 0.07 se from the
+    target, joint χ² 8.25 (p ≈ 0.016). This is a single panel that agrees
+    with the root. On its own it does not settle the question; the Monte
+    Carlo above does.[^test]
 
 [^script]: `validation/scripts/logistic_credibility_s1_population.py`, run 2026-12-04 with numpy 2.5.5 and scipy 1.18.1 (about 100 s).
 [^test]: `validation/tests/models_logistic_credibility_s1_population.rs`, run 2026-12-04 on Windows; the 1,000,000-account test in release.
