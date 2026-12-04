@@ -99,6 +99,14 @@ sources:
   boundary values (`F(+∞) = 1`, empty layers 0, unlimited ground-up layer
   moments from the mean and variance) stay exact where the sums are not
   computed.[^unit]
+* **Extreme scales and moments.** The Tweedie variance `φ μ^p` can be
+  finite even when `μ^p` overflows or underflows. At `(μ, φ, p) =
+  (1e-200, 1e150, 1.75)`, the variance and unlimited ground-up second
+  moment both round to `1e-200`. For `(1e-100, 1e180, 1.5)`, the third
+  moment is approximately `1.5e160`. Separating binary exponents keeps
+  the intermediate factors in range. The same calculation gives gamma
+  scale `2.4703282292062327e-174` at `(1e300, 2^-1074, 1.5)`.
+  These cases are checked in `validation/tests/distributions_tweedie_layer_boundaries.rs`.
 * **The density near power 1.** The density has a limit of its own,
   separate from `Tweedie::unresolved`. At mean 1, dispersion `10⁻¹⁸`, power
   `1 + 10⁻¹³` the gamma shapes at the peak reach `10³⁰`, and a change of

@@ -4186,6 +4186,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "blake3",
+ "libm",
  "prospicio-core",
  "prospicio-math",
  "rayon",

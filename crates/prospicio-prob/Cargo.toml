@@ -15,6 +15,7 @@ categories.workspace = true
 [dependencies]
 prospicio-core.workspace = true
 prospicio-math.workspace = true
+libm.workspace = true
 # Provenance input hashes (InputHasher).
 blake3.workspace = true
 # Arrow IPC files (the `arrow` feature): format in `ipc`.

@@ -47,6 +47,9 @@
   rather than by the sums (the variance as the variance, not as the
   difference of two rounded moments); a shifted
   distribution's unlimited third moment still pays only positive losses.
+  Extreme means and dispersions retain representable compound parameters
+  and moments. The 100th percentile is infinite even when the probability
+  of zero rounds to one.
   The density is checked on its own at each point: near power 1 it is now
   NaN where the gamma shapes are so large that the double parameters do
   not determine it (mean 1, dispersion 1e-18, power 1 + 1e-13 returned a

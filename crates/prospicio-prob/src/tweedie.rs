@@ -154,8 +154,8 @@ impl Tweedie {
     ///
     /// When a parameter is out of range, or the derived gamma severity is
     /// not representable: shape `α = (2-p)/(p-1)` and scale
-    /// `θ = φ (p-1) μ^(p-1)` must be positive finite doubles (a tiny `φ (p-1)`
-    /// can round `θ` to 0). Parameters whose sums are not computed still
+    /// `θ = φ (p-1) μ^(p-1)` must be positive finite doubles.
+    /// Parameters whose sums are not computed still
     /// construct ([`Tweedie::unresolved`]).
     pub fn new(mean: f64, dispersion: f64, power: f64) -> Result<Self> {
         positive("mean", mean)?;
@@ -167,9 +167,25 @@ impl Tweedie {
                 reason: "must be in (1, 2)",
             });
         }
-        let lambda = mean.powf(2.0 - power) / (dispersion * (2.0 - power));
         let shape = (2.0 - power) / (power - 1.0);
-        let scale = dispersion * (power - 1.0) * mean.powf(power - 1.0);
+        let frequency_power = mean.powf(2.0 - power);
+        let frequency_divisor = dispersion * (2.0 - power);
+        let lambda = if frequency_power.is_normal() && frequency_divisor.is_normal() {
+            frequency_power / frequency_divisor
+        } else {
+            scaled_product_of_powers(&[
+                (mean, 2.0 - power),
+                (dispersion, -1.0),
+                (2.0 - power, -1.0),
+            ])
+        };
+        let severity_power = mean.powf(power - 1.0);
+        let severity_factor = dispersion * (power - 1.0);
+        let scale = if severity_power.is_normal() && severity_factor.is_normal() {
+            severity_factor * severity_power
+        } else {
+            scaled_product_of_powers(&[(mean, power - 1.0), (dispersion, 1.0), (power - 1.0, 1.0)])
+        };
         Ok(Self {
             mean,
             dispersion,
@@ -925,7 +941,11 @@ impl Distribution for Tweedie {
     }
 
     fn variance(&self) -> f64 {
-        self.dispersion * self.mean.powf(self.power)
+        let mean_power = self.mean.powf(self.power);
+        if mean_power.is_normal() {
+            return self.dispersion * mean_power;
+        }
+        scaled_product_of_powers(&[(self.mean, self.power), (self.dispersion, 1.0)])
     }
 
     fn cdf(&self, y: f64) -> f64 {
@@ -968,11 +988,11 @@ impl Distribution for Tweedie {
     /// An error where [`Tweedie::unresolved`] gives a reason.
     fn quantile(&self, p: f64) -> Result<f64> {
         check_probability(p)?;
-        if p <= (-self.lambda).exp() {
-            return Ok(0.0);
-        }
         if p == 1.0 {
             return Ok(f64::INFINITY);
+        }
+        if p <= (-self.lambda).exp() {
+            return Ok(0.0);
         }
         if let Some(reason) = self.unresolved() {
             return Err(Error::InvalidParameter {
@@ -1012,8 +1032,15 @@ impl Severity for Tweedie {
     /// From the cumulants `κ₂ = φ μ^p` and `κ₃ = φ² p μ^(2p−1)`.
     fn third_moment(&self) -> Option<f64> {
         let (m, phi, p) = (self.mean, self.dispersion, self.power);
-        let k2 = phi * m.powf(p);
-        let k3 = phi * phi * p * m.powf(2.0 * p - 1.0);
+        let k2 = self.variance();
+        let coefficient = phi * phi * p;
+        let exponent = 2.0 * p - 1.0;
+        let mean_power = m.powf(exponent);
+        let k3 = if coefficient.is_normal() && mean_power.is_normal() {
+            coefficient * mean_power
+        } else {
+            scaled_product_of_powers(&[(m, exponent), (phi, 2.0), (p, 1.0)])
+        };
         Some(k3 + 3.0 * m * k2 + m.powi(3))
     }
 
@@ -1258,6 +1285,25 @@ fn bd0(n: f64, lambda: f64, ln_lambda: f64, correction: f64) -> f64 {
     } else {
         n * ratio.ln() + lambda - n
     }
+}
+
+/// Evaluate a short product of positive factors with small powers when an
+/// intermediate overflows or enters the subnormal range. Only the combined
+/// binary exponent determines whether the final result is representable.
+fn scaled_product_of_powers(factors: &[(f64, f64)]) -> f64 {
+    let mut significand = 1.0;
+    let mut total_exponent = 0;
+    for &(base, power) in factors {
+        let (fraction, exponent) = libm::frexp(base);
+        // Use [1, 2) so powers of two have significand one, including at
+        // exact halfway cases for a subnormal result.
+        let exponent = f64::from(exponent - 1);
+        let whole = (exponent * power).round();
+        let residual = exponent.mul_add(power, -whole);
+        significand *= (2.0 * fraction).powf(power) * residual.exp2();
+        total_exponent += whole as i32;
+    }
+    libm::scalbn(significand, total_exponent)
 }
 
 fn positive(name: &'static str, value: f64) -> Result<()> {

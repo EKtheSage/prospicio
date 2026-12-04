@@ -47,3 +47,64 @@ fn an_unlimited_layer_on_a_shifted_exponential_only_pays_positive_losses() {
     let expected = 6.0 * (-1.0_f64).exp();
     assert!((shifted.layer_third_moment(f64::INFINITY, 0.0) - expected).abs() < 1e-10);
 }
+
+#[test]
+fn finite_tweedie_moments_survive_extreme_factor_scales() {
+    for (mu, phi, p, expected) in [
+        (1e160, 1e-160, 1.95, 1e152),
+        (1e-200, 1e150, 1.75, 1e-200),
+    ] {
+        let model = Tweedie::new(mu, phi, p).unwrap();
+        let erased = SeverityDist::try_from(Dist::Tweedie(model)).unwrap();
+        for d in [&model as &dyn Severity, &erased] {
+            assert!((d.variance() / expected - 1.0).abs() < 1e-13);
+            assert!((d.layer_variance(f64::INFINITY, 0.0) / expected - 1.0).abs() < 1e-13);
+            let second = d.layer_second_moment(f64::INFINITY, 0.0);
+            if mu < 1.0 {
+                assert!((second / expected - 1.0).abs() < 1e-13);
+            } else {
+                assert_eq!(second, f64::INFINITY);
+            }
+        }
+    }
+    let model = Tweedie::new(1e-100, 1e180, 1.5).unwrap();
+    let erased = SeverityDist::try_from(Dist::Tweedie(model)).unwrap();
+    for d in [&model as &dyn Severity, &erased] {
+        // The dominant term is p * phi^2 * mu^(2p-1).
+        let expected = 1.5e160;
+        assert!((d.third_moment().unwrap() / expected - 1.0).abs() < 1e-13);
+        assert!((d.layer_third_moment(f64::INFINITY, 0.0) / expected - 1.0).abs() < 1e-13);
+        assert_eq!(d.cdf(0.0), 1.0);
+        assert_eq!(d.quantile(1.0_f64.next_down()).unwrap(), 0.0);
+        assert_eq!(d.quantile(1.0).unwrap(), f64::INFINITY);
+    }
+}
+
+#[test]
+fn a_subnormal_dispersion_can_give_normal_compound_parameters() {
+    let tiny = f64::from_bits(1);
+    let model = Tweedie::new(1e300, tiny, 1.5).unwrap();
+    assert_eq!(model.severity().shape(), 1.0);
+    assert!((model.severity().scale() / 2.4703282292062327e-174 - 1.0).abs() < 1e-14);
+    assert_eq!(model.lambda(), f64::INFINITY);
+    // Both powers are exact: theta = 2^-1074 * 0.5 * 2^100.
+    let exact = Tweedie::new(2.0_f64.powi(200), tiny, 1.5).unwrap();
+    assert!((exact.severity().scale() / 2.0_f64.powi(-975) - 1.0).abs() < 1e-14);
+    assert!(Tweedie::new(tiny, tiny, 1.5).is_err());
+    // Half a subnormal unit rounds to zero; 2.5 such units round to two.
+    assert!(Tweedie::new(1.0, tiny, 1.5).is_err());
+    let rounded = Tweedie::new(1.0, 5.0 * tiny, 1.5).unwrap();
+    assert_eq!(rounded.severity().scale(), 2.0 * tiny);
+}
+
+#[test]
+fn a_subnormal_mean_power_keeps_its_precision_in_the_frequency_and_scale() {
+    let mu = f64::from_bits(1);
+    let exponent = 63.0 / 64.0;
+    // mu = 2^-1074. Its power is subnormal, but the scaled result is normal.
+    let expected = (400.0_f64 - 1074.0 * exponent).exp2();
+    let low = Tweedie::new(mu, 2.0_f64.powi(-400), 2.0 - exponent).unwrap();
+    assert!((low.lambda() / (expected / exponent) - 1.0).abs() < 1e-14);
+    let high = Tweedie::new(mu, 2.0_f64.powi(400), 1.0 + exponent).unwrap();
+    assert!((high.severity().scale() / (expected * exponent) - 1.0).abs() < 1e-14);
+}
