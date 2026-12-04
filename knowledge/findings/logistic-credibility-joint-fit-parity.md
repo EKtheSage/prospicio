@@ -83,8 +83,9 @@ sources:
   and `|a + ln K| < 1`; `b` runs from 0.79 to 2.03. The positive-count rates
   are a selected sample, inflated most at small exposure, so the gamma on
   them does not estimate the unconditional Poisson coefficients; that
-  recovery is #1235's Poisson fit. The gamma fit's own population target is
-  `a + ln K = -1.18`, `b - 1 = +0.23`, outside both thresholds
+  recovery is #1235's Poisson fit. For v0.6.0, the gamma fit is validated
+  against the positive-count population intercept of −5.52616 and slope of
+  1.22980. The original 2-of-8 result remains a published diagnostic
   ([S1 gamma population](logistic-credibility-s1-gamma-population.md)).[^paper][^test]
 * **High-exposure sanity check.** With exposure log-mean 4.5 instead, entry
   in years 1 to 5 and no holdout, zero counts are rare and the raw slope

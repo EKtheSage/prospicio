@@ -24,6 +24,11 @@ sources:
   `N / E` of the training rows with `N > 0`; #1234's original criterion asked
   for `a` near `-ln K` and `b` near 1 (`|a + ln K| < 1`, `|b - 1| < 0.2`),
   which 2 of 8 seeds met. What does that fit estimate in the population?[^paper][^test]
+* **v0.6.0 decision.** The maintainer accepted the population intercept
+  `−5.52616` and slope `1.22980` for validating the gamma fit to rates in
+  positive-count years. The original Bühlmann–Straub recovery result
+  records that 2 of 8 panels met both tolerances. The all-count
+  Poisson recovery assessment is recorded separately under #1235.[^test]
 * **The score.** The gamma log-density's derivative in the mean `r` is
   `alpha (y - r) / r^2`, so the shape and the weight normalisation factor out
   of the `(a, b)` score; with `w = E` the row score is
