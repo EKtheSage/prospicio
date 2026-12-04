@@ -33,8 +33,8 @@ sources:
   in which the current exposure and the risk are tied, so the account
   log-mean `B` is integrated jointly with the risk.[^script]
 * **The root.** `a* = -5.52616`, `b* = 1.22980`: `a* + ln K = -1.1755`,
-  `b* - 1 = +0.2298`, outside both original thresholds, so an infinite panel
-  misses them too. Stable to 2e-11 across nodes, steps, design nodes, range
+  `b* - 1 = +0.2298`, outside both original thresholds. Two of the eight
+  finite panels met both thresholds. The root was stable to 2e-11 across nodes, steps, design nodes, range
   and the `q` and `v` grids; the Hessian is negative definite; the expected
   objective scanned on a 0.25-step grid over the box the default bounds imply
   peaks in the grid cell next to the root, and ascents from the four
@@ -43,8 +43,8 @@ sources:
   shape 0.976.[^script]
 * **Where the gap comes from.** Gamma risk, every row scored: `(-ln K, 1)` to
   1e-12. Gamma risk, positive rows: `(-1.247, +0.255)` from the target.
-  Lognormal risk, every row: `(+0.031, -0.019)`. The selection on `N > 0`,
-  not the lognormal law, moves the root.[^script]
+  Lognormal risk, every row: `(+0.031, -0.019)`. In this design,
+  restricting the fit to positive counts accounts for most of the shift.[^script]
 * **Independent check.** A 40-million-account simulation scored from the
   density on the simulated `N > 0` rows agrees with the quadrature within 1.2
   standard errors at the root and at `(-ln K, 1)`, where the score is more
@@ -60,9 +60,10 @@ sources:
   joint chi-square 0.8 to 10.4 from the root.[^test]
 * **Uncertainty.** Sandwich sd per 1,000-account panel 1.18 for `a` and 0.354
   for `b`, correlation -0.97, so intercept and slope are poorly separated, and
-  the per-seed threshold 0.2 on `b` is below one panel's noise. The 2e-11 is
-  the quadrature's numerical stability; the independent bound on its accuracy
-  is the Monte Carlo's resolution, about 0.006 in `a` and 0.002 in `b`.[^script]
+  the slope tolerance of 0.2 is smaller than the standard deviation across
+  individual panels. Across the tested integration settings the root moved
+  by at most 2e-11. For the separate 40-million-account simulation, the
+  estimated marginal standard errors are about 0.006 for `a` and 0.002 for `b`.[^script]
 
 [^paper]: [Morris (2026), Appendix F, S1 simulation](https://arxiv.org/html/2606.08692v2#A6).
 [^script]: `validation/scripts/logistic_credibility_s1_gamma_population.py`, run 2026-12-04 with numpy 2.5.5 and scipy 1.18.1 (about 40 minutes on Windows).

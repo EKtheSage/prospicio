@@ -123,12 +123,31 @@ fn compare(panel: &ExperiencePanel, rate: &[f64], want: &HashMap<Key, f64>, shif
     let (mut max_diff, mut max_excess, mut matched) = (0.0_f64, f64::NEG_INFINITY, 0);
     for (key, &w) in want {
         let Some(&i) = index.get(key) else { continue };
+        assert!(rate[i].is_finite() && w.is_finite(), "matched predictions must both be finite");
         matched += 1;
         let d = (rate[i] - w).abs();
         max_diff = max_diff.max(d);
         max_excess = max_excess.max(d - (abs + rel * w.abs()));
     }
     (max_diff, max_excess, matched)
+}
+
+#[test]
+fn row_comparison_rejects_nonfinite_predictions() {
+    let panel = ExperiencePanel::new(
+        &["1".into(), "2".into()], &[2001, 2001], &[1.0, 2.0], &[1.0, 2.0],
+        ExperienceInput::Amount, &[true, true], ExperiencePanelOptions::new(),
+    )
+    .unwrap();
+    let compare_pair = |actual, expected| {
+        let want = HashMap::from([((1, 2001, false), 1.0), ((2, 2001, false), expected)]);
+        compare(&panel, &[1.0, actual], &want, 0, 0.0, 0.0)
+    };
+    assert_eq!(compare_pair(1.0, 1.0), (0.0, 0.0, 2));
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(std::panic::catch_unwind(|| compare_pair(value, 1.0)).is_err());
+        assert!(std::panic::catch_unwind(|| compare_pair(1.0, value)).is_err());
+    }
 }
 
 #[test]
@@ -171,6 +190,7 @@ fn logistic_credibility_comauto_rows_match_the_companion_code() {
         let predicted = fit.predict(&panel, None).unwrap();
         let (d2, x2, m2) = compare(&panel, &predicted.rate, &want, 0, 5e-3, 0.0);
         assert_eq!(m2, 672);
+        assert!(fit.params().iter().all(|v| v.is_finite()), "{case}: nonfinite fitted parameter");
         let max_param = fit
             .params()
             .iter()
