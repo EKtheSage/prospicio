@@ -157,7 +157,12 @@ sources:
   `f64::from_bits(0x49384f03e93ff9f5)`, dispersion 9 smallest subnormals,
   power 1.515625: scale bits `…fe6` from the cell's own midpoint, exact
   `…fe7`); the double is found by walking from the estimate while the
-  exact product lies beyond a neighbouring midpoint. A product with
+  exact product lies beyond a neighbouring midpoint. At a power of two,
+  the gap to the preceding double can be half the gap to the next one.
+  Rounding both ends of the error interval accounts for that change and
+  for the transition from the largest finite double to infinity.
+  The public variance regression compares six cases at these boundaries
+  with exact squared midpoints for power 1.5. A product with
   exponent below -1076 is zero. 104 adjacent-mean cases from exact
   rational arithmetic, ten normal-range ties `(k²)^1.5 = k³` and 90
   held-out scales and variances (walk started up to six doubles away)

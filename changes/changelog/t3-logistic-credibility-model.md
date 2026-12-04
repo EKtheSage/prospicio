@@ -80,7 +80,9 @@
   dispersion 9 smallest subnormals, power 1.515625 now gives scale bits
   0x01bc999d82c41fe7, one unit higher than before); the same rounding
   applies to the variance and third moment, and a product far below the
-  smallest subnormal is zero. A scale of exactly half the smallest subnormal
+  smallest subnormal is zero. A variance close to a power of two uses the
+  spacing on each side. This also preserves the largest finite variance
+  at the overflow threshold. A scale of exactly half the smallest subnormal
   is refused, one just above it is the smallest subnormal, and at
   dispersion 2^-1074, power 1.5, mean 225 the scale of 7.5 units rounds to
   8. Rust

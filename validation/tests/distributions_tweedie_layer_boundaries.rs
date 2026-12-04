@@ -136,3 +136,25 @@ fn deeply_underflowing_tweedie_moments_and_frequency_round_to_positive_zero() {
         assert_eq!(model.variance().to_bits(), bits);
     }
 }
+
+#[test]
+fn tweedie_variance_rounds_on_both_sides_of_a_power_of_two() {
+    let mean = f64::from_bits(0x77f0_0466_1582_e0cb);
+    // Compare phi^2 * mean^3 with the squared rounding midpoints. The
+    // upper neighbor of MAX for that comparison is the exact number 2^1024.
+    for (phi_bits, expected) in [
+        (0x2bef_f2d2_46f6_3d29, 0x7fef_ffff_ffff_fffe),
+        (0x2bef_f2d2_46f6_3d2a, 0x7fef_ffff_ffff_ffff),
+        (0x2bef_f2d2_46f6_3d2b, 0x7ff0_0000_0000_0000),
+        (0x2a6f_f2d2_46f6_3d29, 0x7e6f_ffff_ffff_fffe),
+        (0x2a6f_f2d2_46f6_3d2a, 0x7e6f_ffff_ffff_ffff),
+        (0x2a6f_f2d2_46f6_3d2b, 0x7e70_0000_0000_0000),
+    ] {
+        let model = Tweedie::new(mean, f64::from_bits(phi_bits), 1.5).unwrap();
+        assert_eq!(
+            model.variance().to_bits(),
+            expected,
+            "dispersion {phi_bits:x}"
+        );
+    }
+}

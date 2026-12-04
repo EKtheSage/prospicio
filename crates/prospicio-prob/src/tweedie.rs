@@ -1467,7 +1467,8 @@ impl ScaledProduct {
     /// rounding. In the normal range the bound (about `2ε`) can exceed half
     /// a unit in the last place, so more than one midpoint can be in reach.
     fn to_f64(self) -> f64 {
-        if self.exponent > 1023 {
+        // A significand near 1 with exponent 1024 can still round to MAX.
+        if self.exponent > 1024 {
             return f64::INFINITY;
         }
         // The significand is near [1, 2). Below this exponent even its
@@ -1476,26 +1477,38 @@ impl ScaledProduct {
         if self.exponent < -1076 {
             return 0.0;
         }
-        let grid = if self.exponent >= -1022 {
-            f64::EPSILON
-        } else {
-            libm::scalbn(1.0, -1074 - self.exponent)
+
+        let round = |offset: f64| {
+            if self.exponent > -1022 {
+                // Rounding before scaling uses the actual spacing on each
+                // side of a power of two, including the overflow threshold.
+                return libm::scalbn(self.hi + offset, self.exponent);
+            }
+            let (hi, tail) = two_sum(self.hi, offset);
+            let units = libm::scalbn(hi, self.exponent + 1074);
+            // Keep the remainder of the first addition when the high part
+            // lands on a half unit. It decides which integer is closer.
+            let rounded = if units.fract() == 0.5 && tail != 0.0 {
+                if tail > 0.0 {
+                    units.ceil()
+                } else {
+                    units.floor()
+                }
+            } else {
+                units.round_ties_even()
+            };
+            libm::scalbn(rounded, -1074)
         };
-        // The cell holding hi + lo: below hi when hi is on the grid and lo
-        // is negative.
-        let mut cell = (self.hi / grid).floor();
-        if self.hi == cell * grid && self.lo < 0.0 {
-            cell -= 1.0;
+
+        // The rounding map is monotone. If the outward-rounded error
+        // endpoints agree, every product in the interval has that result.
+        let reach = (self.error * self.hi).next_up();
+        let lower = round((self.lo - reach).next_down());
+        let upper = round((self.lo + reach).next_up());
+        if lower == upper {
+            return lower;
         }
-        let (d_hi, d_lo) = two_sum((self.hi - cell * grid) - 0.5 * grid, self.lo);
-        let gap = d_hi + d_lo;
-        let up = gap > 0.0 || (gap == 0.0 && cell % 2.0 == 1.0);
-        let estimate = libm::scalbn((cell + f64::from(u8::from(up))) * grid, self.exponent);
-        // Midpoints sit at gap 0 and ±grid.
-        let reach = self.error * self.hi;
-        if reach < gap.abs().min(grid - gap.abs()) {
-            return estimate;
-        }
+        let estimate = round(self.lo);
         self.nearest_from(estimate).unwrap_or(estimate)
     }
 
