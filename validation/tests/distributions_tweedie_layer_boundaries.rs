@@ -1,4 +1,4 @@
-use prospicio_prob::{Dist, Severity, SeverityDist, Tweedie, evt::Gpd};
+use prospicio_prob::{Dist, Distribution, Severity, SeverityDist, Tweedie, evt::Gpd};
 
 #[test]
 fn analytic_layer_and_probability_boundaries() {
@@ -107,4 +107,32 @@ fn a_subnormal_mean_power_keeps_its_precision_in_the_frequency_and_scale() {
     assert!((low.lambda() / (expected / exponent) - 1.0).abs() < 1e-14);
     let high = Tweedie::new(mu, 2.0_f64.powi(400), 1.0 + exponent).unwrap();
     assert!((high.severity().scale() / (expected * exponent) - 1.0).abs() < 1e-14);
+}
+
+#[test]
+fn deeply_underflowing_tweedie_moments_and_frequency_round_to_positive_zero() {
+    let u = f64::from_bits(1);
+    let model = Tweedie::new(u, 2.0_f64.powi(-536), 1.5).unwrap();
+    assert_eq!(model.severity().scale(), u);
+    assert_eq!(model.lambda(), 1.0);
+    // The exact variance is 2^-2147. All terms of the third moment are smaller.
+    assert_eq!(model.variance().to_bits(), 0);
+    assert_eq!(model.third_moment().unwrap().to_bits(), 0);
+
+    let rare = Tweedie::new(u, f64::MAX, 1.0 + 2.0_f64.powi(-11)).unwrap();
+    assert_eq!(rare.lambda().to_bits(), 0);
+    assert_eq!(rare.cdf(0.0), 1.0);
+
+    // At this mean, dispersion 2^-475 gives variance exactly halfway
+    // between zero and the smallest subnormal. Either neighbor selects its side.
+    let mean = 2.0_f64.powi(-400);
+    let midpoint = 2.0_f64.powi(-475);
+    for (phi, bits) in [
+        (midpoint.next_down(), 0),
+        (midpoint, 0),
+        (midpoint.next_up(), 1),
+    ] {
+        let model = Tweedie::new(mean, phi, 1.5).unwrap();
+        assert_eq!(model.variance().to_bits(), bits);
+    }
 }

@@ -1470,6 +1470,12 @@ impl ScaledProduct {
         if self.exponent > 1023 {
             return f64::INFINITY;
         }
+        // The significand is near [1, 2). Below this exponent even its
+        // upper error bound is below half the smallest subnormal (2^-1075).
+        // Keep exponent -1076 in the midpoint check for values close to 2.
+        if self.exponent < -1076 {
+            return 0.0;
+        }
         let grid = if self.exponent >= -1022 {
             f64::EPSILON
         } else {
