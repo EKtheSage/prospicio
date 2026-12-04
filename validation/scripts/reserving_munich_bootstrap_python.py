@@ -43,12 +43,12 @@ and, typed in from the paper rather than computed, `liu_verrall_2010;munich`:
 the Munich chain ladder's point reserves on the Lloyd's data, Table 8's
 MCL column (paid and incurred, each less the latest paid), which the
 deterministic fit reproduces within the paper's integer rounding plus
-small unexplained gaps on the paid side (up to 4.6 on 2008's 1318, a
-rounded factor in the paper's spreadsheet being the likeliest cause), hence
-an absolute tolerance of 5 per paid origin and 1.5 otherwise. The paper's
-bootstrap means and prediction errors (Tables 3, 4, 8 and 9) are not
-reference rows: they differ from this port by more than their Monte Carlo
-error (reserving-v02.md decision 39 lists the comparison).
+gaps on the paid side (up to 4.6 on 2008's 1318), hence an absolute
+tolerance of 5 per paid origin and 1.5 otherwise. R ChainLadder with both terminal
+sigmas fixed at 0.1 reproduces every rounded MCL point estimate
+(reserving_munich_lloyds.rs). The authors' exact settings are unknown.
+Decision 39 of reserving-v02.md compares the port's simulations with the
+published bootstrap means and prediction errors (Tables 3, 4, 8 and 9).
 """
 
 import csv

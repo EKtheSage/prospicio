@@ -1,11 +1,11 @@
 ---
 type: Reference
 title: Liu and Verrall (2010), the bootstrap of the Munich chain ladder, and its Lloyd's example
-description: "Liu and Verrall's Section 4.2 bootstrap of the Munich chain ladder (residual quadruples at a link's start, bias factor sqrt((n-j)/(n-j-1)), lambda from the drawn residuals, rho re-estimated over the drawn cells, Normal process); the Lloyd's paid and incurred triangles of Tables 6 and 7 and the Munich point reserves of Table 8, which prospicio reproduces, and of Table 3, which R's Munich chain ladder with a last sigma of 0.1 gives; exact predictive moments on small triangles by enumeration; flat links and the residual process; the bootstrap means and prediction errors of Tables 3, 4, 8 and 9, which no reading of the paper reproduced within Monte Carlo error; and the uncentred bootstrap's upward bias (#1275, #1283)."
+description: "Liu and Verrall's Section 4.2 bootstrap of the Munich chain ladder (residual quadruples at a link's start, bias factor sqrt((n-j)/(n-j-1)), lambda from the drawn residuals, rho re-estimated over the drawn cells, Normal process); the Lloyd's paid and incurred triangles of Tables 6 and 7 and the rounded Munich point reserves in Tables 3 and 8, reproduced by R ChainLadder with both terminal sigmas fixed at 0.1; exact predictive moments on small triangles by enumeration; flat links and the residual process; the bootstrap means and prediction errors of Tables 3, 4, 8 and 9, which differ from the replication results; and the uncentred bootstrap's upward bias (#1275, #1283)."
 resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
-generated: { by: claude-code/t3-worktree, at: 2026-12-02T18:00:00-07:00 }
+generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00-07:00 }
 sources:
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf
@@ -25,6 +25,9 @@ sources:
   - id: r
     resource: ../validation/scripts/reserving_munich_terminal_sigma_r.R
     title: R ChainLadder 0.2.21's Munich chain ladder under three conventions for the last sigma, reference/reserving_munich_terminal_sigma_r.csv
+  - id: lloyds
+    resource: ../validation/tests/reserving_munich_lloyds.rs
+    title: The Lloyd's example against Tables 8 and 9, the lloyds rows of reference/reserving_munich_terminal_sigma_r.csv and the opt-in table_9_diagnostic
   - id: enum
     resource: ../validation/scripts/reserving_munich_bootstrap_enumeration.py
     title: The exact enumeration of the bootstrap's normal-process moments on two small triangles, reference/reserving_munich_bootstrap_enumeration.csv
@@ -49,10 +52,15 @@ lambda to 1e-13[^tests][^design].
 and incurred claims, ten annual origins to 120 months; they are
 `validation/data/lloyds_liu_verrall.csv` (origins 2001 to 2010 for 1 to 10).
 On them the Munich chain ladder with log-linear sigma (prospicio's and
-chainladder-python's default) gives Table 8's MCL point column: paid 16193
+chainladder-python's default) gives a rounded paid total of 16193
 against 16192 and incurred (ultimate less latest paid) 17092 against 17092,
 each origin within 5 on paid (16 against 19 on 2002, 1322.6 against 1318 on
-2008) and 1.1 on incurred[^tests].
+2008) and 1.1 on incurred[^tests]. R ChainLadder 0.2.21 with `est.sigmaP = est.sigmaI = 0.1` rounds to the
+printed column at every origin and in both totals (paid 16191.75, incurred
+17092.32), where log-linear gives 16193.08 and rounds seven paid origins
+off it; R's log-linear and Mack arms equal prospicio's to round-off on this
+data, with no fallback warning[^lloyds]. The printed precision of Table 8
+leaves the authors' terminal sigmas undetermined.
 
 **Quarg and Mack's point column is R's with a last sigma of 0.1.** On
 `validation/data/mcl.csv` the paper's Table 3 MCL column, paid 6846 and
@@ -77,15 +85,26 @@ being linear in the first step's pair[^enum]. prospicio's simulation
 matches both within Monte Carlo error. This settles the parameter step and
 a two-step recursion, not the paper's tables.
 
-**The bootstrap columns are not reproduced within Monte Carlo error.** A
-400,000-simulation run of the numpy port[^port] against the paper's
-10,000-simulation tables: Lloyd's total means 16382 and 17294 against 16451
+**Bootstrap means and prediction errors.** The paper specifies 10,000 draws
+for Example 1 (p. 131). It gives no draw count for Lloyd's, so its published
+Monte Carlo uncertainty is unknown. A run of 400,000 simulations of the
+numpy port[^port] gave Lloyd's total means of 16382 and 17294 against 16451
 and 17218 (within 0.5%), the prediction errors of origins 2004 to 2009 within
 about 6%, but the total prediction errors 2191 and 2283 against 1911 and 1994
 and the youngest origin's 2052 against 1762; on Quarg and Mack's data the
 totals 825 and 849 against 776 and 782. 100 independent 10,000-simulation
 runs of prospicio put the Lloyd's gaps at about 15 between-run standard
-deviations. A recursive oracle written separately to the same reading
+deviations; the rerunnable diagnostic[^lloyds] (the public fit at its
+defaults, since 0.1 cannot be set, seeds 1000 to 1099) gives a total paid
+prediction error of 2188.25 (between-run SD 19.28, Monte Carlo error of the
+mean 1.93) against 1911, youngest paid 2046.08 (16.10) against 1762 and
+total incurred 2279.87 (20.09) against 1994, while origin 2009 is within 2
+SDs and the chain ladder paid control on two copies of paid (979.68,
+1926.49, 2282.66) is within about one SD of Table 9's CL paid (987, 1940,
+2277). Table 9's printed CL incurred column is unconfirmed as labelled: its
+2009 value, 973, is 73 SDs from the two-copies control's 625.14 and close
+to the CL paid 987. Whether the paper's bootstrap used the 0.1 last sigma
+is not established. A recursive oracle written separately to the same reading
 (not kept in the repository) reproduces prospicio, and with both lambdas 0
 gives the paper's chain ladder paid
 column (1941 and 2290 against Table 9's 1940 and 2277), so the paid gap
@@ -139,4 +158,5 @@ mean, 6871, sits at its point estimate.
 [^tests]: `validation/tests/reserving_munich_bootstrap.rs` and the module's unit tests.
 [^design]: `reserving-v02.md` decision 39, items 2, 3, 5, 8 and 9.
 [^r]: `validation/scripts/reserving_munich_terminal_sigma_r.R` and its reference file, checked by `validation/tests/reserving_munich_terminal_sigma.rs`.
+[^lloyds]: `validation/tests/reserving_munich_lloyds.rs` (the `lloyds` rows of the R reference file, and the opt-in `table_9_diagnostic`: `cargo test --release -p prospicio-validation --test validation reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`).
 [^enum]: `validation/scripts/reserving_munich_bootstrap_enumeration.py` and its reference file, checked by `validation/tests/reserving_munich_bootstrap_exact.rs`.

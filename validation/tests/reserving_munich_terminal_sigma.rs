@@ -13,6 +13,9 @@
 //!   totals are Liu and Verrall's (2010) Table 3 MCL column, 6846 and 7163.
 //!   prospicio has no fixed sigma; its default, log-linear without R's
 //!   fallback, gives 6919 and 7183.
+//!
+//! The reference's `lloyds` rows, the same three arms on Liu and Verrall's
+//! Lloyd's data, are checked in `reserving_munich_lloyds.rs`.
 
 use prospicio_reserving::{
     Development, MunichChainLadder, MunichFit, SigmaInterpolation, Triangle,
@@ -83,6 +86,7 @@ fn value(fit: &MunichFit, case: &Case) -> Option<f64> {
 fn arm(name: &str) -> Vec<Case> {
     reference(REFERENCE)
         .into_iter()
+        .filter(|c| c.get("dataset") == "mcl")
         .filter(|c| c.get("test") == name && c.get("quantity") != "warnings")
         .collect()
 }
@@ -90,7 +94,7 @@ fn arm(name: &str) -> Vec<Case> {
 fn warnings(name: &str) -> f64 {
     reference(REFERENCE)
         .into_iter()
-        .find(|c| c.get("test") == name && c.get("quantity") == "warnings")
+        .find(|c| c.get("dataset") == "mcl" && c.get("test") == name && c.get("quantity") == "warnings")
         .and_then(|c| c.number("expected"))
         .unwrap()
 }
