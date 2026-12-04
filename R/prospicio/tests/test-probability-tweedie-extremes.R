@@ -55,3 +55,22 @@ stopifnot(is.nan(log_density(y, 1)))
 stopifnot(cdf(y, Inf) == 1, survival(y, Inf) == 0)
 stopifnot(layer(y, Inf, 0) == 1, layer(y, 0, 2) == 0)
 near(layer_variance(y, Inf, 0), 1e-18, 1e-14)
+
+# mu^p overflows or underflows while phi mu^p is a double.
+y <- tweedie(1e160, 1e-160, 1.95)
+near(variance(y), 1e152, 1e-13)
+near(layer_variance(y, Inf, 0), 1e152, 1e-13)
+stopifnot(layer_second_moment(y, Inf, 0) == Inf)
+y <- tweedie(1e-200, 1e150, 1.75)
+near(variance(y), 1e-200, 1e-13)
+near(layer_second_moment(y, Inf, 0), 1e-200, 1e-13)
+
+# k3 = phi^2 p mu^(2p - 1) = 1.5e160; P(Y = 0) rounds to 1.
+y <- tweedie(1e-100, 1e180, 1.5)
+near(layer_third_moment(y, Inf, 0), 1.5e160, 1e-13)
+stopifnot(cdf(y, 0) == 1, quantile(y, 1 - 2^-53) == 0, quantile(y, 1) == Inf)
+
+# The gamma scale with the smallest subnormal dispersion.
+y <- tweedie(1e300, 5e-324, 1.5)
+near(y@severity@scale, 2.4703282292062327e-174, 1e-14)
+stopifnot(y@lambda == Inf)

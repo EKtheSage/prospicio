@@ -65,8 +65,9 @@ use crate::severity::Severity;
 ///   subnormal `y` keeps its density.
 /// - Every mean, dispersion and power in range constructs, as before,
 ///   provided the derived gamma scale `θ = φ (p-1) μ^(p-1)` and shape
-///   `α` are positive finite doubles (`θ` can underflow to 0 or overflow;
-///   [`Tweedie::new`] is then an error).
+///   `α` are positive finite doubles ([`Tweedie::new`] is otherwise an
+///   error; an intermediate power or product out of range is formed with
+///   its binary exponent apart, so only `θ` itself must be representable).
 /// - Where the Poisson-weighted sums are not computed
 ///   ([`Tweedie::unresolved`] gives the reason: an infinite `λ`; no exact
 ///   grid fine enough, as beyond `λ ≈ 1e30`; or more than the chosen budget
@@ -497,12 +498,19 @@ impl Tweedie {
         let phi_b = self.dispersion * b;
         let phi_b_lo = self.dispersion.mul_add(b, -phi_b);
         let m = self.mean.powf(b);
-        let m_lo = if self.mean == 1.0 {
-            0.0
+        // θ is φ (p-1) times μ^(p-1), left to right, when both are normal
+        // (Tweedie::new); otherwise it was formed with the binary exponents
+        // apart, and its rounding is not followed here.
+        let theta_rel = if phi_b.is_normal() && m.is_normal() {
+            let m_lo = if self.mean == 1.0 {
+                0.0
+            } else {
+                (b * self.mean.ln()).exp_m1() - (m - 1.0)
+            };
+            (phi_b.mul_add(m, -theta) + phi_b_lo * m + phi_b * m_lo) / theta
         } else {
-            (b * self.mean.ln()).exp_m1() - (m - 1.0)
+            0.0
         };
-        let theta_rel = (phi_b.mul_add(m, -theta) + phi_b_lo * m + phi_b * m_lo) / theta;
         let x_lo = (-x).mul_add(theta, y) / theta - x * theta_rel;
         (x, x_lo, alpha_lo)
     }

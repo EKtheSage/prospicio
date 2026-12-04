@@ -83,3 +83,32 @@ def test_density_not_determined_by_the_doubles_is_nan():
     assert y.layer(math.inf, 0.0) == 1.0
     assert y.layer_variance(math.inf, 0.0) == pytest.approx(1e-18, rel=1e-14)
     assert y.layer(0.0, 2.0) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("mu", "phi", "power", "variance"),
+    [(1e160, 1e-160, 1.95, 1e152), (1e-200, 1e150, 1.75, 1e-200)],
+)
+def test_variance_with_mean_powers_out_of_range(mu, phi, power, variance):
+    # mu^p overflows or underflows while phi mu^p is a double.
+    y = Tweedie(mu, phi, power)
+    assert y.variance() == pytest.approx(variance, rel=1e-13)
+    assert y.layer_variance(math.inf, 0.0) == pytest.approx(variance, rel=1e-13)
+    second = y.layer_second_moment(math.inf, 0.0)
+    assert second == (pytest.approx(variance, rel=1e-13) if mu < 1 else math.inf)
+
+
+def test_third_moment_and_quantile_ends_at_extreme_scales():
+    # k3 = phi^2 p mu^(2p - 1) = 1.5e160; P(Y = 0) rounds to 1.
+    y = Tweedie(1e-100, 1e180, 1.5)
+    assert y.layer_third_moment(math.inf, 0.0) == pytest.approx(1.5e160, rel=1e-13)
+    assert y.cdf(0.0) == 1.0
+    assert y.quantile(math.nextafter(1.0, 0.0)) == 0.0
+    assert y.quantile(1.0) == math.inf
+
+
+def test_gamma_scale_at_the_smallest_dispersion():
+    # theta = phi (p - 1) mu^(p - 1) with phi the smallest subnormal.
+    y = Tweedie(1e300, 5e-324, 1.5)
+    assert y.severity.scale == pytest.approx(2.4703282292062327e-174, rel=1e-14)
+    assert y.lambda_ == math.inf
