@@ -982,7 +982,7 @@ fn parse_bounds(
     Ok(out)
 }
 
-fn components_dict<'py>(
+pub(crate) fn components_dict<'py>(
     py: Python<'py>,
     c: &CredibilityComponents,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -1018,7 +1018,10 @@ fn parse_dispersion(dispersion: &str) -> PyResult<Dispersion> {
     Dispersion::parse(dispersion).map_err(to_py)
 }
 
-fn predictive_dict<'py>(py: Python<'py>, p: &PredictiveIntervals) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn predictive_dict<'py>(
+    py: Python<'py>,
+    p: &PredictiveIntervals,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("level", p.level)?;
     d.set_item("target", p.target)?;
@@ -1039,7 +1042,10 @@ fn band_coverage_dict<'py>(py: Python<'py>, b: &BandCoverage) -> PyResult<Bound<
     Ok(d)
 }
 
-fn coverage_dict<'py>(py: Python<'py>, c: &PredictiveCoverage) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn coverage_dict<'py>(
+    py: Python<'py>,
+    c: &PredictiveCoverage,
+) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("level", c.level)?;
     d.set_item("n", c.n)?;
@@ -1160,7 +1166,13 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 /// >>> fit = LogisticCredibility(n_starts=2).fit(panel)
 /// >>> fit.names[:3]
 /// ['complement.intercept', 'complement.log_exposure', 'z.intercept']
-#[pyclass(name = "LogisticCredibility", module = "prospicio.credibility", frozen)]
+#[pyclass(
+    name = "LogisticCredibility",
+    module = "prospicio.credibility",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
 pub(crate) struct PyLogisticCredibility {
     family: LikelihoodFamily,
     dispersion: Dispersion,
@@ -1180,7 +1192,30 @@ pub(crate) struct PyLogisticCredibility {
 }
 
 impl PyLogisticCredibility {
-    fn build(
+    /// The model of :meth:`BayesLogisticCredibility.paper`: tercile decay,
+    /// ``weight_exponent=1`` and the given priors, the rest at the defaults.
+    pub(crate) fn paper_model(priors: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::new(
+            "gamma",
+            None,
+            "constant",
+            "arithmetic",
+            "loglinear",
+            None,
+            None,
+            Some(DecayArg::Name(String::from("bands"))),
+            1.0,
+            Some(priors),
+            None,
+            None,
+            5,
+            48,
+            1e-8,
+            200,
+        )
+    }
+
+    pub(crate) fn build(
         &self,
         panel: &ExperiencePanel,
         fixed_complement: Option<Vec<f64>>,
@@ -1352,6 +1387,12 @@ impl PyLogisticCredibility {
     }
 
     fn __repr__(&self) -> String {
+        self.repr()
+    }
+}
+
+impl PyLogisticCredibility {
+    pub(crate) fn repr(&self) -> String {
         let family = match self.family.power() {
             Some(p) => format!("family=\"tweedie\", power={p}"),
             None => format!("family={:?}", self.family.name()),
@@ -1375,7 +1416,7 @@ impl PyLogisticCredibility {
     frozen
 )]
 pub(crate) struct PyLogisticCredibilityFit {
-    inner: LogisticCredibilityFit,
+    pub(crate) inner: LogisticCredibilityFit,
 }
 
 #[pymethods]

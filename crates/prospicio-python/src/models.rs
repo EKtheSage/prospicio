@@ -5060,7 +5060,7 @@ fn glmm_family(family: &str, power: Option<f64>) -> PyResult<Family> {
 
 /// Posterior summaries as dicts with ``name``, ``mean``, ``sd``, ``q05``,
 /// ``q50``, ``q95``, ``rhat``, ``ess_bulk`` and ``ess_tail``.
-fn summary_dicts<'py>(
+pub(crate) fn summary_dicts<'py>(
     py: Python<'py>,
     summary: Vec<prospicio_bayes::nuts::ParamSummary>,
 ) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {

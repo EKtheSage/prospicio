@@ -56,6 +56,7 @@
 [python.prospicio_esg]
 
 [python.prospicio_glm]
+"logistic_credibility::LogisticCredibilityPosterior" = "sampler plumbing, the log posterior on the free parameters that NUTS samples (#1236); Python reaches it through BayesLogisticCredibility"
 "quantile::rows_by_tau" = "a scalar helper that the Excel add-in uses (#976); Python has it natively (QuantileFits.predict(rearrange=...) covers it)"
 "wald::critical_value" = "a scalar helper that the Excel add-in uses (#976); Python has it natively (scipy.stats.norm.ppf)"
 "wald::interval" = "a scalar helper that the Excel add-in uses (#976); Python has it natively (the fits report their own intervals; scipy.stats.norm)"
@@ -356,6 +357,7 @@
 [r.prospicio_esg]
 
 [r.prospicio_glm]
+"logistic_credibility::LogisticCredibilityPosterior" = "sampler plumbing, the log posterior on the free parameters that NUTS samples (#1236); R reaches it through bayes_logistic_credibility()"
 "quantile::rows_by_tau" = "a scalar helper that the Excel add-in uses (#976); R has it natively (predict(..., rearrange = TRUE) covers it)"
 "wald::critical_value" = "a scalar helper that the Excel add-in uses (#976); R has it natively (stats::qnorm)"
 "wald::interval" = "a scalar helper that the Excel add-in uses (#976); R has it natively (the fits report their own intervals; stats::qnorm)"

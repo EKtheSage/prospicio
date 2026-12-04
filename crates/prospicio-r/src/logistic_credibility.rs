@@ -237,7 +237,7 @@ fn panel_values_list(p: &ExperiencePanel) -> List {
 /// the exact Rust panel and its stored training standardisation.
 #[extendr]
 pub(crate) struct ExperiencePanelPtr {
-    inner: ExperiencePanel,
+    pub(crate) inner: ExperiencePanel,
 }
 
 #[extendr]
@@ -453,7 +453,7 @@ fn parse_design(names: &[String], band_names: &[String]) -> Result<FeatureDesign
 /// an empty `decay` for `λ = 1` and an empty `fixed_complement` for a
 /// log-linear complement.
 #[allow(clippy::too_many_arguments)]
-fn build_model(
+pub(crate) fn build_model(
     panel: &ExperiencePanel,
     family: &str,
     power: f64,
@@ -561,7 +561,7 @@ fn build_model(
     Ok(model)
 }
 
-fn components_list(c: &CredibilityComponents) -> List {
+pub(crate) fn components_list(c: &CredibilityComponents) -> List {
     list!(
         z = c.z.clone(),
         complement = c.complement.clone(),
@@ -587,7 +587,7 @@ fn starts_list(starts: &[FitStart]) -> List {
     )
 }
 
-fn predictive_list(p: &PredictiveIntervals) -> List {
+pub(crate) fn predictive_list(p: &PredictiveIntervals) -> List {
     list!(
         level = p.level,
         target = p.target,
@@ -608,7 +608,7 @@ fn band_coverage_list(bands: &[BandCoverage]) -> List {
     )
 }
 
-fn coverage_list(c: &PredictiveCoverage) -> List {
+pub(crate) fn coverage_list(c: &PredictiveCoverage) -> List {
     list!(
         level = c.level,
         n = c.n as f64,
@@ -646,7 +646,7 @@ fn lr_list(t: LikelihoodRatioTest) -> List {
 /// `logistic_credibility_predict()` and `logistic_credibility_lrt()`.
 #[extendr]
 pub(crate) struct LogisticCredibilityFitPtr {
-    inner: LogisticCredibilityFit,
+    pub(crate) inner: LogisticCredibilityFit,
 }
 
 #[extendr]

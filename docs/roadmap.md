@@ -731,8 +731,11 @@ what it is aiming for by v1.0.
   likelihoods, dispersion by exposure, plug-in predictive intervals and
   held-out coverage, and profile-likelihood intervals; the Tweedie
   distribution near power 2 (Rust, Python and R, #1235).
-- **Next:** logistic credibility NUTS fit (#1236);
-  survival models remain parked with claim-level reserving (the user's
+  Bayesian logistic credibility by NUTS from the MAP mode, with account
+  posteriors of the credibility weight and rate, the conservative rate,
+  the posterior predictive and PSIS-LOO comparison (Rust, Python and R,
+  #1236).
+- **Next:** survival models remain parked with claim-level reserving (the user's
   decision of 2026-10-29).
 - **v1.0:** mgcv's useful part for Tweedie, Poisson and gamma.
 

@@ -590,6 +590,11 @@ logistic_credibility <- function(panel, blend = c("arithmetic", "geometric"),
     .check_scalar_num(tolerance, "tolerance"),
     .check_scalar_num(max_iterations, "max_iterations")
   ))
+  .logistic_credibility_fit(ptr)
+}
+
+# The R fit object from a `LogisticCredibilityFitPtr`.
+.logistic_credibility_fit <- function(ptr) {
   v <- ptr$values()
   p <- length(v$names)
   cov <- v$covariance
