@@ -999,16 +999,23 @@ impl BayesLogisticCredibilityFit {
                     .into(),
             ));
         }
-        let differ = |x: f64, y: f64| (x - y).abs() > 1e-12 * (1.0 + x.abs().max(y.abs()));
-        if let Some((&a, &b)) = ia
-            .iter()
-            .zip(&ib)
-            .find(|&(&a, &b)| differ(self.outcomes[a], other.outcomes[b]))
-        {
+        // Normalising or reordering can round a ratio or a weight. Compare
+        // on its own scale, including near zero. Counts are observed integers.
+        let same_relative =
+            |x: f64, y: f64| x == y || (x - y).abs() / x.abs().max(y.abs()) <= 1e-12;
+        let same_outcome = |a: usize, b: usize| {
+            let (x, y) = (self.outcomes[a], other.outcomes[b]);
+            if self.model.family.is_count() {
+                x == y
+            } else {
+                same_relative(x, y)
+            }
+        };
+        if let Some((&a, &b)) = ia.iter().zip(&ib).find(|&(&a, &b)| !same_outcome(a, b)) {
             let n = ia
                 .iter()
                 .zip(&ib)
-                .filter(|&(&a, &b)| differ(self.outcomes[a], other.outcomes[b]))
+                .filter(|&(&a, &b)| !same_outcome(a, b))
                 .count();
             let (account, period) = &self.estimation[a];
             return Err(Error::Data(format!(
@@ -1020,7 +1027,7 @@ impl BayesLogisticCredibilityFit {
         if ia
             .iter()
             .zip(&ib)
-            .any(|(&a, &b)| differ(self.weights[a], other.weights[b]))
+            .any(|(&a, &b)| !same_relative(self.weights[a], other.weights[b]))
         {
             return Err(Error::Data(
                 "the fits have different case weights (another ω), so their weighted pointwise \

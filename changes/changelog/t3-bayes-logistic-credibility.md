@@ -22,10 +22,12 @@
   default `Gamma(0.01, 0.01)` prior on the shape `exp(log_shape)`, as the
   paper's Listing 2 does, so MAP fits with that preset move slightly (on
   Commercial Auto the log shape by -0.0015, `b_Z` by 0.0001) and their
-  `log_prior` includes the term. The new `log_shape_gamma` prior (Rust
-  `LogisticCredibilityPriors::set_log_shape_gamma`, a `log_shape_gamma`
-  entry in Python's and R's priors) sets or clears it; a normal prior on
-  `log_shape` replaces it (#1236, #1288).
+  `log_prior` includes the term. To reproduce the earlier Listing 2 MAP fit,
+  call `set_log_shape_gamma(None)` on the Rust preset, pass
+  `priors={"preset": "listing_2", "log_shape_gamma": None}` in Python, or use
+  `priors = list(preset = "listing_2", log_shape_gamma = NULL)` in R. An
+  explicit normal prior on `log_shape` replaces the preset. Requesting both
+  shape priors raises an error (#1236, #1288).
 
 ### Fixes
 

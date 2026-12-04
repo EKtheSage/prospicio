@@ -50,18 +50,20 @@ sources:
   interval [1.186, 1.620] and its load `R* - mean` 17.8 points (paper
   "about 19"); HN's `Z` is 0.656 [0.534, 0.778] and its load 2.7 points.
   No PSIS `k̂` is above 0.7 in the three fits at seed 48.[^test][^paper]
-* **Ten-run calibration of the corrected model.** Seeds 1 to 10 meet the
-  rule on every number with the declared sds and with their own (for
-  example `α` 0.0018, `β` 0.0011, `a_Z` 0.0031, `b_Z` 0.0021, wMSE 0.0030,
-  MWFB `R*` 0.0050, LOO 0.21 and 0.22, tercile coverage 128 to 132 rows).
+* **Ten-run calibration of the corrected model.** The designated run (48)
+  passes every comparison using the declared SDs or those recomputed from
+  runs 1 to 10. For example, the recomputed SDs were `α` 0.0018, `β` 0.0011, `a_Z` 0.0031, `b_Z` 0.0021, wMSE 0.0030,
+  MWFB `R*` 0.0050, and LOO 0.21 and 0.22. Tercile coverage ranged from 128 to 132 rows.
+  Individual runs can miss. Run 2 gave a Mid-band lower endpoint of 0.51102
+  against the printed 0.44, outside the declared tolerance of 0.0662.
   `b_Z` lies in [0.0511, 0.0568], every run below the paper's 0.058, so a
   gap remains whose cause is not known.[^test]
 * **`b_Z` and the shape prior.** With a flat prior on the log shape (the
   first implementation) the designated `b_Z` was 0.0505 (seeds 1 to 10 in
   [0.0498, 0.0549]), a gap of 0.0075 against the tolerance of 0.0069, so it
-  missed. The shape prior is the only change to the sampled density between
-  the two runs; it moves the MAP's log shape by -0.0015 and MAP `b_Z` by
-  0.0001, the posterior mean `b_Z` by 0.0015. The ML slope of #1234 was
+  missed. The prior moves the MAP log shape by -0.0015 and MAP `b_Z` by
+  0.0001. Reweighting the original draws for the new prior changed their
+  mean `b_Z` from 0.050515 to 0.050728. A fresh NUTS run gave 0.051973. The ML slope of #1234 was
   -0.08 with SE 0.19, so the data barely identify it.[^test]
 * **Pareto `k̂` near 0.7.** One held-in observation (row 74) has `k̂` near
   0.7: above it in the no-decay fit at seeds 1 and 8 (0.706, 0.721) and in

@@ -517,11 +517,13 @@ pub(crate) fn build_model(
             "prior keys, means and sds must have the same length".into(),
         ));
     }
+    let mut shape = None;
+    let mut shape_gamma = None;
     for ((key, &mean), &sd) in prior_keys.iter().zip(prior_means).zip(prior_sds) {
         let unset = mean.is_nan() && sd.is_nan();
         if key == "log_shape_gamma" {
             // c(shape, rate) of a gamma prior on exp(log_shape).
-            priors.set_log_shape_gamma((!unset).then_some((mean, sd)));
+            shape_gamma = Some((!unset).then_some((mean, sd)));
             continue;
         }
         let prior = if unset {
@@ -529,8 +531,15 @@ pub(crate) fn build_model(
         } else {
             Some(NormalPrior::new(mean, sd))
         };
-        priors.set(key, prior);
+        if key == "log_shape" {
+            shape = Some(prior);
+        } else {
+            priors.set(key, prior);
+        }
     }
+    priors
+        .set_named_shape_priors(shape, shape_gamma)
+        .map_err(to_r)?;
     let mut bounds = LogisticCredibilityBounds::default();
     if bound_classes.len() != bound_lower.len() || bound_classes.len() != bound_upper.len() {
         return Err(Error::Other(

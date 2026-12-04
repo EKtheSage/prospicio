@@ -699,6 +699,29 @@ impl LogisticCredibilityPriors {
         self.log_shape_gamma = prior;
     }
 
+    /// Applies the explicitly named shape priors to a preset. Each outer
+    /// option records whether the key was supplied, including an explicit null.
+    /// Supplying both a normal and a gamma prior is an error in any order.
+    pub fn set_named_shape_priors(
+        &mut self,
+        normal: Option<Option<NormalPrior>>,
+        gamma: Option<Option<(f64, f64)>>,
+    ) -> Result<()> {
+        if matches!(normal, Some(Some(_))) && matches!(gamma, Some(Some(_))) {
+            return Err(Error::Data(
+                "log_shape and log_shape_gamma specify competing priors on the shape; supply one"
+                    .into(),
+            ));
+        }
+        if let Some(prior) = normal {
+            self.set("log_shape", prior);
+        }
+        if let Some(prior) = gamma {
+            self.set_log_shape_gamma(prior);
+        }
+        Ok(())
+    }
+
     /// Whether any prior is set.
     pub fn is_empty(&self) -> bool {
         self.complement_intercept.is_none()

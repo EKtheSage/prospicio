@@ -148,6 +148,26 @@ s1 <- alone$coefficients[["log_shape"]]
 near(s1, s, rel = 0, abs = 1e-6)
 near(alone$log_prior, 0.01 * s1 - 0.01 * exp(s1) + 0.01 * log(0.01) - lgamma(0.01), rel = 1e-12)
 
+# Named shape priors give the same result in either order.
+with_priors <- function(overrides) {
+  logistic_credibility(panel, priors = c(list(preset = "listing_2"), overrides))
+}
+normal_shape <- list(log_shape = c(2, 1))
+gamma_shape <- list(log_shape_gamma = c(1, 2))
+for (overrides in list(c(normal_shape, gamma_shape), c(gamma_shape, normal_shape))) {
+  expect_error_like(with_priors(overrides), "log_shape and log_shape_gamma")
+}
+for (active in list(normal_shape, gamma_shape)) {
+  other <- setdiff(c("log_shape", "log_shape_gamma"), names(active))
+  cleared <- setNames(list(NULL), other)
+  expected <- with_priors(active)
+  for (overrides in list(c(active, cleared), c(cleared, active))) {
+    actual <- with_priors(overrides)
+    stopifnot(identical(actual$coefficients, expected$coefficients),
+              identical(actual$log_prior, expected$log_prior))
+  }
+}
+
 # A MAP fit that did not converge is not used as the chains' start.
 expect_error_like(small(panel, max_iterations = 1), "did not converge")
 

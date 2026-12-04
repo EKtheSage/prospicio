@@ -962,6 +962,8 @@ fn parse_priors(obj: Option<&Bound<'_, PyAny>>) -> PyResult<LogisticCredibilityP
         Some(p) => LogisticCredibilityPriors::preset(&p.extract::<String>()?).map_err(to_py)?,
         None => LogisticCredibilityPriors::none(),
     };
+    let mut shape = None;
+    let mut shape_gamma = None;
     for (k, v) in dict.iter() {
         let key: String = k.extract()?;
         if key == "preset" {
@@ -977,11 +979,19 @@ fn parse_priors(obj: Option<&Bound<'_, PyAny>>) -> PyResult<LogisticCredibilityP
                     )
                 })?)
             };
-            priors.set_log_shape_gamma(gamma);
+            shape_gamma = Some(gamma);
             continue;
         }
-        priors.set(&key, normal_prior(&v, &key)?);
+        let prior = normal_prior(&v, &key)?;
+        if key == "log_shape" {
+            shape = Some(prior);
+        } else {
+            priors.set(&key, prior);
+        }
     }
+    priors
+        .set_named_shape_priors(shape, shape_gamma)
+        .map_err(to_py)?;
     Ok(priors)
 }
 

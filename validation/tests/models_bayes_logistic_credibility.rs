@@ -22,8 +22,8 @@
 //!   as declared. Before Listing 2's `Gamma(0.01, 0.01)` prior on the shape
 //!   was added, `b_Z` missed (0.0505, gap 0.0075 against a tolerance of
 //!   0.0069); with it the designated run gives 0.0520 (gap 0.0060), met.
-//!   A ten-seed calibration of the corrected model (seeds 1 to 10 in
-//!   [0.0511, 0.0568], sd 0.0021) gives the same verdict on every number.
+//!   Run 48 also passes every comparison with SDs recomputed from calibration
+//!   runs 1 to 10 (their `b_Z` range is [0.0511, 0.0568], SD 0.0021).
 //!   Coverage of the scalar-decay fit is reported against Table 11, not
 //!   asserted (no seed spread was measured for it).
 

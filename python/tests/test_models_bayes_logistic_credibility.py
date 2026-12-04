@@ -254,6 +254,27 @@ def test_listing_2_puts_brms_gamma_prior_on_the_shape():
     assert alone.log_prior == pytest.approx(term, rel=1e-12)
 
 
+def test_named_shape_prior_overrides_are_order_independent():
+    p = panel()
+
+    def fit_with(entries):
+        return LogisticCredibility(
+            decay_features="scalar", priors={"preset": "listing_2", **dict(entries)}
+        ).fit(p)
+
+    normal = ("log_shape", (2.0, 1.0))
+    gamma = ("log_shape_gamma", (1.0, 2.0))
+    for entries in ([normal, gamma], [gamma, normal]):
+        with pytest.raises(ValueError, match="log_shape and log_shape_gamma"):
+            fit_with(entries)
+    for active, cleared in ((normal, gamma[0]), (gamma, normal[0])):
+        expected = fit_with([active])
+        for entries in ([active, (cleared, None)], [(cleared, None), active]):
+            actual = fit_with(entries)
+            assert actual.params == expected.params
+            assert actual.log_prior == expected.log_prior
+
+
 def test_a_nonconverged_map_fit_is_refused():
     with pytest.raises(ValueError, match="did not converge"):
         small(LogisticCredibility(decay_features="scalar", priors="listing_2", max_iterations=1)).fit(
@@ -281,9 +302,38 @@ def test_loo_compares_fits_of_the_same_data_only(fit):
     # Scaled ratios are other outcomes on the same keys and weights.
     with pytest.raises(ValueError, match="different outcomes on 45 of 45"):
         fit.compare(b(model(), ratio_panel(scale=1.25)))
+    # A single tiny positive ratio is still a scored observation.
+    def with_first_ratio(value):
+        rates = [value, *RATIOS[1:]]
+        return ExperiencePanel(ACCOUNTS, PERIODS, EXPOSURE, rates, IS_TRAIN, max_lags=3)
+
+    tiny = small(model()).fit(with_first_ratio(1e-15))
+    larger = small(model()).fit(with_first_ratio(1e-13))
+    with pytest.raises(ValueError, match="different outcomes on 1 of 45"):
+        tiny.compare(larger)
     # Counts: reordered compare, one changed count is refused.
     nb = LogisticCredibility(family="negative_binomial", priors="listing_2")
     c = small(nb).fit(count_panel())
     assert math.isfinite(c.compare(small(nb).fit(count_panel(reverse=True)))["elpd_diff"])
     with pytest.raises(ValueError, match="different outcomes on 1 of"):
         c.compare(small(nb).fit(count_panel(bump=3)))
+
+
+def test_loo_requires_identical_large_counts():
+    accounts = list("ABCDEFGHI")
+    exposure = [2e12 + i * 1e9 for i in range(len(accounts))]
+
+    def fit_counts(bump):
+        counts = exposure.copy()
+        counts[0] += bump
+        p = ExperiencePanel(
+            accounts, [2000] * 9, exposure, counts, [True] * 9, input="count", max_lags=1
+        )
+        m = LogisticCredibility(
+            family="poisson", complement="fixed", z_features=["intercept"],
+            decay_features=None, priors="listing_2",
+        )
+        return small(m).fit(p, fixed_complement=[1.0] * 9)
+
+    with pytest.raises(ValueError, match="different outcomes on 1 of 9"):
+        fit_counts(0).compare(fit_counts(1))
