@@ -13,6 +13,9 @@ sources:
   - id: unit
     resource: ../crates/prospicio-prob/src/tweedie.rs
     title: distribution_and_quantiles_hold_as_the_power_nears_2 and large_lambda_weights_and_the_atom (run in CI)
+  - id: edges
+    resource: ../validation/scripts/tweedie_extremes.py
+    title: 60-digit sums of the density at subnormal totals and severity shapes near 1e9
   - id: public
     resource: ../validation/tests/models_logistic_credibility_profile.rs
     title: The Tweedie predictive interval near power 2 through LogisticCredibilityFit::predictive (run in CI)
@@ -72,7 +75,24 @@ sources:
   end, as when the distribution function rounds to `1e-16` above the
   target at the root: 6e-7 from the median at `p = 2 - 2⁻⁴⁵`. A bisection
   step there keeps the bracket closing.[^script][^unit]
+* **Extreme densities.** The gamma density's Poisson mean `y / θ` depends
+  on `y`: at mean 1, dispersion 20, power 1.99999 it is subnormal below
+  `y ≈ 2·10⁻³⁰⁷` and 0 at `5·10⁻³²⁴`, which made the density NaN; taken
+  through `ln y - ln θ` it is 675.11310087378 at `y = 10⁻³¹⁰` against a
+  60-digit sum. With severity shapes near `10⁹` (power `1 + 10⁻⁹`,
+  `λ ≈ 1100`) the terms' width is `10⁻³` claims, so the count rounded from
+  the real peak can sit thousands below its neighbour in log and the sum
+  overflowed to `+∞`; starting at the largest count and rescaling fixes
+  it, within `10⁻⁷` of `-1.1·10⁵`, the rounding of `α`.[^edges]
+* **What cannot be resolved.** Refusing parameters at construction broke
+  inputs whose moments had always worked, with a reason that was not
+  always true (mean 1, dispersion `10⁻¹⁷`, power `1 + 10⁻¹³` has
+  `λ = 10¹⁷`, not `10²⁸`). They construct again; `Tweedie::unresolved`
+  names the reason and the distribution functions are NaN there. Letting
+  the grid step coarsen to `s / 3` (error `exp(-2π² 9)`) moves the
+  exactness limit from `λ ≈ 10²⁸` to about `10³⁰`.[^unit]
 
 [^script]: `validation/scripts/tweedie_large_lambda.py`, run 2026-12-03 (`uv run`), parts 1 to 3.
 [^unit]: `crates/prospicio-prob/src/tweedie.rs` unit tests, run 2026-12-03 in debug and release on Windows.
 [^public]: `validation/tests/models_logistic_credibility_profile.rs`, run 2026-12-03 in release on Windows.
+[^edges]: `validation/scripts/tweedie_extremes.py`, parts 1 and 2, run 2026-12-03 (`uv run`).

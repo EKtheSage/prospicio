@@ -376,4 +376,22 @@ fn logistic_credibility_tweedie_predictive_near_power_2_matches_an_independent_m
             .unwrap();
         assert_eq!(cov.covered, if power < 1.999999 { n } else { 0 }, "{power}");
     }
+
+    // Power 1.5 at dispersion 1e-12: 2e12 claims of gamma shape 1, whose
+    // conditional shapes near 2e12 the incomplete gamma's series had
+    // stopped short of, so the 95% interval was [0.9999986524,
+    // 1.0000019769], which holds 88.71% (F = 0.0889 and 0.9760). The
+    // reference quantiles invert the difference-of-Poissons distribution
+    // by Fourier inversion (validation/scripts/tweedie_extremes.py, part 3);
+    // at the returned ends it gives F = 0.0249999999901 and 0.9750000000048.
+    let fit = gamma_model(n, Dispersion::Constant)
+        .family(LikelihoodFamily::Tweedie { power: 1.5 })
+        .fix("log_shape", 1e12f64.ln())
+        .fit(&panel)
+        .unwrap();
+    let p = fit.predictive(&panel, 0.95, Some(&ones)).unwrap();
+    for i in 0..n {
+        assert!((p.lower[i] - 0.999_998_040_036_725_8).abs() < 1e-14, "{}", p.lower[i]);
+        assert!((p.upper[i] - 1.000_001_959_964_695).abs() < 1e-14, "{}", p.upper[i]);
+    }
 }

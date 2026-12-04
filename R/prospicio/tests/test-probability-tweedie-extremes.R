@@ -1,0 +1,42 @@
+# The Tweedie distribution where its Poisson-gamma mixture is extreme
+# (issue #1235): gamma shapes near 2e12, subnormal totals, severity shapes
+# near 1e9 and parameters whose sums cannot be resolved. Reference values
+# from validation/scripts/tweedie_extremes.py (mpmath, no prospicio).
+
+source("R/prospicio/tests/helper.R")
+library(prospicio)
+
+# Power 1.5, shape-1 severities: F(1) = (1 + e^(-2 lambda) I0(2 lambda)) / 2,
+# with e^(-z) I0(z) by its asymptotic series at z = 2 lambda >= 2e4 (base R's
+# besselI gives 0 for arguments this large).
+for (phi in c(2e-4, 1e-6, 1e-10, 1e-12)) {
+  y <- tweedie(1, phi, 1.5)
+  z <- 4 / phi
+  i0e <- (1 + 1 / (8 * z) + 9 / (128 * z^2) + 225 / (3072 * z^3)) / sqrt(2 * pi * z)
+  want <- 0.5 * (1 + i0e)
+  near_abs(cdf(y, 1), want, 1e-14)
+  near_abs(survival(y, 1), 1 - want, 1e-14)
+}
+
+# Dispersion 1e-12: the 95% interval, by Fourier inversion of the difference
+# of Poissons (part 3); the old one held 88.71%.
+y <- tweedie(1, 1e-12, 1.5)
+near_abs(quantile(y, 0.025), 0.99999804003672582, 1e-14)
+near_abs(quantile(y, 0.975), 1.0000019599646949, 1e-14)
+
+# Subnormal totals at mean 1, dispersion 20, power 1.99999 (part 1).
+y <- tweedie(1, 20, 1.99999)
+near(vapply(c(1e-300, 1e-310, 1e-320, 5e-324), function(x) log_density(y, x), 0),
+     c(653.2306984853394, 675.113100873779, 696.995777050302, 704.2307048308034), 1e-12)
+
+# Severity shapes near 1e9 (part 2): the sum had overflowed to +Inf.
+y <- tweedie(1, 0.0009090909100000001, 1.000000001)
+near_abs(vapply(c(1.004, 1.005009090909091, 1.006), function(x) log_density(y, x), 0),
+         c(-72437.75105418723, -108567.86251081255, -72276.30111894867), 1e-7)
+
+# 1e17 claims of shape 1e13: constructs with its moments; the distribution
+# function is NaN and the quantile an error.
+y <- tweedie(1, 1e-17, 1.0000000000001)
+near(variance(y), 1e-17, 1e-14)
+stopifnot(is.nan(cdf(y, 1)))
+expect_error_like(quantile(y, 0.5), "double precision")

@@ -1,0 +1,62 @@
+"""The Tweedie distribution where its Poisson-gamma mixture is extreme
+(#1235): gamma shapes near 2e12, subnormal totals, severity shapes near 1e9
+and parameters whose sums cannot be resolved. Reference values come from
+validation/scripts/tweedie_extremes.py (mpmath, no prospicio)."""
+
+import math
+
+import pytest
+from scipy import special
+
+from prospicio.distributions import Tweedie
+
+
+@pytest.mark.parametrize("phi", [2e-4, 1e-6, 1e-10, 1e-12])
+def test_power_15_at_its_mean_is_half_plus_half_a_bessel_term(phi):
+    # Shape-1 severities: F(y) = P(M >= N), M ~ Poisson(y / theta),
+    # N ~ Poisson(lambda); at y = 1 the two means agree and
+    # F(1) = (1 + e^(-2 lambda) I0(2 lambda)) / 2.
+    y = Tweedie(1.0, phi, 1.5)
+    want = 0.5 * (1.0 + special.i0e(4.0 / phi))
+    assert y.cdf(1.0) == pytest.approx(want, abs=1e-14)
+    assert y.survival(1.0) == pytest.approx(1.0 - want, abs=1e-14)
+
+
+def test_power_15_interval_at_dispersion_1e12_holds_95_percent():
+    # Fourier inversion of the difference of Poissons (part 3): the
+    # quantiles, and the old interval [0.9999986524, 1.0000019769] held 88.71%.
+    y = Tweedie(1.0, 1e-12, 1.5)
+    assert y.quantile(0.025) == pytest.approx(0.99999804003672582, abs=1e-14)
+    assert y.quantile(0.975) == pytest.approx(1.0000019599646949, abs=1e-14)
+    assert y.cdf(0.999997) == pytest.approx(0.0013498891680554464, abs=1e-10)
+    assert y.survival(1.000003) == pytest.approx(0.0013499068954490951, abs=1e-10)
+
+
+@pytest.mark.parametrize(
+    ("x", "want"),
+    [(1e-300, 653.2306984853394), (1e-310, 675.113100873779), (1e-320, 696.995777050302), (5e-324, 704.2307048308034)],
+)
+def test_density_at_subnormal_totals(x, want):
+    # Mean 1, dispersion 20, power 1.99999: x / theta underflows (part 1).
+    assert Tweedie(1.0, 20.0, 1.99999).ln_pdf(x) == pytest.approx(want, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("x", "want"),
+    [(1.004, -72437.75105418723), (1.005009090909091, -108567.86251081255), (1.006, -72276.30111894867)],
+)
+def test_density_with_severity_shapes_near_1e9(x, want):
+    # lambda ~ 1100 claims of shape ~1e9 (part 2): the sum had overflowed to +inf.
+    y = Tweedie(1.0, 0.0009090909100000001, 1.000000001)
+    assert y.ln_pdf(x) == pytest.approx(want, abs=1e-7)
+
+
+def test_unresolvable_parameters_keep_their_moments():
+    # 1e17 claims of shape 1e13: constructs, with its moments, while the
+    # distribution function is NaN and the quantile an error.
+    y = Tweedie(1.0, 1e-17, 1.0000000000001)
+    assert y.mean() == 1.0
+    assert y.variance() == pytest.approx(1e-17, rel=1e-14)
+    assert math.isnan(y.cdf(1.0))
+    with pytest.raises(Exception, match="double precision"):
+        y.quantile(0.5)

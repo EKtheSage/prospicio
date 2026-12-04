@@ -29,6 +29,25 @@
   and the quantile is a root search from a bounded bracket, in log scale
   for lower quantiles near 0 (the 2.5% quantile at mean 1, dispersion 20,
   power 1.99999 is 1.04e-31, not 2.9e-16); smaller means are unchanged.
-  Means and dispersions whose Poisson mean exceeds about 1e28 are refused.
-  Rust `prospicio_prob::Tweedie` (and `Tweedie::ln_pdf_with_claim_excess`),
-  Python `prospicio.distributions.Tweedie`, R `tweedie()` (#1235).
+  The density keeps its value at subnormal totals (y = 1e-310 at mean 1,
+  dispersion 20, power 1.99999) and with severity shapes near 1e9 (power
+  1 + 1e-9), where it had been NaN and +inf. Every mean, dispersion and
+  power in range still constructs, with its moments; where the sums cannot
+  be resolved (an infinite Poisson mean, a Poisson mean beyond about 1e30,
+  or more than ten million terms for nearly degenerate severities), the
+  distribution function, survival function and layer moments are now NaN
+  and the quantile an error, with the reason from the new
+  `Tweedie::unresolved()`. Before, they returned wrong values or did not
+  return. Rust `prospicio_prob::Tweedie` (and
+  `Tweedie::ln_pdf_with_claim_excess`, `Tweedie::unresolved`), Python
+  `prospicio.distributions.Tweedie`, R `tweedie()` (#1235).
+- The regularised incomplete gamma function summed its power series and
+  continued fraction for at most 1e5 terms without checking convergence,
+  so above shapes of about 1e8 it returned a truncated sum: at power 1.5
+  and dispersion 1e-12 the Tweedie's distribution function at its mean
+  was 0.386 against 0.5000000997, and its 95% interval held 88.7%. Above
+  shape 1e4 it now uses Temme's uniform asymptotic expansion, and a series
+  that does not converge gives NaN. Every gamma-based distribution function
+  is affected at those shapes (gamma, inverse gamma, Weibull and
+  exponential layers, Tweedie, chi-square p-values): Rust
+  `prospicio_math::special::gamma_inc`, through every binding (#1235).
