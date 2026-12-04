@@ -7,7 +7,7 @@
 # exclude-newer = "2026-11-30T00:00:00Z"
 # ///
 """Independent reference values for the Tweedie distribution where the
-mixture's terms are extreme (#1235), in three parts.
+mixture's terms are extreme (#1235), in four parts.
 
     uv run validation/scripts/tweedie_extremes.py
 
@@ -41,6 +41,12 @@ from which a GLM score is formed.
    F(1) = (1 + e^(-2 lambda) I_0(2 lambda)) / 2 exactly. The quantiles are
    roots of that F, and the probability between the 2.5% and 97.5% points
    that c1631eec returned at dispersion 1e-12 is printed.
+4. Powers within 1e-7 to 1e-13 of 1 (severity shapes 1e7 to 1e13): the
+   log density and claim excess by the same sum as parts 1 and 2, in
+   90-digit arithmetic. Where the gamma shapes n alpha near the peak reach
+   1e30 (mean 1, dispersions 1e-17 and 1e-18, power 1 + 1e-13), a change of
+   theta in its last bit moves y / theta by about a standard deviation, so
+   prospicio gives NaN there; the values are printed for the record.
 
 This script does not use prospicio. The unit tests of
 crates/prospicio-prob/src/tweedie.rs carry the printed values.
@@ -48,7 +54,7 @@ crates/prospicio-prob/src/tweedie.rs carry the printed values.
 
 import mpmath as mp
 
-mp.mp.dps = 60
+mp.mp.dps = 90
 
 
 def parameters(mu, phi, p):
@@ -143,6 +149,16 @@ def main():
     old = (0.9999986524165004, 1.000001976924511)
     lo, hi = (skellam_cdf(y, 1e-12) for y in old)
     print(f"  c1631eec's 95% interval at dispersion 1e-12, {old}: F = {mp.nstr(lo, 11)}, {mp.nstr(hi, 11)}, mass {mp.nstr(hi - lo, 11)}")
+    print("4. powers near 1")
+    for mu, phi, p, ys in (
+        (1.0, 1e-9, 1.0000001, (0.9999, 1.0, 1.0002)),
+        (1.0, 0.5, 1.0000000000001, (0.4, 1.0, 2.5)),
+        (1.0, 1e-17, 1.0000000000001, (1.0,)),
+        (1.0, 1e-18, 1.0000000000001, (1.0,)),
+    ):
+        for y in ys:
+            ln_f, excess = log_density(y, mu, phi, p)
+            print(f"  ({mu!r}, {phi!r}, {p!r}) y = {y!r}: ln f = {mp.nstr(ln_f, 20)}, excess = {mp.nstr(excess, 17)}")
 
 
 if __name__ == "__main__":

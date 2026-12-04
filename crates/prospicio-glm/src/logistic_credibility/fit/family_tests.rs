@@ -246,6 +246,32 @@ fn the_tweedie_density_matches_its_series_and_its_dispersion_score_its_differenc
 }
 
 #[test]
+fn the_tweedie_dispersion_score_near_power_1_has_no_cancellation() {
+    // At power 1 + 1e-7 and dispersion 1e-9, y / θ and αλ are both near
+    // 1e16 with a gap near 1e12, and the claim excess is weighted by
+    // 1 + α = 1e7: formed by fused multiply-add from the density's own
+    // parameters (and nα likewise inside the density), the score matches
+    // the difference quotient of the log density. Subtracting the doubles
+    // gave 4.25 and the exact-parameter identity 4.78 against 4.50.
+    for y in [0.9999, 1.0, 1.0002] {
+        let (mu, phi, p) = (1.0, 1e-9, 1.000_000_1);
+        let (_, d) = tweedie_ln_density(y, mu, phi, p);
+        let h: f64 = 1e-3;
+        let fd = (tweedie_ln_density(y, mu, phi * h.exp(), p).0
+            - tweedie_ln_density(y, mu, phi * (-h).exp(), p).0)
+            / (2.0 * h);
+        assert!(
+            (fd - d).abs() <= 1e-4 * (1.0 + fd.abs()),
+            "y {y}: score {d} against {fd}"
+        );
+    }
+    // Where the distribution cannot determine the density (1e18 claims of
+    // shape 1e13), value and score are NaN rather than finite.
+    let (ll, d) = tweedie_ln_density(1.0, 1.0, 1e-18, 1.000_000_000_000_1);
+    assert!(ll.is_nan() && d.is_nan(), "{ll} {d}");
+}
+
+#[test]
 fn a_profile_point_below_the_threshold_is_outside_only_when_its_refit_converged() {
     // A refit bounds the profile from below: at or above the threshold its
     // point is inside either way; below it, only a converged refit places

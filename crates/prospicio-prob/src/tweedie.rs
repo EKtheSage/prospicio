@@ -66,7 +66,14 @@ use crate::severity::Severity;
 ///   more than ten million terms, with severities so nearly degenerate that
 ///   `s` is small while `λ` is large), the distribution function, survival
 ///   function and layer moments are NaN and the quantile is an error; the
-///   moments, the point mass and the density are unaffected.
+///   moments and the point mass are unaffected.
+/// - The density has its own limit, checked at each `y`: it is NaN (with
+///   a NaN claim excess) where its terms are not determined by the double
+///   parameters, as when the gamma shapes `nα` near the peak exceed about
+///   `1e17` (rounding `θ` in its last bit then moves `y / θ` by a
+///   noticeable part of a standard deviation), or no exact grid fits the
+///   peak's width ([`Tweedie::ln_pdf_with_claim_excess`]). A fit's
+///   log-likelihood is then NaN rather than a finite value.
 ///
 /// Each conditional gamma distribution function is
 /// `prospicio_math::special::gamma_inc`, which above shape `1e4` uses
@@ -149,8 +156,9 @@ impl Tweedie {
     /// Why the Poisson-weighted sums cannot be resolved for these
     /// parameters, or `None` when they can. When they cannot, the
     /// distribution function, survival function and layer moments are NaN
-    /// and the quantile is an error carrying this reason; the moments, the
-    /// point mass and the density are unaffected. It happens only for
+    /// and the quantile is an error carrying this reason; the moments and
+    /// the point mass are unaffected, and the density is checked on its own
+    /// at each point ([`Tweedie::ln_pdf_with_claim_excess`]). It happens only for
     /// Poisson means `λ` above `1e6`:
     ///
     /// - `λ` is infinite in double precision;
@@ -347,7 +355,13 @@ impl Tweedie {
     /// the density's derivatives in its parameters (a GLM score). It is
     /// returned as an excess because `λ` can be near `1e17` while the excess
     /// is a few units, which a difference of the two would lose. At `y = 0`,
-    /// `(-λ, -λ)`; below 0, `(-inf, NaN)`.
+    /// `(-λ, -λ)`; below 0, `(-inf, NaN)`. Both are NaN where the terms are
+    /// not determined in double precision: the rounding of the gamma
+    /// shapes `nα` and of `y / θ` (each `ε` relative) would move the terms
+    /// near the peak by more than `1e-6 + 1e-12 |ln f|`, as with gamma
+    /// shapes beyond about `1e17` at the peak (at mean 1, dispersion
+    /// `1e-17`, power `1 + 1e-13`, about `1e30`), or no exact grid of
+    /// claim counts fits the terms' width.
     ///
     /// ```
     /// use prospicio_prob::Tweedie;
@@ -365,12 +379,16 @@ impl Tweedie {
         if y == 0.0 {
             return (-self.lambda, -self.lambda);
         }
-        if self.lambda > LARGE_LAMBDA {
+        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
+        // The direct terms below cancel parts of size nα ln(...) and lose
+        // about ε nα of them: with gamma shapes nα beyond 1e4 near the peak
+        // (as with powers near 1, where α is large) the saddle-point form
+        // is used whatever λ.
+        if self.lambda > LARGE_LAMBDA || (self.lambda * alpha).max(y / theta) > 1e4 {
             return self.ln_pdf_large_lambda(y);
         }
         // ln of term n: ln Pois(n; λ) + ln Gamma(nα, θ).pdf(y). Terms rise to
         // a maximum and fall; sum them relative to the largest.
-        let (alpha, theta) = (self.severity.shape(), self.severity.scale());
         let ln_term = |n: f64| {
             n * self.lambda.ln() - self.lambda - ln_gamma(n + 1.0) + (n * alpha - 1.0) * y.ln()
                 - y / theta
@@ -445,8 +463,18 @@ impl Tweedie {
     /// about `exp(-2π² (w / h)²)`, below `1e-100`; every grid point is exact
     /// in floating point; a coarser power of two, up to `w / 3` (error about
     /// `exp(-2π² 9)`), where the finer grid's points would not be exact.
-    /// Where even that grid cannot be represented (`n₀` beyond about
-    /// `1e30`), the Laplace approximation, exact to `O(1 / w²)`, is used.
+    ///
+    /// The density is NaN, with a NaN excess, where its terms cannot be
+    /// resolved in double precision: where even that grid cannot be
+    /// represented about `n₀`, or where rounding the gamma density's shape
+    /// `nα` and Poisson mean `x` (each to `ε` relative) moves the terms near
+    /// the peak by more than `1e-6 + 1e-12 |ln f|`, the movement being about
+    /// `4ε (|nα - x| + 5 √(nα))` at the central count: with the peak where
+    /// `nα ≈ x`, gamma shapes beyond about `1e17`. (At mean 1, dispersion `1e-18`, power `1 + 1e-13`, `n₀α` is
+    /// `1e31` and the last bit of `θ` moves `x` by a standard deviation.)
+    /// An earlier version located the peak only to `1e-12` of `n₀` and fell
+    /// back on Laplace's approximation there, which gave finite but wrong
+    /// values (-1621.8 against 19.80).
     ///
     /// The gamma density's Poisson mean `x = y / θ` depends on `y` and can
     /// underflow (a subnormal `y`) or overflow, so it enters through
@@ -463,9 +491,21 @@ impl Tweedie {
         let (alpha, theta) = (self.severity.shape(), self.severity.scale());
         let ln_y = y.ln();
         let (x, ln_x) = (y / theta, ln_y - theta.ln());
+        // x and each nα with their rounding remainders (by fused
+        // multiply-add), so that nα - x near the peak, where both may be
+        // near 1e16 while their gap is a few units, carries no rounding that
+        // varies from count to count: the claim excess, and a score formed
+        // from it with weight 1 + α, would amplify it.
+        let x_lo = if x.is_normal() {
+            (-x).mul_add(theta, y) / theta
+        } else {
+            0.0
+        };
         let ln_term = |n: f64| {
-            ln_poisson_pmf(n, self.lambda) + (n * alpha).ln() - ln_y
-                + ln_poisson_pmf_at(n * alpha, x, ln_x)
+            let shape = n * alpha;
+            let shape_lo = n.mul_add(alpha, -shape);
+            ln_poisson_pmf(n, self.lambda) + shape.ln() - ln_y
+                + ln_poisson_pmf_corrected(shape, x, ln_x, shape_lo - x_lo)
         };
         let guess = (ln_x - (alpha).ln()).exp().max(self.lambda).max(1.0);
         let (n0, v0) = real_concave_max(ln_term, 1.0, 4.0 * guess + 10.0);
@@ -508,14 +548,20 @@ impl Tweedie {
                 h *= 2.0;
             }
             if n0 + 64.0 * width >= 2f64.powi(52) * h {
-                return (
-                    v0 + 0.5 * (2.0 * std::f64::consts::PI / curvature).ln(),
-                    n0 - self.lambda,
-                );
+                return (f64::NAN, f64::NAN);
             }
             ((n0 / h).round() * h, h)
         };
         let mut v_ref = ln_term(centre);
+        // Rounding nα and x = y / θ (and α itself) by ε moves the gamma
+        // part of the terms near the peak by about ε |nα - x| each, and nα
+        // spans about 5 √(nα) there; beyond 1e-6 + 1e-12 |ln f| the value
+        // is not determined by the double parameters.
+        let shape = centre * alpha;
+        let rounding = 4.0 * f64::EPSILON * ((shape - x).abs() + 5.0 * shape.sqrt());
+        if rounding > 1e-6 + 1e-12 * v_ref.abs() {
+            return (f64::NAN, f64::NAN);
+        }
         // Offsets from λ, exact on the grid: `centre - λ` is exact for
         // nearby doubles, and `k step` is a multiple of a power of two.
         let offset = centre - self.lambda;
@@ -996,11 +1042,14 @@ fn pow2_floor(x: f64) -> f64 {
 
 /// The largest value of a concave function over the real interval
 /// `[lo, hi]` and where it is taken, by ternary search to within a quarter
-/// (or `1e-12` relative) of the argument.
+/// of the argument, or a few units in the last place where the doubles are
+/// coarser than that (a tolerance relative to the argument, `1e-12` of it,
+/// had left the peak of terms `1e18` claims out `4e6` from it with a width
+/// of 300).
 fn real_concave_max(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> (f64, f64) {
     let (mut a, mut b) = (lo, hi.max(lo));
     for _ in 0..400 {
-        if b - a <= 0.25 + 1e-12 * b {
+        if b - a <= 0.25 || b - a <= 4.0 * f64::EPSILON * b {
             break;
         }
         let third = (b - a) / 3.0;
@@ -1019,13 +1068,17 @@ fn real_concave_max(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> (f64, f64) {
 /// `-½ ln(2π n) - stirlerr(n) - bd0(n, λ)`, which avoids the cancellation
 /// of `n ln λ - λ - ln n!` when `n` and `λ` are large.
 fn ln_poisson_pmf(n: f64, lambda: f64) -> f64 {
-    ln_poisson_pmf_at(n, lambda, lambda.ln())
+    ln_poisson_pmf_corrected(n, lambda, lambda.ln(), 0.0)
 }
 
 /// [`ln_poisson_pmf`] given `ln λ` as well as `λ`, for a mean that may
-/// underflow to a subnormal or to 0 (or overflow) while its log is exact.
-fn ln_poisson_pmf_at(n: f64, lambda: f64, ln_lambda: f64) -> f64 {
-    -0.5 * (2.0 * std::f64::consts::PI * n).ln() - stirlerr(n) - bd0(n, lambda, ln_lambda)
+/// underflow to a subnormal or to 0 (or overflow) while its log is exact,
+/// and with `correction`, the amount by which the exact `n - λ` exceeds the
+/// difference of the doubles (their rounding remainders).
+fn ln_poisson_pmf_corrected(n: f64, lambda: f64, ln_lambda: f64, correction: f64) -> f64 {
+    -0.5 * (2.0 * std::f64::consts::PI * n).ln()
+        - stirlerr(n)
+        - bd0(n, lambda, ln_lambda, correction)
 }
 
 /// `ln n! - [(n + ½) ln n - n + ½ ln 2π]`: the asymptotic series above 15
@@ -1043,13 +1096,14 @@ fn stirlerr(n: f64) -> f64 {
 /// The deviance term `n ln(n / λ) + λ - n`, as `λ Σ_{k≥2} (-1)^k d^k /
 /// (k (k - 1))` with `d = n / λ - 1` when `|d| < 0.1`, so that it keeps
 /// its relative precision near the mode. `ln λ` is used when `n / λ` is
-/// not a normal double (`λ` subnormal, 0 or overflowed).
-fn bd0(n: f64, lambda: f64, ln_lambda: f64) -> f64 {
+/// not a normal double (`λ` subnormal, 0 or overflowed). `correction` is
+/// added to `n - λ` in the series (see [`ln_poisson_pmf_corrected`]).
+fn bd0(n: f64, lambda: f64, ln_lambda: f64, correction: f64) -> f64 {
     let ratio = n / lambda;
     if !ratio.is_normal() {
         return n * (n.ln() - ln_lambda) + lambda - n;
     }
-    let d = (n - lambda) / lambda;
+    let d = ((n - lambda) + correction) / lambda;
     if d.abs() < 0.1 {
         let (mut sum, mut power, mut k) = (0.0, d * d, 2.0);
         loop {
@@ -1596,9 +1650,10 @@ mod tests {
                 other => panic!("{mu} {phi} {p}: {other:?}"),
             }
         }
-        // The density needs no Poisson-weighted sum over every count.
+        // Its density is not determined either: gamma shapes near 1e29,
+        // where θ's last bit moves y / θ by a standard deviation.
         let y = Tweedie::new(1e6, 1e-9, 1.0 + 1e-14).unwrap();
-        assert!(y.ln_pdf(1e6).is_finite());
+        assert!(y.ln_pdf(1e6).is_nan());
         // λ = 4.5e29 was refused while the grid stayed at s / 16; at up to
         // s / 3 it is exact, and the mixture is the gamma limit
         // Gamma(λα, θ) = Gamma(1e14, 1e-14) to about α = 2.2e-16:
@@ -1645,6 +1700,80 @@ mod tests {
             let v = t.ln_pdf(y);
             assert!(v.is_finite() && v < previous, "{y:e}: {v}");
             previous = v;
+        }
+    }
+
+    #[test]
+    fn the_density_with_powers_near_1() {
+        // Severity shapes 1e7 and 1e13 against 90-digit sums
+        // (validation/scripts/tweedie_extremes.py, part 4), within the
+        // rounding bound 1e-6 + 1e-12 |ln f|.
+        for (phi, p, y, ln_f, excess) in [
+            (
+                1e-9,
+                1.000_000_1,
+                0.9999,
+                4.442_577_712_674_292,
+                -100_000.000_000_439,
+            ),
+            (
+                1e-9,
+                1.000_000_1,
+                1.0,
+                9.442_694_385_185_2,
+                5.000_000_003_752_669e-8,
+            ),
+            (
+                1e-9,
+                1.000_000_1,
+                1.0002,
+                -10.556_072_404_672_399,
+                199_999.999_998_028,
+            ),
+            (
+                0.5,
+                1.000_000_000_000_1,
+                0.4,
+                -231_620_642_374.352_4,
+                -1.000_000_000_000_2,
+            ),
+            (
+                0.5,
+                1.000_000_000_000_1,
+                1.0,
+                13.087_985_140_811_487,
+                -1.998_401_444_325_481_5e-13,
+            ),
+            (
+                0.5,
+                1.000_000_000_000_1,
+                2.5,
+                10.614_936_754_332_297,
+                2.999_999_999_999_8,
+            ),
+        ] {
+            let t = Tweedie::new(1.0, phi, p).unwrap();
+            let (got, got_excess) = t.ln_pdf_with_claim_excess(y);
+            assert!(
+                (got - ln_f).abs() <= 1e-6 + 1e-12 * ln_f.abs(),
+                "{phi} {y}: {got} against {ln_f}"
+            );
+            assert!(
+                (got_excess - excess).abs() <= 1e-6,
+                "{phi} {y}: {got_excess} against {excess}"
+            );
+        }
+        // 1e17 and 1e18 claims of shape 1e13: gamma shapes near 1e30, where
+        // the last bit of θ moves y / θ by a standard deviation. The value
+        // is not determined in double precision (the 90-digit sums give
+        // 18.653 and 19.804; a peak located to 1e-12 of n and Laplace's
+        // approximation had given 18.6516 and -1621.8), so it is NaN; the
+        // moments stay.
+        for phi in [1e-17, 1e-18] {
+            let t = Tweedie::new(1.0, phi, 1.000_000_000_000_1).unwrap();
+            let (v, e) = t.ln_pdf_with_claim_excess(1.0);
+            assert!(v.is_nan() && e.is_nan(), "{phi}: {v} {e}");
+            assert!((t.variance() / phi - 1.0).abs() < 1e-15);
         }
     }
 

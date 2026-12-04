@@ -394,4 +394,18 @@ fn logistic_credibility_tweedie_predictive_near_power_2_matches_an_independent_m
         assert!((p.lower[i] - 0.999_998_040_036_725_8).abs() < 1e-14, "{}", p.lower[i]);
         assert!((p.upper[i] - 1.000_001_959_964_695).abs() < 1e-14, "{}", p.upper[i]);
     }
+
+    // Power 1 + 1e-13 at dispersion 1e-18: the gamma shapes near the peak
+    // reach 1e30, where the last bit of θ moves y / θ by about a standard
+    // deviation, so the density is NaN. It used to return a finite
+    // -1621.8 at y = 1 (the 90-digit sum gives +19.80); the fit now has no
+    // finite objective and says so rather than returning a likelihood.
+    let unresolved = gamma_model(n, Dispersion::Constant)
+        .family(LikelihoodFamily::Tweedie { power: 1.000_000_000_000_1 })
+        .fix("log_shape", 1e18f64.ln())
+        .fit(&panel);
+    match unresolved {
+        Err(e) => assert!(e.to_string().contains("finite objective"), "{e}"),
+        Ok(f) => assert!(f.log_likelihood().is_nan(), "{}", f.log_likelihood()),
+    }
 }

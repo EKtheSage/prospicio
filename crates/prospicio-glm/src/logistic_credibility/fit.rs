@@ -1607,11 +1607,17 @@ fn bd0(n: f64, m: f64) -> f64 {
 /// Poisson mean `λ = μ^(2-p) / (φ (2-p))`, gamma shape `α = (2-p) / (p-1)`
 /// and scale `θ = φ (p-1) μ^(p-1)`). Term `n`'s derivative in `ln φ` is
 /// `λ + y / θ - n (1 + α)`, so the score is that expression at the expected
-/// claim count given `y`, taken as its excess over `λ` so that `λ` cancels
-/// exactly. (The derivative in `μ` is `(y - μ) / (φ μ^p)`
-/// exactly, and the caller uses it.) At `y = 0` the density is `exp(-λ)`.
-/// Parameters the distribution refuses (a Poisson mean the sums cannot
-/// resolve) give NaN, which the optimiser treats as an infeasible point.
+/// claim count given `y`: with `E[N | y] = λ + excess` it is
+/// `(y / θ - αλ) - (1 + α) excess`, so `λ` (near `1e17` as `p` nears 2)
+/// never enters alone, and `y / θ - αλ` (two numbers near `1e16` with a gap
+/// near `1e12` at `p = 1 + 1e-7`) is formed by fused multiply-add from the
+/// distribution's own rounded `λ`, `α` and `θ`, with the rounding remainder
+/// of `y / θ`, as its density uses them: the score is then the derivative
+/// of the density as computed. (The derivative in `μ` is `(y - μ) / (φ μ^p)` exactly, and the
+/// caller uses it.) At `y = 0` the density is `exp(-λ)`. Where the
+/// distribution cannot resolve the density (NaN), the value and score are
+/// NaN, which the optimiser treats as an infeasible point and the
+/// log-likelihood reports.
 fn tweedie_ln_density(y: f64, mu: f64, phi: f64, p: f64) -> (f64, f64) {
     let Ok(tweedie) = Tweedie::new(mu, phi, p) else {
         return (f64::NAN, f64::NAN);
@@ -1621,10 +1627,18 @@ fn tweedie_ln_density(y: f64, mu: f64, phi: f64, p: f64) -> (f64, f64) {
         return (-lambda, lambda);
     }
     let (alpha, theta) = (tweedie.severity().shape(), tweedie.severity().scale());
-    // λ + y/θ - (1 + α) E[N | y], with E[N | y] = λ + excess, so that λ
-    // (near 1e17 as p nears 2) cancels exactly.
     let (ln_f, excess) = tweedie.ln_pdf_with_claim_excess(y);
-    (ln_f, y / theta - alpha * lambda - (1.0 + alpha) * excess)
+    if ln_f.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    let x = y / theta;
+    let x_lo = if x.is_normal() {
+        (-x).mul_add(theta, y) / theta
+    } else {
+        0.0
+    };
+    let drift = (-alpha).mul_add(lambda, x) + x_lo;
+    (ln_f, drift - (1.0 + alpha) * excess)
 }
 
 impl LogisticCredibility {
