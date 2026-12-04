@@ -27,11 +27,11 @@ sources:
   interval of `b` covers 1 in 47 of 50 seeds. A stricter criterion that
   #1235's PR added beyond the issue's simulation requirement, at least
   40 of 50 seeds each within `|b - 1| < 0.2` and `|a + ln K| < 1`, is
-  not met: 21 of 50. The estimator is centred on the truth but one S1
-  panel, with its small exposures, identifies `b` only to about ±0.4. An
-  independent review's estimates on panels of increasing size broadly
-  approach (-4.351, 1), consistent with recovery; that is not a proof of
-  consistency. The gamma fit of #1234 on
+  attained by only 21 of 50 panels. Under the coded S1 design the expected Poisson
+  score vanishes at `a + ln K = +0.016`, `b - 1 = -0.010`. That slope
+  displacement is small beside the observed across-panel SD of 0.380.
+  [Population calculation and controls](logistic-credibility-s1-population.md).
+  The gamma fit of #1234 on
   the positive outcomes alone met the thresholds on 2 of 8
   seeds.[^paper][^test]
 * **S2, estimated decay against none.** With ψ uniform on [0.1, 0.6] and a
