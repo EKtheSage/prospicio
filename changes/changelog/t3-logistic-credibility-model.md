@@ -60,7 +60,9 @@
   longer loses precision near power 1: it comes from the new
   `Tweedie::ln_pdf_with_dispersion_score`, formed about the series'
   central count with the rounding remainders of y / theta, alpha and
-  theta, and matches 90-digit sums at the exact parameters to 1e-14 (it
+  theta, and matches 90-digit sums at the exact parameters to 1e-14
+  (1e-8 at power 1 + 1e-7, dispersion 1e-9, where the posterior spans
+  about ten counts; it
   had been 4 against 2.857 at mean 1, dispersion 0.7, power 1 + 2^-52,
   y = 3.5, and 4.25 against 4.50 at power 1 + 1e-7, dispersion 1e-9).
   Near power 1 the score is ill-conditioned in its inputs: y one unit in
