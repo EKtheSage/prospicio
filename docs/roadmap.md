@@ -870,12 +870,12 @@ what it is aiming for by v1.0.
    into the tarball, and CI installs it that way. r-universe needs a
    registry repository from the user and has not been tried. The CRAN
    tarball vendors the third-party crates and installs offline (#1276,
-   #1285; `docs/release.md`); `R CMD check --as-cran` of that tarball,
-   offline, gives 0 ERRORs and 0 WARNINGs on Linux, macOS and Windows
-   with the R inputs of #1288 (NOTEs for the tarball's size, the clock on
-   CI's offline Linux and one example's time on Windows;
-   `knowledge/environment/cran-tarball.md`), and the submission is the
-   maintainer's).
+   #1285). With the R inputs of #1288, the tarball passed
+   `R CMD check --as-cran --no-manual` on Linux, macOS and Windows with
+   zero errors or warnings. Cargo ran offline on all three, and Linux
+   also had network access disabled. The check NOTEs are recorded in
+   `knowledge/environment/cran-tarball.md`. The maintainer submits the
+   release tarball as described in `docs/release.md`).
 3. Rate indication and credibility in `prospicio-pricing` (credibility
    done: limited fluctuation and Bühlmann–Straub; rate indication done,
    with premium at the current rate level and trend).

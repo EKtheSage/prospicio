@@ -216,25 +216,31 @@ and `Makevars.win` both using cargo and rustc 1.98.1 from
 
 # Check results at the #1288 merge
 
-CRAN tarball run 47310416501 checked the merge of #1288 (head 22d7d770),
-whose R inputs `main` still has, the Bayesian logistic credibility
-bindings among them: `prospicio_0.5.0.tar.gz`, 19,132,219 bytes, built
-once and checked with `R CMD check --as-cran --timings --no-manual` under
-R 4.6.2, with `cargo` and `rustc` off the PATH, an empty `CARGO_HOME` and,
-on Linux, no network. Examples ran with and without `--run-donttest`,
-and the tests in the tarball ran. 0 ERRORs and 0 WARNINGs on all three:
+The three platforms in [run 47310416501](https://github.com/EKtheSage/prospicio/actions/runs/47310416501)
+checked the same 19,132,219-byte `prospicio_0.5.0.tar.gz` under R 4.6.2.
+The run used the merge of #1288 (PR head `22d7d770`), including the
+Bayesian logistic credibility bindings. The package sources and build
+inputs match `main` at `bf45bc93`. A second build checked reproducibility
+of the vendored crate archive.
+
+Each runner executed `R CMD check --as-cran --timings --no-manual`.
+Cargo ran offline with an empty `CARGO_HOME`, and both Rust tools began
+off PATH. Linux additionally ran the check in a network namespace with
+network access disabled. The runs exercised the shipped tests and examples,
+including `\donttest` examples. The check configuration skips the PDF
+manual and remote incoming checks and permits missing suggested packages.
+All three recorded zero errors or warnings.
 
 - Linux: 2 NOTEs, the tarball's size and the clock.
 - macOS: 1 NOTE, the size.
 - Windows: 2 NOTEs, the size and "Examples with CPU (user + system) or
   elapsed time > 5s": `bayes_new_year`, user 5.14 s, elapsed 2.62 s.
 
-The `bayes_new_year` example is unchanged by #1288 and takes 0.4 to
-0.7 s of CPU on Linux and macOS; on CI's Windows runner it took 4.42 s
-(run 47186078631, #1285), 2.19 s (run 47289818346) and 5.14 s, so it
-sits near the 5 s line and crosses it by runner noise. CRAN's own
-Windows check may flag it in a first submission.
+The `bayes_new_year` example was unchanged in #1288. Across three Windows
+runs it used 4.42 s (run 47186078631, #1285), 2.19 s (run 47289818346)
+and 5.14 s of user CPU time. The last timing crossed R's five-second
+reporting threshold. These measurements leave the cause of the variation
+undetermined.
 
-The workflow builds the tarball from the commit it checks, so these
-artifacts are evidence about that tree, not the file to submit: the
-release tarball comes from the release commit's run (`docs/release.md`).
+The maintainer takes the submission tarball from the release commit's
+run and reports the NOTEs from that run (`docs/release.md`).
