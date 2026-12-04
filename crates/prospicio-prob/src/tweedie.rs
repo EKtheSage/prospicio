@@ -69,7 +69,10 @@ use crate::severity::Severity;
 ///   error; an intermediate power or product out of range is formed with
 ///   its binary exponent apart, so only `θ` itself must be representable).
 ///   Where a factor or the result is not normal, `θ` and `λ` are rounded
-///   once, to nearest with ties to even, from a double-double significand:
+///   once, to nearest with ties to even, from a double-double significand
+///   with an error bound, a value within the bound of a rounding midpoint
+///   being decided by an exact integer comparison where the powers have a
+///   binary denominator up to 64 (as `p - 1` = 0.5 or 0.25):
 ///   `θ` of exactly half the smallest subnormal is refused, and one just
 ///   above it is the smallest subnormal. The density and its score take
 ///   `y / θ` at the exact parameters, not from the stored `θ`, whose
@@ -1315,14 +1318,21 @@ fn bd0(n: f64, lambda: f64, ln_lambda: f64, correction: f64) -> f64 {
 /// in `[√½, √2)`, summed in double-double, reduced by `ln 2` and taken
 /// through `expm1`, so a factor near a power of two (as `μ^(p-1)` with `μ`
 /// next to 1, or `p` near 1) keeps its relative precision far beyond `ε`.
-/// The significand is exact when every power is an integer, or when each
-/// fractional power's `wᵢ kᵢ` is an integer and its `mᵢ` is 1; otherwise
-/// its error is about `ε` times the size of the reduced logarithm.
+/// The significand's relative error is bounded by `error`: about `2⁻⁹⁰`
+/// from the double-double steps, plus `4ε` times the logarithms' sizes and
+/// `expm1`'s value where a power is fractional (each of `ln_1p` and
+/// `expm1` is taken as within one unit in the last place, with a margin of
+/// four). [`ScaledProduct::to_f64`] rounds by the bound and, where the value
+/// is too near a rounding midpoint to decide by it, by an exact integer
+/// comparison.
 #[derive(Debug, Clone, Copy)]
 struct ScaledProduct {
     hi: f64,
     lo: f64,
     exponent: i32,
+    error: f64,
+    factors: [(f64, f64); 4],
+    count: usize,
 }
 
 const LN2_HI: f64 = std::f64::consts::LN_2;
@@ -1336,11 +1346,17 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
 
 impl ScaledProduct {
     fn of(factors: &[(f64, f64)]) -> Self {
+        assert!(factors.len() <= 4, "at most four factors");
         let mut product = Self {
             hi: 1.0,
             lo: 0.0,
             exponent: 0,
+            error: 0.0,
+            factors: [(1.0, 0.0); 4],
+            count: factors.len(),
         };
+        product.factors[..factors.len()].copy_from_slice(factors);
+        let mut log_size = 0.0;
         // The logarithm of the fractional powers, in double-double, and
         // their binary exponent, as a double-double multiple of ln 2.
         let (mut log_hi, mut log_lo) = (0.0, 0.0);
@@ -1370,6 +1386,7 @@ impl ScaledProduct {
             bits_hi = b_hi;
             let ln_m = (m - 1.0).ln_1p();
             let term = power * ln_m;
+            log_size += term.abs();
             let (l_hi, l_lo) = two_sum(log_hi, term);
             log_lo += l_lo + power.mul_add(ln_m, -term);
             log_hi = l_hi;
@@ -1390,6 +1407,7 @@ impl ScaledProduct {
         product.multiply_one_plus(g);
         product.exponent += whole as i32 + n as i32;
         product.normalise();
+        product.error = 4.0 * f64::EPSILON * (log_size + reduced.abs() + g.abs()) + 2f64.powi(-90);
         product
     }
 
@@ -1440,26 +1458,162 @@ impl ScaledProduct {
         }
     }
 
-    /// The value rounded to the nearest double, ties to even. Below the
-    /// normal range `hi` alone is rounded to the subnormal grid; the grid's
-    /// midpoints lie on `hi`'s own grid there, so `lo` can only break a tie
-    /// that `hi` lands on exactly, and does so by its sign.
+    /// The value rounded to the nearest double, ties to even. The grid of
+    /// doubles about the value is `2⁻⁵²` of the significand in the normal
+    /// range and `2⁻¹⁰⁷⁴` below it. Where the computed value is farther from
+    /// the midpoint of its grid cell than its error bound, the side it lies
+    /// on decides; otherwise the exact product is compared with the
+    /// midpoint ([`ScaledProduct::compare_with_midpoint`]).
     fn to_f64(self) -> f64 {
-        if self.exponent >= -1022 {
-            return libm::scalbn(self.hi + self.lo, self.exponent);
+        if self.exponent > 1023 {
+            return f64::INFINITY;
         }
-        let rounded = libm::scalbn(self.hi, self.exponent);
-        let gap = self.hi - libm::scalbn(rounded, -self.exponent);
-        let half = libm::scalbn(1.0, -1075 - self.exponent);
-        if gap.abs() == half && self.lo != 0.0 && (self.lo > 0.0) == (gap > 0.0) {
-            return if gap > 0.0 {
-                f64::from_bits(rounded.to_bits() + 1)
-            } else {
-                f64::from_bits(rounded.to_bits() - 1)
-            };
+        let grid = if self.exponent >= -1022 {
+            f64::EPSILON
+        } else {
+            libm::scalbn(1.0, -1074 - self.exponent)
+        };
+        // The cell holding hi + lo: below hi when hi is on the grid and lo
+        // is negative.
+        let mut cell = (self.hi / grid).floor();
+        if self.hi == cell * grid && self.lo < 0.0 {
+            cell -= 1.0;
         }
-        rounded
+        let (d_hi, d_lo) = two_sum((self.hi - cell * grid) - 0.5 * grid, self.lo);
+        let gap = d_hi + d_lo;
+        let odd = cell % 2.0 == 1.0;
+        let up = if gap.abs() <= self.error * self.hi {
+            match self.compare_with_midpoint(cell, grid) {
+                Some(std::cmp::Ordering::Greater) => true,
+                Some(std::cmp::Ordering::Less) => false,
+                Some(std::cmp::Ordering::Equal) => odd,
+                None => gap > 0.0 || (gap == 0.0 && odd),
+            }
+        } else {
+            gap > 0.0
+        };
+        libm::scalbn((cell + f64::from(u8::from(up))) * grid, self.exponent)
     }
+
+    /// The exact product against the midpoint `(cell + ½) grid 2^exponent`,
+    /// when every power is a multiple of `1/s` for some `s` up to 64: both
+    /// sides raised to the power `s` are integers times powers of two, and
+    /// are compared as integers. `None` when a power needs a larger `s`;
+    /// then a product with a base other than a power of two is irrational
+    /// (an `s`-th root of a 53-bit integer above 1 is irrational for
+    /// `s` ≥ 64) and so never at a midpoint, and one whose bases are powers
+    /// of two is computed exactly.
+    fn compare_with_midpoint(&self, cell: f64, grid: f64) -> Option<std::cmp::Ordering> {
+        let factors = &self.factors[..self.count];
+        let mut s = 1u32;
+        for &(_, power) in factors {
+            let j = (0..=6).find(|&j| (power * f64::from(1u32 << j)).fract() == 0.0)?;
+            s = s.max(1 << j);
+        }
+        // Left: the factors with positive powers; right: the midpoint's and
+        // the others'. Each side is an integer; `shift` is the power of two
+        // by which the left exceeds that.
+        let mut left = vec![1u64];
+        let mut right = big_pow(2 * (cell as u64) + 1, s);
+        let mut shift: i64 = 0;
+        for &(base, power) in factors {
+            let (mantissa, exponent) = odd_mantissa(base);
+            let n = (power * f64::from(s)) as i64;
+            shift += exponent * n;
+            let factor = big_pow(mantissa, n.unsigned_abs() as u32);
+            if n > 0 {
+                left = big_mul(&left, &factor);
+            } else if n < 0 {
+                right = big_mul(&right, &factor);
+            }
+        }
+        // The midpoint is (2 cell + 1) 2^(log2 grid - 1 + exponent).
+        let half_grid = i64::from(libm::frexp(grid).1) - 2 + i64::from(self.exponent);
+        shift -= i64::from(s) * half_grid;
+        Some(big_cmp_shifted(&left, shift, &right))
+    }
+}
+
+/// An odd integer `m` and `e` with `x = m 2^e`, for finite `x > 0`.
+fn odd_mantissa(x: f64) -> (u64, i64) {
+    let bits = x.to_bits();
+    let biased = ((bits >> 52) & 0x7ff) as i64;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (m, e) = if biased == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), biased - 1075)
+    };
+    let zeros = m.trailing_zeros();
+    (m >> zeros, e + i64::from(zeros))
+}
+
+/// Little-endian 64-bit limbs.
+fn big_mul(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out = vec![0u64; a.len() + b.len()];
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0u128;
+        for (j, &y) in b.iter().enumerate() {
+            let t = u128::from(x) * u128::from(y) + u128::from(out[i + j]) + carry;
+            out[i + j] = t as u64;
+            carry = t >> 64;
+        }
+        out[i + b.len()] = carry as u64;
+    }
+    while out.len() > 1 && out[out.len() - 1] == 0 {
+        out.pop();
+    }
+    out
+}
+
+fn big_pow(base: u64, mut n: u32) -> Vec<u64> {
+    let (mut result, mut square) = (vec![1u64], vec![base]);
+    while n > 0 {
+        if n & 1 == 1 {
+            result = big_mul(&result, &square);
+        }
+        n >>= 1;
+        if n > 0 {
+            square = big_mul(&square, &square);
+        }
+    }
+    result
+}
+
+fn big_bits(a: &[u64]) -> i64 {
+    let top = a[a.len() - 1];
+    64 * (a.len() as i64 - 1) + i64::from(64 - top.leading_zeros())
+}
+
+fn big_shl(a: &[u64], bits: i64) -> Vec<u64> {
+    let (limbs, rest) = ((bits / 64) as usize, (bits % 64) as u32);
+    let mut out = vec![0u64; limbs];
+    let mut carry = 0u64;
+    for &x in a {
+        out.push((x << rest) | carry);
+        carry = if rest == 0 { 0 } else { x >> (64 - rest) };
+    }
+    out.push(carry);
+    while out.len() > 1 && out[out.len() - 1] == 0 {
+        out.pop();
+    }
+    out
+}
+
+/// `left 2^shift` against `right`, both positive integers.
+fn big_cmp_shifted(left: &[u64], shift: i64, right: &[u64]) -> std::cmp::Ordering {
+    let by_size = (big_bits(left) + shift).cmp(&big_bits(right));
+    if by_size != std::cmp::Ordering::Equal {
+        return by_size;
+    }
+    let (left, right) = if shift >= 0 {
+        (big_shl(left, shift), right.to_vec())
+    } else {
+        (left.to_vec(), big_shl(right, -shift))
+    };
+    left.len()
+        .cmp(&right.len())
+        .then_with(|| left.iter().rev().cmp(right.iter().rev()))
 }
 
 fn positive(name: &'static str, value: f64) -> Result<()> {
@@ -2118,24 +2272,140 @@ mod tests {
         }
     }
 
+    /// (dispersion in units of 2⁻¹⁰⁷⁴, power, a perfect power `mid` (k^s for
+    /// the power's denominator s, k = 1 to 16), θ / 2⁻¹⁰⁷⁴ for the means just
+    /// below, at and just above `mid`, 0 where θ rounds to 0 and is
+    /// refused): every case of powers 1.5, 1.25, 1.125 and 1.75 and
+    /// dispersions 1 to 8 units whose middle θ is an exact midpoint between
+    /// subnormals (rounding to the even neighbour, up or down) or whose
+    /// three values differ. From exact rational arithmetic with no
+    /// prospicio: θ^s = (φ (p-1))^s μ^(p-1)s against (n + ½)^s, ties to even.
+    const SCALE_MIDPOINTS: [(f64, f64, f64, [u64; 3]); 104] = [
+        (1.0, 1.5, 1.0, [0, 0, 1]),
+        (3.0, 1.5, 1.0, [1, 2, 2]),
+        (5.0, 1.5, 1.0, [2, 2, 3]),
+        (7.0, 1.5, 1.0, [3, 4, 4]),
+        (1.0, 1.5, 9.0, [1, 2, 2]),
+        (3.0, 1.5, 9.0, [4, 4, 5]),
+        (5.0, 1.5, 9.0, [7, 8, 8]),
+        (7.0, 1.5, 9.0, [10, 10, 11]),
+        (1.0, 1.5, 25.0, [2, 2, 3]),
+        (3.0, 1.5, 25.0, [7, 8, 8]),
+        (5.0, 1.5, 25.0, [12, 12, 13]),
+        (7.0, 1.5, 25.0, [17, 18, 18]),
+        (1.0, 1.5, 49.0, [3, 4, 4]),
+        (3.0, 1.5, 49.0, [10, 10, 11]),
+        (5.0, 1.5, 49.0, [17, 18, 18]),
+        (7.0, 1.5, 49.0, [24, 24, 25]),
+        (1.0, 1.5, 81.0, [4, 4, 5]),
+        (3.0, 1.5, 81.0, [13, 14, 14]),
+        (5.0, 1.5, 81.0, [22, 22, 23]),
+        (7.0, 1.5, 81.0, [31, 32, 32]),
+        (1.0, 1.5, 121.0, [5, 6, 6]),
+        (3.0, 1.5, 121.0, [16, 16, 17]),
+        (5.0, 1.5, 121.0, [27, 28, 28]),
+        (7.0, 1.5, 121.0, [38, 38, 39]),
+        (1.0, 1.5, 169.0, [6, 6, 7]),
+        (3.0, 1.5, 169.0, [19, 20, 20]),
+        (5.0, 1.5, 169.0, [32, 32, 33]),
+        (7.0, 1.5, 169.0, [45, 46, 46]),
+        (1.0, 1.5, 225.0, [7, 8, 8]),
+        (3.0, 1.5, 225.0, [22, 22, 23]),
+        (5.0, 1.5, 225.0, [37, 38, 38]),
+        (7.0, 1.5, 225.0, [52, 52, 53]),
+        (2.0, 1.25, 1.0, [0, 0, 1]),
+        (6.0, 1.25, 1.0, [1, 2, 2]),
+        (1.0, 1.25, 16.0, [0, 0, 1]),
+        (3.0, 1.25, 16.0, [1, 2, 2]),
+        (5.0, 1.25, 16.0, [2, 2, 3]),
+        (7.0, 1.25, 16.0, [3, 4, 4]),
+        (2.0, 1.25, 81.0, [1, 2, 2]),
+        (6.0, 1.25, 81.0, [4, 4, 5]),
+        (2.0, 1.25, 625.0, [2, 2, 3]),
+        (6.0, 1.25, 625.0, [7, 8, 8]),
+        (1.0, 1.25, 1296.0, [1, 2, 2]),
+        (3.0, 1.25, 1296.0, [4, 4, 5]),
+        (5.0, 1.25, 1296.0, [7, 8, 8]),
+        (7.0, 1.25, 1296.0, [10, 10, 11]),
+        (2.0, 1.25, 2401.0, [3, 4, 4]),
+        (6.0, 1.25, 2401.0, [10, 10, 11]),
+        (2.0, 1.25, 6561.0, [4, 4, 5]),
+        (6.0, 1.25, 6561.0, [13, 14, 14]),
+        (1.0, 1.25, 10000.0, [2, 2, 3]),
+        (3.0, 1.25, 10000.0, [7, 8, 8]),
+        (5.0, 1.25, 10000.0, [12, 12, 13]),
+        (7.0, 1.25, 10000.0, [17, 18, 18]),
+        (2.0, 1.25, 14641.0, [5, 6, 6]),
+        (6.0, 1.25, 14641.0, [16, 16, 17]),
+        (2.0, 1.25, 28561.0, [6, 6, 7]),
+        (6.0, 1.25, 28561.0, [19, 20, 20]),
+        (1.0, 1.25, 38416.0, [3, 4, 4]),
+        (3.0, 1.25, 38416.0, [10, 10, 11]),
+        (5.0, 1.25, 38416.0, [17, 18, 18]),
+        (7.0, 1.25, 38416.0, [24, 24, 25]),
+        (2.0, 1.25, 50625.0, [7, 8, 8]),
+        (6.0, 1.25, 50625.0, [22, 22, 23]),
+        (4.0, 1.125, 1.0, [0, 0, 1]),
+        (2.0, 1.125, 256.0, [0, 0, 1]),
+        (6.0, 1.125, 256.0, [1, 2, 2]),
+        (4.0, 1.125, 6561.0, [1, 2, 2]),
+        (1.0, 1.125, 65536.0, [0, 0, 1]),
+        (3.0, 1.125, 65536.0, [1, 2, 2]),
+        (5.0, 1.125, 65536.0, [2, 2, 3]),
+        (7.0, 1.125, 65536.0, [3, 4, 4]),
+        (4.0, 1.125, 390625.0, [2, 2, 3]),
+        (2.0, 1.125, 1679616.0, [1, 2, 2]),
+        (6.0, 1.125, 1679616.0, [4, 4, 5]),
+        (4.0, 1.125, 5764801.0, [3, 4, 4]),
+        (4.0, 1.125, 43046721.0, [4, 4, 5]),
+        (2.0, 1.125, 100000000.0, [2, 2, 3]),
+        (6.0, 1.125, 100000000.0, [7, 8, 8]),
+        (4.0, 1.125, 214358881.0, [5, 6, 6]),
+        (1.0, 1.125, 429981696.0, [1, 2, 2]),
+        (3.0, 1.125, 429981696.0, [4, 4, 5]),
+        (5.0, 1.125, 429981696.0, [7, 8, 8]),
+        (7.0, 1.125, 429981696.0, [10, 10, 11]),
+        (4.0, 1.125, 815730721.0, [6, 6, 7]),
+        (2.0, 1.125, 1475789056.0, [3, 4, 4]),
+        (6.0, 1.125, 1475789056.0, [10, 10, 11]),
+        (4.0, 1.125, 2562890625.0, [7, 8, 8]),
+        (2.0, 1.75, 1.0, [1, 2, 2]),
+        (6.0, 1.75, 1.0, [4, 4, 5]),
+        (2.0, 1.75, 81.0, [40, 40, 41]),
+        (6.0, 1.75, 81.0, [121, 122, 122]),
+        (2.0, 1.75, 625.0, [187, 188, 188]),
+        (6.0, 1.75, 625.0, [562, 562, 563]),
+        (2.0, 1.75, 2401.0, [514, 514, 515]),
+        (6.0, 1.75, 2401.0, [1543, 1544, 1544]),
+        (2.0, 1.75, 6561.0, [1093, 1094, 1094]),
+        (6.0, 1.75, 6561.0, [3280, 3280, 3281]),
+        (2.0, 1.75, 14641.0, [1996, 1996, 1997]),
+        (6.0, 1.75, 14641.0, [5989, 5990, 5990]),
+        (2.0, 1.75, 28561.0, [3295, 3296, 3296]),
+        (6.0, 1.75, 28561.0, [9886, 9886, 9887]),
+        (2.0, 1.75, 50625.0, [5062, 5062, 5063]),
+        (6.0, 1.75, 50625.0, [15187, 15188, 15188]),
+    ];
+
+    /// (k, k³ rounded to nearest, ties to even): k³ odd with 54 significant
+    /// bits, so exactly a midpoint between doubles (Python's float(k**3)).
+    const CUBE_TIES: [(f64, f64); 10] = [
+        (208065.0, 9007351116674624.0),
+        (208067.0, 9007610865436764.0),
+        (210001.0, 9261132300630000.0),
+        (215003.0, 9938791030805028.0),
+        (230001.0, 1.216715870069e+16),
+        (240007.0, 1.3825209635280344e+16),
+        (250001.0, 1.562518750075e+16),
+        (262141.0, 1.801378004126922e+16),
+        (262143.0, 1.8014192351838208e+16),
+        (233333.0, 1.2703649259337036e+16),
+    ];
+
     #[test]
     fn a_scale_near_the_subnormal_midpoints_rounds_once() {
-        // θ = φ (p-1) μ^(p-1) in units u = 2⁻¹⁰⁷⁴ for the means just below,
-        // at and just above `mid` (0: refused, θ rounding to 0). Each middle
-        // value is an exact midpoint between subnormals (0.5 u, 1.5 u,
-        // 2.5 u), settled to even; its neighbours lie ε/4 to ε/2 relative
-        // either side and round away from it. Checked independently in
-        // exact rational arithmetic (compare (φ b)^s μ^r with (n + ½)^s for
-        // b = r / s).
         let u = f64::from_bits(1);
-        for (phi_units, p, mid, want) in [
-            (1.0, 1.5, 1.0f64, [0u64, 0, 1]),
-            (1.0, 1.25, 16.0, [0, 0, 1]),
-            (2.0, 1.25, 1.0, [0, 0, 1]),
-            (4.0, 1.125, 1.0, [0, 0, 1]),
-            (3.0, 1.5, 1.0, [1, 2, 2]),
-            (5.0, 1.5, 1.0, [2, 2, 3]),
-        ] {
+        for (phi_units, p, mid, want) in SCALE_MIDPOINTS {
             let phi = phi_units * u;
             for (mean, units) in [mid.next_down(), mid, mid.next_up()].into_iter().zip(want) {
                 let got = Tweedie::new(mean, phi, p).map(|t| t.severity().scale().to_bits());
@@ -2155,6 +2425,24 @@ mod tests {
         );
         let t = Tweedie::new(1e300, 5e-324, 1.5).unwrap();
         assert!((t.severity().scale() / 2.470_328_229_206_232_7e-174 - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_scaled_product_rounds_exact_normal_midpoints_to_even() {
+        // (k²)^1.5 = k³ with 54 significant bits: an exact midpoint between
+        // doubles, which ln_1p and expm1 alone leave on either side.
+        for (k, want) in CUBE_TIES {
+            assert_eq!(ScaledProduct::of(&[(k * k, 1.5)]).to_f64(), want, "{k}");
+            // And with the exponent moved far out and back.
+            let got =
+                ScaledProduct::of(&[(k * k, 1.5), (2f64.powi(-600), 1.0), (2f64.powi(600), 1.0)])
+                    .to_f64();
+            assert_eq!(got, want, "{k}");
+        }
+        // A power with no small denominator: irrational, decided by the
+        // double-double value.
+        let x = ScaledProduct::of(&[(3.0, 1.0 + f64::EPSILON)]).to_f64();
+        assert!((x / 3f64.powf(1.0 + f64::EPSILON) - 1.0).abs() <= f64::EPSILON);
     }
 
     #[test]

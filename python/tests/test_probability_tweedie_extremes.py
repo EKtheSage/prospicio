@@ -116,7 +116,20 @@ def test_gamma_scale_at_the_smallest_dispersion():
 
 @pytest.mark.parametrize(
     ("phi_units", "power", "mid", "want"),
-    [(1, 1.5, 1.0, (0, 0, 1)), (1, 1.25, 16.0, (0, 0, 1)), (3, 1.5, 1.0, (1, 2, 2)), (5, 1.5, 1.0, (2, 2, 3))],
+    [
+        (1, 1.5, 1.0, (0, 0, 1)),
+        (1, 1.25, 16.0, (0, 0, 1)),
+        (3, 1.5, 1.0, (1, 2, 2)),
+        (5, 1.5, 1.0, (2, 2, 3)),
+        # Exact midpoints at perfect powers, which ln_1p and expm1 alone put
+        # on either side (exact rational arithmetic).
+        (1, 1.5, 225.0, (7, 8, 8)),
+        (1, 1.25, 1296.0, (1, 2, 2)),
+        (1, 1.25, 10000.0, (2, 2, 3)),
+        (4, 1.125, 6561.0, (1, 2, 2)),
+        (2, 1.75, 81.0, (40, 40, 41)),
+        (6, 1.75, 81.0, (121, 122, 122)),
+    ],
 )
 def test_gamma_scale_rounds_once_at_subnormal_midpoints(phi_units, power, mid, want):
     # theta in units of the smallest subnormal for the means just below, at

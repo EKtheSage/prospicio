@@ -79,12 +79,17 @@ stopifnot(y@lambda == Inf)
 # subnormal, for the means just below, at and just above 1 (0: refused).
 u <- 2^-1074
 means <- c(1 - 2^-53, 1, 1 + 2^-52)
-for (case in list(list(1, c(0, 0, 1)), list(3, c(1, 2, 2)), list(5, c(2, 2, 3)))) {
+for (case in list(list(1, 1.5, 1, c(0, 0, 1)), list(3, 1.5, 1, c(1, 2, 2)), list(5, 1.5, 1, c(2, 2, 3)),
+                  list(1, 1.5, 225, c(7, 8, 8)), list(1, 1.25, 1296, c(1, 2, 2)),
+                  list(1, 1.25, 10000, c(2, 2, 3)))) {
+  mid <- case[[3]]
+  e <- 2^(floor(log2(mid)) - 52)
+  means <- c(mid - if (mid == 2^floor(log2(mid))) e / 2 else e, mid, mid + e)
   for (j in 1:3) {
-    if (case[[2]][j] == 0) {
-      expect_error_like(tweedie(means[j], case[[1]] * u, 1.5), "scale")
+    if (case[[4]][j] == 0) {
+      expect_error_like(tweedie(means[j], case[[1]] * u, case[[2]]), "scale")
     } else {
-      stopifnot(tweedie(means[j], case[[1]] * u, 1.5)@severity@scale == case[[2]][j] * u)
+      stopifnot(tweedie(means[j], case[[1]] * u, case[[2]])@severity@scale == case[[4]][j] * u)
     }
   }
 }

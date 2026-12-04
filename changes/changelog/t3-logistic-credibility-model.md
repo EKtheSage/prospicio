@@ -73,8 +73,12 @@
   (mean and dispersion 2^-1022 or 1e-300 at power 1 + 2^-52 gave scores of
   -707 and 37,233,230.5 against 1.396 and 691.78). A gamma scale or Poisson
   mean near the subnormal range is now rounded once, to nearest with ties
-  to even (a scale of exactly half the smallest subnormal is refused, one
-  just above it is the smallest subnormal). Rust
+  to even, deciding a value at or near a rounding midpoint by an exact
+  integer comparison where every power has a small binary denominator
+  (as p - 1 = 0.5 or 0.25): a scale of exactly half the smallest subnormal
+  is refused, one just above it is the smallest subnormal, and at
+  dispersion 2^-1074, power 1.5, mean 225 the scale of 7.5 units rounds to
+  8. Rust
   `prospicio_prob::Tweedie` (and `Tweedie::ln_pdf_with_claim_excess`,
   `Tweedie::ln_pdf_with_dispersion_score`, `Tweedie::unresolved`), Python
   `prospicio.distributions.Tweedie`, R `tweedie()` (#1235).

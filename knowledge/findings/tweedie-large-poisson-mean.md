@@ -146,10 +146,14 @@ sources:
   double-double significand, not from the stored `θ`; the score then
   matches the sums to `10⁻¹³` (1.3964185322086123, 691.77552789826684).
   The same product rounds `θ` and `λ` once near the subnormal range, ties
-  to even, with the fractional powers' mantissas centred in `[√½, √2)` so
-  that a mean next to a power of two decides a near-tie correctly: at mean
-  1, power 1.5, dispersion `2⁻¹⁰⁷⁴`, `θ` is exactly half the smallest
-  subnormal (refused) and at the next mean up the smallest subnormal.[^unit]
+  to even. The rounding errors of `ln_1p` and `expm1` can put the computed
+  value on either side of an exact midpoint (at dispersion `2⁻¹⁰⁷⁴`, power
+  1.5, mean 225, `θ = 7.5` smallest subnormals rounded to 7 instead of 8),
+  so the significand carries an error bound, and a value within it of a
+  midpoint is decided exactly: with every power a multiple of `1/s`, `s` up
+  to 64, product and midpoint raised to the power `s` are compared as
+  integers. 104 adjacent-mean cases from exact rational arithmetic and ten
+  normal-range ties `(k²)^1.5 = k³` agree.[^unit]
   The score is ill-conditioned there in its inputs: one unit
   in the last place of `y` moves it by about `ε y/θ` (0 and 5.71 either side
   of `y = 3.5` at power `1 + 2⁻⁵²`).[^edges]
