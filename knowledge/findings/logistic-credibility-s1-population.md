@@ -1,0 +1,87 @@
+---
+type: Finding
+title: On S1 as the project codes it, the expected Poisson score of logistic credibility vanishes near but not at (-ln K, 1); the gap is far below one panel's noise
+description: Integrating the expected Poisson score over Morris (2026) Appendix F S1's lognormal risk and the project's exposure, history and entry rules gives a unique interior root a* + ln K = +0.0162, b* - 1 = -0.0101 (stable to 1e-12 across quadrature settings). A 40-million-account Monte Carlo agrees with the quadrature and puts the score at (-ln K, 1) about 12 standard errors from zero. Under a gamma risk law with the same variance the root is (-ln K, 1) to 1e-12, as the conjugate theory requires. Per 1,000-account panel the asymptotic sandwich sd is 0.96 for a and 0.30 for b, so the gap is about 0.03 of a panel sd, and about 836,000 accounts are needed before it reaches two joint standard errors.
+tags: [models, credibility, logistic-credibility, poisson, simulation, buhlmann-straub]
+status: draft
+generated: { by: claude-code/t3-worktree, at: 2026-12-04T12:00:00Z }
+sources:
+  - id: paper
+    resource: https://arxiv.org/abs/2606.08692
+    title: "Morris (2026), Logistic Credibility with Temporal Decay, Appendix F"
+  - id: script
+    resource: ../validation/scripts/logistic_credibility_s1_population.py
+    title: Quadrature of the expected score, gamma control, Monte Carlo check (writes validation/reference/logistic_credibility_s1_population.csv)
+  - id: test
+    resource: ../validation/tests/models_logistic_credibility_s1_population.rs
+    title: The reference's controls and a 20,000-account fit against the root (run in CI); a 1,000,000-account fit (ignored, release)
+---
+
+# What was found
+
+* **The question (#1235).** On S1 the paper's relation is `a_Z = -ln K`,
+  `b_Z = 1`, `K = 1 / (μ0 (e^(σ_B²) - 1)) = 77.53`. Is `(-ln K, 1)` the
+  point where the expected Poisson score is zero, for S1 as
+  `validation/tests/models_logistic_credibility_families.rs` codes it? That
+  coding uses lognormal risk `θ = e^u`, `u ~ N(-σ²/2, σ²)`, `σ = 0.25`,
+  constant over the years, and exposure lognormal with an account log-mean
+  of `N(1.5, 0.9²)` and annual noise 0.15, independent of `θ`. Entry is
+  uniform on years 3 to 7, years 1 to 7 train, the complement is fixed at
+  `μ0 = 0.2`, `λ = 1` and the blend is arithmetic.[^script]
+* **Reduction.** With `λ = 1` a row's experience is `C / Ẽ`. Given `θ`, the
+  earlier claims `C` are Poisson with mean `μ0 θ Ẽ` and carry all of the
+  history's information on `θ`. The expected score of a row with history is
+  therefore
+  `E[E | B] · z(1-z) Σ_C p(C | Ẽ) (μ0 E[θ | C, Ẽ] / r - 1)(C / Ẽ - μ0) · (1, ln Ẽ)`.
+  Entry-year rows have `Z = 0` and add nothing. Bühlmann-Straub is the
+  Poisson objective's root only if it equals `μ0 E[θ | C, Ẽ]`, which holds
+  when the posterior mean is linear in `C`. That is true for gamma risk and
+  not for lognormal risk.[^script]
+* **The root.** The lognormal root is `a* = -4.33446` and `b* = 0.98987`,
+  so `a* + ln K = +0.01616` and `b* - 1 = -0.01013`. It moves by less than
+  1e-15 when the quadrature nodes are doubled, the `ln Ẽ` step is halved,
+  the design nodes are raised from 10 to 16, or the grid is widened. The
+  expected Hessian is negative definite. A multi-start maximisation of the
+  expected log-likelihood finds no other interior maximum. At the target,
+  the score per account is (-2.82e-4, -1.018e-3).[^script]
+* **Controls.**
+  * With gamma risk of the same mean and variance, the same code gives a
+    root equal to `(-ln K, 1)` within 6e-13, a score at the target below
+    1e-14, and posterior means that match the closed form
+    `(μ0 K + C)/(K + Ẽ)` within 1e-13.
+  * Under lognormal risk the quadrature reproduces the best-linear-predictor
+    identity `E[(μ0θ - r)(C/Ẽ - μ0)] = 0` at `Z = Ẽ/(Ẽ + K)` within 4e-17.
+    This holds for any risk law with these two moments.
+  * A 40-million-account simulation that shares no code with the
+    quadrature gives a score at the target of (-2.67e-4 ± 2.3e-5,
+    -9.49e-4 ± 7.5e-5). That is within 0.7 and 0.9 standard errors of the
+    quadrature, and 11.7 and 12.7 standard errors from zero.[^script]
+* **Systematic gap against panel scatter.**
+  * The per-account sandwich sd at the root is 30.4 for `a` and 9.44 for
+    `b`, with correlation -0.96. That is 0.96 and 0.30 for a panel of
+    1,000 accounts. The 50-seed spread of #1235 is wider: 1.24 and 0.38.
+  * The gap is 0.03 of one panel's sd in `b`. Across 50 seeds the standard
+    error of the mean `b` is about 0.054, so the gap is 0.19 of that.
+  * The gap reaches two joint standard errors at about 836,000 accounts,
+    and two standard errors in `b` alone at about 3.5 million.
+  * An earlier independent run reported `(-4.2895, 0.9767)` at N = 500k. If
+    N counts accounts, that run is 1.0 sd from the root in each coordinate
+    (joint χ² 1.1) and 1.4 and 1.7 sd from the target (joint χ² 4.0, 2
+    degrees of freedom). It cannot separate the two.
+  * This does not explain the 21 of 50 seeds that meet the per-seed
+    thresholds. Most of the per-seed scatter comes from noise, and the
+    population gap adds little to it.[^script][^test]
+* **The fitter.**
+  * One 20,000-account panel at seed 1235 gives `a = -4.437` (se 0.218)
+    and `b = 1.042` (se 0.0675). Both are within one se of the root. The
+    fit's own se of `b` matches the predicted 9.44/√20000 = 0.0668.
+  * One 1,000,000-account panel at seed 1235, fitted in release in 212 s,
+    gives `a = -4.37578` (se 0.0308) and `b = 1.00062` (se 0.00955, against a
+    predicted 0.00944). That is -1.34 and 1.13 se from the root, joint χ² 2.2
+    on 2 degrees of freedom (p ≈ 0.34), and -0.82 and 0.06 se from the
+    target, joint χ² 8.3 (p ≈ 0.016). These use the reference's correlation
+    of -0.96. This is a single panel that agrees with the root. On its own it
+    does not settle the question; the Monte Carlo above does.[^test]
+
+[^script]: `validation/scripts/logistic_credibility_s1_population.py`, run 2026-12-04 with numpy 2.5.5 and scipy 1.18.1 (about 100 s).
+[^test]: `validation/tests/models_logistic_credibility_s1_population.rs`, run 2026-12-04 on Windows; the 1,000,000-account test in release.
