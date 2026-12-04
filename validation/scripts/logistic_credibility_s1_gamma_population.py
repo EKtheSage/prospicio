@@ -68,7 +68,7 @@ Controls, all asserted here:
 * convergence: the root moves by less than 1e-8 when the quadrature nodes,
   the `ln E~` step, the design nodes, the `v` and `q` grids or the range
   change;
-* uniqueness: the expected objective, scanned on a grid over the whole box
+* no other maximum: the expected objective, scanned on a 0.25-step grid over the whole box
   the fit's default bounds (`a_Z` in [-6, 3], `b_Z` in [-3, 5] on the
   standardised scale) imply, peaks at the Newton root, and an ascent from
   the centre of each of the box's quadrants, polished by Newton, reaches

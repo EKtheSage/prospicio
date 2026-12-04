@@ -240,7 +240,7 @@ fn logistic_credibility_s1_gamma_fit_lies_at_the_population_root() {
 }
 
 #[test]
-#[ignore = "eight fits of S1 and one of 200,000 accounts (about a minute in release); run by hand"]
+#[ignore = "eight fits of S1 and three of 200,000 accounts (about a minute in release); run by hand"]
 fn logistic_credibility_s1_gamma_seeds_against_the_population_root() {
     // Descriptive only: #1234's original thresholds (|b - 1| < 0.2 and
     // |a + ln K| < 1) are unchanged and were met by 2 of 8 seeds; this prints
@@ -265,9 +265,10 @@ fn logistic_credibility_s1_gamma_seeds_against_the_population_root() {
             (f.b - 1.0).abs() < 0.2 && (f.a + lnk).abs() < 1.0
         );
     }
-    let f = fit_s1(2, 200_000, false);
-    eprintln!(
-        "200,000 accounts: a = {:.5} ({a0:.5}), b = {:.5} ({b0:.5}), z ({:.2}, {:.2}), joint chi2 {:.2} from the root, {:.1} from (-ln K, 1), log shape {:.4}",
+    for seed in [2, 3, 4] {
+        let f = fit_s1(seed, 200_000, false);
+        eprintln!(
+        "200,000 accounts, seed {seed}: a = {:.5} ({a0:.5}), b = {:.5} ({b0:.5}), z ({:.2}, {:.2}), joint chi2 {:.2} from the root, {:.1} from (-ln K, 1), log shape {:.4}",
         f.a,
         f.b,
         (f.a - a0) / f.se_a,
@@ -276,4 +277,5 @@ fn logistic_credibility_s1_gamma_seeds_against_the_population_root() {
         f.chi2(-lnk, 1.0),
         f.log_shape
     );
+    }
 }
