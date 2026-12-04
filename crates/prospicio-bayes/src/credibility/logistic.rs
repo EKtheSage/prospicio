@@ -1337,12 +1337,11 @@ mod tests {
         for band in ["Small", "Mid", "Large"] {
             covered = covered.fix(&format!("decay.band:{band}"), 0.0);
         }
-        assert!(
-            BayesLogisticCredibility::new(covered)
-                .sampler(small())
-                .fit(&p)
-                .is_ok()
-        );
+        let fit = BayesLogisticCredibility::new(covered)
+            .sampler(small())
+            .fit(&p)
+            .expect("fixed decay coefficients do not need priors");
+        assert!(fit.map().converged());
         let paper = BayesLogisticCredibility::paper();
         assert_eq!(paper.sampler.target_accept, 0.97);
         assert_eq!(paper.sampler.seed, 48);

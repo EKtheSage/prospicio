@@ -26,3 +26,7 @@
   `LogisticCredibilityPriors::set_log_shape_gamma`, a `log_shape_gamma`
   entry in Python's and R's priors) sets or clears it; a normal prior on
   `log_shape` replaces it (#1236, #1288).
+
+### Fixes
+
+- A logistic credibility fit now selects a converged optimizer start when its objective ties the best one within numerical precision. This allows the Bayesian fit to use that converged MAP solution (#1236, #1288).

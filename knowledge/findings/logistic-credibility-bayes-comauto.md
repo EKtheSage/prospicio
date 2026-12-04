@@ -80,5 +80,11 @@ sources:
   `log_shape` under the `Gamma(0.01, 0.01)` prior with its Jacobian, at 24
   parameter-seed pairs in the full run.[^test]
 
+On the twelve-account synthetic prior-coverage panel, rotating the rows by
+one account changed which start had the highest reported objective on
+Windows. The five values differed by about 2e-11 at a log posterior of
+140.16. Four starts met the gradient test. Selecting the converged start
+within that rounding difference preserves a valid MAP for sampling.
+
 [^paper]: Morris (2026), Listing 2, Sections 3.4 and 5.3, Tables 3, 10 and 11.
 [^test]: `validation/tests/models_bayes_logistic_credibility.rs`, run 2026-12-04 in release on Windows on the extract with sha256 `6ea2023f...` (the Commercial Auto test with `--ignored`, seeds 1 to 10 by a temporary loop not kept in the file).

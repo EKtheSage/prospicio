@@ -2452,6 +2452,25 @@ struct Minimum {
     gradient_norm: f64,
 }
 
+/// Among numerically tied starts, prefer a solution that met the gradient test.
+/// Anchor the tie window to the global best so selection is independent of order.
+fn best_minimum(minima: &[Minimum]) -> Option<&Minimum> {
+    let by_value = |a: &&Minimum, b: &&Minimum| a.value.total_cmp(&b.value);
+    let best = minima
+        .iter()
+        .filter(|m| m.value.is_finite())
+        .min_by(by_value)?;
+    if best.converged {
+        return Some(best);
+    }
+    let roundoff = 1e-12 * best.value.abs().max(1.0);
+    let converged = minima
+        .iter()
+        .filter(|m| m.converged && (m.value - best.value).abs() <= roundoff)
+        .min_by(by_value);
+    Some(converged.unwrap_or(best))
+}
+
 fn project(x: &mut [f64], lo: &[f64], hi: &[f64]) {
     for j in 0..x.len() {
         x[j] = x[j].clamp(lo[j], hi[j]);
@@ -2930,7 +2949,8 @@ impl LogisticCredibility {
 
     /// Fits the model on the panel's estimation rows (`is_train` and positive
     /// exposure) by bounded projected Newton from several starts, keeping the
-    /// best objective.
+    /// best objective. Within a relative tolerance of 1e-12 (absolute below
+    /// unit magnitude), a start that met the convergence test takes precedence.
     ///
     /// Fails when an estimation row has a response the family cannot take (a
     /// non-positive one for the gamma, a negative one for the Tweedie, a
@@ -2943,8 +2963,8 @@ impl LogisticCredibility {
         let p = layout.p();
         let starts = self.start_points(&obj, panel);
         let mut summaries = Vec::with_capacity(starts.len());
-        let mut best: Option<(usize, Minimum)> = None;
-        for (s, (kind, x)) in starts.into_iter().enumerate() {
+        let mut minima = Vec::with_capacity(starts.len());
+        for (kind, x) in starts {
             let free_x: Vec<f64> = obj.free.iter().map(|&j| x[j]).collect();
             let m = minimize_box(&obj, &free_x, self.tolerance, self.max_iterations);
             summaries.push(FitStart {
@@ -2955,15 +2975,9 @@ impl LogisticCredibility {
                 converged: m.converged,
                 iterations: m.iterations,
             });
-            let better = match &best {
-                None => m.value.is_finite(),
-                Some((_, b)) => m.value.is_finite() && m.value < b.value,
-            };
-            if better {
-                best = Some((s, m));
-            }
+            minima.push(m);
         }
-        let Some((_, best)) = best else {
+        let Some(best) = best_minimum(&minima) else {
             return Err(Error::Data(
                 "logistic credibility: no start reached a finite objective".into(),
             ));
@@ -4625,6 +4639,26 @@ mod family_tests;
 mod tests {
     use super::*;
     use crate::logistic_credibility::{ExperienceInput, ExperiencePanelOptions};
+
+    #[test]
+    fn convergence_breaks_only_objective_ties() {
+        let minimum = |value, converged| Minimum {
+            x: vec![],
+            value,
+            converged,
+            iterations: 0,
+            gradient_norm: 0.0,
+        };
+        let mut tied = [minimum(-140.0 - 2e-11, false), minimum(-140.0, true)];
+        assert!(best_minimum(&tied).unwrap().converged);
+        tied.reverse();
+        assert!(best_minimum(&tied).unwrap().converged);
+
+        let distinct = [minimum(-140.01, false), minimum(-140.0, true)];
+        assert_eq!(best_minimum(&distinct).unwrap().value, -140.01);
+        assert!(!best_minimum(&distinct).unwrap().converged);
+        assert!(best_minimum(&[minimum(f64::NAN, false)]).is_none());
+    }
 
     /// A small panel with a missing period, an explicit zero-loss year, a
     /// one-lag account and an account without history in training.
