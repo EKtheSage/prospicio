@@ -213,3 +213,28 @@ macOS and 15 min on Windows, and cargo wrote nothing in the empty
 the same way with 1 NOTE (size); its installation log shows configure
 and `Makevars.win` both using cargo and rustc 1.98.1 from
 `%USERPROFILE%` `.cargo/bin`.
+
+# Check results at the #1288 merge
+
+CRAN tarball run 47310416501 checked the merge of #1288 (head 22d7d770),
+whose R inputs `main` still has, the Bayesian logistic credibility
+bindings among them: `prospicio_0.5.0.tar.gz`, 19,132,219 bytes, built
+once and checked with `R CMD check --as-cran --timings --no-manual` under
+R 4.6.2, with `cargo` and `rustc` off the PATH, an empty `CARGO_HOME` and,
+on Linux, no network. Examples ran with and without `--run-donttest`,
+and the tests in the tarball ran. 0 ERRORs and 0 WARNINGs on all three:
+
+- Linux: 2 NOTEs, the tarball's size and the clock.
+- macOS: 1 NOTE, the size.
+- Windows: 2 NOTEs, the size and "Examples with CPU (user + system) or
+  elapsed time > 5s": `bayes_new_year`, user 5.14 s, elapsed 2.62 s.
+
+The `bayes_new_year` example is unchanged by #1288 and takes 0.4 to
+0.7 s of CPU on Linux and macOS; on CI's Windows runner it took 4.42 s
+(run 47186078631, #1285), 2.19 s (run 47289818346) and 5.14 s, so it
+sits near the 5 s line and crosses it by runner noise. CRAN's own
+Windows check may flag it in a first submission.
+
+The workflow builds the tarball from the commit it checks, so these
+artifacts are evidence about that tree, not the file to submit: the
+release tarball comes from the release commit's run (`docs/release.md`).
