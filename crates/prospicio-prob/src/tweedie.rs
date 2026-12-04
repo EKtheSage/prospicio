@@ -817,6 +817,9 @@ impl Distribution for Tweedie {
     }
 
     fn cdf(&self, y: f64) -> f64 {
+        if y == f64::INFINITY {
+            return 1.0;
+        }
         if y < 0.0 {
             return 0.0;
         }
@@ -832,6 +835,9 @@ impl Distribution for Tweedie {
     }
 
     fn survival(&self, y: f64) -> f64 {
+        if y == f64::INFINITY {
+            return 0.0;
+        }
         if y < 0.0 {
             return 1.0;
         }
@@ -930,6 +936,12 @@ impl Severity for Tweedie {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if limit == 0.0 || a == f64::INFINITY {
+            return 0.0;
+        }
+        if a == 0.0 && limit == f64::INFINITY {
+            return self.mean;
+        }
         self.poisson_sum(self.claims_to_reach(a + limit.min(1e300)), |g| {
             g.layer(limit, a)
         })
@@ -940,9 +952,24 @@ impl Severity for Tweedie {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if limit == 0.0 || a == f64::INFINITY {
+            return 0.0;
+        }
+        if a == 0.0 && limit == f64::INFINITY {
+            return self.mean * self.mean + self.variance();
+        }
         self.poisson_sum(self.claims_to_reach(a + limit.min(1e300)), |g| {
             g.layer_second_moment(limit, a)
         })
+    }
+
+    fn layer_variance(&self, limit: f64, attachment: f64) -> f64 {
+        if limit == f64::INFINITY && attachment <= 0.0 {
+            // The raw second moment can round to the square of the mean.
+            return self.variance();
+        }
+        let mean = self.layer(limit, attachment);
+        self.layer_second_moment(limit, attachment) - mean * mean
     }
 }
 

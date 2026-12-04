@@ -78,14 +78,23 @@ pub trait Severity: Distribution {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
         }
-        if limit <= 0.0 {
+        if limit <= 0.0 || attachment == f64::INFINITY {
             return 0.0;
         }
         let a = attachment.max(0.0);
-        if limit == f64::INFINITY
-            && (self.third_moment() == Some(f64::INFINITY) || self.mean().is_infinite())
-        {
-            return f64::INFINITY;
+        if limit == f64::INFINITY {
+            let third = self.third_moment();
+            if third == Some(f64::INFINITY) || self.mean().is_infinite() {
+                return f64::INFINITY;
+            }
+            // A ground-up layer pays the positive part of a shifted loss.
+            if a == 0.0
+                && let Some(raw) = third
+                && raw.is_finite()
+                && self.quantile(0.0).is_ok_and(|lower| lower >= 0.0)
+            {
+                return raw;
+            }
         }
         // Beyond the support the integrand is zero. The width is clamped
         // directly: `(a + limit) - a` drops a limit below `ulp(a)`.
