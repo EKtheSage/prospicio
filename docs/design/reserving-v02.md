@@ -6485,14 +6485,15 @@ incurred residuals of one draw come from the same cell.
      reserves by origin and in total, paid and incurred, which the fit
      reproduces within 5 per paid origin (16 against 19 on 2002, the
      largest gap 4.6 on 2008's 1318) and 1.1 on incurred; totals 16193
-     against 16192 and 17092 against 17092. The gaps are the last link's
-     sigma, not rounding (#1275 follow-up, `reserving_munich_lloyds.rs`): R
+     against 16192 and 17092 against 17092. The #1275 follow-up
+     (`reserving_munich_lloyds.rs`) varies the terminal sigmas. R
      ChainLadder with `est.sigmaP = est.sigmaI = 0.1` (the `lloyds` rows of
      `reference/reserving_munich_terminal_sigma_r.csv`) rounds to the
      printed column at every origin and in both totals, paid 16191.75 and
      incurred 17092.32; R's log-linear and Mack arms are prospicio's to
      round-off, and the default, log-linear, rounds seven paid origins off
-     the column and gives a paid total of 16193.08.
+     the column and gives a paid total of 16193.08. The rounded Table 8
+     estimates do not identify the authors' exact terminal sigmas.
    - **The last link's sigma against R** (`scripts/reserving_munich_terminal_sigma_r.R`,
      `reference/reserving_munich_terminal_sigma_r.csv`, R 4.5.3 and
      ChainLadder 0.2.21, item 9): `est.sigma = "Mack"` and R's default
@@ -6562,10 +6563,10 @@ incurred residuals of one draw come from the same cell.
    - Reproducibility by seed, the completed triangles' statuses, ordering
      and last cells, every process, and the errors.
 9. **What does not match the paper's bootstrap columns.** The paper's
-   printed means and prediction errors (Tables 3, 4, 8 and 9, 10,000
-   simulations each) are not reproduced within Monte Carlo error, and
-   these rows are therefore not reference values. What is and is not
-   established:
+   printed means and prediction errors in Tables 3, 4, 8 and 9 differ from
+   the replication results. Page 131 reports 10,000 simulations for Example 1.
+   The paper gives no draw count for Lloyd's, so the Monte Carlo uncertainty
+   of its published Lloyd's estimates is unknown.
    - **The point columns are reproduced.** Lloyd's Table 8 within 5 by
      prospicio's default and to the unit at every origin by R's last sigma
      of 0.1 (item 8). Quarg and Mack's Table 3 MCL column, paid 6846 and
@@ -6576,8 +6577,8 @@ incurred residuals of one draw come from the same cell.
      gives 6596.497 and 7194.513, and prospicio's default (log-linear,
      which R replaces by Mack's rule on this data) 6918.531 and 7182.824;
      the rhos, lambdas and other sigmas are the same under all three.
-     prospicio has no fixed sigma, so the paper's convention cannot be set
-     on `MunichBootstrap`; it is not added here.
+     The public `MunichBootstrap` offers log-linear interpolation and Mack's
+     rule for its terminal sigmas.
    - **Its effect on the bootstrap** (a wrapper around the numpy port, not
      kept in the repository; Quarg and Mack's data, normal process, 100,000
      simulations, the last link's sigma held at the convention's value in
@@ -6623,8 +6624,8 @@ incurred residuals of one draw come from the same cell.
      column the multi-step machinery without the correction matches, and
      the paid gap appears only with the correction; the incurred column
      misses without the correction too (below). At fixed parameters the
-     correction narrows the process spread (the fit's parameters: total
-     paid 2077 without, 1885 with it), and resampling widens it again
+     conditional standard deviation of the total paid reserve falls from
+     2077 to 1885 when the correction is applied. Resampling widens the spread
      (youngest paid 1796, 1965 with `lambda*` fixed at the fit's, 2049 as
      built). Fixing `sigma*`,
      `rho*` or `lambda*` at the fit's, or using the fit's sigma for the
@@ -6634,22 +6635,21 @@ incurred residuals of one draw come from the same cell.
      the first column") and its process details; its chain ladder incurred
      column (Table 9, 1963 and 2305 against the oracle's 2328 and 2512) is
      not reproduced under either reserve definition either. Nothing was
-     tuned to the published values. A variance at the fit's fixed
-     parameters (the 1885 above) is conditional on one convention's fit and
-     is no lower bound for a full bootstrap under another convention.
+     tuned to the published values. The conditional SD of 1885 describes
+     this fixed fit only. It gives no lower bound for the SD of a full
+     bootstrap under a different convention.
    - **The rerunnable Lloyd's diagnostic** (#1275 follow-up, opt-in, not in
      CI): `cargo test --release -p prospicio-validation --test validation
      reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`
      (`LLOYDS_RUNS`, default 100, and `LLOYDS_SIMS`, default 10,000; about
      16 s). It fits the public `MunichBootstrap` at its defaults (log-linear,
-     normal process; the paper's fixed 0.1 cannot be set) with seeds 1000 to
+     normal process) with random streams numbered 1000 to
      1099, and the chain ladder controls as the same bootstrap on two copies
      of paid and of incurred (both lambdas 0; the reserve less that column's
      latest, which shifts the mean only). The statistic is each run's
-     standard deviation of the simulated reserve; reported are the mean over
-     runs, the between-run standard deviation (the scale on which one
-     printed 10,000-simulation run should scatter) and the Monte Carlo error
-     of the mean (between-run SD / 10). On origin 2009 (`i = 9`), 2010 (`i =
+     standard deviation of the simulated reserve. We report its mean over
+     runs, the between-run SD for our 10,000-draw runs, and the Monte Carlo
+     standard error of our mean (between-run SD / 10). On origin 2009 (`i = 9`), 2010 (`i =
      10`) and the total, against Table 9 as printed:
      MCL paid 572.75 (4.24), 2046.08 (16.10), 2188.25 (19.28) against 573,
      1762, 1911; MCL incurred 601.51 (4.80), 2117.70 (16.29), 2279.87
@@ -6665,10 +6665,9 @@ incurred residuals of one draw come from the same cell.
      reserves) fits neither reserve definition. Mean reserves against Table
      8's Bootstrap column: paid 3740.87, 9887.94, 16378.69 against 3758,
      9874, 16451; incurred 3815.61, 9993.55, 17290.08 against 3811, 9962,
-     17218 (between-run SDs about 6, 18 and 20). Not established: whether
-     the paper's bootstrap used the 0.1 last sigma its Table 8 point column
-     implies; the numpy port's 1% effect of that convention was measured on
-     Quarg and Mack's data, not on the Lloyd's.
+     17218 (between-run SDs about 6, 18 and 20). The authors' bootstrap
+     terminal sigmas are unknown. The numpy port's 1% effect for fixed
+     terminal sigmas of 0.1 was measured on Quarg and Mack's data.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the

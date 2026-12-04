@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Liu and Verrall (2010), the bootstrap of the Munich chain ladder, and its Lloyd's example
-description: "Liu and Verrall's Section 4.2 bootstrap of the Munich chain ladder (residual quadruples at a link's start, bias factor sqrt((n-j)/(n-j-1)), lambda from the drawn residuals, rho re-estimated over the drawn cells, Normal process); the Lloyd's paid and incurred triangles of Tables 6 and 7 and the Munich point reserves of Table 8, which prospicio reproduces, and of Table 3, which R's Munich chain ladder with a last sigma of 0.1 gives; exact predictive moments on small triangles by enumeration; flat links and the residual process; the bootstrap means and prediction errors of Tables 3, 4, 8 and 9, which no reading of the paper reproduced within Monte Carlo error; and the uncentred bootstrap's upward bias (#1275, #1283)."
+description: "Liu and Verrall's Section 4.2 bootstrap of the Munich chain ladder (residual quadruples at a link's start, bias factor sqrt((n-j)/(n-j-1)), lambda from the drawn residuals, rho re-estimated over the drawn cells, Normal process); the Lloyd's paid and incurred triangles of Tables 6 and 7 and the rounded Munich point reserves in Tables 3 and 8, reproduced by R ChainLadder with both terminal sigmas fixed at 0.1; exact predictive moments on small triangles by enumeration; flat links and the residual process; the bootstrap means and prediction errors of Tables 3, 4, 8 and 9, which differ from the replication results; and the uncentred bootstrap's upward bias (#1275, #1283)."
 resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
@@ -52,16 +52,15 @@ lambda to 1e-13[^tests][^design].
 and incurred claims, ten annual origins to 120 months; they are
 `validation/data/lloyds_liu_verrall.csv` (origins 2001 to 2010 for 1 to 10).
 On them the Munich chain ladder with log-linear sigma (prospicio's and
-chainladder-python's default) gives Table 8's MCL point column: paid 16193
+chainladder-python's default) gives a rounded paid total of 16193
 against 16192 and incurred (ultimate less latest paid) 17092 against 17092,
 each origin within 5 on paid (16 against 19 on 2002, 1322.6 against 1318 on
-2008) and 1.1 on incurred[^tests]. The gaps are the last link's sigma: R
-ChainLadder 0.2.21 with `est.sigmaP = est.sigmaI = 0.1` rounds to the
+2008) and 1.1 on incurred[^tests]. R ChainLadder 0.2.21 with `est.sigmaP = est.sigmaI = 0.1` rounds to the
 printed column at every origin and in both totals (paid 16191.75, incurred
 17092.32), where log-linear gives 16193.08 and rounds seven paid origins
 off it; R's log-linear and Mack arms equal prospicio's to round-off on this
-data, with no fallback warning[^lloyds]. So Table 8's point column, like
-Table 3's, is the fixed 0.1 convention.
+data, with no fallback warning[^lloyds]. The printed precision of Table 8
+leaves the authors' terminal sigmas undetermined.
 
 **Quarg and Mack's point column is R's with a last sigma of 0.1.** On
 `validation/data/mcl.csv` the paper's Table 3 MCL column, paid 6846 and
@@ -86,9 +85,10 @@ being linear in the first step's pair[^enum]. prospicio's simulation
 matches both within Monte Carlo error. This settles the parameter step and
 a two-step recursion, not the paper's tables.
 
-**The bootstrap columns are not reproduced within Monte Carlo error.** A
-400,000-simulation run of the numpy port[^port] against the paper's
-10,000-simulation tables: Lloyd's total means 16382 and 17294 against 16451
+**Bootstrap means and prediction errors.** The paper specifies 10,000 draws
+for Example 1 (p. 131). It gives no draw count for Lloyd's, so its published
+Monte Carlo uncertainty is unknown. A run of 400,000 simulations of the
+numpy port[^port] gave Lloyd's total means of 16382 and 17294 against 16451
 and 17218 (within 0.5%), the prediction errors of origins 2004 to 2009 within
 about 6%, but the total prediction errors 2191 and 2283 against 1911 and 1994
 and the youngest origin's 2052 against 1762; on Quarg and Mack's data the

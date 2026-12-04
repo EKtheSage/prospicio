@@ -21,7 +21,8 @@
 //!   ```
 //!
 //!   `LLOYDS_RUNS` sets the number of independent runs (default 100) and
-//!   `LLOYDS_SIMS` the draws per run (default 10,000, the paper's).
+//!   `LLOYDS_SIMS` the draws per run (default 10,000). The paper reports a draw count
+//!   for Example 1 (p. 131) and leaves the Lloyd's count unspecified.
 
 use prospicio_prob::Distribution;
 use prospicio_reserving::{
