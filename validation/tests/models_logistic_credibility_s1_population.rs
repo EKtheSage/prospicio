@@ -1,0 +1,176 @@
+//! The population target of the Poisson logistic-credibility fit on S1 of
+//! Morris (2026), Appendix F, as `models_logistic_credibility_families.rs`
+//! codes it (#1235).
+//!
+//! `validation/scripts/logistic_credibility_s1_population.py` integrates the
+//! expected Poisson score over S1's lognormal risk, its exposure, history and
+//! entry rules (quadrature, with a gamma control under which rolling
+//! Bühlmann-Straub is exact, and a 40-million-account Monte Carlo check) and
+//! writes its root to `validation/reference/logistic_credibility_s1_population.csv`:
+//! `a* + ln K = 0.0162`, `b* - 1 = -0.0101`, not `(0, 0)`. The tests below tie
+//! that root to this crate's fitter, which the script re-implements by hand:
+//! the fit of one large S1 panel lies within three of its own sandwich standard
+//! errors of the root. The tolerance was fixed before the run. At these panel
+//! sizes the root and `(-ln K, 1)` are both within that band, so neither test
+//! can tell them apart; the script's Monte Carlo does (the expected score at
+//! `(-ln K, 1)` is about twelve of its standard errors from zero).
+
+use prospicio_core::StreamRng;
+use prospicio_glm::logistic_credibility::{
+    Complement, ExperienceInput, ExperiencePanel, ExperiencePanelOptions, LikelihoodFamily,
+    LogisticCredibility,
+};
+use prospicio_validation::reference;
+
+fn normal(rng: &mut StreamRng) -> f64 {
+    let (u1, u2) = (rng.next_open01(), rng.next_open01());
+    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
+fn poisson(rng: &mut StreamRng, mean: f64) -> f64 {
+    let u = rng.next_open01();
+    let mut k = 0.0;
+    let mut p = (-mean).exp();
+    let mut cdf = p;
+    while u > cdf && k < 10_000.0 {
+        k += 1.0;
+        p *= mean / k;
+        cdf += p;
+    }
+    k
+}
+
+const MU0: f64 = 0.2;
+const SIGMA_B: f64 = 0.25;
+
+/// S1 with `n` accounts, in the draw order of the families test's simulator.
+fn s1_panel(seed: u64, n: usize) -> ExperiencePanel {
+    let mut rng = StreamRng::new(seed, 0);
+    let (mut accounts, mut periods, mut exposure, mut counts, mut is_train) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for a in 0..n {
+        let base = 1.5 + 0.9 * normal(&mut rng);
+        let u = -0.5 * SIGMA_B * SIGMA_B + SIGMA_B * normal(&mut rng);
+        let entry = 3 + (rng.next_open01() * 5.0) as i64;
+        for t in entry..=8 {
+            let e = (base + 0.15 * normal(&mut rng)).exp();
+            let n = poisson(&mut rng, MU0 * e * u.exp());
+            accounts.push(format!("A{a}"));
+            periods.push(t);
+            exposure.push(e);
+            counts.push(n);
+            is_train.push(t < 8);
+        }
+    }
+    ExperiencePanel::new(
+        &accounts,
+        &periods,
+        &exposure,
+        &counts,
+        ExperienceInput::Count,
+        &is_train,
+        ExperiencePanelOptions::new().max_lags(7),
+    )
+    .unwrap()
+}
+
+fn population_root() -> (f64, f64) {
+    let cases = reference("logistic_credibility_s1_population.csv");
+    let get = |q: &str, arg: &str| {
+        cases
+            .iter()
+            .find(|c| c.get("case") == "lognormal" && c.get("quantity") == q && c.get("arg") == arg)
+            .and_then(|c| c.number("expected"))
+            .unwrap_or_else(|| panic!("no lognormal {q} {arg}"))
+    };
+    (get("root", "a"), get("root", "b"))
+}
+
+/// Fits S1 with `n` accounts and returns the raw `(a, b)` and their
+/// account-clustered sandwich standard errors.
+fn fit_s1(seed: u64, n: usize) -> ((f64, f64), (f64, f64)) {
+    let panel = s1_panel(seed, n);
+    let fit = LogisticCredibility::new()
+        .family(LikelihoodFamily::Poisson)
+        .complement(Complement::Fixed(vec![MU0; panel.n_rows()]))
+        .fit(&panel)
+        .unwrap();
+    assert!(fit.converged(), "gradient norm {}", fit.gradient_norm());
+    let (a, b) = fit.raw_z_coefficients().unwrap();
+    // `a_raw = a - b m / s` and `b_raw = b / s` on the standardised scale.
+    let scale = panel.standardization().log_lookback_exposure;
+    let (m, s) = (scale.mean, scale.sd);
+    let p = fit.params().len();
+    let v = fit.covariance();
+    let (vaa, vab, vbb) = (v[0], v[1], v[p + 1]);
+    let r = m / s;
+    let se_a = (vaa - 2.0 * r * vab + r * r * vbb).sqrt();
+    let se_b = vbb.sqrt() / s;
+    ((a, b), (se_a, se_b))
+}
+
+#[test]
+fn logistic_credibility_s1_population_reference_holds_its_controls() {
+    let cases = reference("logistic_credibility_s1_population.csv");
+    let value = |case: &str, q: &str, arg: &str| {
+        cases
+            .iter()
+            .find(|c| c.get("case") == case && c.get("quantity") == q && c.get("arg") == arg)
+            .and_then(|c| c.number("expected"))
+            .unwrap_or_else(|| panic!("no {case} {q} {arg}"))
+    };
+    let ln_k = (1.0 / (MU0 * ((SIGMA_B * SIGMA_B).exp() - 1.0))).ln();
+    assert!((value("s1", "ln_k", "") - ln_k).abs() < 1e-12);
+    // The gamma control recovers rolling B-S exactly; the lognormal root does not.
+    for arg in ["a", "b"] {
+        assert!(value("gamma", "root_minus_target", arg).abs() < 1e-9);
+        assert!(value("gamma", "score_at_target", arg).abs() < 1e-12);
+    }
+    let (a, b) = population_root();
+    assert!((a + ln_k - value("lognormal", "root_minus_target", "a")).abs() < 1e-12);
+    assert!((b - 1.0 - value("lognormal", "root_minus_target", "b")).abs() < 1e-12);
+    // The Monte Carlo score: at the root within three standard errors of zero,
+    // at the target more than five away.
+    for arg in ["a", "b"] {
+        let se_r = value("lognormal_mc", "score_at_root_se", arg);
+        let se_t = value("lognormal_mc", "score_at_target_se", arg);
+        assert!(value("lognormal_mc", "score_at_root", arg).abs() < 3.0 * se_r);
+        assert!(value("lognormal_mc", "score_at_target", arg).abs() > 5.0 * se_t);
+    }
+}
+
+#[test]
+fn logistic_credibility_poisson_s1_large_panel_is_near_the_population_root() {
+    // Pre-registered: one S1 panel of 20,000 accounts (seed 1235); the raw
+    // coefficients each within three sandwich standard errors of the
+    // population root. Neither this nor the target can be excluded at this
+    // size (the root's gap to the target is about 0.15 of a standard error).
+    let (root_a, root_b) = population_root();
+    let ((a, b), (se_a, se_b)) = fit_s1(1235, 20_000);
+    eprintln!(
+        "S1 at 20,000 accounts: a = {a:.5} (se {se_a:.5}, root {root_a:.5}), b = {b:.5} (se {se_b:.5}, root {root_b:.5})"
+    );
+    assert!((a - root_a).abs() < 3.0 * se_a, "raw intercept {a}");
+    assert!((b - root_b).abs() < 3.0 * se_b, "raw slope {b}");
+}
+
+#[test]
+#[ignore = "about a million accounts; run in release by hand"]
+fn logistic_credibility_poisson_s1_million_accounts() {
+    // Pre-registered as the 20,000-account test above, at 1,000,000 accounts
+    // (seed 1235); reported in units of the fit's own standard errors from the
+    // root and from the target.
+    let (root_a, root_b) = population_root();
+    let ln_k = (1.0 / (MU0 * ((SIGMA_B * SIGMA_B).exp() - 1.0))).ln();
+    let ((a, b), (se_a, se_b)) = fit_s1(1235, 1_000_000);
+    eprintln!(
+        "S1 at 1,000,000 accounts: a = {a:.5} (se {se_a:.5}), b = {b:.5} (se {se_b:.5}); \
+         from the root {:.2} and {:.2} SE, from the target {:.2} and {:.2} SE",
+        (a - root_a) / se_a,
+        (b - root_b) / se_b,
+        (a + ln_k) / se_a,
+        (b - 1.0) / se_b
+    );
+    assert!((a - root_a).abs() < 3.0 * se_a, "raw intercept {a}");
+    assert!((b - root_b).abs() < 3.0 * se_b, "raw slope {b}");
+}
