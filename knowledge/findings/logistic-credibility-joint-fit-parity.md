@@ -18,6 +18,9 @@ sources:
   - id: test
     resource: ../validation/tests/models_logistic_credibility_fit.rs
     title: Nesting, the likelihood-ratio refusals and S1 (run in CI) and the ignored Commercial Auto parity, Table 13 and Table 10 tests
+  - id: rows
+    resource: ../validation/tests/models_logistic_credibility_comauto_rows.rs
+    title: Row-level prediction parity of the scalar and continuous fits with the port's gitignored fit_rows.csv (ignored in CI)
 ---
 
 # What was found
@@ -32,6 +35,15 @@ sources:
   (tercile `λ` at `ω` = 1, 0.57, 0), parameters within `5e-3`. At the companion
   code's parameters the two log-likelihoods agree to `1e-9`
   relative.[^script][^test]
+* **Row-level predictions.** For the scalar and continuous cases the port's
+  relative rate on each of the 672 evaluated rows (480 training, 192 held
+  out; 1998 to 2000 are history only), keyed by company code, accident year
+  and split, matches this crate's components at the port's parameters to
+  `1.6e-15`, and this crate's own fit through `predict` to `6.1e-6` (scalar)
+  and `2.9e-4` (continuous, its decay slope on the bound -5 in both fits),
+  within a `5e-3` tolerance fixed before the run. A one-year key shift and a
+  case swap miss by 0.52 or more. The rows stay in the gitignored
+  `fit_rows.csv`.[^rows]
 * **Table 13.** At `ω = 1`: `b_Z = -0.0818`, mean `Z` by tercile `0.672`,
   `0.654`, `0.633`, held-out wMSE `8.0908e-3`, calibration slopes `1.474` and
   `1.058` on the absolute scale; at `ω = 0.57`: `b_Z = -0.289`, `Z` `0.747`,
@@ -71,7 +83,10 @@ sources:
   and `|a + ln K| < 1`; `b` runs from 0.79 to 2.03. The positive-count rates
   are a selected sample, inflated most at small exposure, so the gamma on
   them does not estimate the unconditional Poisson coefficients; that
-  recovery is #1235's Poisson fit.[^paper][^test]
+  recovery is #1235's Poisson fit. For v0.6.0, the gamma fit is validated
+  against the positive-count population intercept of −5.52616 and slope of
+  1.22980. The original 2-of-8 result remains a published diagnostic
+  ([S1 gamma population](logistic-credibility-s1-gamma-population.md)).[^paper][^test]
 * **High-exposure sanity check.** With exposure log-mean 4.5 instead, entry
   in years 1 to 5 and no holdout, zero counts are rare and the raw slope
   lies in [0.888, 1.098] and `a + ln K` in [-0.669, 0.550] over seeds 1 to 8;
@@ -174,3 +189,4 @@ sources:
 [^repo]: `jakem87/logistic-credibility` inspected 2026-12-02.
 [^script]: `validation/scripts/logistic_credibility_fit_comauto.py`, run 2026-12-02 on the extract with sha256 `6ea2023f...`.
 [^test]: `validation/tests/models_logistic_credibility_fit.rs`, run 2026-12-02 with `--ignored` on Windows.
+[^rows]: `validation/tests/models_logistic_credibility_comauto_rows.rs` (ignored in CI; runtime extract and `fit_rows.csv`), run 2026-12-04 on Windows in release.

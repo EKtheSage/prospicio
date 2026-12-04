@@ -726,7 +726,9 @@ what it is aiming for by v1.0.
   Logistic credibility joint gamma fit by maximum likelihood or MAP,
   with sandwich errors, likelihood-ratio tests, exact rolling
   Bühlmann–Straub nesting, memory measures and new-account prediction
-  (Rust, Python and R, #1234).
+  (Rust, Python and R, #1234). The v0.6.0 S1 gamma validation uses the
+  positive-count population intercept of −5.52616 and slope of 1.22980.
+  Two of eight panels met both original Bühlmann–Straub tolerances.
   Logistic credibility gamma, Tweedie, Poisson and negative-binomial
   likelihoods, dispersion by exposure, plug-in predictive intervals and
   held-out coverage, and profile-likelihood intervals; the Tweedie
