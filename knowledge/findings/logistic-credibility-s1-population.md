@@ -87,9 +87,13 @@ sources:
     that size counts independent accounts, the joint squared distances
     under the estimated population covariance are 1.1 from the root and
     4.0 from the target, both within the two-parameter 95% reference ellipse.
-  * This does not explain the 21 of 50 seeds that meet the per-seed
-    thresholds. Most of the per-seed scatter comes from noise, and the
-    population gap adds little to it.[^script][^test]
+  * For v0.6.0 the maintainer accepted approximate S1 population recovery
+    for the all-count Poisson fit (#1235). The population slope was 0.98987,
+    and the original checks on the mean coefficients across 50 simulated
+    panels passed. Only 21 panels met both individual tolerances against
+    the original target of 40. The release retains that miss as a diagnostic.
+    The population displacement is small relative to variation across
+    individual panels.[^script][^test]
 * **The fitter.**
   * The fitted rate of every training row of a 20,000-account S1 panel
     matches the formula the script integrates within 1e-12:
