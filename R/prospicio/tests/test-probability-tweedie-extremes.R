@@ -1,6 +1,6 @@
 # The Tweedie distribution where its Poisson-gamma mixture is extreme
 # (issue #1235): gamma shapes near 2e12, subnormal totals, severity shapes
-# near 1e9 and parameters whose sums cannot be resolved. Reference values
+# near 1e9 and parameters whose sums are not computed. Reference values
 # from validation/scripts/tweedie_extremes.py (mpmath, no prospicio).
 
 source("R/prospicio/tests/helper.R")
@@ -40,3 +40,18 @@ y <- tweedie(1, 1e-17, 1.0000000000001)
 near(variance(y), 1e-17, 1e-14)
 stopifnot(is.nan(cdf(y, 1)))
 expect_error_like(quantile(y, 0.5), "double precision")
+
+# Severity shape 1e7 (part 4, 90-digit sums).
+y <- tweedie(1, 1e-9, 1.0000001)
+want <- c(4.4425777126742918, 9.4426943851851995, -10.556072404672399)
+got <- vapply(c(0.9999, 1, 1.0002), function(x) log_density(y, x), 0)
+stopifnot(all(abs(got - want) <= 1e-6 + 1e-12 * abs(want)))
+
+# Gamma shapes near 1e30: the density is not determined by the doubles
+# (a 90-digit sum gives +19.80 at 1; the old value was -1621.8), so NaN;
+# the distribution's boundaries stay exact.
+y <- tweedie(1, 1e-18, 1.0000000000001)
+stopifnot(is.nan(log_density(y, 1)))
+stopifnot(cdf(y, Inf) == 1, survival(y, Inf) == 0)
+stopifnot(layer(y, Inf, 0) == 1, layer(y, 0, 2) == 0)
+near(layer_variance(y, Inf, 0), 1e-18, 1e-14)

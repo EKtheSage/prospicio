@@ -1,6 +1,6 @@
 """The Tweedie distribution where its Poisson-gamma mixture is extreme
 (#1235): gamma shapes near 2e12, subnormal totals, severity shapes near 1e9
-and parameters whose sums cannot be resolved. Reference values come from
+and parameters whose sums are not computed. Reference values come from
 validation/scripts/tweedie_extremes.py (mpmath, no prospicio)."""
 
 import math
@@ -60,3 +60,26 @@ def test_unresolvable_parameters_keep_their_moments():
     assert math.isnan(y.cdf(1.0))
     with pytest.raises(Exception, match="double precision"):
         y.quantile(0.5)
+
+
+@pytest.mark.parametrize(
+    ("x", "want"),
+    [(0.9999, 4.4425777126742918), (1.0, 9.4426943851851995), (1.0002, -10.556072404672399)],
+)
+def test_density_near_power_1(x, want):
+    # Severity shape 1e7 (part 4, 90-digit sums).
+    got = Tweedie(1.0, 1e-9, 1.0000001).ln_pdf(x)
+    assert got == pytest.approx(want, abs=1e-6 + 1e-12 * abs(want))
+
+
+def test_density_not_determined_by_the_doubles_is_nan():
+    # Gamma shapes near 1e30: the 90-digit sum from these doubles is
+    # +19.80 at y = 1, and the old value was -1621.8. Distribution
+    # boundaries stay exact.
+    y = Tweedie(1.0, 1e-18, 1.0000000000001)
+    assert math.isnan(y.ln_pdf(1.0))
+    assert y.cdf(math.inf) == 1.0
+    assert y.survival(math.inf) == 0.0
+    assert y.layer(math.inf, 0.0) == 1.0
+    assert y.layer_variance(math.inf, 0.0) == pytest.approx(1e-18, rel=1e-14)
+    assert y.layer(0.0, 2.0) == 0.0

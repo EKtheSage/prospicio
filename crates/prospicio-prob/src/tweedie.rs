@@ -60,20 +60,35 @@ use crate::severity::Severity;
 ///   a grid above it, and returns `E[N | Y = y] - λ` with it for scores.
 ///   The gamma density's Poisson mean `y / θ` enters through its log, so a
 ///   subnormal `y` keeps its density.
-/// - Every mean, dispersion and power in range constructs, as before. Where
-///   the sums cannot be resolved ([`Tweedie::unresolved`] gives the reason:
-///   an infinite `λ`; no exact grid fine enough, as beyond `λ ≈ 1e30`; or
-///   more than ten million terms, with severities so nearly degenerate that
-///   `s` is small while `λ` is large), the distribution function, survival
-///   function and layer moments are NaN and the quantile is an error; the
-///   moments and the point mass are unaffected.
+/// - Every mean, dispersion and power in range constructs, as before,
+///   provided the derived gamma scale `θ = φ (p-1) μ^(p-1)` and shape
+///   `α` are positive finite doubles (`θ` can underflow to 0 or overflow;
+///   [`Tweedie::new`] is then an error).
+/// - Where the Poisson-weighted sums are not computed
+///   ([`Tweedie::unresolved`] gives the reason: an infinite `λ`; no exact
+///   grid fine enough, as beyond `λ ≈ 1e30`; or more than the chosen budget
+///   of ten million terms, with severities so nearly degenerate that `s` is
+///   small while `λ` is large), the distribution function, survival
+///   function and layer moments are NaN and the quantile is an error. The
+///   budget is a cost limit, not a mathematical one: at mean 1, dispersion
+///   `1e-11`, power `1 + 1e-9` a window of ±12 Poisson standard deviations
+///   holds 7,589,469 counts and omits a mass of at most `1.08e-31`, but the
+///   grid's `80 √λ / h` exceeds the budget. The moments, the point mass
+///   and the values fixed by the boundaries stay exact there: `F(+∞) = 1`,
+///   `S(+∞) = 0`, an empty layer (limit 0, or attachment `+∞`) is 0, and an
+///   unlimited layer from 0 or below has the mean, the second moment
+///   `μ² + φμ^p`, the variance `φμ^p` and the third moment.
 /// - The density has its own limit, checked at each `y`: it is NaN (with
 ///   a NaN claim excess) where its terms are not determined by the double
-///   parameters, as when the gamma shapes `nα` near the peak exceed about
-///   `1e17` (rounding `θ` in its last bit then moves `y / θ` by a
-///   noticeable part of a standard deviation), or no exact grid fits the
-///   peak's width ([`Tweedie::ln_pdf_with_claim_excess`]). A fit's
-///   log-likelihood is then NaN rather than a finite value.
+///   parameters, as when the gamma shapes `nα` near the peak are so large
+///   that rounding `θ` in its last bit moves `y / θ` by a noticeable part
+///   of a standard deviation (at mean 1, dispersion `1e-18`, power
+///   `1 + 1e-13` the shapes reach `1e30`), or no exact grid fits the
+///   peak's width ([`Tweedie::ln_pdf_with_claim_excess`]). This limit is
+///   separate from [`Tweedie::unresolved`]: a density can be NaN where the
+///   distribution function is not, and the reverse. A fit's log-likelihood
+///   and score are then NaN, and a fit with no finite starting objective
+///   is an error, rather than a finite value.
 ///
 /// Each conditional gamma distribution function is
 /// `prospicio_math::special::gamma_inc`, which above shape `1e4` uses
@@ -131,6 +146,14 @@ pub struct Tweedie {
 impl Tweedie {
     /// Tweedie with mean `μ > 0`, dispersion `φ > 0` and power `p` in
     /// `(1, 2)`.
+    ///
+    /// # Errors
+    ///
+    /// When a parameter is out of range, or the derived gamma severity is
+    /// not representable: shape `α = (2-p)/(p-1)` and scale
+    /// `θ = φ (p-1) μ^(p-1)` must be positive finite doubles (a tiny `φ (p-1)`
+    /// can round `θ` to 0). Parameters whose sums are not computed still
+    /// construct ([`Tweedie::unresolved`]).
     pub fn new(mean: f64, dispersion: f64, power: f64) -> Result<Self> {
         positive("mean", mean)?;
         positive("dispersion", dispersion)?;
@@ -153,19 +176,22 @@ impl Tweedie {
         })
     }
 
-    /// Why the Poisson-weighted sums cannot be resolved for these
-    /// parameters, or `None` when they can. When they cannot, the
+    /// Why the Poisson-weighted sums are not computed for these
+    /// parameters, or `None` when they are. When they are not, the
     /// distribution function, survival function and layer moments are NaN
-    /// and the quantile is an error carrying this reason; the moments and
-    /// the point mass are unaffected, and the density is checked on its own
+    /// and the quantile is an error carrying this reason; the moments, the
+    /// point mass and the boundary values (`F(+∞)`, empty layers and
+    /// unlimited ground-up layers) are exact, and the density is checked on its own
     /// at each point ([`Tweedie::ln_pdf_with_claim_excess`]). It happens only for
     /// Poisson means `λ` above `1e6`:
     ///
     /// - `λ` is infinite in double precision;
-    /// - the sums would need more than ten million terms: the gamma
-    ///   severities are so nearly degenerate (shape `α` near `λ`) that the
-    ///   terms change over less than a claim, or over so few that the
-    ///   grid's `80 √λ / h` terms exceed the limit;
+    /// - the sums would take more than the chosen budget of ten million
+    ///   terms: the gamma severities are so nearly degenerate (shape `α`
+    ///   near `λ`) that the terms change over less than a claim, or over so
+    ///   few that the grid's `80 √λ / h` terms exceed it. This is a cost
+    ///   limit, not an impossibility (at mean 1, dispersion `1e-11`, power
+    ///   `1 + 1e-9`, ±12 standard deviations hold 7,589,469 counts);
     /// - no grid of claim counts fine enough for the terms (step at most a
     ///   third of the scale over which they change) is exact in double
     ///   precision about `λ`, as for a Poisson mean beyond about `1e30`.
@@ -728,7 +754,7 @@ impl Tweedie {
         if 80.0 * lambda.sqrt() / h > MAX_TERMS as f64 {
             return Err(
                 "the gamma severities are so nearly degenerate for this Poisson mean that the sums over the \
-                        claim count would need more than ten million terms",
+                        claim count would take more than the budget of ten million terms",
             );
         }
         Ok(h)

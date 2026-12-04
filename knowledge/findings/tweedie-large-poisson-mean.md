@@ -90,9 +90,34 @@ sources:
   `λ = 10¹⁷`, not `10²⁸`). They construct again; `Tweedie::unresolved`
   names the reason and the distribution functions are NaN there. Letting
   the grid step coarsen to `s / 3` (error `exp(-2π² 9)`) moves the
-  exactness limit from `λ ≈ 10²⁸` to about `10³⁰`.[^unit]
+  exactness limit from `λ ≈ 10²⁸` to about `10³⁰`. The cap of ten million
+  terms is a chosen computational budget, not an impossibility: at mean 1,
+  dispersion `10⁻¹¹`, power `1 + 10⁻⁹` a window of ±12 Poisson standard
+  deviations holds 7,589,469 counts and omits at most `1.08·10⁻³¹`, while
+  the grid rule asks for `2.5·10⁷`. Construction still needs the derived
+  gamma scale `θ = φ (p-1) μ^(p-1)` to be a positive finite double. The
+  boundary values (`F(+∞) = 1`, empty layers 0, unlimited ground-up layer
+  moments from the mean and variance) stay exact where the sums are not
+  computed.[^unit]
+* **The density near power 1.** The density has a limit of its own,
+  separate from `Tweedie::unresolved`. At mean 1, dispersion `10⁻¹⁸`, power
+  `1 + 10⁻¹³` the gamma shapes at the peak reach `10³⁰`, and a change of
+  `θ` in its last bit moves `y / θ` by about a standard deviation, so the
+  double parameters do not determine the density: a 90-digit sum from those
+  doubles gives 19.804327303741738 at `y = 1` (18.653034757244716 at
+  dispersion `10⁻¹⁷`), where prospicio had returned -1621.8 (18.6516),
+  because the peak search stopped after a number of steps proportional to
+  `n` and fell back on Laplace's approximation. The density is now NaN
+  there, checked by the rounding `4ε(|nα - y/θ| + 5√(nα))` of the centre
+  term against `10⁻⁶ + 10⁻¹² |ln f|`; at power `1 + 10⁻⁷`, dispersion
+  `10⁻⁹` and at power `1 + 10⁻¹³`, dispersion 0.5 it matches the sums to
+  within that, its gamma terms carrying the fused multiply-add remainders
+  of `nα` and `y / θ`.[^edges] The GLM dispersion score's drift
+  `y/θ - αλ`, two numbers near `10¹⁶` at power `1 + 10⁻⁷`, is taken by
+  fused multiply-add from the distribution's own rounded parameters: it had
+  been 4.25 against a difference quotient of 4.50.[^unit]
 
 [^script]: `validation/scripts/tweedie_large_lambda.py`, run 2026-12-03 (`uv run`), parts 1 to 3.
 [^unit]: `crates/prospicio-prob/src/tweedie.rs` unit tests, run 2026-12-03 in debug and release on Windows.
 [^public]: `validation/tests/models_logistic_credibility_profile.rs`, run 2026-12-03 in release on Windows.
-[^edges]: `validation/scripts/tweedie_extremes.py`, parts 1 and 2, run 2026-12-03 (`uv run`).
+[^edges]: `validation/scripts/tweedie_extremes.py`, parts 1, 2 and 4, run 2026-12-03 (`uv run`).
