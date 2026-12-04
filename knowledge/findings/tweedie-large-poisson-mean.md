@@ -152,8 +152,16 @@ sources:
   so the significand carries an error bound, and a value within it of a
   midpoint is decided exactly: with every power a multiple of `1/s`, `s` up
   to 64, product and midpoint raised to the power `s` are compared as
-  integers. 104 adjacent-mean cases from exact rational arithmetic and ten
-  normal-range ties `(k²)^1.5 = k³` agree.[^unit]
+  integers. In the normal range the bound (about `2ε`) exceeds half a unit
+  in the last place, so more than one midpoint can be in reach (mean
+  `f64::from_bits(0x49384f03e93ff9f5)`, dispersion 9 smallest subnormals,
+  power 1.515625: scale bits `…fe6` from the cell's own midpoint, exact
+  `…fe7`); the double is found by walking from the estimate while the
+  exact product lies beyond a neighbouring midpoint. A product with
+  exponent below -1076 is zero. 104 adjacent-mean cases from exact
+  rational arithmetic, ten normal-range ties `(k²)^1.5 = k³` and 90
+  held-out scales and variances (walk started up to six doubles away)
+  agree.[^unit]
   The score is ill-conditioned there in its inputs: one unit
   in the last place of `y` moves it by about `ε y/θ` (0 and 5.71 either side
   of `y = 3.5` at power `1 + 2⁻⁵²`).[^edges]

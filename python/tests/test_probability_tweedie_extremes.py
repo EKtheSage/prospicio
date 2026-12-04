@@ -4,6 +4,7 @@ and parameters whose sums are not computed. Reference values come from
 validation/scripts/tweedie_extremes.py (mpmath, no prospicio)."""
 
 import math
+import struct
 
 import pytest
 from scipy import special
@@ -143,3 +144,22 @@ def test_gamma_scale_rounds_once_at_subnormal_midpoints(phi_units, power, mid, w
                 Tweedie(mean, phi_units * u, power)
         else:
             assert Tweedie(mean, phi_units * u, power).severity.scale == units * u
+
+
+def _double(bits):
+    return struct.unpack("<d", struct.pack("<Q", bits))[0]
+
+
+def _bits(x):
+    return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+
+def test_products_beyond_the_next_midpoint_round_to_the_exact_nearest():
+    # p - 1 = 33/64: the double-double value lies more than one midpoint
+    # from the exact product, which settles the double (exact rational
+    # arithmetic).
+    y = Tweedie(_double(0x49384F03E93FF9F5), _double(9), 1.515625)
+    assert _bits(y.severity.scale) == 0x01BC999D82C41FE7
+    # A held-out variance, phi^1 mu^p with p = 1.734375 (100-digit mpmath).
+    y = Tweedie(_double(0x047E0E209BF04FC0), _double(0x7C9AD04B1B855328), 1.734375)
+    assert _bits(y.variance()) == 0x1582588A180400A9

@@ -93,3 +93,14 @@ for (case in list(list(1, 1.5, 1, c(0, 0, 1)), list(3, 1.5, 1, c(1, 2, 2)), list
     }
   }
 }
+
+# Products more than one midpoint from their double-double value: p - 1 =
+# 33/64 for the scale, and a held-out variance (exact rational arithmetic and
+# 100-digit mpmath).
+from_bits <- function(hex) {
+  readBin(as.raw(strtoi(substring(hex, seq(1, 15, 2), seq(2, 16, 2)), 16L)), "double", n = 1, size = 8, endian = "big")
+}
+y <- tweedie(from_bits("49384f03e93ff9f5"), 9 * u, 1.515625)
+stopifnot(y@severity@scale == from_bits("01bc999d82c41fe7"))
+y <- tweedie(from_bits("047e0e209bf04fc0"), from_bits("7c9ad04b1b855328"), 1.734375)
+stopifnot(variance(y) == from_bits("1582588a180400a9"))

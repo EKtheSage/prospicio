@@ -75,7 +75,12 @@
   mean near the subnormal range is now rounded once, to nearest with ties
   to even, deciding a value at or near a rounding midpoint by an exact
   integer comparison where every power has a small binary denominator
-  (as p - 1 = 0.5 or 0.25): a scale of exactly half the smallest subnormal
+  (as p - 1 = 0.5 or 0.25), stepping past further midpoints where the
+  computed value is more than one away (mean bits 0x49384f03e93ff9f5,
+  dispersion 9 smallest subnormals, power 1.515625 now gives scale bits
+  0x01bc999d82c41fe7, one unit higher than before); the same rounding
+  applies to the variance and third moment, and a product far below the
+  smallest subnormal is zero. A scale of exactly half the smallest subnormal
   is refused, one just above it is the smallest subnormal, and at
   dispersion 2^-1074, power 1.5, mean 225 the scale of 7.5 units rounds to
   8. Rust
