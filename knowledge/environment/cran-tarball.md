@@ -218,18 +218,21 @@ and `Makevars.win` both using cargo and rustc 1.98.1 from
 
 The three platforms in [run 47310416501](https://github.com/EKtheSage/prospicio/actions/runs/47310416501)
 checked the same 19,132,219-byte `prospicio_0.5.0.tar.gz` under R 4.6.2.
-The run used the merge of #1288 (PR head `22d7d770`), including the
-Bayesian logistic credibility bindings. The package sources and build
+The run tested merge commit `22e1d5bf` for #1288 (PR head `22d7d770`).
+Its tree matches the landed merge `4e7cfcf3` and includes the Bayesian
+logistic credibility bindings. The package sources and build
 inputs match `main` at `bf45bc93`. A second build checked reproducibility
 of the vendored crate archive.
 
 Each runner executed `R CMD check --as-cran --timings --no-manual`.
 Cargo ran offline with an empty `CARGO_HOME`, and both Rust tools began
 off PATH. Linux additionally ran the check in a network namespace with
-network access disabled. The runs exercised the shipped tests and examples,
-including `\donttest` examples. The check configuration skips the PDF
-manual and remote incoming checks and permits missing suggested packages.
-All three recorded zero errors or warnings.
+network access disabled. Each platform ran the ordinary example pass and a
+second pass with `--run-donttest`. The tarball included 23 test files and
+`helper.R`. Packaging excluded 86 slow or checkout-dependent test files
+and skipped vignette building. The checks omitted the PDF manual and
+remote incoming checks and permitted missing suggested packages.
+All three platforms recorded zero errors and zero warnings.
 
 - Linux: 2 NOTEs, the tarball's size and the clock.
 - macOS: 1 NOTE, the size.
