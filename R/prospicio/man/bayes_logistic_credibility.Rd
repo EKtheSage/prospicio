@@ -131,7 +131,11 @@ every sampled parameter but the log shapes needs one.}
 
 \item{fixed_complement}{Complement per panel row for \code{complement = "fixed"}.}
 
-\item{seed}{Seed of the predictive simulation.}
+\item{n_starts}{Number of starts of the MAP fit the chains start from.}
+
+\item{seed}{In \code{bayes_logistic_credibility()}, the seed of the MAP fit's
+uniform starts (as in \code{\link[=logistic_credibility]{logistic_credibility()}}); in the predictive
+functions, the seed of the simulation.}
 
 \item{tolerance, max_iterations}{Convergence tolerance and Newton iterations
 per start.}

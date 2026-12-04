@@ -66,6 +66,13 @@ def test_the_paper_preset_is_listing_2_with_the_paper_sampler():
         "max_depth": 10,
     }
     assert "weight_exponent=1" in repr(b.model)
+    # Listing 2: tercile decay and the listing_2 priors, so its MAP fit is
+    # the one of that model built by hand.
+    by_hand = LogisticCredibility(decay_features="bands", priors="listing_2").fit(panel())
+    paper_map = b.model.fit(panel())
+    assert paper_map.names == by_hand.names
+    assert paper_map.params == by_hand.params
+    assert paper_map.log_prior == by_hand.log_prior != 0.0
     assert "BayesLogisticCredibility" in repr(b)
 
 
@@ -159,7 +166,8 @@ def test_loo_and_comparison(fit):
     ll = fit.log_likelihood
     rows = fit.estimation_rows
     assert len(ll) == 600 and all(len(r) == len(rows) for r in ll)
-    assert rows[0] == ("A", 2001) or rows[0][0] == "A"
+    # The training rows with positive exposure, in panel order.
+    assert rows == [(a, p) for a, p, t in zip(ACCOUNTS, PERIODS, IS_TRAIN) if t]
     loo = fit.loo()
     assert len(loo.pointwise) == len(rows)
     assert loo.elpd == pytest.approx(sum(loo.pointwise))

@@ -429,6 +429,8 @@ fn bayes_logistic_credibility_comauto_matches_morris_2026() {
     near_paper("alpha upper", a.upper, -0.121, 0.0005, 0.0042);
     near_paper("beta lower", b.lower, 0.072, 0.0005, 0.0022);
     near_paper("beta upper", b.upper, 0.180, 0.0005, 0.0017);
+    // The paper prints the Small band's upper end as 0.9, one decimal,
+    // so its half-unit is 0.05.
     for (band, lo, hi, h_hi, sd_lo, sd_hi) in [
         ("Small", 0.27, 0.9, 0.05, 0.0058, 0.0057),
         ("Mid", 0.44, 0.98, 0.005, 0.0153, 0.0015),

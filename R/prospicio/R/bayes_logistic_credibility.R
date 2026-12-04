@@ -45,6 +45,7 @@ NULL
 #'   every sampled parameter but the log shapes needs one.
 #' @param chains,tune,draws Chains, warm-up draws per chain and kept draws
 #'   per chain.
+#' @param n_starts Number of starts of the MAP fit the chains start from.
 #' @param sampler_seed Seed of the sampler; a fit replays from it.
 #' @param target_accept Target mean acceptance rate of the step-size
 #'   adaptation.
@@ -58,7 +59,9 @@ NULL
 #' @param level Nominal coverage of the equal-tailed intervals.
 #' @param q Probability of the conservative rate, in `(0, 1)`.
 #' @param n_sims Number of simulations of the predictive.
-#' @param seed Seed of the predictive simulation.
+#' @param seed In `bayes_logistic_credibility()`, the seed of the MAP fit's
+#'   uniform starts (as in [logistic_credibility()]); in the predictive
+#'   functions, the seed of the simulation.
 #' @returns `bayes_logistic_credibility()`: a list of class
 #'   `bayes_logistic_credibility_fit` with `names`, `free_names` (the sampled
 #'   parameters), `posterior_mean` (every parameter, fixed ones at their

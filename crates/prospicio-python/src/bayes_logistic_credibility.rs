@@ -120,7 +120,7 @@ fn comparison_dict<'py>(py: Python<'py>, c: &LooComparison) -> PyResult<Bound<'p
 /// >>> ratio = [0.6 + 0.02 * a + 0.05 * (((a * 7 + t * 3) % 5) - 2)
 /// ...          for a in range(12) for t in range(6)]
 /// >>> train = [t < 5 for a in range(12) for t in range(6)]
-/// >>> panel = ExperiencePanel(acc, per, expo, ratio, "ratio", train, max_lags=3)
+/// >>> panel = ExperiencePanel(acc, per, expo, ratio, train, max_lags=3)
 /// >>> spec = BayesLogisticCredibility(
 /// ...     LogisticCredibility(priors="listing_2"), chains=2, tune=200, draws=200, seed=1)
 /// >>> fit = spec.fit(panel)

@@ -41,6 +41,7 @@ use prospicio_glm::logistic_credibility::{
     LogisticCredibilityPosterior, LogisticCredibilityPriors, PredictiveCoverage,
     PredictiveIntervals,
 };
+use prospicio_prob::risk::quantile_type1_sorted;
 use prospicio_prob::{
     Counting, Distribution, Gamma, KeyValue, NegativeBinomial, Poisson, PredictiveDistribution,
     Provenance, Tweedie,
@@ -803,12 +804,13 @@ impl BayesLogisticCredibilityFit {
                 }
                 outcomes.sort_by(f64::total_cmp);
                 // A count's interval ends are counts: the inverse of the
-                // empirical distribution function (type 1), not type 7's
+                // empirical distribution function (type 1, with R's
+                // four-ulp fuzz, so `(1 - 0.95) / 2 * 4000`, which rounds
+                // to just above 100, takes the 100th value), not type 7's
                 // interpolation.
                 let q = |p: f64| {
                     if family.is_count() {
-                        let k = ((p * s as f64).ceil() as usize).clamp(1, s);
-                        outcomes[k - 1]
+                        quantile_type1_sorted(&outcomes, p).unwrap_or(f64::NAN)
                     } else {
                         sorted_quantile_presorted(&outcomes, p)
                     }
@@ -929,10 +931,20 @@ impl BayesLogisticCredibilityFit {
     }
 
     /// The PSIS-LOO comparison of this fit with `other` (the paper's ELPD
-    /// difference over its standard error). Both fits must have the same
-    /// estimation rows, matched by account and period, and the same case
-    /// weights, so the pointwise terms are the same pseudo-likelihood's.
+    /// difference over its standard error). Both fits must score the same
+    /// outcome (the ratio's density for the gamma and Tweedie, the count's
+    /// probability for the count families; the two differ by the Jacobian
+    /// `ln(E m_t)` of each row), have the same estimation rows, matched by
+    /// account and period, and the same case weights, so the pointwise
+    /// terms are the same pseudo-likelihood's.
     pub fn compare(&self, other: &Self) -> Result<LooComparison> {
+        if self.model.family.is_count() != other.model.family.is_count() {
+            return Err(Error::Data(format!(
+                "a {} fit and a {} fit score different outcomes (a count's probability against                  the ratio's density); LOO compares fits of the same outcome",
+                self.model.family.name(),
+                other.model.family.name()
+            )));
+        }
         let order = |f: &Self| {
             let mut idx: Vec<usize> = (0..f.n_obs).collect();
             idx.sort_by(|&a, &b| f.estimation[a].cmp(&f.estimation[b]));
@@ -1321,6 +1333,7 @@ mod tests {
         .unwrap();
         let mut priors = LogisticCredibilityPriors::listing_2();
         priors.complement_intercept = Some(NormalPrior::new(-1.0, 1.0));
+        let mut fits = Vec::new();
         for family in [
             LikelihoodFamily::Poisson,
             LikelihoodFamily::NegativeBinomial,
@@ -1332,12 +1345,31 @@ mod tests {
                 .sampler(small())
                 .fit(&p)
                 .unwrap();
-            let iv = fit.predictive_intervals(&p, 0.9, 1, None).unwrap();
-            assert_eq!(iv.target, "count");
-            for i in 0..p.n_rows() {
-                assert_eq!(iv.lower[i], iv.lower[i].round());
-                assert!(iv.lower[i] <= iv.upper[i]);
+            for level in [0.9, 0.95] {
+                let iv = fit.predictive_intervals(&p, level, 1, None).unwrap();
+                assert_eq!(iv.target, "count");
+                for i in 0..p.n_rows() {
+                    assert_eq!(iv.lower[i], iv.lower[i].round());
+                    assert_eq!(iv.upper[i], iv.upper[i].round());
+                    assert!(iv.lower[i] <= iv.upper[i]);
+                }
             }
+            fits.push(fit);
         }
+        // Two count families score the same outcome; a Tweedie on the
+        // ratio at unit weights (ω = 0) has the same rows and weights but
+        // scores the ratio's density, so LOO refuses to compare them.
+        assert!(fits[0].compare(&fits[1]).is_ok());
+        let tweedie = BayesLogisticCredibility::new(
+            LogisticCredibility::new()
+                .family(LikelihoodFamily::Tweedie { power: 1.5 })
+                .weight_exponent(0.0)
+                .priors(priors),
+        )
+        .sampler(small())
+        .fit(&p)
+        .unwrap();
+        let err = tweedie.compare(&fits[0]).unwrap_err().to_string();
+        assert!(err.contains("different outcomes"), "{err}");
     }
 }
