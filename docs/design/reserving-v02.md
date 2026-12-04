@@ -6484,9 +6484,15 @@ incurred residuals of one draw come from the same cell.
      (`data/lloyds_liu_verrall.csv`, Tables 6 and 7): the Munich point
      reserves by origin and in total, paid and incurred, which the fit
      reproduces within 5 per paid origin (16 against 19 on 2002, the
-     largest gap 4.6 on 2008's 1318; rounding of the paper's factors is the
-     likeliest cause) and 1.1 on incurred; totals 16193 against 16192 and
-     17092 against 17092.
+     largest gap 4.6 on 2008's 1318) and 1.1 on incurred; totals 16193
+     against 16192 and 17092 against 17092. The gaps are the last link's
+     sigma, not rounding (#1275 follow-up, `reserving_munich_lloyds.rs`): R
+     ChainLadder with `est.sigmaP = est.sigmaI = 0.1` (the `lloyds` rows of
+     `reference/reserving_munich_terminal_sigma_r.csv`) rounds to the
+     printed column at every origin and in both totals, paid 16191.75 and
+     incurred 17092.32; R's log-linear and Mack arms are prospicio's to
+     round-off, and the default, log-linear, rounds seven paid origins off
+     the column and gives a paid total of 16193.08.
    - **The last link's sigma against R** (`scripts/reserving_munich_terminal_sigma_r.R`,
      `reference/reserving_munich_terminal_sigma_r.csv`, R 4.5.3 and
      ChainLadder 0.2.21, item 9): `est.sigma = "Mack"` and R's default
@@ -6560,8 +6566,9 @@ incurred residuals of one draw come from the same cell.
    simulations each) are not reproduced within Monte Carlo error, and
    these rows are therefore not reference values. What is and is not
    established:
-   - **The point columns are reproduced.** Lloyd's Table 8 by prospicio's
-     default (item 8). Quarg and Mack's Table 3 MCL column, paid 6846 and
+   - **The point columns are reproduced.** Lloyd's Table 8 within 5 by
+     prospicio's default and to the unit at every origin by R's last sigma
+     of 0.1 (item 8). Quarg and Mack's Table 3 MCL column, paid 6846 and
      incurred 7163, is R ChainLadder's `MunichChainLadder(MCLpaid,
      MCLincurred, est.sigmaP = 0.1, est.sigmaI = 0.1)`, the example of its
      help page: 6846.320 and 7162.567. An earlier version of this item said
@@ -6627,7 +6634,41 @@ incurred residuals of one draw come from the same cell.
      the first column") and its process details; its chain ladder incurred
      column (Table 9, 1963 and 2305 against the oracle's 2328 and 2512) is
      not reproduced under either reserve definition either. Nothing was
-     tuned to the published values.
+     tuned to the published values. A variance at the fit's fixed
+     parameters (the 1885 above) is conditional on one convention's fit and
+     is no lower bound for a full bootstrap under another convention.
+   - **The rerunnable Lloyd's diagnostic** (#1275 follow-up, opt-in, not in
+     CI): `cargo test --release -p prospicio-validation --test validation
+     reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`
+     (`LLOYDS_RUNS`, default 100, and `LLOYDS_SIMS`, default 10,000; about
+     16 s). It fits the public `MunichBootstrap` at its defaults (log-linear,
+     normal process; the paper's fixed 0.1 cannot be set) with seeds 1000 to
+     1099, and the chain ladder controls as the same bootstrap on two copies
+     of paid and of incurred (both lambdas 0; the reserve less that column's
+     latest, which shifts the mean only). The statistic is each run's
+     standard deviation of the simulated reserve; reported are the mean over
+     runs, the between-run standard deviation (the scale on which one
+     printed 10,000-simulation run should scatter) and the Monte Carlo error
+     of the mean (between-run SD / 10). On origin 2009 (`i = 9`), 2010 (`i =
+     10`) and the total, against Table 9 as printed:
+     MCL paid 572.75 (4.24), 2046.08 (16.10), 2188.25 (19.28) against 573,
+     1762, 1911; MCL incurred 601.51 (4.80), 2117.70 (16.29), 2279.87
+     (20.09) against 592, 1818, 1994; CL paid 979.68 (6.65), 1926.49
+     (14.84), 2282.66 (18.18) against 987, 1940, 2277; CL incurred 625.14
+     (4.75), 2325.40 (18.33), 2519.34 (18.24) against 973, 1963, 2305. The
+     chain ladder paid control matches the printed column within about one
+     between-run SD on all three; the Munich youngest origin and totals are
+     14 to 18 between-run SDs above it, while 2009 is within 2. The printed CL
+     incurred column is unconfirmed as labelled: its 2009 value (973) is
+     73 between-run SDs from the control and close to the CL paid one (987),
+     and Table 8's CL incurred column (0 on origin 1, near the CL paid
+     reserves) fits neither reserve definition. Mean reserves against Table
+     8's Bootstrap column: paid 3740.87, 9887.94, 16378.69 against 3758,
+     9874, 16451; incurred 3815.61, 9993.55, 17290.08 against 3811, 9962,
+     17218 (between-run SDs about 6, 18 and 20). Not established: whether
+     the paper's bootstrap used the 0.1 last sigma its Table 8 point column
+     implies; the numpy port's 1% effect of that convention was measured on
+     Quarg and Mack's data, not on the Lloyd's.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
