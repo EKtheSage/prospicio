@@ -11,10 +11,12 @@
 //! that root to this crate's fitter, which the script re-implements by hand:
 //! every training row's fitted rate is the formula the script integrates, and
 //! the fit of one large S1 panel lies within three of its own sandwich standard
-//! errors of the root. The tolerance was fixed before the run. At these panel
-//! sizes the root and `(-ln K, 1)` are both within that band, so neither test
-//! can tell them apart; the script's Monte Carlo does (the expected score at
-//! `(-ln K, 1)` is about twelve of its standard errors from zero).
+//! errors of the root in each coordinate. The tolerance was fixed before the
+//! run. Both coefficient pairs meet those marginal bounds. The optional
+//! million-account fit also reports joint distances using its covariance and
+//! shares its first 20,000 accounts with the smaller fit. The independent
+//! simulation measures the expected score at `(-ln K, 1)` about twelve Monte
+//! Carlo standard errors from zero in each coordinate.
 
 use prospicio_core::StreamRng;
 use prospicio_glm::logistic_credibility::{

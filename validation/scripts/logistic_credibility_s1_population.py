@@ -35,8 +35,9 @@ score of a row with history is
 with `m = mu0 E[theta | C, E~]`, `r = mu0 + z (C / E~ - mu0)`. Rows without
 history (the entry year) have `Z = 0` and add nothing. `p` and `m` come from
 adaptive Gauss-Hermite quadrature in `ln theta` centred at each posterior
-mode, summed exactly over `C` (truncated at a 1e-16 Poisson tail of the 9-sd
-risk); the exposure design is a grid in `ln E~` with the density of
+mode. We sum over a finite count range selected using Poisson tail
+probabilities at log risks nine standard deviations from their mean.
+The exposure design is a grid in `ln E~` with the density of
 `B + ln S_h`, `S_h` a sum of `h` lognormal noise factors (tensor
 Gauss-Hermite), weighted by the share of rows with `h` earlier years
 (4/5, 3/5, 2/5, 1/5 per account) and by `E[E | B] = exp(B + 0.15^2 / 2)`.
