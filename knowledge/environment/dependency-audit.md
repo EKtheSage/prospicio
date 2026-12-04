@@ -51,6 +51,10 @@ were not encountered), while CI's action counts them all: to reproduce
 CI, run with a copy of `deny.toml` that sets `unmaintained = "all"`
 under `[advisories]` (`cargo deny --config <copy> check`).
 
+The optional reserving `io` feature uses Calamine to read Excel triangles.
+Calamine 0.39.0 fixes a denial of service affecting earlier XLS, XLSB and
+ODS parsers. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0628.html)
+
 Installing the tool takes about four minutes in a cloud session
 (`cargo install cargo-deny --locked`); CI uses
 `EmbarkStudios/cargo-deny-action@v2` instead.

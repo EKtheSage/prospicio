@@ -61,7 +61,7 @@ arrow-schema = { version = "60.1.0", default-features = false }
 # Reading triangles from files (prospicio-reserving's `io` feature,
 # docs/design/triangle.md decision 6). Pure Rust and optional, so the WASM
 # scope and the default build do not compile them.
-calamine = { version = "0.38.0", default-features = false }
+calamine = { version = "0.39.0", default-features = false }
 csv = "1.4.0"
 libm = "0.2.16"
 # Linear programs in prospicio-pricing (reference fits). Pure Rust simplex, no

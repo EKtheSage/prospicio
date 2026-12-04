@@ -25481,9 +25481,12 @@ class LogisticCredibility:
     with ``logit(λ) = d · x`` and a fixed or log-linear complement, blended
     arithmetically ``(1 - Z) μ + Z f`` or geometrically ``μ**(1 - Z) f**Z``
     (the same decayed rate ``f``, floored at ``1e-8`` before its logarithm),
-    as the mean of an exposure-weighted gamma likelihood with one
-    ``log_shape``. Case weights are
-    ``E**weight_exponent`` normalised to mean 1 on the training rows. Without
+    as the mean of a likelihood: by default an exposure-weighted gamma with
+    one ``log_shape``, otherwise a Tweedie of given power, a Poisson or a
+    negative binomial (``family``), with constant dispersion or
+    ``log_shape = φ0 + φ1 ln E`` (``dispersion``). Case weights of the gamma
+    and Tweedie are ``E**weight_exponent`` normalised to mean 1 on the
+    training rows; count rows have weight 1. Without
     priors the fit is maximum likelihood; with priors it is the posterior mode
     (MAP). Rolling Bühlmann-Straub is nested (``decay_features=None``, a flat
     complement and the B-S slope), so restricted fits give likelihood-ratio
@@ -25492,6 +25495,20 @@ class LogisticCredibility:
     
     Parameters
     ----------
+    family : {"gamma", "tweedie", "poisson", "negative_binomial"}, default "gamma"
+        Likelihood of the response. The gamma and Tweedie model the panel's
+        response (a loss ratio or rate) with mean ``rate``; the Poisson and
+        negative binomial model the claim counts of a panel built with
+        ``input="count"``, with mean ``E * rate``.
+    power : float, optional
+        The Tweedie's variance power, ``1 < p < 2``; required for
+        ``family="tweedie"`` and refused otherwise. Its ``log_shape`` is
+        ``-ln φ``, the gamma's log shape at ``p = 2``.
+    dispersion : {"constant", "by_exposure"}, default "constant"
+        ``"by_exposure"`` adds ``log_shape.log_exposure``, the slope ``φ1`` of
+        the log shape on the raw ``ln E`` (``log_shape`` is then the log shape
+        at the training mean of ``ln E``); ``φ1 = 1`` is the Bühlmann-Straub
+        variance ``Var ∝ 1 / E``. Not for the Poisson.
     blend : {"arithmetic", "geometric"}, default "arithmetic"
     complement : {"loglinear", "fixed"}, default "loglinear"
         ``"fixed"`` takes the complement per row from ``fixed_complement`` in
@@ -25509,12 +25526,14 @@ class LogisticCredibility:
         ``log_account_mean_exposure``, ``band:<label>``; ``"intercept"`` adds
         the intercept.
     weight_exponent : float, default 1.0
-        ``ω`` in the case weights ``E**ω / mean(E**ω)``.
+        ``ω`` in the case weights ``E**ω / mean(E**ω)`` of the gamma and
+        Tweedie (ignored by the count families, whose rows have weight 1).
     priors : str, dict or None, default None
         None (maximum likelihood), a preset (``"listing_2"``, ``"listing_4"``,
         ``"companion_map"``) or a dict of ``(mean, sd)`` pairs keyed by class
         (``complement_intercept``, ``complement_slope``, ``z_intercept``,
-        ``z_slope``, ``log_shape``, ``decay_level``, ``decay_slope``) or
+        ``z_slope``, ``log_shape``, ``log_shape_slope``, ``decay_level``,
+        ``decay_slope``) or
         parameter name, with an optional ``"preset"`` key to start from.
     bounds : dict, optional
         ``(lower, upper)`` by class, replacing the companion code's defaults.
@@ -25540,7 +25559,7 @@ class LogisticCredibility:
     >>> fit.names[:3]
     ['complement.intercept', 'complement.log_exposure', 'z.intercept']
     """
-    def __new__(cls, /, blend: str = "arithmetic", complement: str = "loglinear", complement_features: Sequence[str] |None = None, z_features: Sequence[str] |None = None, decay_features: str |Sequence[str] |None = ..., weight_exponent: float = 1.0, priors: Any |None = None, bounds: dict[str, tuple[float, float]] |None = None, fixed: dict[str, float] |None = None, n_starts: int = 5, seed: int = 48, tolerance: float = 1e-8, max_iterations: int = 200) -> LogisticCredibility: ...
+    def __new__(cls, /, family: str = "gamma", power: float |None = None, dispersion: str = "constant", blend: str = "arithmetic", complement: str = "loglinear", complement_features: Sequence[str] |None = None, z_features: Sequence[str] |None = None, decay_features: str |Sequence[str] |None = ..., weight_exponent: float = 1.0, priors: Any |None = None, bounds: dict[str, tuple[float, float]] |None = None, fixed: dict[str, float] |None = None, n_starts: int = 5, seed: int = 48, tolerance: float = 1e-8, max_iterations: int = 200) -> LogisticCredibility: ...
     def __repr__(self, /) -> str: ...
     def components(self, /, panel: ExperiencePanel, params: Sequence[float], fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
         """
@@ -25566,8 +25585,8 @@ class LogisticCredibility:
         """
     def log_likelihood(self, /, panel: ExperiencePanel, params: Sequence[float], fixed_complement: Incomplete |Sequence[float] |None = None) -> float:
         """
-        Weighted gamma log-likelihood on the panel's training rows at
-        ``params`` (in the order of :meth:`parameter_names`).
+        Weighted log-likelihood of the model's family on the panel's training
+        rows at ``params`` (in the order of :meth:`parameter_names`).
         """
     def parameter_names(self, /, panel: ExperiencePanel) -> list[str]:
         """
@@ -25609,22 +25628,16 @@ class LogisticCredibilityFit:
         """
         Sandwich covariance as a list of rows.
         """
-    @property
-    def fixed(self, /) -> list[bool]:
+    def coverage(self, /, panel: ExperiencePanel, rows: Sequence[bool], level: float = 0.95, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
         """
-        Whether each parameter was held fixed.
-        """
-    @property
-    def gradient_norm(self, /) -> float:
-        """
-        Largest projected-gradient component at the estimate.
+        Empirical coverage of the predictive intervals on the rows of
+        ``panel`` where ``rows`` is true (the held-out rows): a dict with
+        ``level``, ``n``, ``covered``, ``rate`` and ``bands`` (a list of
+        dicts with ``band``, ``n``, ``covered`` and ``rate`` by exposure
+        band). A row is covered when ``lower <= observed <= upper``.
         """
     @property
-    def iterations(self, /) -> int:
-        """
-        Newton iterations of the best start.
-        """
-    def likelihood_ratio_test(self, /, restricted: LogisticCredibilityFit) -> dict:
+    def dispersion_coefficients(self, /) -> tuple[float, float] |None:
         """
         Likelihood-ratio test against a restricted fit of a nested model on
         the same estimation rows: a dict with ``statistic``, ``df``,
@@ -25654,7 +25667,25 @@ class LogisticCredibilityFit:
         where the component acts in either fit. No decay (``λ = 1``) against a decay
         bounded above, as under the default bounds, is refused. ``weighted``
         is set when the case weights differ by more than a relative ``1e-12``.
+        ``(φ0, φ1)`` of ``log_shape = φ0 + φ1 ln E`` on the raw exposure
+        (``φ1 = 0`` under constant dispersion); None for the Poisson.
         """
+    @property
+    def fixed(self, /) -> list[bool]:
+        """
+        Whether each parameter was held fixed.
+        """
+    @property
+    def gradient_norm(self, /) -> float:
+        """
+        Largest projected-gradient component at the estimate.
+        """
+    @property
+    def iterations(self, /) -> int:
+        """
+        Newton iterations of the best start.
+        """
+    def likelihood_ratio_test(self, /, restricted: LogisticCredibilityFit) -> dict: ...
     @property
     def log_likelihood(self, /) -> float:
         """
@@ -25706,6 +25737,33 @@ class LogisticCredibilityFit:
         Components for the rows of a panel built with the training
         standardisation (``train_panel.score_new(...)``) or the training panel.
         A row without history takes ``Z = 0`` and the complement.
+        """
+    def predictive(self, /, panel: ExperiencePanel, level: float = 0.95, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
+        """
+        The predictive distribution of every row of ``panel`` at the fitted
+        parameters (the parameters taken as known) and its equal-tailed
+        interval of nominal coverage ``level``: a dict with ``level``,
+        ``target`` (``"response"`` or ``"count"``) and lists ``mean``,
+        ``shape``, ``lower``, ``upper`` and ``observed`` (NaN where a row has
+        no positive exposure or rate). A gamma interval never covers a zero
+        response; a count interval's ends are counts.
+        """
+    def predictive_quantiles(self, /, panel: ExperiencePanel, probs: Sequence[float], fixed_complement: Incomplete |Sequence[float] |None = None) -> Incomplete:
+        """
+        Quantiles of each row's predictive distribution at ``probs``: an
+        array of shape ``(n_rows, len(probs))``.
+        """
+    def profile_interval(self, /, panel: ExperiencePanel, name: str, level: float = 0.95) -> dict:
+        """
+        Profile-likelihood interval of the parameter ``name`` (typically a
+        decay parameter, whose Hessian interval fails near its bounds): the
+        values where twice the drop in the log-likelihood, maximised over the
+        other parameters, reaches the chi-square(1) quantile at ``level``. A
+        dict with ``name``, ``estimate``, ``level``, ``lower``, ``upper``,
+        ``lower_open`` and ``upper_open`` (an end at the parameter's bound,
+        not crossed), ``weighted`` (unequal case weights: approximate) and
+        ``evaluations``. ``panel`` is the training panel; refused for fits
+        with priors.
         """
     @property
     def raw_z_coefficients(self, /) -> tuple[float, float] |None:

@@ -727,8 +727,11 @@ what it is aiming for by v1.0.
   with sandwich errors, likelihood-ratio tests, exact rolling
   Bühlmann–Straub nesting, memory measures and new-account prediction
   (Rust, Python and R, #1234).
-- **Next:** logistic credibility count/Tweedie likelihoods and
-  dispersion by exposure (#1235) and NUTS fit (#1236);
+  Logistic credibility gamma, Tweedie, Poisson and negative-binomial
+  likelihoods, dispersion by exposure, plug-in predictive intervals and
+  held-out coverage, and profile-likelihood intervals; the Tweedie
+  distribution near power 2 (Rust, Python and R, #1235).
+- **Next:** logistic credibility NUTS fit (#1236);
   survival models remain parked with claim-level reserving (the user's
   decision of 2026-10-29).
 - **v1.0:** mgcv's useful part for Tweedie, Poisson and gamma.
