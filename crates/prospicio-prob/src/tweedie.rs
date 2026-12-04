@@ -1460,10 +1460,12 @@ impl ScaledProduct {
 
     /// The value rounded to the nearest double, ties to even. The grid of
     /// doubles about the value is `2⁻⁵²` of the significand in the normal
-    /// range and `2⁻¹⁰⁷⁴` below it. Where the computed value is farther from
-    /// the midpoint of its grid cell than its error bound, the side it lies
-    /// on decides; otherwise the exact product is compared with the
-    /// midpoint ([`ScaledProduct::compare_with_midpoint`]).
+    /// range and `2⁻¹⁰⁷⁴` below it. Where no rounding midpoint lies within
+    /// the error bound of the computed value, that value's rounding is the
+    /// answer; otherwise the double is found by exact comparisons with
+    /// midpoints ([`ScaledProduct::nearest_from`]), starting from that
+    /// rounding. In the normal range the bound (about `2ε`) can exceed half
+    /// a unit in the last place, so more than one midpoint can be in reach.
     fn to_f64(self) -> f64 {
         if self.exponent > 1023 {
             return f64::INFINITY;
@@ -1481,29 +1483,88 @@ impl ScaledProduct {
         }
         let (d_hi, d_lo) = two_sum((self.hi - cell * grid) - 0.5 * grid, self.lo);
         let gap = d_hi + d_lo;
-        let odd = cell % 2.0 == 1.0;
-        let up = if gap.abs() <= self.error * self.hi {
-            match self.compare_with_midpoint(cell, grid) {
-                Some(std::cmp::Ordering::Greater) => true,
-                Some(std::cmp::Ordering::Less) => false,
-                Some(std::cmp::Ordering::Equal) => odd,
-                None => gap > 0.0 || (gap == 0.0 && odd),
-            }
-        } else {
-            gap > 0.0
-        };
-        libm::scalbn((cell + f64::from(u8::from(up))) * grid, self.exponent)
+        let up = gap > 0.0 || (gap == 0.0 && cell % 2.0 == 1.0);
+        let estimate = libm::scalbn((cell + f64::from(u8::from(up))) * grid, self.exponent);
+        // Midpoints sit at gap 0 and ±grid.
+        let reach = self.error * self.hi;
+        if reach < gap.abs().min(grid - gap.abs()) {
+            return estimate;
+        }
+        self.nearest_from(estimate).unwrap_or(estimate)
     }
 
-    /// The exact product against the midpoint `(cell + ½) grid 2^exponent`,
-    /// when every power is a multiple of `1/s` for some `s` up to 64: both
-    /// sides raised to the power `s` are integers times powers of two, and
-    /// are compared as integers. `None` when a power needs a larger `s`;
-    /// then a product with a base other than a power of two is irrational
-    /// (an `s`-th root of a 53-bit integer above 1 is irrational for
-    /// `s` ≥ 64) and so never at a midpoint, and one whose bases are powers
-    /// of two is computed exactly.
-    fn compare_with_midpoint(&self, cell: f64, grid: f64) -> Option<std::cmp::Ordering> {
+    /// The double nearest the exact product, ties to even, by walking from
+    /// `start` one double at a time while the product lies beyond the
+    /// midpoint on that side ([`ScaledProduct::compare_with`]): above
+    /// `mid(d) = (d + next_up(d)) / 2`, or below `mid(next_down(d))`. A
+    /// double `d = m 2^e` (with `m` its integer significand and `e` its
+    /// binade's exponent, `-1074` below the normal range) has
+    /// `mid(d) = (2m + 1) 2^(e-1)` across binades too, and `mid(f64::MAX)`
+    /// is the overflow threshold. `None` when the powers have no common
+    /// denominator up to 64 (see [`ScaledProduct::compare_with`]).
+    fn nearest_from(&self, start: f64) -> Option<f64> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        let mut d = start.max(0.0);
+        loop {
+            if d == f64::INFINITY {
+                if self.compare_with_midpoint_above(f64::MAX)? == Less {
+                    d = f64::MAX;
+                    continue;
+                }
+                return Some(f64::INFINITY);
+            }
+            let odd = d.to_bits() % 2 == 1;
+            match self.compare_with_midpoint_above(d)? {
+                Greater => {
+                    d = d.next_up();
+                    continue;
+                }
+                Equal if odd => {
+                    d = d.next_up();
+                    continue;
+                }
+                _ => {}
+            }
+            if d > 0.0 {
+                match self.compare_with_midpoint_above(d.next_down())? {
+                    Less => {
+                        d = d.next_down();
+                        continue;
+                    }
+                    Equal if odd => {
+                        d = d.next_down();
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            return Some(d);
+        }
+    }
+
+    /// The exact product against the midpoint between `d ≥ 0` and the next
+    /// double up.
+    fn compare_with_midpoint_above(&self, d: f64) -> Option<std::cmp::Ordering> {
+        let bits = d.to_bits();
+        let biased = ((bits >> 52) & 0x7ff) as i64;
+        let fraction = bits & ((1u64 << 52) - 1);
+        let (m, e) = if biased == 0 {
+            (fraction, -1074)
+        } else {
+            (fraction | (1u64 << 52), biased - 1075)
+        };
+        self.compare_with(2 * m + 1, e - 1)
+    }
+
+    /// The exact product against `odd 2^exponent`, when every power is a
+    /// multiple of `1/s` for some `s` up to 64: both sides raised to the
+    /// power `s` are integers times powers of two, and are compared as
+    /// integers. `None` when a power needs a larger `s`; then a product
+    /// with a base other than a power of two is irrational (an `s`-th root
+    /// of a 53-bit integer above 1 is irrational for `s` ≥ 64) and so never
+    /// at a midpoint, and one whose bases are powers of two is computed
+    /// exactly.
+    fn compare_with(&self, odd: u64, exponent: i64) -> Option<std::cmp::Ordering> {
         let factors = &self.factors[..self.count];
         let mut s = 1u32;
         for &(_, power) in factors {
@@ -1514,12 +1575,12 @@ impl ScaledProduct {
         // the others'. Each side is an integer; `shift` is the power of two
         // by which the left exceeds that.
         let mut left = vec![1u64];
-        let mut right = big_pow(2 * (cell as u64) + 1, s);
-        let mut shift: i64 = 0;
+        let mut right = big_pow(odd, s);
+        let mut shift: i64 = -i64::from(s) * exponent;
         for &(base, power) in factors {
-            let (mantissa, exponent) = odd_mantissa(base);
+            let (mantissa, e) = odd_mantissa(base);
             let n = (power * f64::from(s)) as i64;
-            shift += exponent * n;
+            shift += e * n;
             let factor = big_pow(mantissa, n.unsigned_abs() as u32);
             if n > 0 {
                 left = big_mul(&left, &factor);
@@ -1527,9 +1588,6 @@ impl ScaledProduct {
                 right = big_mul(&right, &factor);
             }
         }
-        // The midpoint is (2 cell + 1) 2^(log2 grid - 1 + exponent).
-        let half_grid = i64::from(libm::frexp(grid).1) - 2 + i64::from(self.exponent);
-        shift -= i64::from(s) * half_grid;
         Some(big_cmp_shifted(&left, shift, &right))
     }
 }
@@ -2425,6 +2483,525 @@ mod tests {
         );
         let t = Tweedie::new(1e300, 5e-324, 1.5).unwrap();
         assert!((t.severity().scale() / 2.470_328_229_206_232_7e-174 - 1.0).abs() < 1e-15);
+    }
+
+    /// Held out from the implementation: (scale or variance, mean bits,
+    /// dispersion bits, power, the correctly rounded value's bits), from
+    /// 100-digit mpmath with exact rational arithmetic within 1e-60 of a
+    /// midpoint (a seeded draw of means 2⁻⁹⁰⁰ to 2¹⁰⁰⁰, subnormal and tiny
+    /// dispersions and powers 1 + r/64, kept where the plain formula's
+    /// factors or result are not normal).
+    const HELD_OUT: [(bool, u64, u64, f64, u64); 90] = [
+        (
+            true,
+            0x75bc30c46413a569,
+            0xa8f79,
+            1.515625,
+            0x19b3c02ac77cb0b2,
+        ),
+        (
+            true,
+            0x43a04a4d67f7be43,
+            0xe37e84e9428bd,
+            1.5,
+            0x1d44a1605021e9a,
+        ),
+        (
+            true,
+            0x45d12b4449e31c1b,
+            0x1cb38,
+            1.515625,
+            0xd53d2a50d31570,
+        ),
+        (true, 0x5a8ed88edfc85528, 0x550f8, 1.25, 0x47dcc6ddac678a1),
+        (
+            true,
+            0x4778616aa502e8e3,
+            0x18c59,
+            1.515625,
+            0x1ad1ba140052a0f,
+        ),
+        (true, 0x4bf6fe195e81bbcd, 0x5aa76, 1.5, 0x3eb2b0b1710f27a),
+        (
+            true,
+            0x433467db64faed85,
+            0x3e365,
+            1.734375,
+            0x4f19f24e575fc2,
+        ),
+        (true, 0x6e87c5b63a9e4176, 0x73848, 1.5, 0x1538e430d66bd960),
+        (
+            true,
+            0x69debfc9fd108bb2,
+            0xdb92b,
+            1.734375,
+            0x1cd0a3abd8d08973,
+        ),
+        (true, 0x7865e446b2761e3a, 0x582be, 1.75, 0x2848df2a31e0ab90),
+        (true, 0x280feb9c63b91419, 0x14751, 1.015625, 0x15),
+        (true, 0x5134d33916fbab1b, 0x1fae6, 1.015625, 0x9e06),
+        (
+            true,
+            0x684425268ff232fa,
+            0x2635a,
+            1.984375,
+            0x2596598109da446f,
+        ),
+        (
+            true,
+            0x3076889107bb35ca,
+            0xac403146959df0,
+            1.078125,
+            0x6fdfe7254b,
+        ),
+        (
+            true,
+            0x18e9ba8287ed0f59,
+            0x2060d3b8332a632,
+            1.078125,
+            0x80e7903a,
+        ),
+        (true, 0x2ff102632f949b20, 0x5bb29, 1.015625, 0x16f),
+        (true, 0x46865ce896691ec6, 0x162501, 1.078125, 0x20b5d18),
+        (true, 0x5824fef7c4cbe840, 0xcb275, 1.5, 0xa1491d6332f0fcd),
+        (true, 0x4d175383c0bc350c, 0x3c061, 1.75, 0x7c51df404a9eb12),
+        (
+            true,
+            0x6b7eb7b45c11180a,
+            0x2457baae56f8,
+            1.75,
+            0x20463a58dc3c3c8d,
+        ),
+        (
+            true,
+            0x54762697f8f797fe,
+            0x245c4,
+            1.984375,
+            0x12169ab3bdc7186e,
+        ),
+        (
+            true,
+            0x79b1f86a845fc3da,
+            0x8c135,
+            1.984375,
+            0x36dc89848fb7d656,
+        ),
+        (true, 0x2a03a9fcf060a829, 0x175ba4588, 1.078125, 0x3),
+        (
+            true,
+            0x560b36dc196f8be0,
+            0xc9338,
+            1.984375,
+            0x13cd362b30ab9d3c,
+        ),
+        (true, 0x5991507c8cd0c478, 0xdac0f, 1.5, 0xacc71f9051629b1),
+        (true, 0x5114f8a5d4ce7058, 0x3145e, 1.078125, 0xa6bbb2cb2),
+        (
+            true,
+            0x62b6685136f41532,
+            0x1f1290c0387,
+            1.75,
+            0x196e0060f007c2ad,
+        ),
+        (true, 0x5cfc18ce4331d1ed, 0x4c7d7, 1.5, 0xc695725c02b99a3),
+        (true, 0x48aa8a801044c726, 0x836ba, 1.75, 0x4856a838b539c55),
+        (true, 0x5df9a0cb5cd66de3, 0xbbbb6, 1.75, 0x14890f005abfccc4),
+        (true, 0x569d97753fdd428e, 0x2c254, 1.078125, 0x465c19ee263),
+        (
+            true,
+            0x52b3ecba0d1ab3f6,
+            0xc5d2,
+            1.515625,
+            0x766fe3c48adc24b,
+        ),
+        (
+            true,
+            0x7934d4dc0677e373,
+            0xfb62a,
+            1.078125,
+            0x24d9bb47eebefdb,
+        ),
+        (true, 0xb939973cb23fc6e, 0xb504688ce, 1.015625, 0x15455),
+        (
+            true,
+            0x46ca509d56f47191,
+            0xb1604,
+            1.328125,
+            0x2d1fc2f57f07a3,
+        ),
+        (true, 0x406da40895d2e7ac, 0x1e6b1, 1.734375, 0x4d74d3),
+        (
+            true,
+            0x7926b14440c60f5a,
+            0x174d1,
+            1.984375,
+            0x362a5622515f317a,
+        ),
+        (true, 0x4d1d731a8301ae83, 0x34a9b, 1.75, 0x7c6111d35db5d30),
+        (true, 0x9d6c86440df50dc, 0xbabd5, 1.015625, 0x1),
+        (
+            true,
+            0x4ae44a454381b625,
+            0xa6cf2,
+            1.734375,
+            0x60a102db988667c,
+        ),
+        (true, 0x6f69f4218d8cde48, 0x26cf7, 1.5, 0x159179d8d255cc95),
+        (true, 0x45ca74bba89d477b, 0x8b6ad, 1.328125, 0x13487d2d68734),
+        (true, 0x6f90c2e13afc9f2a, 0xd9819, 1.25, 0x9d3731ffff223b8),
+        (true, 0x6a1d9215e316f279, 0x5861f, 1.015625, 0x80f5e2),
+        (true, 0x6873139861375fd0, 0xb647e, 1.015625, 0xc75359),
+        (true, 0x335f92c699fe734c, 0xe5554, 1.078125, 0x1),
+        (true, 0x43a60562d480fd5f, 0xb5b5f, 1.25, 0x14b00de0f),
+        (true, 0x5451d9b78f027cad, 0xadd66, 1.5, 0x826f3ad33caf95a),
+        (
+            true,
+            0x65b205146615fc84,
+            0x6c2ad,
+            1.984375,
+            0x232618a87c9e10d1,
+        ),
+        (true, 0x4197d45f8aa51026, 0xf3023, 1.25, 0x17ba6e7),
+        (
+            true,
+            0x635384fe62f8af36,
+            0xf5777,
+            1.515625,
+            0x103f75ac1bba94a4,
+        ),
+        (
+            true,
+            0x72a4a3e0574b78dc,
+            0xe782afea,
+            1.5,
+            0x18173dcb90f24866,
+        ),
+        (
+            true,
+            0x5d800b2bce3c86a4,
+            0x525ed,
+            1.734375,
+            0x13a37074a5df5ff3,
+        ),
+        (
+            true,
+            0x77b5aa8f89273e26,
+            0x2ba3e,
+            1.734375,
+            0x26d4e808f97add6d,
+        ),
+        (true, 0x5a5d2154258bce16, 0xf117a, 1.75, 0x11d90cca668c45cf),
+        (
+            true,
+            0x702acd4a0b834ad4,
+            0x982f,
+            1.515625,
+            0x1692b25051cbed03,
+        ),
+        (true, 0x5fd3f4b2601a7a0e, 0x5ab27, 1.25, 0x5d0f18f7d274839),
+        (
+            true,
+            0x3eb85441d026c390,
+            0x8451b94131e2d0,
+            1.734375,
+            0x19358aa9f173,
+        ),
+        (
+            true,
+            0x7531d86f975d4dd8,
+            0xa8928,
+            1.984375,
+            0x327298edaa649ce1,
+        ),
+        (true, 0x57567bc508e8ff50, 0xf8f2e, 1.75, 0xf954cba1bbcfabe),
+        (
+            false,
+            0x47e0e209bf04fc0,
+            0x7c9ad04b1b855328,
+            1.734375,
+            0x1582588a180400a9,
+        ),
+        (
+            false,
+            0xb17b43d0a0b7786,
+            0x731cf8e20bbedf95,
+            1.984375,
+            0xa42630fcf2a5f50,
+        ),
+        (
+            false,
+            0x8bb382df9204280,
+            0x57feca4b4a4e3dc2,
+            1.25,
+            0x12fde93bb216acbe,
+        ),
+        (
+            false,
+            0x11df85c70e06d672,
+            0x5368489e671b04b6,
+            1.515625,
+            0xd977b21158afbb4,
+        ),
+        (
+            false,
+            0x9b83edb9664d83e,
+            0x58e50a7d4e88ab34,
+            1.515625,
+            0x6bac003dd1c19d4,
+        ),
+        (
+            false,
+            0x702df871ffdb4bfc,
+            0xd533366f0d9c9a2,
+            1.328125,
+            0x4d65db7bc009cd44,
+        ),
+        (
+            false,
+            0x783b0080cedca69b,
+            0xa9f7fd4474f8acc,
+            1.515625,
+            0x5ff22d49d7d1df51,
+        ),
+        (
+            false,
+            0x75d371f7b3c72d8a,
+            0xcc54cacd6fe2643,
+            1.75,
+            0x6b152fd3b8644780,
+        ),
+        (
+            false,
+            0x6de662b255188ca4,
+            0xb546e1fdaa3dc7,
+            1.25,
+            0x3a2b3978c9146ce4,
+        ),
+        (
+            false,
+            0x8e88832d11e9c25,
+            0x5fb6c109470830fe,
+            1.328125,
+            0x16a303148276dc41,
+        ),
+        (
+            false,
+            0x773847433a759fd8,
+            0x55d8eef,
+            1.328125,
+            0x47e37f4ea4001bd7,
+        ),
+        (
+            false,
+            0x1390c2ee30697a7f,
+            0x5ba86a232657b308,
+            1.515625,
+            0x18688c802b03d2dc,
+        ),
+        (
+            false,
+            0x73634b47c5c2951b,
+            0x1e2ebdc184874de,
+            1.5,
+            0x4f11b792ad2b0f3f,
+        ),
+        (
+            false,
+            0x8b9db278449bc3c,
+            0x70ca3398db836e45,
+            1.984375,
+            0x33dd1788ea21626,
+        ),
+        (
+            false,
+            0x7dfbaba97ff8f1ae,
+            0xb5ccc30976f720c,
+            1.5,
+            0x68705fa24b8dacba,
+        ),
+        (
+            false,
+            0x71bde86b8456637e,
+            0x1917ccebc70c904,
+            1.75,
+            0x58ba20e1fa2e2810,
+        ),
+        (
+            false,
+            0x784bd098beed4fa2,
+            0xb36d960b4d85568,
+            1.984375,
+            0x7b10366bc0b8d9f0,
+        ),
+        (
+            false,
+            0x103f49178f7343ce,
+            0x55c2e26179eb8a1a,
+            1.328125,
+            0x166c9225ce370ec1,
+        ),
+        (
+            false,
+            0x7392ce0703885435,
+            0x9ba78fbced37316,
+            1.984375,
+            0x7033764aac3efeb4,
+        ),
+        (
+            false,
+            0x6c2c662c5147a3f8,
+            0x1b857c5232ef9ca,
+            1.734375,
+            0x4e72f385bd1f1e58,
+        ),
+        (
+            false,
+            0x96de690ff1ec7d0,
+            0x675a8b8f28897a6a,
+            1.5,
+            0x1597f9eb59ec2bdb,
+        ),
+        (
+            false,
+            0x9b7b19bcf5b9739,
+            0x66a54ac9df91b478,
+            1.734375,
+            0x89f1055deb4c8a7,
+        ),
+        (
+            false,
+            0x77035f87ccaeafae,
+            0x4fd7f0a697a4b2b,
+            1.75,
+            0x65615536d34c9b4f,
+        ),
+        (
+            false,
+            0x751fc7ed0b3353dc,
+            0x52eda1fb4ac8c94,
+            1.984375,
+            0x6eb8c625d3361c52,
+        ),
+        (
+            false,
+            0x142de02734bfbcca,
+            0x598f4abf5f8580a4,
+            1.5,
+            0x17ec3a6aa549c7fb,
+        ),
+        (
+            false,
+            0x7de8b266e228322e,
+            0xb99757723082c7f,
+            1.75,
+            0x78102dcef30121ab,
+        ),
+        (
+            false,
+            0x5d700c9bf8abd3a,
+            0x741e39b2adee3dc4,
+            1.25,
+            0x2b80d2bef53ff495,
+        ),
+        (
+            false,
+            0x79bc6db5f1c16a11,
+            0xb75ae6cdc5d7fb3,
+            1.328125,
+            0x583a7cdfae7752b0,
+        ),
+        (
+            false,
+            0x64eac00f8c0bd9e,
+            0x7d4badfd306442c0,
+            1.25,
+            0x35428ff8461b50e7,
+        ),
+        (
+            false,
+            0x79f1533cdb452b40,
+            0x44eaf75d1adad06,
+            1.25,
+            0x4cd0f27b78f4f7e4,
+        ),
+    ];
+
+    #[test]
+    fn products_far_from_their_estimate_round_to_the_exact_nearest() {
+        // p - 1 = 33/64: the computed value lies more than one midpoint
+        // from the exact one, so comparing only its own cell's midpoint
+        // gave ...fe6 against ...fe7.
+        let t = Tweedie::new(
+            f64::from_bits(0x4938_4f03_e93f_f9f5),
+            f64::from_bits(9),
+            1.515_625,
+        )
+        .unwrap();
+        assert_eq!(t.severity().scale().to_bits(), 0x01bc_999d_82c4_1fe7);
+        for (scale, mean, phi, p, want) in HELD_OUT {
+            let (mean, phi) = (f64::from_bits(mean), f64::from_bits(phi));
+            let t = Tweedie::new(mean, phi, p).unwrap();
+            let got = if scale {
+                t.severity().scale()
+            } else {
+                t.variance()
+            };
+            assert_eq!(
+                got.to_bits(),
+                want,
+                "({mean:e}, {phi:e}, {p}) {}",
+                if scale { "scale" } else { "variance" }
+            );
+            // The exact walk from starting points up to six doubles away on
+            // either side, across several midpoints.
+            let factors: &[(f64, f64)] = if scale {
+                &[(mean, p - 1.0), (phi, 1.0), (p - 1.0, 1.0)]
+            } else {
+                &[(mean, p), (phi, 1.0)]
+            };
+            let product = ScaledProduct::of(factors);
+            let want = f64::from_bits(want);
+            let (mut below, mut above) = (want, want);
+            for _ in 0..6 {
+                below = below.next_down();
+                above = above.next_up();
+                assert_eq!(product.nearest_from(below), Some(want));
+                assert_eq!(product.nearest_from(above), Some(want));
+            }
+        }
+        // Ties: the walk from either side settles on the even neighbour.
+        let u = f64::from_bits(1);
+        for (phi_units, p, mid, want) in SCALE_MIDPOINTS {
+            let mean = mid;
+            let product =
+                ScaledProduct::of(&[(mean, p - 1.0), (phi_units * u, 1.0), (p - 1.0, 1.0)]);
+            let want = want[1] as f64 * u;
+            for k in 1..4 {
+                let start_below = f64::from_bits(want.to_bits().saturating_sub(k));
+                let start_above = f64::from_bits(want.to_bits() + k);
+                assert_eq!(
+                    product.nearest_from(start_below),
+                    Some(want),
+                    "{phi_units} {p} {mid}"
+                );
+                assert_eq!(
+                    product.nearest_from(start_above),
+                    Some(want),
+                    "{phi_units} {p} {mid}"
+                );
+            }
+        }
+        for (k, want) in CUBE_TIES {
+            let product = ScaledProduct::of(&[(k * k, 1.5)]);
+            assert_eq!(
+                product.nearest_from(want.next_down().next_down()),
+                Some(want)
+            );
+            assert_eq!(
+                product.nearest_from(want.next_up().next_up().next_up()),
+                Some(want)
+            );
+        }
     }
 
     #[test]
