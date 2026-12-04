@@ -18,12 +18,14 @@
 //!   where `x̂` is the paper's seed (48) and `s` the sd of `x̂` over seeds 1
 //!   to 10 of the same sampler (`knowledge/findings/logistic-credibility-bayes-comauto.md`
 //!   has the table). The rule was fixed before the seed run was compared
-//!   with the paper; each `s` below is from that run. One number misses:
-//!   `b_Z`, 0.0505 against the paper's 0.058 (gap 0.0075, tolerance
-//!   0.0071, every seed in [0.0498, 0.0549]); the test asserts our seed band
-//!   for it and the miss is disclosed, not absorbed. Coverage of the
-//!   scalar-decay fit is reported against Table 11, not asserted (no seed
-//!   spread was measured for it).
+//!   with the paper; each `s` below is from that first calibration, kept
+//!   as declared. Before Listing 2's `Gamma(0.01, 0.01)` prior on the shape
+//!   was added, `b_Z` missed (0.0505, gap 0.0075 against a tolerance of
+//!   0.0069); with it the designated run gives 0.0520 (gap 0.0060), met.
+//!   A ten-seed calibration of the corrected model (seeds 1 to 10 in
+//!   [0.0511, 0.0568], sd 0.0021) gives the same verdict on every number.
+//!   Coverage of the scalar-decay fit is reported against Table 11, not
+//!   asserted (no seed spread was measured for it).
 
 use std::path::{Path, PathBuf};
 
@@ -165,17 +167,26 @@ fn bayes_logistic_credibility_mode_is_the_map_fit() {
 // A one-parameter posterior against grid integration
 // ---------------------------------------------------------------------------
 
+/// The free parameter's prior, as the grid writes it out.
+#[derive(Clone, Copy)]
+enum Prior {
+    /// `N(mean, sd)` on the parameter.
+    Normal(f64, f64),
+    /// `Gamma(a, rate b)` on `e^x` (Listing 2's brms default on the shape),
+    /// on `x` with its Jacobian: `a x - b e^x` up to a constant.
+    ShapeGamma(f64, f64),
+}
+
 /// The exact log posterior of `model` (every parameter but `free` fixed at
 /// `theta`) at `x`, up to a constant: the case-weighted gamma
 /// log-likelihood written out here on the training rows with positive
-/// exposure, the rates from `components`, plus the free parameter's normal
-/// prior.
+/// exposure, the rates from `components`, plus the free parameter's prior.
 fn written_out(
     model: &LogisticCredibility,
     panel: &ExperiencePanel,
     theta: &[f64],
     free: usize,
-    prior: (f64, f64),
+    prior: Prior,
     x: f64,
 ) -> f64 {
     let mut t = theta.to_vec();
@@ -200,11 +211,16 @@ fn written_out(
             * (shape * (shape / mu).ln() + (shape - 1.0) * y.ln() - shape * y / mu
                 - ln_gamma(shape));
     }
-    let z = (x - prior.0) / prior.1;
-    ll - 0.5 * z * z
+    match prior {
+        Prior::Normal(mean, sd) => {
+            let z = (x - mean) / sd;
+            ll - 0.5 * z * z
+        }
+        Prior::ShapeGamma(a, b) => ll + a * x - b * x.exp(),
+    }
 }
 
-fn check_against_grid(panel: &ExperiencePanel, name: &str, prior: (f64, f64), seed: u64) {
+fn check_against_grid(panel: &ExperiencePanel, name: &str, prior: Prior, seed: u64) {
     let base = listing_2(Some(FeatureDesign::intercept_only()))
         .bounds(LogisticCredibilityBounds::unbounded());
     let map = base.fit(panel).unwrap();
@@ -222,13 +238,18 @@ fn check_against_grid(panel: &ExperiencePanel, name: &str, prior: (f64, f64), se
         .fit(panel)
         .unwrap();
     assert_eq!(fit.free_names(), [name]);
-    // Grid: 12 model standard errors of the full MAP fit and 10 prior
-    // standard deviations either side, whichever reaches further, in 8001
-    // points; the density must be negligible at both ends.
+    // Grid: 12 model standard errors of the full MAP fit and, for a normal
+    // prior, 10 prior standard deviations either side, whichever reaches
+    // further, in 8001 points; the density must be negligible at both ends.
     let se = map.model_standard_errors()[free];
     let centre = map.params()[free];
-    let lo = (centre - 12.0 * se).min(prior.0 - 10.0 * prior.1);
-    let hi = (centre + 12.0 * se).max(prior.0 + 10.0 * prior.1);
+    let (lo, hi) = match prior {
+        Prior::Normal(mean, sd) => (
+            (centre - 12.0 * se).min(mean - 10.0 * sd),
+            (centre + 12.0 * se).max(mean + 10.0 * sd),
+        ),
+        Prior::ShapeGamma(..) => (centre - 12.0 * se, centre + 12.0 * se),
+    };
     let m = 8001;
     let xs: Vec<f64> = (0..m)
         .map(|k| lo + (hi - lo) * k as f64 / (m - 1) as f64)
@@ -293,15 +314,19 @@ fn check_against_grid(panel: &ExperiencePanel, name: &str, prior: (f64, f64), se
 #[test]
 fn bayes_logistic_credibility_one_parameter_posterior_matches_grid_integration() {
     let panel = synthetic_panel(60, 2);
-    // The decay's logit (prior N(0, 1.5)) always; Z's slope (prior
-    // N(0.5, 0.5)) too, and both over eight seeds, in the full run.
-    check_against_grid(&panel, "decay.intercept", (0.0, 1.5), 1);
+    // The decay's logit (prior N(0, 1.5)) and the log shape (Listing 2's
+    // Gamma(0.01, 0.01) on the shape) always; Z's slope (prior
+    // N(0.5, 0.5)) too, and all three over eight seeds, in the full run.
+    let shape = Prior::ShapeGamma(0.01, 0.01);
+    check_against_grid(&panel, "decay.intercept", Prior::Normal(0.0, 1.5), 1);
+    check_against_grid(&panel, "log_shape", shape, 1);
     if full_bayes() {
         for seed in 1..=8 {
             if seed > 1 {
-                check_against_grid(&panel, "decay.intercept", (0.0, 1.5), seed);
+                check_against_grid(&panel, "decay.intercept", Prior::Normal(0.0, 1.5), seed);
+                check_against_grid(&panel, "log_shape", shape, seed);
             }
-            check_against_grid(&panel, "z.log_lookback_exposure", (0.5, 0.5), seed);
+            check_against_grid(&panel, "z.log_lookback_exposure", Prior::Normal(0.5, 0.5), seed);
         }
     }
 }
@@ -412,13 +437,9 @@ fn bayes_logistic_credibility_comauto_matches_morris_2026() {
     near_paper("alpha", m[0], -0.222, 0.0005, 0.0014);
     near_paper("beta", m[1], 0.127, 0.0005, 0.0008);
     near_paper("a_Z", m[2], 0.561, 0.0005, 0.0021);
-    // The one miss (module doc): asserted against our own seed band
-    // (mean 0.0521, sd 0.0016 over seeds 1 to 10), not the paper's 0.058.
-    eprintln!(
-        "b_Z: {:.4} against the paper's 0.058 (not met; seeds 1 to 10 in [0.0498, 0.0549])",
-        m[3]
-    );
-    assert!((m[3] - 0.0521).abs() <= 4.0 * 0.0016, "b_Z {}", m[3]);
+    // The rule's sd as first declared (0.0016); every corrected run lies
+    // below the paper's 0.058 (module doc).
+    near_paper("b_Z", m[3], 0.058, 0.0005, 0.0016);
     near_paper("lambda Small", logistic(m[5]), 0.60, 0.005, 0.0031);
     near_paper("lambda Mid", logistic(m[6]), 0.84, 0.005, 0.0027);
     near_paper("lambda Large", logistic(m[7]), 0.13, 0.005, 0.0008);

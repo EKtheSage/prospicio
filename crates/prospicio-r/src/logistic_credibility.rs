@@ -518,7 +518,13 @@ pub(crate) fn build_model(
         ));
     }
     for ((key, &mean), &sd) in prior_keys.iter().zip(prior_means).zip(prior_sds) {
-        let prior = if mean.is_nan() && sd.is_nan() {
+        let unset = mean.is_nan() && sd.is_nan();
+        if key == "log_shape_gamma" {
+            // c(shape, rate) of a gamma prior on exp(log_shape).
+            priors.set_log_shape_gamma((!unset).then_some((mean, sd)));
+            continue;
+        }
+        let prior = if unset {
             None
         } else {
             Some(NormalPrior::new(mean, sd))

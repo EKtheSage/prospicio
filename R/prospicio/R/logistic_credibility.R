@@ -465,7 +465,11 @@ signal_check <- function(panel, training_only = TRUE) {
 #'   by class (`complement_intercept`, `complement_slope`, `z_intercept`,
 #'   `z_slope`, `log_shape`, `log_shape_slope`, `decay_level`, `decay_slope`)
 #'   or parameter name,
-#'   with an optional `preset` entry to start from.
+#'   with an optional `preset` entry to start from, and `log_shape_gamma`:
+#'   `c(shape, rate)` of a gamma prior on the natural shape `exp(log_shape)`,
+#'   applied on `log_shape` with its Jacobian, in place of a normal prior
+#'   there. `"listing_2"` puts brms's default `Gamma(0.01, 0.01)` there; a
+#'   normal prior given for `log_shape` replaces it.
 #' @param bounds Optional named list of `c(lower, upper)` by class
 #'   (the classes of `priors`).
 #' @param fixed Optional named numeric vector of parameters held at values.

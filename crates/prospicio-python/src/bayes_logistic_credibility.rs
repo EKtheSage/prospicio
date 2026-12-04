@@ -98,7 +98,11 @@ fn comparison_dict<'py>(py: Python<'py>, c: &LooComparison) -> PyResult<Bound<'p
 /// ----------
 /// model : LogisticCredibility
 ///     The joint model, with priors (``priors="listing_2"`` is the
-///     paper's). Its bounds are not used.
+///     paper's). Every sampled coefficient needs a prior; the gamma's and
+///     Tweedie's ``log_shape`` may be left flat, the negative binomial's
+///     size may not (a proper prior, normal or ``log_shape_gamma``, or a
+///     fixed value). The MAP fit the chains start from must converge. Its
+///     bounds are not used.
 /// chains, tune, draws : int
 ///     Chains, warm-up and kept draws per chain (default the paper's 4,
 ///     1000 and 1000).
@@ -176,8 +180,8 @@ impl PyBayesLogisticCredibility {
 
     /// Morris (2026), Listing 2: the gamma likelihood with constant shape,
     /// a decay rate per exposure tercile, ``weight_exponent=1``, the
-    /// ``"listing_2"`` priors (none on the shape, where brms's default is
-    /// ``Gamma(0.01, 0.01)`` on it), and the paper's sampler unless the
+    /// ``"listing_2"`` priors (with brms's default ``Gamma(0.01, 0.01)`` on
+    /// the shape ``exp(log_shape)``), and the paper's sampler unless the
     /// arguments say otherwise. The panel needs three exposure bands.
     #[staticmethod]
     #[pyo3(signature = (
@@ -515,9 +519,10 @@ impl PyBayesLogisticCredibilityFit {
         Ok(PyElpd::from_loo(l))
     }
 
-    /// The PSIS-LOO comparison with ``other`` on the same estimation rows
-    /// and case weights: ``elpd_diff`` (this minus other), ``se``, ``ratio``
-    /// and ``n``.
+    /// The PSIS-LOO comparison with ``other`` on the same estimation rows,
+    /// outcomes (the scored counts or ratios, matched after aligning the
+    /// account and period keys) and case weights: ``elpd_diff`` (this minus
+    /// other), ``se``, ``ratio`` and ``n``.
     fn compare<'py>(
         &self,
         py: Python<'py>,

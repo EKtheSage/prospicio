@@ -7,10 +7,14 @@ NULL
 #' (see [logistic_credibility()]) with the No-U-Turn sampler, every chain
 #' starting at the posterior mode found by the MAP fit. The model is the same
 #' joint model without bounds (the brms model of the paper has none), so the
-#' mode is the MAP fit's. Every sampled parameter needs a proper prior except
-#' the log shapes (`log_shape`, `log_shape.log_exposure`), which take a flat
-#' one: the paper's brms fit puts its default `Gamma(0.01, 0.01)` on the
-#' shape, which moves the log shape by about `1e-3` on the paper's data. The
+#' mode is the MAP fit's, and that fit must converge (otherwise an error asks
+#' for more iterations or starts). Every sampled parameter needs a proper
+#' prior, except the gamma's and Tweedie's log shapes (`log_shape`,
+#' `log_shape.log_exposure`), which may be left flat; the negative binomial's
+#' size may not, since its likelihood tends to the Poisson's as the size grows
+#' (give it a normal prior, a `log_shape_gamma` prior or a fixed value). The
+#' `"listing_2"` preset puts brms's default `Gamma(0.01, 0.01)` prior on the
+#' shape `exp(log_shape)`, as the paper's fit does. The
 #' method and formulas are documented in the
 #' [Rust reference](https://docs.rs/prospicio-bayes/latest/prospicio_bayes/credibility/struct.BayesLogisticCredibility.html).
 #'
@@ -36,13 +40,15 @@ NULL
 #' times its log-likelihood, as brms gives it under weights; observation
 #' level, so optimistic for panel data), and
 #' `bayes_logistic_credibility_compare()` the difference of two fits' ELPD
-#' on the same estimation rows and case weights, its standard error and
-#' their ratio.
+#' on the same estimation rows, outcomes and case weights (the scored counts
+#' or ratios, matched after aligning the account and period keys), its
+#' standard error and their ratio.
 #'
 #' @inheritParams logistic_credibility
 #' @param priors A preset (`"listing_2"`, `"listing_4"`, `"companion_map"`)
-#'   or a named list of `c(mean, sd)` pairs, as for [logistic_credibility()];
-#'   every sampled parameter but the log shapes needs one.
+#'   or a named list of `c(mean, sd)` pairs, as for [logistic_credibility()]
+#'   (with `log_shape_gamma`); every sampled parameter needs one, except the
+#'   gamma's and Tweedie's log shapes.
 #' @param chains,tune,draws Chains, warm-up draws per chain and kept draws
 #'   per chain.
 #' @param n_starts Number of starts of the MAP fit the chains start from.

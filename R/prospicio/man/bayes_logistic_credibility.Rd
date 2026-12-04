@@ -124,8 +124,9 @@ exposure band), a character vector of design columns, or \code{NULL} (or
 \item{weight_exponent}{The exponent \code{omega} of the case weights.}
 
 \item{priors}{A preset (\code{"listing_2"}, \code{"listing_4"}, \code{"companion_map"})
-or a named list of \code{c(mean, sd)} pairs, as for \code{\link[=logistic_credibility]{logistic_credibility()}};
-every sampled parameter but the log shapes needs one.}
+or a named list of \code{c(mean, sd)} pairs, as for \code{\link[=logistic_credibility]{logistic_credibility()}}
+(with \code{log_shape_gamma}); every sampled parameter needs one, except the
+gamma's and Tweedie's log shapes.}
 
 \item{fixed}{Optional named numeric vector of parameters held at values.}
 
@@ -221,10 +222,14 @@ Samples the posterior of the logistic credibility model of Morris (2026)
 (see \code{\link[=logistic_credibility]{logistic_credibility()}}) with the No-U-Turn sampler, every chain
 starting at the posterior mode found by the MAP fit. The model is the same
 joint model without bounds (the brms model of the paper has none), so the
-mode is the MAP fit's. Every sampled parameter needs a proper prior except
-the log shapes (\code{log_shape}, \code{log_shape.log_exposure}), which take a flat
-one: the paper's brms fit puts its default \code{Gamma(0.01, 0.01)} on the
-shape, which moves the log shape by about \code{1e-3} on the paper's data. The
+mode is the MAP fit's, and that fit must converge (otherwise an error asks
+for more iterations or starts). Every sampled parameter needs a proper
+prior, except the gamma's and Tweedie's log shapes (\code{log_shape},
+\code{log_shape.log_exposure}), which may be left flat; the negative binomial's
+size may not, since its likelihood tends to the Poisson's as the size grows
+(give it a normal prior, a \code{log_shape_gamma} prior or a fixed value). The
+\code{"listing_2"} preset puts brms's default \code{Gamma(0.01, 0.01)} prior on the
+shape \code{exp(log_shape)}, as the paper's fit does. The
 method and formulas are documented in the
 \href{https://docs.rs/prospicio-bayes/latest/prospicio_bayes/credibility/struct.BayesLogisticCredibility.html}{Rust reference}.
 }
@@ -251,8 +256,9 @@ weighted pointwise log-likelihood (each estimation row's case weight
 times its log-likelihood, as brms gives it under weights; observation
 level, so optimistic for panel data), and
 \code{bayes_logistic_credibility_compare()} the difference of two fits' ELPD
-on the same estimation rows and case weights, its standard error and
-their ratio.
+on the same estimation rows, outcomes and case weights (the scored counts
+or ratios, matched after aligning the account and period keys), its
+standard error and their ratio.
 }
 \examples{
 accounts <- rep(c("A", "B", "C", "D", "E", "F"), each = 4)

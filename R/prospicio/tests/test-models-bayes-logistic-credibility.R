@@ -105,3 +105,68 @@ expect_error_like(
 )
 expect_error_like(bayes_logistic_credibility(panel, chains = 0), "at least one chain")
 expect_error_like(bayes_logistic_credibility_loo(fit$map), "bayes_logistic_credibility()")
+
+# A free negative binomial size needs a proper prior (the #1236 review's
+# fixture: exposure 2 + i %/% 6, counts (7 i + 2 (i %/% 6)) %% 4).
+count_panel <- function(reverse = FALSE, bump = NULL) {
+  i <- 0:53
+  a <- i %/% 6
+  counts <- (7 * i + 2 * a) %% 4
+  if (!is.null(bump)) counts[bump + 1] <- counts[bump + 1] + 1
+  o <- if (reverse) rev(seq_along(i)) else seq_along(i)
+  experience_panel(paste0("A", a)[o], (2000 + i %% 6)[o], (2 + a)[o], counts[o],
+                   is_train = (i %% 6 < 5)[o], input = "count", max_lags = 3)
+}
+small <- function(p, ...) {
+  bayes_logistic_credibility(p, chains = 2, tune = 150, draws = 150, sampler_seed = 3, ...)
+}
+cp <- count_panel()
+flat <- list(preset = "listing_2", log_shape_gamma = NULL)
+expect_error_like(small(cp, family = "negative_binomial", priors = flat),
+                  "proper prior on log_shape")
+for (args in list(
+  list(priors = c(flat, list(log_shape = c(1, 1)))),
+  list(priors = list(preset = "listing_2", log_shape_gamma = c(2, 0.5))),
+  list(priors = flat, fixed = c(log_shape = 1))
+)) {
+  f <- do.call(small, c(list(cp, family = "negative_binomial"), args))
+  stopifnot(is.finite(f$diagnostics$max_rhat))
+}
+# The gamma family's shape may stay flat.
+invisible(small(panel, priors = flat))
+
+# Listing 2 puts brms's Gamma(0.01, 0.01) on exp(log_shape): with the other
+# coefficients fixed at the mode, the log prior is that term alone, with
+# its Jacobian (fixed coefficients carry no prior).
+m <- logistic_credibility(panel, priors = "listing_2", tolerance = 1e-10)
+g <- logistic_credibility(panel, priors = flat, tolerance = 1e-10)
+s <- m$coefficients[["log_shape"]]
+stopifnot(abs(s - g$coefficients[["log_shape"]]) < 0.05, s != g$coefficients[["log_shape"]])
+others <- m$coefficients[names(m$coefficients) != "log_shape"]
+alone <- logistic_credibility(panel, priors = "listing_2", fixed = others, tolerance = 1e-10)
+s1 <- alone$coefficients[["log_shape"]]
+near(s1, s, rel = 0, abs = 1e-6)
+near(alone$log_prior, 0.01 * s1 - 0.01 * exp(s1) + 0.01 * log(0.01) - lgamma(0.01), rel = 1e-12)
+
+# A MAP fit that did not converge is not used as the chains' start.
+expect_error_like(small(panel, max_iterations = 1), "did not converge")
+
+# LOO compares fits of the same outcomes only: the same data in another
+# order compares, scaled ratios are refused.
+o <- rev(seq_along(accounts))
+rev_panel <- experience_panel(accounts[o], periods[o], exposure[o], ratios[o],
+                              is_train = is_train[o], max_lags = 3)
+rev_fit <- bayes_logistic_credibility(rev_panel, chains = 2, tune = 300, draws = 300,
+                                      sampler_seed = 7)
+stopifnot(abs(bayes_logistic_credibility_compare(fit, rev_fit)$elpd_diff) < 1)
+scaled <- experience_panel(accounts, periods, exposure, 1.25 * ratios, is_train = is_train,
+                           max_lags = 3)
+scaled_fit <- bayes_logistic_credibility(scaled, chains = 2, tune = 300, draws = 300,
+                                         sampler_seed = 7)
+expect_error_like(bayes_logistic_credibility_compare(fit, scaled_fit),
+                  "different outcomes on 45 of 45")
+nb <- small(cp, family = "negative_binomial", priors = "listing_2")
+nb_rev <- small(count_panel(reverse = TRUE), family = "negative_binomial", priors = "listing_2")
+stopifnot(is.finite(bayes_logistic_credibility_compare(nb, nb_rev)$elpd_diff))
+nb_bump <- small(count_panel(bump = 3), family = "negative_binomial", priors = "listing_2")
+expect_error_like(bayes_logistic_credibility_compare(nb, nb_bump), "different outcomes on 1 of")

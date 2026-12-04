@@ -2851,7 +2851,11 @@ class BayesLogisticCredibility:
     ----------
     model : LogisticCredibility
         The joint model, with priors (``priors="listing_2"`` is the
-        paper's). Its bounds are not used.
+        paper's). Every sampled coefficient needs a prior; the gamma's and
+        Tweedie's ``log_shape`` may be left flat, the negative binomial's
+        size may not (a proper prior, normal or ``log_shape_gamma``, or a
+        fixed value). The MAP fit the chains start from must converge. Its
+        bounds are not used.
     chains, tune, draws : int
         Chains, warm-up and kept draws per chain (default the paper's 4,
         1000 and 1000).
@@ -2909,8 +2913,8 @@ class BayesLogisticCredibility:
         """
         Morris (2026), Listing 2: the gamma likelihood with constant shape,
         a decay rate per exposure tercile, ``weight_exponent=1``, the
-        ``"listing_2"`` priors (none on the shape, where brms's default is
-        ``Gamma(0.01, 0.01)`` on it), and the paper's sampler unless the
+        ``"listing_2"`` priors (with brms's default ``Gamma(0.01, 0.01)`` on
+        the shape ``exp(log_shape)``), and the paper's sampler unless the
         arguments say otherwise. The panel needs three exposure bands.
         """
     @property
@@ -2951,9 +2955,10 @@ class BayesLogisticCredibilityFit:
         """
     def compare(self, /, other: BayesLogisticCredibilityFit) -> dict:
         """
-        The PSIS-LOO comparison with ``other`` on the same estimation rows
-        and case weights: ``elpd_diff`` (this minus other), ``se``, ``ratio``
-        and ``n``.
+        The PSIS-LOO comparison with ``other`` on the same estimation rows,
+        outcomes (the scored counts or ratios, matched after aligning the
+        account and period keys) and case weights: ``elpd_diff`` (this minus
+        other), ``se``, ``ratio`` and ``n``.
         """
     def conservative_rate(self, /, panel: ExperiencePanel, q: float = 0.95, rows: Sequence[bool] |None = None, fixed_complement: Incomplete |Sequence[float] |None = None) -> dict:
         """
@@ -25758,7 +25763,12 @@ class LogisticCredibility:
         (``complement_intercept``, ``complement_slope``, ``z_intercept``,
         ``z_slope``, ``log_shape``, ``log_shape_slope``, ``decay_level``,
         ``decay_slope``) or
-        parameter name, with an optional ``"preset"`` key to start from.
+        parameter name, with an optional ``"preset"`` key to start from, and
+        ``"log_shape_gamma"``: a ``(shape, rate)`` pair for a gamma prior on
+        the natural shape ``exp(log_shape)``, applied on ``log_shape`` with
+        its Jacobian, in place of a normal prior there. ``"listing_2"`` puts
+        brms's default ``Gamma(0.01, 0.01)`` there; a normal prior given for
+        ``log_shape`` replaces it.
     bounds : dict, optional
         ``(lower, upper)`` by class, replacing the companion code's defaults.
     fixed : dict, optional

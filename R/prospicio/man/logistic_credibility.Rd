@@ -94,7 +94,11 @@ exposure band), a character vector of design columns, or \code{NULL} (or
 by class (\code{complement_intercept}, \code{complement_slope}, \code{z_intercept},
 \code{z_slope}, \code{log_shape}, \code{log_shape_slope}, \code{decay_level}, \code{decay_slope})
 or parameter name,
-with an optional \code{preset} entry to start from.}
+with an optional \code{preset} entry to start from, and \code{log_shape_gamma}:
+\code{c(shape, rate)} of a gamma prior on the natural shape \code{exp(log_shape)},
+applied on \code{log_shape} with its Jacobian, in place of a normal prior
+there. \code{"listing_2"} puts brms's default \code{Gamma(0.01, 0.01)} there; a
+normal prior given for \code{log_shape} replaces it.}
 
 \item{bounds}{Optional named list of \code{c(lower, upper)} by class
 (the classes of \code{priors}).}

@@ -540,6 +540,15 @@ pub struct LogisticCredibilityPriors {
     pub z_slope: Option<NormalPrior>,
     /// Prior on `log_shape` (`φ0` under [`Dispersion::ByExposure`]).
     pub log_shape: Option<NormalPrior>,
+    /// A gamma prior `Gamma(a, rate b)` on the natural shape `exp(log_shape)`
+    /// (the gamma shape, the negative binomial's size, or `1/φ` for the
+    /// Tweedie), applied on the `log_shape` coordinate with its Jacobian:
+    /// `ln p(s) = a s - b e^s + a ln b - ln Γ(a)`. It is brms's default prior
+    /// on a gamma's shape, `Gamma(0.01, 0.01)`, which
+    /// [`LogisticCredibilityPriors::listing_2`] sets. It acts on the
+    /// parameter named `log_shape` only, and excludes a normal prior there
+    /// (class `log_shape` or an override named `log_shape`).
+    pub log_shape_gamma: Option<(f64, f64)>,
     /// Prior on the dispersion slope `log_shape.log_exposure` (`φ1`, under
     /// [`Dispersion::ByExposure`]).
     pub log_shape_slope: Option<NormalPrior>,
@@ -563,9 +572,13 @@ impl LogisticCredibilityPriors {
 
     /// Morris (2026) Appendix G, Listing 2 (the brms fit): `α, β ~ N(0, 0.3)`,
     /// `a_Z ~ N(-0.5, 1)`, `b_Z ~ N(0.5, 0.5)`, each decay logit `N(0, 1.5)`.
-    /// The listing leaves the gamma shape at brms's default prior on the shape
-    /// (not on `log_shape`), so this preset puts none on `log_shape`; decay
-    /// slopes, which the listing does not have, get `N(0, 1.5)` too.
+    /// The listing leaves the gamma shape at brms's default prior,
+    /// `Gamma(0.01, 0.01)` on the shape itself, so this preset puts that
+    /// prior on `exp(log_shape)` ([`LogisticCredibilityPriors::log_shape_gamma`],
+    /// with its Jacobian on `log_shape`) and no normal prior on `log_shape`;
+    /// the dispersion slope `log_shape.log_exposure`, which the listing does
+    /// not have, gets none. Decay slopes, which the listing does not have
+    /// either, get `N(0, 1.5)`.
     pub fn listing_2() -> Self {
         Self {
             complement_intercept: Some(NormalPrior::new(0.0, 0.3)),
@@ -573,6 +586,7 @@ impl LogisticCredibilityPriors {
             z_intercept: Some(NormalPrior::new(-0.5, 1.0)),
             z_slope: Some(NormalPrior::new(0.5, 0.5)),
             log_shape: None,
+            log_shape_gamma: Some((0.01, 0.01)),
             log_shape_slope: None,
             decay_level: Some(NormalPrior::new(0.0, 1.5)),
             decay_slope: Some(NormalPrior::new(0.0, 1.5)),
@@ -590,6 +604,7 @@ impl LogisticCredibilityPriors {
             z_intercept: unit,
             z_slope: unit,
             log_shape: Some(NormalPrior::new(2.0, 1.0)),
+            log_shape_gamma: None,
             log_shape_slope: None,
             decay_level: unit,
             decay_slope: unit,
@@ -637,7 +652,12 @@ impl LogisticCredibilityPriors {
     /// Sets (or with `None` removes) the prior of a class (one of
     /// [`LogisticCredibilityPriors::CLASSES`]) or, for any other key, of the
     /// parameter with that name.
+    /// Setting `log_shape` (the class or the parameter name) replaces any
+    /// [`LogisticCredibilityPriors::log_shape_gamma`] prior.
     pub fn set(&mut self, key: &str, prior: Option<NormalPrior>) {
+        if key == "log_shape" {
+            self.log_shape_gamma = None;
+        }
         let slot = match key {
             "complement_intercept" => &mut self.complement_intercept,
             "complement_slope" => &mut self.complement_slope,
@@ -658,10 +678,25 @@ impl LogisticCredibilityPriors {
         *slot = prior;
     }
 
-    /// Adds or replaces the prior on one parameter by name.
+    /// Adds or replaces the prior on one parameter by name (on `log_shape`,
+    /// replacing any [`LogisticCredibilityPriors::log_shape_gamma`] prior).
     pub fn with_prior(mut self, name: &str, prior: NormalPrior) -> Self {
+        if name == "log_shape" {
+            self.log_shape_gamma = None;
+        }
         self.overrides.insert(name.to_string(), prior);
         self
+    }
+
+    /// Sets (or with `None` removes) the `Gamma(a, rate b)` prior on the
+    /// natural shape ([`LogisticCredibilityPriors::log_shape_gamma`]),
+    /// replacing any normal prior on `log_shape`, by class or by name.
+    pub fn set_log_shape_gamma(&mut self, prior: Option<(f64, f64)>) {
+        if prior.is_some() {
+            self.log_shape = None;
+            self.overrides.remove("log_shape");
+        }
+        self.log_shape_gamma = prior;
     }
 
     /// Whether any prior is set.
@@ -671,6 +706,7 @@ impl LogisticCredibilityPriors {
             && self.z_intercept.is_none()
             && self.z_slope.is_none()
             && self.log_shape.is_none()
+            && self.log_shape_gamma.is_none()
             && self.log_shape_slope.is_none()
             && self.decay_level.is_none()
             && self.decay_slope.is_none()
@@ -1910,6 +1946,20 @@ impl LogisticCredibility {
                 )));
             }
         }
+        if let Some((a, b)) = self.priors.log_shape_gamma {
+            if !(a.is_finite() && a > 0.0 && b.is_finite() && b > 0.0) {
+                return Err(Error::Data(format!(
+                    "a gamma prior on the shape needs a finite positive shape and rate, got \
+                     Gamma({a}, {b})"
+                )));
+            }
+            if self.priors.log_shape.is_some() || self.priors.overrides.contains_key("log_shape") {
+                return Err(Error::Data(
+                    "log_shape has both a normal prior and a gamma prior on the shape; set one"
+                        .into(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -2122,6 +2172,8 @@ struct Objective<'a> {
     clusters: Vec<usize>,
     n_clusters: usize,
     priors: Vec<Option<NormalPrior>>,
+    /// `log_shape`'s index and its `Gamma(a, rate b)` prior on the shape.
+    shape_gamma: Option<(usize, (f64, f64))>,
     free: Vec<usize>,
     fixed_values: Vec<Option<f64>>,
     lo: Vec<f64>,
@@ -2313,6 +2365,17 @@ impl Objective<'_> {
                 if let Some(g) = grad.as_deref_mut() {
                     g[j] += dlp;
                 }
+            }
+        }
+        if let Some((j, (a, b))) = self.shape_gamma
+            && self.fixed_values[j].is_none()
+        {
+            // Gamma(a, rate b) on k = e^s, on the s scale with its Jacobian
+            // e^s: a s - b e^s + a ln b - ln Γ(a).
+            let k = theta[j].exp();
+            total += a * theta[j] - b * k + a * b.ln() - ln_gamma(a);
+            if let Some(g) = grad {
+                g[j] += a - b * k;
             }
         }
         total
@@ -2656,6 +2719,13 @@ impl LogisticCredibility {
                     .or_else(|| self.priors.for_class(layout.classes[j]))
             })
             .collect();
+        let shape_gamma = self.priors.log_shape_gamma.and_then(|g| {
+            layout
+                .names
+                .iter()
+                .position(|n| n == "log_shape")
+                .map(|j| (j, g))
+        });
         let fixed_values: Vec<Option<f64>> = layout
             .names
             .iter()
@@ -2681,6 +2751,7 @@ impl LogisticCredibility {
             clusters,
             n_clusters,
             priors,
+            shape_gamma,
             free,
             fixed_values,
             lo,
@@ -3099,10 +3170,37 @@ impl LogisticCredibilityPosterior<'_> {
             .collect()
     }
 
-    /// The normal prior of parameter `j` (model order), `None` for a flat
-    /// one.
+    /// The normal prior of parameter `j` (model order), `None` for none
+    /// (a flat prior, or the gamma prior of
+    /// [`LogisticCredibilityPosterior::shape_gamma`]).
     pub fn prior(&self, j: usize) -> Option<NormalPrior> {
         self.obj.priors.get(j).copied().flatten()
+    }
+
+    /// The `Gamma(a, rate b)` prior on the shape `exp(log_shape)`, when the
+    /// model has a `log_shape` and the priors set one, with `log_shape`'s
+    /// index (model order).
+    pub fn shape_gamma(&self) -> Option<(usize, (f64, f64))> {
+        self.obj.shape_gamma
+    }
+
+    /// Whether parameter `j` (model order) has a proper prior: a normal one
+    /// or the gamma prior on the shape.
+    pub fn has_prior(&self, j: usize) -> bool {
+        self.prior(j).is_some() || self.obj.shape_gamma.is_some_and(|(k, _)| k == j)
+    }
+
+    /// The outcome each estimation row's likelihood scores, in the order of
+    /// [`LogisticCredibilityPosterior::rows`]: the observed count for the
+    /// count families, otherwise the response on the modelling scale (the
+    /// ratio, divided by its calendar period's mean when the panel
+    /// normalises).
+    pub fn scored_outcomes(&self) -> Vec<f64> {
+        let o = &self.obj;
+        match (o.model.family.is_count(), o.prep.counts.as_ref()) {
+            (true, Some(counts)) => o.rows.iter().map(|&i| counts[i]).collect(),
+            _ => o.rows.iter().map(|&i| o.prep.response[i]).collect(),
+        }
     }
 
     /// The full parameter vector (model order) of a position.

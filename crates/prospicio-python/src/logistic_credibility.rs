@@ -967,6 +967,19 @@ fn parse_priors(obj: Option<&Bound<'_, PyAny>>) -> PyResult<LogisticCredibilityP
         if key == "preset" {
             continue;
         }
+        if key == "log_shape_gamma" {
+            let gamma = if v.is_none() {
+                None
+            } else {
+                Some(v.extract::<(f64, f64)>().map_err(|_| {
+                    PyValueError::new_err(
+                        "the prior for \"log_shape_gamma\" must be None or a (shape, rate) pair",
+                    )
+                })?)
+            };
+            priors.set_log_shape_gamma(gamma);
+            continue;
+        }
         priors.set(&key, normal_prior(&v, &key)?);
     }
     Ok(priors)
@@ -1142,7 +1155,12 @@ fn lr_dict<'py>(py: Python<'py>, t: LikelihoodRatioTest) -> PyResult<Bound<'py, 
 ///     (``complement_intercept``, ``complement_slope``, ``z_intercept``,
 ///     ``z_slope``, ``log_shape``, ``log_shape_slope``, ``decay_level``,
 ///     ``decay_slope``) or
-///     parameter name, with an optional ``"preset"`` key to start from.
+///     parameter name, with an optional ``"preset"`` key to start from, and
+///     ``"log_shape_gamma"``: a ``(shape, rate)`` pair for a gamma prior on
+///     the natural shape ``exp(log_shape)``, applied on ``log_shape`` with
+///     its Jacobian, in place of a normal prior there. ``"listing_2"`` puts
+///     brms's default ``Gamma(0.01, 0.01)`` there; a normal prior given for
+///     ``log_shape`` replaces it.
 /// bounds : dict, optional
 ///     ``(lower, upper)`` by class, replacing the companion code's defaults.
 /// fixed : dict, optional

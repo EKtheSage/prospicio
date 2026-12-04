@@ -182,3 +182,108 @@ def test_it_needs_priors_on_the_sampled_parameters():
         )
     with pytest.raises(ValueError):
         BayesLogisticCredibility(model(), chains=0)
+
+
+def count_panel(reverse=False, bump=None):
+    """The negative binomial fixture of the #1236 review: 9 accounts of 6
+    periods, exposure 2 + i // 6, counts (7 i + 2 (i // 6)) % 4."""
+    rows = []
+    for i in range(54):
+        a = i // 6
+        count = (7 * i + 2 * a) % 4
+        if bump is not None and i == bump:
+            count += 1
+        rows.append((f"A{a}", 2000 + i % 6, 2.0 + a, float(count), i % 6 < 5))
+    if reverse:
+        rows.reverse()
+    acc, per, expo, counts, train = (list(c) for c in zip(*rows))
+    return ExperiencePanel(acc, per, expo, counts, train, input="count", max_lags=3)
+
+
+def small(m):
+    return BayesLogisticCredibility(m, chains=2, tune=150, draws=150, seed=3)
+
+
+def test_a_free_negative_binomial_size_needs_a_proper_prior():
+    p = count_panel()
+    flat = {"preset": "listing_2", "log_shape_gamma": None}
+
+    def nb(priors, **kw):
+        return LogisticCredibility(family="negative_binomial", priors=priors, **kw)
+
+    with pytest.raises(ValueError, match="proper prior on log_shape"):
+        small(nb(flat)).fit(p)
+    for m in (
+        nb({**flat, "log_shape": (1.0, 1.0)}),
+        nb({**flat, "log_shape_gamma": (2.0, 0.5)}),
+        nb(flat, fixed={"log_shape": 1.0}),
+    ):
+        f = small(m).fit(p)
+        assert math.isfinite(f.diagnostics()["max_rhat"])
+    # The gamma family's shape may stay flat.
+    small(LogisticCredibility(decay_features="scalar", priors=flat)).fit(panel())
+    with pytest.raises(ValueError, match="gamma prior"):
+        LogisticCredibility(priors={**flat, "log_shape_gamma": (0.0, 1.0)}).fit(panel())
+
+
+def test_listing_2_puts_brms_gamma_prior_on_the_shape():
+    p = panel()
+    with_gamma = LogisticCredibility(decay_features="scalar", priors="listing_2", tolerance=1e-10)
+    flat = LogisticCredibility(
+        decay_features="scalar",
+        priors={"preset": "listing_2", "log_shape_gamma": None},
+        tolerance=1e-10,
+    )
+    f = with_gamma.fit(p)
+    g = flat.fit(p)
+    s = f.params[f.names.index("log_shape")]
+    # A small pull on the shape: the modes differ, slightly.
+    assert f.params != g.params
+    assert abs(s - g.params[g.names.index("log_shape")]) < 0.05
+    # With every other coefficient fixed at the mode, the log prior is
+    # brms's Gamma(0.01, 0.01) on exp(s) with its Jacobian alone:
+    # 0.01 s - 0.01 e^s + 0.01 ln 0.01 - lgamma(0.01) (fixed coefficients
+    # carry no prior).
+    others = {n: v for n, v in zip(f.names, f.params) if n != "log_shape"}
+    alone = LogisticCredibility(
+        decay_features="scalar", priors="listing_2", fixed=others, tolerance=1e-10
+    ).fit(p)
+    s1 = alone.params[alone.names.index("log_shape")]
+    assert s1 == pytest.approx(s, abs=1e-6)
+    term = 0.01 * s1 - 0.01 * math.exp(s1) + 0.01 * math.log(0.01) - math.lgamma(0.01)
+    assert alone.log_prior == pytest.approx(term, rel=1e-12)
+
+
+def test_a_nonconverged_map_fit_is_refused():
+    with pytest.raises(ValueError, match="did not converge"):
+        small(LogisticCredibility(decay_features="scalar", priors="listing_2", max_iterations=1)).fit(
+            panel()
+        )
+
+
+def test_loo_compares_fits_of_the_same_data_only(fit):
+    def ratio_panel(scale=1.0, reverse=False):
+        rows = list(zip(ACCOUNTS, PERIODS, EXPOSURE, [r * scale for r in RATIOS], IS_TRAIN))
+        if reverse:
+            rows.reverse()
+        acc, per, expo, ratios, train = (list(c) for c in zip(*rows))
+        return ExperiencePanel(acc, per, expo, ratios, train, max_lags=3)
+
+    def b(m, p):
+        return BayesLogisticCredibility(m, chains=2, tune=300, draws=300, seed=7).fit(p)
+
+    # The same outcomes in another row order, and another predictor
+    # specification on the same data, compare.
+    reordered = b(model(), ratio_panel(reverse=True))
+    assert abs(fit.compare(reordered)["elpd_diff"]) < 1.0
+    other = b(LogisticCredibility(decay_features=None, priors="listing_2"), panel())
+    assert math.isfinite(fit.compare(other)["elpd_diff"])
+    # Scaled ratios are other outcomes on the same keys and weights.
+    with pytest.raises(ValueError, match="different outcomes on 45 of 45"):
+        fit.compare(b(model(), ratio_panel(scale=1.25)))
+    # Counts: reordered compare, one changed count is refused.
+    nb = LogisticCredibility(family="negative_binomial", priors="listing_2")
+    c = small(nb).fit(count_panel())
+    assert math.isfinite(c.compare(small(nb).fit(count_panel(reverse=True)))["elpd_diff"])
+    with pytest.raises(ValueError, match="different outcomes on 1 of"):
+        c.compare(small(nb).fit(count_panel(bump=3)))

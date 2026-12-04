@@ -152,8 +152,13 @@ impl BayesLogisticCredibility {
     ///
     /// Fails when a free complement, `Z` or decay coefficient has no prior
     /// (the posterior can then be improper: a decay that runs to `λ = 1` is
-    /// a flat direction of the likelihood), on the errors of
-    /// [`LogisticCredibility::fit`], and when the sampler cannot start.
+    /// a flat direction of the likelihood); when a free negative binomial
+    /// size (`log_shape`, `log_shape.log_exposure`) has none (as the size
+    /// grows the likelihood tends to the Poisson's, a positive constant, so
+    /// a flat prior on it cannot be normalised; the gamma's and Tweedie's
+    /// shapes may be left flat, their likelihoods vanishing at both ends);
+    /// when the MAP fit, the chains' start, does not converge; on the errors
+    /// of [`LogisticCredibility::fit`]; and when the sampler cannot start.
     pub fn fit(&self, panel: &ExperiencePanel) -> Result<BayesLogisticCredibilityFit> {
         self.sampler.validate()?;
         let model = self
@@ -167,16 +172,38 @@ impl BayesLogisticCredibility {
                 "every parameter is fixed: there is nothing to sample".into(),
             ));
         }
+        let negative_binomial = matches!(model.family, LikelihoodFamily::NegativeBinomial);
         for (&j, name) in posterior.free().iter().zip(&free_names) {
-            if posterior.prior(j).is_none() && !name.starts_with("log_shape") {
+            if posterior.has_prior(j) {
+                continue;
+            }
+            if !name.starts_with("log_shape") {
                 return Err(Error::Data(format!(
                     "the Bayesian fit needs a prior on {name}: set the model's priors \
                      (LogisticCredibilityPriors::listing_2() is the paper's) or fix it; \
-                     only the dispersion may be left flat"
+                     only the gamma's and Tweedie's dispersion may be left flat"
+                )));
+            }
+            if negative_binomial {
+                return Err(Error::Data(format!(
+                    "the Bayesian negative binomial fit needs a proper prior on {name}: as the \
+                     size grows the likelihood tends to the Poisson's, so a flat prior on the \
+                     log size cannot be normalised; set a normal prior on it, a gamma prior on \
+                     the size (LogisticCredibilityPriors::set_log_shape_gamma, as listing_2 \
+                     does), or fix it"
                 )));
             }
         }
         let map = model.fit(panel)?;
+        if !map.converged() {
+            return Err(Error::Data(format!(
+                "the MAP fit, from which the chains start, did not converge (largest gradient \
+                 component {:.3e} after {} iterations); raise the model's max_iterations or \
+                 n_starts, or loosen its tolerance, and fit again",
+                map.gradient_norm(),
+                map.iterations()
+            )));
+        }
         let start: Vec<f64> = posterior.free().iter().map(|&j| map.params()[j]).collect();
         let draws = sample(&Density(&posterior), &start, self.sampler)?.with_names(free_names)?;
         let full: Vec<Vec<f64>> = (0..draws.n_draws())
@@ -201,6 +228,7 @@ impl BayesLogisticCredibility {
             .map(|&i| (accounts[i].clone(), periods[i]))
             .collect();
         let weights = posterior.weights().to_vec();
+        let outcomes = posterior.scored_outcomes();
         let map_log_density = posterior.log_density(&start, None);
         let free = posterior.free().to_vec();
         let names = posterior.names().to_vec();
@@ -218,6 +246,7 @@ impl BayesLogisticCredibility {
             n_obs,
             estimation,
             weights,
+            outcomes,
         })
     }
 }
@@ -357,6 +386,9 @@ pub struct BayesLogisticCredibilityFit {
     n_obs: usize,
     estimation: Vec<(String, i64)>,
     weights: Vec<f64>,
+    /// The outcome each estimation row scores: its count (count
+    /// families), otherwise its modelling-scale response.
+    outcomes: Vec<f64>,
 }
 
 impl BayesLogisticCredibilityFit {
@@ -932,11 +964,16 @@ impl BayesLogisticCredibilityFit {
 
     /// The PSIS-LOO comparison of this fit with `other` (the paper's ELPD
     /// difference over its standard error). Both fits must score the same
-    /// outcome (the ratio's density for the gamma and Tweedie, the count's
-    /// probability for the count families; the two differ by the Jacobian
-    /// `ln(E m_t)` of each row), have the same estimation rows, matched by
-    /// account and period, and the same case weights, so the pointwise
-    /// terms are the same pseudo-likelihood's.
+    /// kind of outcome (the ratio's density for the gamma and Tweedie, the
+    /// count's probability for the count families; the two differ by the
+    /// Jacobian `ln(E m_t)` of each row), have the same estimation rows,
+    /// matched by account and period in any order, the same observed
+    /// outcomes on them (the counts, or the responses on the modelling
+    /// scale, so a rescaled or differently normalised response is refused),
+    /// and the same case weights, so the pointwise terms are densities of
+    /// the same data under the same pseudo-likelihood. Fits that differ only
+    /// in their designs, blend, complement, priors or family within a kind
+    /// compare.
     pub fn compare(&self, other: &Self) -> Result<LooComparison> {
         if self.model.family.is_count() != other.model.family.is_count() {
             return Err(Error::Data(format!(
@@ -962,9 +999,29 @@ impl BayesLogisticCredibilityFit {
                     .into(),
             ));
         }
-        if ia.iter().zip(&ib).any(|(&a, &b)| {
-            (self.weights[a] - other.weights[b]).abs() > 1e-12 * (1.0 + self.weights[a].abs())
-        }) {
+        let differ = |x: f64, y: f64| (x - y).abs() > 1e-12 * (1.0 + x.abs().max(y.abs()));
+        if let Some((&a, &b)) = ia
+            .iter()
+            .zip(&ib)
+            .find(|&(&a, &b)| differ(self.outcomes[a], other.outcomes[b]))
+        {
+            let n = ia
+                .iter()
+                .zip(&ib)
+                .filter(|&(&a, &b)| differ(self.outcomes[a], other.outcomes[b]))
+                .count();
+            let (account, period) = &self.estimation[a];
+            return Err(Error::Data(format!(
+                "the fits score different outcomes on {n} of {} estimation rows (account \
+                 {account}, period {period}: {} against {}); LOO compares fits of the same data",
+                self.n_obs, self.outcomes[a], other.outcomes[b]
+            )));
+        }
+        if ia
+            .iter()
+            .zip(&ib)
+            .any(|(&a, &b)| differ(self.weights[a], other.weights[b]))
+        {
             return Err(Error::Data(
                 "the fits have different case weights (another ω), so their weighted pointwise \
                  log-likelihoods are not comparable"
@@ -1098,7 +1155,7 @@ fn row_draw(
 mod tests {
     use super::*;
     use prospicio_glm::logistic_credibility::{
-        Dispersion, ExperienceInput, ExperiencePanelOptions, NormalPrior,
+        CalendarNormalization, Dispersion, ExperienceInput, ExperiencePanelOptions, NormalPrior,
     };
 
     /// `n` accounts over eight years (the last held out), gamma-like ratios
@@ -1146,6 +1203,66 @@ mod tests {
         LogisticCredibility::new()
             .decay_features(Some(FeatureDesign::exposure_bands(3)))
             .priors(LogisticCredibilityPriors::listing_2())
+    }
+
+    /// The reviewer's count fixture: nine accounts of six periods,
+    /// exposure `2 + a`, counts `(7 i + 2 a) mod 4` (row `i`, account `a`),
+    /// the last period held out.
+    fn count_panel() -> ExperiencePanel {
+        let (mut acc, mut per, mut expo, mut counts, mut train) =
+            (vec![], vec![], vec![], vec![], vec![]);
+        for i in 0..54usize {
+            let a = i / 6;
+            acc.push(format!("A{a}"));
+            per.push(2000 + (i % 6) as i64);
+            expo.push(2.0 + a as f64);
+            counts.push(((7 * i + 2 * a) % 4) as f64);
+            train.push(i % 6 < 5);
+        }
+        ExperiencePanel::new(
+            &acc,
+            &per,
+            &expo,
+            &counts,
+            ExperienceInput::Count,
+            &train,
+            ExperiencePanelOptions::new().max_lags(3),
+        )
+        .unwrap()
+    }
+
+    /// The panel of [`panel`] with its rows in reverse order, or every
+    /// ratio scaled, or calendar-normalised.
+    fn variant(
+        n: usize,
+        seed: u64,
+        reverse: bool,
+        scale: f64,
+        cal: CalendarNormalization,
+    ) -> ExperiencePanel {
+        let base = panel(n, seed);
+        let mut idx: Vec<usize> = (0..base.n_rows()).collect();
+        if reverse {
+            idx.reverse();
+        }
+        let pick = |v: &[f64]| idx.iter().map(|&i| v[i]).collect::<Vec<f64>>();
+        let acc: Vec<String> = idx.iter().map(|&i| base.accounts()[i].clone()).collect();
+        let per: Vec<i64> = idx.iter().map(|&i| base.periods()[i]).collect();
+        let train: Vec<bool> = idx.iter().map(|&i| base.is_train()[i]).collect();
+        let ratio: Vec<f64> = pick(base.raw_ratios()).iter().map(|r| r * scale).collect();
+        ExperiencePanel::new(
+            &acc,
+            &per,
+            &pick(base.exposure()),
+            &ratio,
+            ExperienceInput::Ratio,
+            &train,
+            ExperiencePanelOptions::new()
+                .max_lags(4)
+                .exposure_bands(3)
+                .calendar_normalization(cal),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1371,5 +1488,230 @@ mod tests {
         .unwrap();
         let err = tweedie.compare(&fits[0]).unwrap_err().to_string();
         assert!(err.contains("different outcomes"), "{err}");
+    }
+
+    #[test]
+    fn a_free_negative_binomial_size_needs_a_proper_prior() {
+        let p = count_panel();
+        let mut flat = LogisticCredibilityPriors::listing_2();
+        flat.set_log_shape_gamma(None);
+        let nb = |priors: LogisticCredibilityPriors| {
+            LogisticCredibility::new()
+                .family(LikelihoodFamily::NegativeBinomial)
+                .priors(priors)
+        };
+        let fit =
+            |m: LogisticCredibility| BayesLogisticCredibility::new(m).sampler(small()).fit(&p);
+        // No priors at all: refused on the first coefficient.
+        let err = fit(nb(LogisticCredibilityPriors::none()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("needs a prior on complement.intercept"),
+            "{err}"
+        );
+        // Priors on the coefficients, none on the size: refused before NUTS.
+        let err = fit(nb(flat.clone())).unwrap_err().to_string();
+        assert!(err.contains("proper prior on log_shape"), "{err}");
+        // Under dispersion by exposure the size slope needs one too.
+        let mut shape_only = flat.clone();
+        shape_only.set("log_shape", Some(NormalPrior::new(1.0, 1.0)));
+        let err = fit(nb(shape_only.clone()).dispersion(Dispersion::ByExposure))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("proper prior on log_shape.log_exposure"),
+            "{err}"
+        );
+        // A proper prior on the size, normal or gamma, or a fixed size, samples.
+        let mut gamma = flat.clone();
+        gamma.set_log_shape_gamma(Some((2.0, 0.5)));
+        for m in [
+            nb(shape_only),
+            nb(gamma),
+            nb(flat.clone()).fix("log_shape", 1.0),
+        ] {
+            let f = fit(m).unwrap();
+            assert!(f.diagnostics().unwrap().max_rhat.is_finite());
+        }
+        // The gamma and Tweedie shapes may stay flat; the Poisson has none.
+        let mut gamma_flat = LogisticCredibilityPriors::listing_2();
+        gamma_flat.set_log_shape_gamma(None);
+        BayesLogisticCredibility::new(model().priors(gamma_flat))
+            .sampler(small())
+            .fit(&panel(24, 1))
+            .unwrap();
+        fit(LogisticCredibility::new()
+            .family(LikelihoodFamily::Poisson)
+            .priors(flat))
+        .unwrap();
+    }
+
+    #[test]
+    fn listing_2_puts_brms_gamma_prior_on_the_shape() {
+        let p = panel(24, 1);
+        let m = model().bounds(LogisticCredibilityBounds::unbounded());
+        let post = m.posterior(&p).unwrap();
+        let free = post.free_names();
+        let k = free.iter().position(|n| n == "log_shape").unwrap();
+        let (j, (a, b)) = post.shape_gamma().unwrap();
+        assert_eq!((post.names()[j].as_str(), a, b), ("log_shape", 0.01, 0.01));
+        assert!(post.prior(j).is_none() && post.has_prior(j));
+        let base: Vec<f64> = (0..free.len()).map(|i| 0.05 * i as f64 - 0.2).collect();
+        let at = |s: f64| {
+            let mut x = base.clone();
+            x[k] = s;
+            x
+        };
+        let ll = |x: &[f64]| m.log_likelihood(&p, &post.expand(x)).unwrap();
+        // The other priors are normal, identical at every s: the differences
+        // in the log density over s are the likelihood's plus
+        // 0.01 Δs - 0.01 Δe^s.
+        let s0 = 1.0;
+        for s1 in [-2.0, 0.0, 2.5, 4.0, 6.0] {
+            let d = post.log_density(&at(s1), None) - post.log_density(&at(s0), None);
+            let want = ll(&at(s1)) - ll(&at(s0)) + 0.01 * (s1 - s0) - 0.01 * (s1.exp() - s0.exp());
+            assert!(
+                (d - want).abs() < 1e-9 * (1.0 + d.abs()),
+                "s = {s1}: {d} against {want}"
+            );
+            // The gradient in s: the likelihood's (central differences)
+            // plus 0.01 (1 - e^s).
+            let mut g = vec![0.0; free.len()];
+            post.log_density(&at(s1), Some(&mut g));
+            let h = 1e-5;
+            let dll = (ll(&at(s1 + h)) - ll(&at(s1 - h))) / (2.0 * h);
+            let want = dll + 0.01 * (1.0 - s1.exp());
+            assert!(
+                (g[k] - want).abs() < 1e-5 * (1.0 + want.abs()),
+                "s = {s1}: {} against {want}",
+                g[k]
+            );
+        }
+        // The log prior's constant: a ln b - ln Γ(a) on top of the normals.
+        let theta = post.expand(&at(0.7));
+        let mut normals = 0.0;
+        for &j in post.free() {
+            if let Some(q) = post.prior(j) {
+                let z = (theta[j] - q.mean) / q.sd;
+                normals += -0.5 * z * z - q.sd.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln();
+            }
+        }
+        let gamma = 0.01 * 0.7 - 0.01 * 0.7f64.exp() + 0.01 * 0.01f64.ln()
+            - prospicio_math::special::ln_gamma(0.01);
+        let lp = post.log_prior(&theta).unwrap();
+        assert!(
+            (lp - normals - gamma).abs() < 1e-10,
+            "{lp} against {}",
+            normals + gamma
+        );
+        // A normal prior on log_shape replaces it, by class or by name.
+        for key in ["log_shape", "log_shape"] {
+            let mut q = LogisticCredibilityPriors::listing_2();
+            q.set(key, Some(NormalPrior::new(2.0, 1.0)));
+            assert_eq!(q.log_shape_gamma, None);
+        }
+        let q = LogisticCredibilityPriors::listing_2()
+            .with_prior("log_shape", NormalPrior::new(2.0, 1.0));
+        assert_eq!(q.log_shape_gamma, None);
+        // Both at once (built by hand) is refused rather than double-counted.
+        let mut both = LogisticCredibilityPriors::listing_2();
+        both.overrides
+            .insert("log_shape".into(), NormalPrior::new(2.0, 1.0));
+        let err = model().priors(both).fit(&p).unwrap_err().to_string();
+        assert!(
+            err.contains("both a normal prior and a gamma prior"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_nonconverged_map_fit_is_refused() {
+        let mut m = model();
+        m.max_iterations = 1;
+        let err = BayesLogisticCredibility::new(m)
+            .sampler(small())
+            .fit(&panel(24, 1))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("did not converge") && err.contains("max_iterations"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn loo_compares_fits_of_the_same_data_only() {
+        use CalendarNormalization as Cal;
+        let fit = |p: &ExperiencePanel, m: LogisticCredibility| {
+            BayesLogisticCredibility::new(m)
+                .sampler(small())
+                .fit(p)
+                .unwrap()
+        };
+        let scalar = || model().decay_features(Some(FeatureDesign::intercept_only()));
+        let base = fit(&variant(24, 1, false, 1.0, Cal::None), scalar());
+        // The same rows in another order: compared, and the same posterior
+        // up to the sampler's rounding.
+        let reordered = fit(&variant(24, 1, true, 1.0, Cal::None), scalar());
+        let c = base.compare(&reordered).unwrap();
+        assert_eq!(c.n, base.log_likelihood().1);
+        assert!(c.elpd_diff.abs() < 1.0, "{c:?}");
+        // Another predictor specification on the same data: compared.
+        base.compare(&fit(&variant(24, 1, false, 1.0, Cal::None), model()))
+            .unwrap();
+        // Every ratio scaled by 1.25: the same rows and weights, other data.
+        let scaled = fit(&variant(24, 1, false, 1.25, Cal::None), scalar());
+        let err = base.compare(&scaled).unwrap_err().to_string();
+        assert!(err.contains("different outcomes on 168 of 168"), "{err}");
+        // Calendar normalisation divides the scaling out: the scored
+        // responses are the same, so those fits compare; against the
+        // unnormalised fit they do not.
+        let norm = fit(&variant(24, 1, false, 1.0, Cal::Retrospective), scalar());
+        let norm_scaled = fit(&variant(24, 1, true, 1.25, Cal::Retrospective), scalar());
+        norm.compare(&norm_scaled).unwrap();
+        assert!(
+            base.compare(&norm)
+                .unwrap_err()
+                .to_string()
+                .contains("different outcomes")
+        );
+
+        // Counts: reordered compares; changed counts do not.
+        let p = count_panel();
+        let poisson = || {
+            let mut q = LogisticCredibilityPriors::listing_2();
+            q.complement_intercept = Some(NormalPrior::new(-1.0, 1.0));
+            LogisticCredibility::new()
+                .family(LikelihoodFamily::Poisson)
+                .priors(q)
+        };
+        let a = fit(&p, poisson());
+        let rows: Vec<usize> = (0..p.n_rows()).rev().collect();
+        let rebuild = |bump: f64| {
+            let counts: Vec<f64> = rows
+                .iter()
+                .map(|&i| p.counts().unwrap()[i] + if i == 3 { bump } else { 0.0 })
+                .collect();
+            ExperiencePanel::new(
+                &rows
+                    .iter()
+                    .map(|&i| p.accounts()[i].clone())
+                    .collect::<Vec<_>>(),
+                &rows.iter().map(|&i| p.periods()[i]).collect::<Vec<_>>(),
+                &rows.iter().map(|&i| p.exposure()[i]).collect::<Vec<_>>(),
+                &counts,
+                ExperienceInput::Count,
+                &rows.iter().map(|&i| p.is_train()[i]).collect::<Vec<_>>(),
+                ExperiencePanelOptions::new().max_lags(3),
+            )
+            .unwrap()
+        };
+        a.compare(&fit(&rebuild(0.0), poisson())).unwrap();
+        let err = a
+            .compare(&fit(&rebuild(1.0), poisson()))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("different outcomes on 1 of"), "{err}");
     }
 }
