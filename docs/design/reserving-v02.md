@@ -6678,8 +6678,14 @@ incurred residuals of one draw come from the same cell.
      (no residual is formed at a one-ratio link); not the pseudo history
      (the last link keeps its observed ratio); the refit, where it replaces
      each simulation's log-linear `sigma*`; and the prediction, through the
-     terminal step's lambda correction and process variance. The terminal
-     `rho*` stays log-linear in both arms, as in R. Each run's generator is
+     terminal step's lambda correction and process variance. Everything
+     else is the port's convention in both arms, including the `rho*` of
+     the terminal step (age 108): no residual is drawn at that link, so
+     each refit fills it log-linearly (mean 0.21, 1% to 99% 0.06 to 0.41),
+     where the fit and R estimate it from two cells (paid 0.467, incurred
+     0.460); against the default `sigma*` there (mean 0.027) the fixed 0.1
+     is about four times larger, so the paid change below runs through 0.1
+     over a filled `rho*` and holds under that convention only. Each run's generator is
      built twice from one seed, so the arms share picks and normals; the
      script asserts that the generators end in the same state and that
      every resampled parameter but the last sigma is equal. Its checks of
@@ -6694,7 +6700,9 @@ incurred residuals of one draw come from the same cell.
      agrees with the public bootstrap (`table_9_diagnostic` with
      `LLOYDS_RUNS=400`: paid 572.08, 2048.31, 2190.68; incurred 600.70,
      2119.62, 2281.69) within 1.8 combined Monte Carlo errors on all six
-     columns, all six slightly below. Paired changes, 0.1 less log-linear,
+     columns, all six slightly below; against the 100-run figures above
+     the totals agree within about 1 and the 2009 columns are 2.4 (paid)
+     and 2.6 (incurred) combined errors below. Paired changes, 0.1 less log-linear,
      in the mean within-run SD (paired standard error): paid 2009 +12.00
      (0.64), 2010 +13.20 (0.36), total +34.77 (1.21); incurred 2009 +0.32
      (0.07), 2010 -0.40 (0.05), total -0.63 (0.17). The paid total's
@@ -6707,9 +6715,10 @@ incurred residuals of one draw come from the same cell.
      correction. The mean paid total rises by 15.14 (0.16), to 16393.73
      against Table 8's bootstrap 16451. This settles the convention's
      effect within this replication only; the authors' bootstrap
-     conventions remain unknown, and the remaining Munich gap (about 280
-     paid and 290 incurred on the totals) is not explained by the
-     terminal sigma.
+     conventions remain unknown. The remaining gap on the totals is 279
+     paid and 287 incurred under log-linear, 314 and 287 under 0.1. A
+     separate candidate, not studied: the terminal step's `rho*` at the
+     fit's estimate.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the

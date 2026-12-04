@@ -40,8 +40,11 @@ Where the terminal sigma enters, stage by stage:
 4. Prediction: the terminal step's sigma* enters the lambda correction
    (lambda* sigma* / rho*) and the process variance sigma*^2 |C|.
 
-Everything else is held fixed in both arms, the terminal rho* (log-linear)
-included. The arms are paired: each run's generator is built twice from
+Everything else is held fixed in both arms, including the terminal step's rho*
+(age 108), which each refit fills log-linearly (no residual is drawn at the
+last link) where the fit estimates it from two cells. The paid change runs
+through 0.1 over that filled rho* and holds under this convention only.
+The arms are paired: each run's generator is built twice from
 the same seed, so both arms use the same picks and the same normals (the
 number of draws does not depend on sigma; asserted by comparing the
 generators' states after each run). Every resampled parameter but the last

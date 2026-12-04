@@ -86,8 +86,10 @@ bootstrap) moves the total paid prediction error from 2190.35 to 2225.12
 (paired change +34.77, standard error 1.21) and the total incurred by -0.63
 (0.17), against Table 9's 1911 and 1994: within this replication the 0.1
 last sigma widens the paid gap (279 to 314) and leaves the incurred one,
-so it explains none of the Lloyd's gap. The authors' bootstrap conventions
-remain unknown.
+so it explains none of the Lloyd's gap. The terminal step's `rho*` is
+filled log-linearly in each refit (no residual is drawn at that link; mean
+0.21 against the fit's 0.467 paid), so the paid change holds under that
+convention of the port. The authors' bootstrap conventions remain unknown.
 
 **Exact answers on small triangles.** Five links give 5^5 = 3125
 equiprobable resamples, few enough to enumerate: with one future cell the
