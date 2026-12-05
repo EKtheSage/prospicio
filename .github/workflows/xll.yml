@@ -5,6 +5,10 @@ name: XLL
 # and kept as a CI artifact with the test workbook. A version tag also
 # attaches it to a draft GitHub release, which a person publishes.
 #
+# The build, the smoke test and the bundle are `cargo xtask` tasks, so
+# that another build system working from a copy of the repository runs the
+# same commands (decision 70); only the signing and the upload are here.
+#
 # Cost: Ubuntu only, and on PRs and main only when the add-in's inputs
 # change. Signing runs only when the XLL_SIGNING_PFX secret is set.
 on:
@@ -78,12 +82,14 @@ jobs:
       # src/xll.rs is cfg(windows), so only this target lints its FFI (#955).
       - run: cargo clippy -p prospicio-xll --target x86_64-pc-windows-gnu -- -D warnings
       # Builds target/xll/prospicio.xll, then runs harness/fake_excel.c on
-      # it under Wine; a failed check fails the job. A pull request builds
+      # it under Wine; a failed check fails the job, and so, under
+      # --strict, does a runner without MinGW or Wine, which would
+      # otherwise build and skip the check. A pull request builds
       # with thin link-time optimization (#966): a shorter build of a
       # larger file that nobody installs. Pushes to main, version tags
       # and manual runs build as a release is built, with fat LTO on one
       # codegen unit (xll.md, decision 47).
-      - run: cargo xtask xll ${{ github.event_name == 'pull_request' && '--thin-lto' || '' }}
+      - run: cargo xtask xll --strict ${{ github.event_name == 'pull_request' && '--thin-lto' || '' }}
       - name: Sign
         env:
           PFX: ${{ secrets.XLL_SIGNING_PFX }}
@@ -99,20 +105,20 @@ jobs:
           mv target/xll/prospicio-signed.xll target/xll/prospicio.xll
           osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt \
             -in target/xll/prospicio.xll | grep "Signature verification: ok"
-      - name: Test workbook
-        run: |
-          python3 -m pip install --quiet openpyxl
-          # Not -I: pip installs into the user site, which -I leaves out.
-          python3 crates/prospicio-xll/harness/make_workbook.py target/xll/prospicio-xll-test.xlsx
+      # After the signing, which changes the file that is hashed: the
+      # add-in, the test workbook, the README and the SHA-256, in
+      # target/xll/prospicio-xll.
       - name: Bundle
         run: |
-          mkdir -p dist/prospicio-xll
-          cp target/xll/prospicio.xll target/xll/prospicio-xll-test.xlsx crates/prospicio-xll/README.md dist/prospicio-xll/
-          (cd dist/prospicio-xll && sha256sum prospicio.xll > prospicio.xll.sha256)
+          # The task runs python3 without -I: pip installs into the user
+          # site, which -I leaves out.
+          python3 -m pip install --quiet openpyxl
+          cargo xtask xll bundle
+          (cd target/xll/prospicio-xll && sha256sum -c prospicio.xll.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: prospicio-xll
-          path: dist/prospicio-xll
+          path: target/xll/prospicio-xll
           retention-days: 30
 
   # A version tag: the bundle as an asset of that tag's GitHub release,

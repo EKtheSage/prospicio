@@ -64,10 +64,24 @@ sources:
   can take.
 * On GitHub's `ubuntu-24.04` runner the XLL workflow's build job (apt
   install of MinGW and Wine, the release build, the Wine smoke test, the
-  workbook and the artifact) takes about two minutes (checked 2026-10-16,
+  workbook and the artifact) took about two minutes (checked 2026-10-16,
   PR #284). Wine runs headless there with no display. `python3 -m pip
   install` puts packages in the user site on that runner, which
   `python3 -I` leaves out, so the workbook script runs without `-I`.
+  By 2026-12-04 the job took 3 to 7 minutes on pushes to `main` (runs
+  47317490259, 47275557089 and 47158181878), of which `cargo xtask xll`
+  with fat link-time optimization on one codegen unit was 2 to 2.6
+  minutes and the rest mostly the apt install.
+* `cargo xtask xll` returns success without the smoke test when
+  `x86_64-w64-mingw32-gcc` or Wine is missing: it builds and prints that
+  it skipped the check. `--strict` fails first, before the build (7 s on
+  a Windows machine without MinGW, most of it compiling `xtask`; checked
+  2026-12-04), which is what a pipeline wants. `cargo xtask xll bundle`
+  then writes `target/xll/prospicio-xll`, the four files CI uploads; it
+  runs after any signing, since the SHA-256 is of the signed file. On a
+  Windows machine whose `python3` is the Store's stub it falls back to
+  `uv run --no-project --with openpyxl python` and writes the workbook
+  with 282 spilling formulas (checked 2026-12-04).[^design]
 * A cloud session cannot download Actions logs or artifacts: both are
   served from `*.blob.core.windows.net`, which its egress proxy refuses.
   The job's steps and annotations come from the API

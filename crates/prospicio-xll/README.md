@@ -669,14 +669,22 @@ labelled in `companies`, with their premiums; chain its summary into
 ## Build and test
 
 ```sh
-cargo xtask xll        # target/xll/prospicio.xll, then the fake-Excel smoke test
+cargo xtask xll           # target/xll/prospicio.xll, then the fake-Excel smoke test
+cargo xtask xll --strict  # the same, failing at once when the smoke test's tools are missing
+cargo xtask xll bundle    # target/xll/prospicio-xll: what CI keeps and a release carries
 ```
 
 On Windows this uses the MSVC target (`rustup target add
 x86_64-pc-windows-msvc`). Elsewhere it uses the GNU target with MinGW
 (`rustup target add x86_64-pc-windows-gnu`, `apt install
 gcc-mingw-w64-x86-64`). The smoke test runs when `x86_64-w64-mingw32-gcc`
-is found, under Wine off Windows.
+is found, under Wine off Windows; without them the task builds and skips
+it, unless `--strict` is given, which a pipeline should always do.
+
+`cargo xtask xll bundle` comes after the build and any signing. It writes
+the add-in, the test workbook below, this README and
+`prospicio.xll.sha256` (check it with `sha256sum -c`) and needs Python
+with openpyxl.
 
 `python3 harness/make_workbook.py prospicio-xll-test.xlsx` (needs
 openpyxl) writes a test workbook that calls every function with a check
