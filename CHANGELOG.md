@@ -39,7 +39,7 @@ under "Unreleased" until then.
   `munich_bootstrap()` (#1275, #1283).
   On the Lloyd's example the default bootstrap gives larger total paid
   and incurred prediction errors than Liu and Verrall's Table 9. The
-  discrepancy remains open (#1287, #1293).
+  discrepancy remains open (#1287, #1293, #1297).
 - JavaScript: the completed triangle of a fit, `completedChainLadder`,
   `completedMack` (with each projected cell's prediction error),
   `completedBornhuetterFerguson` and `completedOdpBootstrap` (each cell's

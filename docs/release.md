@@ -338,9 +338,13 @@ implementation and validation are on main (#1282, #1284, #1286, #1288,
   incurred across 100 runs of 10,000 simulations. Table 9 reports 1,911
   and 1,994. The bootstrap mean reserves were within 0.5% of the Table 8
   totals. R ChainLadder reproduced all 22 rounded deterministic MCL
-  values in Table 8 with both terminal sigmas fixed at 0.1. The paper's
-  bootstrap settings remain unknown. See decision 39 in
-  [the reserving design](design/reserving-v02.md) and #1287 and #1293.
+  values in Table 8 with both terminal sigmas fixed at 0.1. A separate
+  paired simulation held the final-period ratio dispersions (`rho`) at
+  their original fitted values. Total paid prediction error fell by 0.83
+  (paired Monte Carlo SE 0.05), and total incurred rose by 1.57 (SE 0.09).
+  Neither total reached the paper's figure. The authors' bootstrap settings
+  remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
+  and #1287, #1293 and #1297.
 - **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source
   package, the platform checks and the faster R example. All three
   platforms checked the same 19,132,331-byte 0.6.0 rehearsal tarball with
