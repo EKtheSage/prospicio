@@ -7,7 +7,7 @@ under "Unreleased" until then.
 
 ## Unreleased
 
-## 0.6.0 (2026-12-04)
+## 0.6.0 (2026-12-05)
 
 ### Breaking changes
 
@@ -15,11 +15,13 @@ under "Unreleased" until then.
   update S7 before installing it (#1261, #1280).
 - Callers of the Tweedie distribution should handle `NaN` for an interior
   CDF or survival probability and an error for an interior quantile when
-  its mixture sum exceeds the supported numerical range. A pointwise log
-  density can also return `NaN` if it cannot be resolved. The quantile
-  at probability 1 is now positive infinity even when the zero atom
-  rounds to 1. Rust callers can inspect `Tweedie::unresolved()` for the
-  mixture-limit diagnostic (#1286).
+  its mixture sum exceeds the supported numerical range; Rust callers can
+  inspect `Tweedie::unresolved()` for that mixture limit. Separately, a
+  pointwise density or log density can return `NaN` where its terms are
+  not determined in double precision; that check is made at each point
+  and `Tweedie::unresolved()` does not report it. The quantile at
+  probability 1 is now positive infinity even when the zero atom rounds
+  to 1 (#1286).
 - Users of development snapshots between #1284 and #1288 should update
   their logistic credibility fits. The type first ships in 0.6.0.
   `LogisticCredibilityPriors` gained a public field
