@@ -329,21 +329,30 @@ in Excel, and the R package's first CRAN submission.
 | Excel | #1223 (simulated-year towers and counterparty `Panel` default) |
 | Packaging | #1276 (the first CRAN submission) |
 
-Status on 2026-12-04: the release PR sets 0.6.0. Every item is merged
-(#1279 to #1286, #1288), and #1275 and #1276 stay open. #1275:
-`MunichBootstrap` merged in #1283, and its prediction errors on the Lloyd's
-data stay above Liu and Verrall's Table 9 (a total paid error of about 2192
-against 1911, 14 to 18 between-run standard deviations, with the means and
-Table 8 reproduced; `reserving-v02.md` decision 39, #1287, #1293); the
-discrepancy is open. #1276: the tarball and its checks merged in #1285 and
-#1290, and a rehearsal on the 0.6.0 version inputs (run 47474112875)
-built a 19.1 MB tarball and checked it with 0 ERRORs and 0 WARNINGs: 2
-NOTEs on Linux (the size and the clock), 1 on macOS and on Windows (the
-size). The submission stays the maintainer's, from the tag's run. Merged
-beyond the scope: Mack's sigma exactly 0 at equal link ratios (#1283), the
-Tweedie near power 2 and the incomplete gamma function above shape 1e4
-(#1286), Calamine 0.39.0 for RUSTSEC-2026-0628 (#1286), and the
-logistic credibility validation follow-ups (#1289, #1291, #1292, #1294).
+The 0.6.0 release PR sets the package versions. The logistic credibility
+implementation and validation are on main (#1282, #1284, #1286, #1288,
+#1289, #1291, #1292). Two milestone issues remain open.
+
+- **Lloyd's replication (#1275).** The public Munich bootstrap (#1283)
+  averaged 2,188.25 for total paid prediction error and 2,279.87 for total
+  incurred across 100 runs of 10,000 simulations. Table 9 reports 1,911
+  and 1,994. The bootstrap mean reserves were within 0.5% of the Table 8
+  totals. R ChainLadder reproduced all 22 rounded deterministic MCL
+  values in Table 8 with both terminal sigmas fixed at 0.1. The paper's
+  bootstrap settings remain unknown. See decision 39 in
+  [the reserving design](design/reserving-v02.md) and #1287 and #1293.
+- **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source
+  package, the platform checks and the faster R example. All three
+  platforms checked the same 19,132,331-byte 0.6.0 rehearsal tarball with
+  zero errors or warnings. All reported an incoming-feasibility NOTE
+  identifying the maintainer and source size. Linux also reported that
+  it could not verify the time with networking disabled. The maintainer
+  submits the tarball built and checked on the release tag.
+  [Rehearsal run and logs](https://github.com/EKtheSage/prospicio/actions/runs/47474112875)
+
+Additional fixes cover Mack's sigma at equal link ratios (#1283), Tweedie
+probabilities and the incomplete gamma function at large shapes, and
+Calamine 0.39.0 for RUSTSEC-2026-0628 (#1286).
 
 ## Each release
 

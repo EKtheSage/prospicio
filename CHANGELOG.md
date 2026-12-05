@@ -13,7 +13,9 @@ under "Unreleased" until then.
 
 - R: the package requires S7 1.0.0 or later (`Imports: S7 (>= 1.0.0)`);
   update S7 before installing it (#1261, #1280).
-- Models (Rust, Python, R): `LogisticCredibilityPriors` has a new public field
+- Users of development snapshots between #1284 and #1288 should update
+  their logistic credibility fits. The type first ships in 0.6.0.
+  `LogisticCredibilityPriors` gained a public field
   `log_shape_gamma`, and the `listing_2` logistic credibility priors now put brms's
   default `Gamma(0.01, 0.01)` prior on the shape `exp(log_shape)`, as the
   paper's Listing 2 does, so MAP fits with that preset move slightly (on
@@ -35,6 +37,9 @@ under "Unreleased" until then.
   projected cell's simulated mean, standard deviation and percentiles;
   Python `MunichBootstrap(...).fit(triangle, "paid", "incurred")`, R
   `munich_bootstrap()` (#1275, #1283).
+  On the Lloyd's example the default bootstrap gives larger total paid
+  and incurred prediction errors than Liu and Verrall's Table 9. The
+  discrepancy remains open (#1287, #1293).
 - JavaScript: the completed triangle of a fit, `completedChainLadder`,
   `completedMack` (with each projected cell's prediction error),
   `completedBornhuetterFerguson` and `completedOdpBootstrap` (each cell's
