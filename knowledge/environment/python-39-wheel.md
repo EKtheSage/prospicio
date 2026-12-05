@@ -38,3 +38,14 @@ sources:
   `import prospicio` finds the checkout's source, which has no extension
   module. pytest is not affected, since it puts `tests/` on the path and
   not `python/`.
+* A union written `X | Y` (PEP 604) is a runtime error on Python 3.9
+  wherever it is evaluated: an annotation on a `def` in a module without
+  `from __future__ import annotations` is evaluated when the `def` runs.
+  `tests/test_models_logistic_credibility.py` had
+  `calendar_normalization: bool | str` on a helper, which passed on 3.12
+  in every pull request's CI and stopped the 0.6.0 release's 3.9 step at
+  collection (`TypeError: unsupported operand type(s) for |: 'type' and
+  'type'`, #1276). Pull requests run no 3.9 job, so test and package files
+  write `Union[...]` or `Optional[...]` from `typing` instead; it was the
+  only such union in `python/tests/` and `python/prospicio/` on
+  2026-12-05.

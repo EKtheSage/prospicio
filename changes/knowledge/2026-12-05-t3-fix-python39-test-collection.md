@@ -1,0 +1,1 @@
+* **Update**: [The abi3 wheel on Python 3.9](/environment/python-39-wheel.md), from the 0.6.0 release run (#1276, branch t3/fix-python39-test-collection): a `bool | str` annotation in a test helper failed collection on 3.9, since pull requests run no 3.9 job; tests and package files write `Union` from `typing`.

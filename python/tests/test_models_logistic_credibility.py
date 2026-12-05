@@ -5,6 +5,7 @@ panel, held-out scoring, account-level bootstrap intervals and signal check
 import itertools
 import math
 from fractions import Fraction
+from typing import Union
 import pytest
 
 from helpers import reference
@@ -49,7 +50,7 @@ SYNTHETIC_ROWS = [
 ]
 
 
-def _make_panel(calendar_normalization: bool | str = False) -> ExperiencePanel:
+def _make_panel(calendar_normalization: Union[bool, str] = False) -> ExperiencePanel:
     return ExperiencePanel(
         [r[0] for r in SYNTHETIC_ROWS],
         [r[1] for r in SYNTHETIC_ROWS],
