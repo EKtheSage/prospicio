@@ -6763,12 +6763,15 @@ incurred residuals of one draw come from the same cell.
      300.1 to 300.3. Origin-specific counterexamples: paid 2004 to 2006
      rise (+1.14, +0.45, +0.49; z 19 to 44) while the paid total falls;
      origin 2002 moves away from the printed 10 (paid 3.39 to 2.97,
-     incurred 4.43 to 4.35); every other incurred origin rises. Tails: the
-     paid changes are not tail-driven (the within-run IQR / 1.349 moves the
-     paid total by -0.93 (0.17), against -0.83 for the SD); the incurred
-     total's per-run changes are skewed (median +1.03, largest +14.77, the
-     IQR measure +0.70 (0.08) against +1.57), so its SD change runs partly
-     through a few runs' tails. This is one slot at prediction, under the
+     incurred 4.43 to 4.35); every other developing incurred origin rises.
+     The within-run interquartile range divided by 1.349 fell by 0.93
+     (paired SE 0.17) for the paid total and rose by 0.70 (SE 0.08) for
+     the incurred total. Both changes have the same sign as the changes
+     in SD. Across runs, the median change in the incurred SD was +1.03
+     and the largest was +14.77. These summaries measure central spread
+     and variation across runs. Quantifying the tail contribution would
+     require comparing contributions to variance within each run.
+     This is one slot at prediction, under the
      log-linear terminal sigma, paired; the "fixing `rho*` at the fit's"
      of the Lloyd's prediction errors bullet above was an earlier, unpaired
      change, and the knowledge note's 143 of the uncentred mean's bias is
