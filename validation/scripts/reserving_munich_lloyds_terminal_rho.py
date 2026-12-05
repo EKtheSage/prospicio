@@ -16,7 +16,7 @@ CI reads it. Run from the repository root:
 
 (defaults 400 paired runs of 10,000 simulations, as the terminal sigma
 study, reserving_munich_lloyds_terminal_sigma.py, whose seeds, checks and
-references it reuses; a few minutes).
+references it reuses; about a minute).
 
 What rho denotes. In Quarg and Mack's Munich chain ladder, rho_P(s) is the
 standard deviation of the ratios I/P at age s around their weighted mean
@@ -82,6 +82,15 @@ from reserving_munich_lloyds_terminal_sigma import (
 
 REPORT_YEARS = (2002, 2009, 2010)
 AGE = 108
+# Liu and Verrall (2010), Table 9 (Variance 4(2), p. 134), the MCL columns for
+# origins i = 1 to 10 (2001 to 2010), read from the CAS PDF; TABLE_9 holds
+# 2002, 2009, 2010 and the total.
+TABLE_9_BY_ORIGIN = {
+    "paid": (0, 10, 16, 32, 47, 78, 204, 324, 573, 1762),
+    "incurred": (0, 10, 32, 27, 62, 97, 249, 372, 592, 1818),
+}
+for _n, _v in TABLE_9_BY_ORIGIN.items():
+    assert (_v[1], _v[8], _v[9]) == TABLE_9[_n][:3]
 
 
 def slot(m):
@@ -241,16 +250,19 @@ def report(m, origins, sd, rsd, mean, filled, mult, runs, sims):
                 f"{paper:5.0f}  {d.mean() - paper:+8.2f}       {f.mean() - paper:+8.2f}"
             )
 
-    print("\nEvery origin: paired change in the mean within-run SD (fixed - default, paired se, z):")
+    print("\nEvery open origin: mean within-run SD, default -> fixed, paired change (paired se, z), paper:")
     for name in ("paid", "incurred"):
         tot = (sd["fixed"][name][:, -1] - sd["default"][name][:, -1]).mean()
         for j, label in enumerate(labels):
+            if np.all(sd["default"][name][:, j] == 0):
+                continue
+            paper = TABLE_9_BY_ORIGIN[name][j] if label != "total" else TABLE_9[name][3]
             d, f = sd["default"][name][:, j], sd["fixed"][name][:, j]
             diff = f - d
             se = diff.std(ddof=1) / sq
             z = diff.mean() / se if se > 0 else float("nan")
             flag = "  opposite to the total" if label != "total" and abs(z) > 3 and np.sign(diff.mean()) != np.sign(tot) else ""
-            print(f"  {name:9s} {label:6s} {d.mean():8.2f} -> {f.mean():8.2f}  {diff.mean():+8.2f} ({se:.3g}) z {z:+7.1f}{flag}")
+            print(f"  {name:9s} {label:6s} {d.mean():8.2f} -> {f.mean():8.2f}  {diff.mean():+8.2f} ({se:.3g}) z {z:+7.1f}  {paper:5d}{flag}")
 
     print("\nRobust spread (within-run IQR / 1.349), mean over runs (paired change, paired se):")
     for name in ("paid", "incurred"):
@@ -281,7 +293,9 @@ def report(m, origins, sd, rsd, mean, filled, mult, runs, sims):
             d = sd["default"][name][:, j] * scale
             f = sd["fixed"][name][:, j] * scale
             se = math.sqrt(d.var(ddof=1) / runs + between**2 / PROSPICIO_RUNS)
+            paper = TABLE_9[name][REPORT_YEARS.index(int(label)) if label != "total" else 3]
             print(f"  {name:9s} {label:6s}  default {d.mean():8.2f}  fixed {f.mean():8.2f}  "
+                  f"change {f.mean() - d.mean():+6.2f}  paper {paper:5d}  gap {d.mean() - paper:+7.2f} -> {f.mean() - paper:+7.2f}  "
                   f"prospicio {rs:8.2f}  default z {(d.mean() - rs) / se:+5.2f}")
 
 
