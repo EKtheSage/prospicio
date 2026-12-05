@@ -101,7 +101,7 @@ two-cell estimates (paid 0.467111, incurred 0.460005, as R's
 `rhoP.sigma` and `rhoI.sigma`) instead, with the log-linear sigma and
 everything else shared: the total paid prediction error moves by -0.83
 (0.05) to 2189.52, the total incurred by +1.57 (0.09) to 2282.86, and
-the youngest origin by -1.44 paid and +0.17 incurred, so the gaps to
+the youngest origin by -1.44 paid and +0.17 incurred. The total gaps to
 Table 9 stay at 278 to 279 paid and 287 to 289 incurred. That
 convention does not explain the gap within this replication. The
 authors' bootstrap conventions remain unknown.
