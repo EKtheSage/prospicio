@@ -66,7 +66,6 @@ import math
 import sys
 
 import numpy as np
-
 from reserving_munich_bootstrap_python import Munich, load
 from reserving_munich_lloyds_terminal_sigma import (
     DATA,
@@ -152,7 +151,7 @@ def check_refit_by_hand(m, P, I):
         ("stride", [(7 * s + 3) % N for s in range(N)]),
         ("reverse", list(reversed(range(N)))),
     ]:
-        g = lambda q, a: port[scheme, q, str(a)]
+        g = lambda q, a, s=scheme: port[s, q, str(a)]
         p0, i0 = P[o][-1], I[o][-1]
         lam_p, lam_i = port[scheme, "lambda_paid", ""], port[scheme, "lambda_incurred", ""]
         th = m.params(m.quad[np.array(pick)][None, :, :])
