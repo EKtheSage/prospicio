@@ -13,6 +13,13 @@ under "Unreleased" until then.
 
 - R: the package requires S7 1.0.0 or later (`Imports: S7 (>= 1.0.0)`);
   update S7 before installing it (#1261, #1280).
+- Callers of the Tweedie distribution should handle `NaN` for an interior
+  CDF or survival probability and an error for an interior quantile when
+  its mixture sum exceeds the supported numerical range. A pointwise log
+  density can also return `NaN` if it cannot be resolved. The quantile
+  at probability 1 is now positive infinity even when the zero atom
+  rounds to 1. Rust callers can inspect `Tweedie::unresolved()` for the
+  mixture-limit diagnostic (#1286).
 - Users of development snapshots between #1284 and #1288 should update
   their logistic credibility fits. The type first ships in 0.6.0.
   `LogisticCredibilityPriors` gained a public field
@@ -136,12 +143,12 @@ under "Unreleased" until then.
 
 - The R package's CRAN source tarball: `validation/scripts/cran_tarball.py`
   builds it with the third-party crates vendored in
-  `src/rust/vendor.tar.xz` and their authors in `inst/AUTHORS`, and checks
-  it with `R CMD check --as-cran` offline; the Release workflow runs it on
-  Linux, Windows and macOS (`cran.yml`). The package's `configure` now
-  checks for `cargo` and `rustc` 1.92 or later and prints their versions,
-  a vendored build runs offline with two jobs, and under `R CMD check` the
-  Rust code uses two threads. The submission to CRAN stays the
+  `src/rust/vendor.tar.xz` and their authors in `inst/AUTHORS`. The Release
+  workflow checks the tarball on Linux, Windows and macOS. Cargo builds
+  offline on all three platforms with two jobs. Linux also runs the R check
+  with networking disabled. The package's `configure` checks for Cargo,
+  requires rustc 1.92 or later and prints both tool versions. Under
+  `R CMD check` the Rust code uses two threads. The submission to CRAN stays the
   maintainer's (#1276, #1285).
 
 ### Fixes

@@ -11,7 +11,7 @@ does the work; this note is the checklist around it.
 |---|---|---|
 | PyPI | `prospicio` | `python/` and `crates/prospicio-python`: an sdist, and one abi3 wheel (Python 3.9+) each for Linux x86_64 and aarch64 (manylinux), macOS (universal2) and Windows x64; each wheel is tested on Python 3.12, and the Linux x86_64 wheel on 3.9 as well (#962) |
 | crates.io | `prospicio` | `crates/prospicio`: the umbrella crate. It re-exports the others as modules (`prospicio::reserving`, `prospicio::prob`, ...); `bayes` and `nn` are features |
-| crates.io | `prospicio-core`, `-math`, `-prob`, `-aggregate`, `-pricing`, `-reserving`, `-models`, `-glm`, `-bayes`, `-nn` | `crates/prospicio-*` |
+| crates.io | `prospicio-core`, `-math`, `-prob`, `-esg`, `-aggregate`, `-pricing`, `-reserving`, `-models`, `-glm`, `-bayes`, `-nn` | `crates/prospicio-*` |
 | npm | `prospicio` | `crates/prospicio-wasm`, built by `cargo xtask wasm`: one WebAssembly module with glue for bundlers, Node and a plain browser page (`docs/design/wasm.md`). Published once the owner has done step 4 of the one-time setup |
 
 The Excel add-in is not on a registry: `.github/workflows/xll.yml` attaches
@@ -55,7 +55,7 @@ Do these once, before the first release.
    No token is stored anywhere. A pending publisher does not reserve the
    name; the first upload does.
 2. **crates.io.** Sign in at crates.io with GitHub and verify an email
-   address. On each of the 11 crates' *Settings → Trusted Publishing*, add
+   address. On each of the 12 crates' *Settings → Trusted Publishing*, add
    GitHub with the same fields as PyPI's: owner `EKtheSage`, repository
    `prospicio` (no owner or slash), workflow `release.yml`, environment
    `crates-io`. The workflow then asks crates.io for a short-lived token
@@ -319,7 +319,7 @@ crates.io, moved to 0.2.19 (#1277) so that `cargo deny` passes.
 **0.6.0** (milestone 10): logistic credibility with temporal decay (Morris
 2026), the Munich chain ladder bootstrap, the completed triangle in the npm
 package, the R package on S7 1.0, simulated towers and counterparty default
-in Excel, and the R package's first CRAN submission.
+in Excel, and preparation for the R package's first CRAN submission.
 
 | Lane | Items |
 |---|---|
@@ -377,22 +377,26 @@ Calamine 0.39.0 for RUSTSEC-2026-0628 (#1286).
    `semver` job runs `cargo semver-checks check-release --workspace
    --release-type minor` against each crate's last version on crates.io
    (locally: `cargo install cargo-semver-checks --locked`, then the same
-   command). Until 1.0 it reports and does not block: every break it
-   lists must match an item under "Breaking changes" in the new
-   `CHANGELOG.md` section, from a change fragment marked breaking
-   (`changes/README.md`); a break with no such item gets one before the
-   tag. From 1.0 a break fails the release.
+   command). Before 1.0 the `semver` job is advisory. Read its own log and
+   conclusion even when the workflow succeeds. Reconcile every reported
+   Rust API break with the release's **Breaking changes** entries. Review
+   numerical behavior and binding requirements separately. Check the
+   `cran` job and its three logs before tagging. Registry publication can
+   proceed independently of either job.
 
    Licences, RustSec advisories and crate sources are checked on every
    pull request that changes the dependencies and on the nightly run
    (`cargo deny check`, `deny.toml`). An advisory found by the nightly run
    is fixed, or ignored in `deny.toml` with its reason, before a
    release.
-3. Tag the merge commit and push the tag:
+3. Check out the release merge commit that passed the dry run. Read its
+   workspace version, tag that commit and push that single tag. The shell
+   example uses Python 3.11 or later.
 
    ```sh
-   git tag v0.0.2
-   git push origin v0.0.2
+   tag=$(python3 -c 'import tomllib; from pathlib import Path; print("v" + tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"])') &&
+     git tag "$tag" HEAD &&
+     git push origin "refs/tags/$tag"
    ```
 
    The workflow checks that the tag and the R package's `DESCRIPTION`
@@ -498,8 +502,8 @@ To submit a release:
    comment that names the NOTEs and why they stay. For a first submission:
    "New submission"; the installed size (Burn and the other crates make
    the compiled library large); and the source tarball's size, if it is
-   over CRAN's 10 MB guideline (the vendored crates; CRAN's Rust policy
-   asks that they be included). A check that cannot reach a time server
+   over CRAN's 10 MB guideline. This package bundles its pinned Rust
+   dependencies so Cargo can install it offline. A check that cannot reach a time server
    (CI's Linux check runs with no network) also NOTEs "unable to verify
    current time" under "future file timestamps"; that NOTE is the check
    machine's, not the package's.
