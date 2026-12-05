@@ -70,9 +70,12 @@ long <- data.frame(
   paid = c(100, 150, 165, 170, 110, 170, 180, 120, 175, 130),
   premium = c(200, 200, 200, 200, 220, 220, 220, 240, 240, 260))
 tri <- triangle(long, "year", "age", c("paid", "premium"))
+# A short run for the help page: the defaults (4 chains of 1000 draws, 10000
+# simulations) are for real use.
 fit <- bayes_bf_normalised(tri, "paid", "premium", apriori = 0.85, cv = 0.1,
-                           common_cv = 10, tune = 300, draws = 300, n_sims = 500)
-year <- bayes_new_year(fit, premium = 280, n_sims = 500, seed = 7)
+                           common_cv = 10, chains = 4, tune = 300, draws = 300,
+                           n_sims = 200)
+year <- bayes_new_year(fit, premium = 280, n_sims = 200, seed = 7)
 year@origin
 mean(year@loss_ratio)
 dim(monthly_pattern_draws(year, 48))
