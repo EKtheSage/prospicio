@@ -31,6 +31,9 @@ sources:
   - id: sigma
     resource: ../validation/scripts/reserving_munich_lloyds_terminal_sigma.py
     title: The paired study of the Lloyd's prediction errors under the log-linear and the 0.1 last sigma, with its checks of the 0.1 arm
+  - id: rho
+    resource: ../validation/scripts/reserving_munich_lloyds_terminal_rho.py
+    title: The paired study of the Lloyd's prediction errors with the terminal step's rho* refit-filled or held at the fit's, with its checks against R, the data and the committed resampled rows
   - id: enum
     resource: ../validation/scripts/reserving_munich_bootstrap_enumeration.py
     title: The exact enumeration of the bootstrap's normal-process moments on two small triangles, reference/reserving_munich_bootstrap_enumeration.csv
@@ -91,7 +94,17 @@ paid error moves from 3.39 to 11.47 and incurred from 4.43 to 10.05.
 Table 9 gives 10 for each. The terminal step's `rho*` is
 filled log-linearly in each refit (paid mean 0.21, compared with 0.467
 in the original paid fit), so the paid change holds under that
-convention of the port. The authors' bootstrap conventions remain unknown.
+convention of the port. A second paired study[^rho] holds that slot,
+`rho*` at age 108 (the deviation of `I/P` around `q^-1`, and of `P/I`
+around `q`, used by the last step's lambda correction), at the fit's
+two-cell estimates (paid 0.467111, incurred 0.460005, as R's
+`rhoP.sigma` and `rhoI.sigma`) instead, with the log-linear sigma and
+everything else shared: the total paid prediction error moves by -0.83
+(0.05) to 2189.52, the total incurred by +1.57 (0.09) to 2282.86, and
+the youngest origin by -1.44 paid and +0.17 incurred. The total gaps to
+Table 9 stay at 278 to 279 paid and 287 to 289 incurred. That
+convention does not explain the gap within this replication. The
+authors' bootstrap conventions remain unknown.
 
 **Exact answers on small triangles.** Five links give 5^5 = 3125
 equiprobable resamples, few enough to enumerate: with one future cell the
@@ -176,4 +189,5 @@ mean, 6871, sits at its point estimate.
 [^r]: `validation/scripts/reserving_munich_terminal_sigma_r.R` and its reference file, checked by `validation/tests/reserving_munich_terminal_sigma.rs`.
 [^lloyds]: `validation/tests/reserving_munich_lloyds.rs` (the `lloyds` rows of the R reference file, and the opt-in `table_9_diagnostic`: `cargo test --release -p prospicio-validation --test validation reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`).
 [^sigma]: `validation/scripts/reserving_munich_lloyds_terminal_sigma.py`, the paired default against 0.1 study on the Lloyd's data, with its checks of the 0.1 arm against R and the committed `resampled` rows (`reserving-v02.md` decision 39 item 9).
+[^rho]: `validation/scripts/reserving_munich_lloyds_terminal_rho.py`, the paired study of the terminal `rho*` (age 108) refit-filled against held at the fit's on the Lloyd's data (`reserving-v02.md` decision 39 item 9).
 [^enum]: `validation/scripts/reserving_munich_bootstrap_enumeration.py` and its reference file, checked by `validation/tests/reserving_munich_bootstrap_exact.rs`.

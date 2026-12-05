@@ -6721,9 +6721,67 @@ incurred residuals of one draw come from the same cell.
      against Table 8's bootstrap 16451. This settles the convention's
      effect within this replication only; the authors' bootstrap
      conventions remain unknown. The remaining gap on the totals is 279
-     paid and 287 incurred under log-linear, 314 and 287 under 0.1. A
-     separate candidate, not studied: the terminal step's `rho*` at the
-     fit's estimate.
+     paid and 287 incurred under log-linear, 314 and 287 under 0.1. The
+     terminal step's `rho*` at the fit's estimate is the next bullet.
+   - **The terminal `rho*` on Lloyd's** (#1275, opt-in, not in CI):
+     `uv run validation/scripts/reserving_munich_lloyds_terminal_rho.py`
+     (400 paired runs of 10,000, the terminal sigma study's seeds, about a
+     minute). `rho_P(s)` is the standard deviation of the ratios `I/P` at
+     age `s` around `q^-1(s)` (weights `P`), `rho_I(s)` that of `P/I`
+     around `q(s)` (weights `I`); it enters each projection step only
+     through the lambda correction, `lambda* sigma* / rho* (ratio -
+     centre)`. The last step, 108 to 120 months, uses `rho*` at age 108.
+     On Lloyd's two origins are observed there, so the fit estimates it
+     from two cells: paid 0.467111, incurred 0.460005, checked by hand
+     from the data file and against R's `rhoP.sigma` and `rhoI.sigma`.
+     The single-ratio last link forms no residual quadruple, so the
+     bootstrap draws no pseudo ratio at age 108 and each refit fills
+     `rho*(108)` log-linearly (paid mean 0.211, 1st to 99th percentiles
+     0.057 to 0.414; incurred 0.291, 0.078 to 0.567). The two arms differ
+     only in that slot, paid and incurred, at prediction: the refit's fill
+     (as built, which reproduces the terminal sigma study's default arm to
+     the digit) or the fit's two-cell estimate in every simulation. The
+     fit, the pseudo history, every other resampled parameter (sigma
+     log-linear in both), the process variance, the picks and the
+     normals are shared, and the script asserts it; age 120's `rho` enters
+     no projection. Its checks: for the three committed pick vectors the
+     refit's `rho*(108)` equals the committed `resampled` rows, and origin
+     2002's one-step projection equals a hand calculation from those rows
+     in both arms, paid and incurred. The median paid terminal multiplier
+     `lambda* sigma* / rho*` falls from 0.068 to 0.029 (99th percentile
+     0.276 to 0.088). Paired changes, fixed less default, in the mean
+     within-run SD (sample SD, paired standard error): paid 2009 -0.14
+     (0.02), 2010 -1.44 (0.02), total -0.83 (0.05); incurred 2009 +0.48
+     (0.05), 2010 +0.17 (0.02), total +1.57 (0.09). On Rust's divisor
+     (`sqrt(9999/10000)`) the levels are paid 2009 571.59 to 571.45, 2010
+     2047.22 to 2045.78, total 2190.24 to 2189.41; incurred 600.08 to
+     600.56, 2118.14 to 2118.32, 2281.17 to 2282.74; the default arm is
+     within 1.81 combined Monte Carlo standard errors of the public
+     bootstrap's 400 runs. Against Table 9 as printed (read again from the
+     CAS PDF, p. 134) the gaps are paid total 279.2 to 278.4, paid 2010
+     285.2 to 283.8, incurred total 287.2 to 288.7 and incurred 2010
+     300.1 to 300.3. Origin-specific counterexamples: paid 2004 to 2006
+     rise (+1.14, +0.45, +0.49; z 19 to 44) while the paid total falls;
+     origin 2002 moves away from the printed 10 (paid 3.39 to 2.97,
+     incurred 4.43 to 4.35); every other developing incurred origin rises.
+     The within-run interquartile range divided by 1.349 fell by 0.93
+     (paired SE 0.17) for the paid total and rose by 0.70 (SE 0.08) for
+     the incurred total. Both changes have the same sign as the changes
+     in SD. Across runs, the median change in the incurred SD was +1.03
+     and the largest was +14.77. These summaries measure central spread
+     and variation across runs. Quantifying the tail contribution would
+     require comparing contributions to variance within each run.
+     This is one slot at prediction, under the
+     log-linear terminal sigma, paired; the "fixing `rho*` at the fit's"
+     of the Lloyd's prediction errors bullet above was an earlier, unpaired
+     change, and the knowledge note's 143 of the uncentred mean's bias is
+     on Quarg and Mack's data, of the mean rather than the spread. The cell with both terminal
+     sigmas at 0.1 and `rho*(108)` at the fit's was not run, so this
+     result does not bound it. Within this replication, the terminal
+     `rho*` convention does not explain the Table 9 gap: it moves no
+     prediction error by more than 1.6, against gaps of 279 to 300 on the totals
+     and youngest origin. The authors' fill and keying of `rho` remain
+     unknown, and #1275 remains open.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
