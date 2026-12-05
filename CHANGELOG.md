@@ -7,6 +7,240 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+## 0.6.0 (2026-12-04)
+
+### Breaking changes
+
+- R: the package requires S7 1.0.0 or later (`Imports: S7 (>= 1.0.0)`);
+  update S7 before installing it (#1261, #1280).
+- Models (Rust, Python, R): `LogisticCredibilityPriors` has a new public field
+  `log_shape_gamma`, and the `listing_2` logistic credibility priors now put brms's
+  default `Gamma(0.01, 0.01)` prior on the shape `exp(log_shape)`, as the
+  paper's Listing 2 does, so MAP fits with that preset move slightly (on
+  Commercial Auto the log shape by -0.0015, `b_Z` by 0.0001) and their
+  `log_prior` includes the term. To reproduce the earlier Listing 2 MAP fit,
+  call `set_log_shape_gamma(None)` on the Rust preset, pass
+  `priors={"preset": "listing_2", "log_shape_gamma": None}` in Python, or use
+  `priors = list(preset = "listing_2", log_shape_gamma = NULL)` in R. An
+  explicit normal prior on `log_shape` replaces the preset. Requesting both
+  shape priors raises an error (#1236, #1288).
+
+### Reserving
+
+- The Munich chain ladder bootstrapped after Liu and Verrall (2010):
+  `MunichBootstrap` resamples each link's paid, incurred and ratio
+  residuals together and gives the predictive distributions of the paid and
+  incurred reserves (`reserves_paid`, `reserves_incurred`), their
+  correlation, and completed paid and incurred triangles with each
+  projected cell's simulated mean, standard deviation and percentiles;
+  Python `MunichBootstrap(...).fit(triangle, "paid", "incurred")`, R
+  `munich_bootstrap()` (#1275, #1283).
+- JavaScript: the completed triangle of a fit, `completedChainLadder`,
+  `completedMack` (with each projected cell's prediction error),
+  `completedBornhuetterFerguson` and `completedOdpBootstrap` (each cell's
+  standard deviation and percentiles at `levels`): a row-major grid per
+  segment with each cell's status and the tail's age, and the same cells as
+  one long table, from the Rust core (#1274, #1279).
+- JavaScript: a key or measure column named `__proto__` is kept in the
+  tables of every reserving fit, where it used to vanish (#1279).
+
+### Models
+
+- Bayesian logistic credibility (Morris 2026): `BayesLogisticCredibility`
+  samples the posterior of a logistic credibility model with NUTS, every
+  chain starting at the MAP mode of the same unbounded model, with the
+  paper's Listing 2 and sampler as a preset. Every sampled parameter needs
+  a prior except the gamma's and Tweedie's log shape; a free negative
+  binomial size needs a proper prior, and the MAP fit the chains start from
+  must converge. A fit gives sampler diagnostics, parameter
+  and decay-rate intervals, each account's posterior of `Z`, the decay rate
+  and the rate, the conservative rate `R*(q)`, the joint posterior
+  predictive, posterior predictive intervals and held-out coverage, PSIS-LOO
+  on the weighted pointwise log-likelihood and the ELPD comparison of two
+  fits. Rust `prospicio_bayes::credibility::BayesLogisticCredibility`
+  (and `prospicio_glm::logistic_credibility::LogisticCredibilityPosterior`,
+  `LogisticCredibility::posterior`), Python
+  `prospicio.credibility.BayesLogisticCredibility`, R
+  `bayes_logistic_credibility()`, `bayes_logistic_credibility_paper()` and
+  the `bayes_logistic_credibility_*()` functions (#1236, #1288).
+- Logistic credibility with temporal decay, the joint gamma fit (Morris
+  2026): `LogisticCredibility` fits the credibility weight, the decay of the
+  account's experience and the complement in one exposure-weighted gamma
+  likelihood, by maximum likelihood or MAP with the paper's prior presets,
+  with arithmetic or geometric blends, scalar, continuous or banded decay,
+  account-clustered sandwich errors, likelihood-ratio tests, exact rolling
+  Bühlmann–Straub nesting, per-account components, effective lookback and
+  new-account prediction. Rust `prospicio_glm::logistic_credibility`, Python
+  `prospicio.credibility.LogisticCredibility`, R `logistic_credibility()`
+  (#1234, #1284).
+- Logistic credibility likelihoods and predictive intervals (Morris 2026):
+  `LogisticCredibility` now takes a family, the gamma (the default,
+  unchanged), the Tweedie with a given power for loss ratios with zero
+  years, or the Poisson or negative binomial on a count panel, with
+  exposure as an offset and unit weights; dispersion constant or linear in
+  log exposure; and a fit gives each row's plug-in predictive distribution,
+  quantiles and interval, held-out coverage overall and by exposure band,
+  and profile-likelihood intervals for any free parameter, with open
+  infinite ends where the likelihood does not bound it. The
+  likelihood-ratio test refuses count fits on different counts or
+  calendar offsets and a free dispersion slope that no exposure
+  identifies. Rust
+  `prospicio_glm::logistic_credibility`, Python
+  `prospicio.credibility.LogisticCredibility`, R `logistic_credibility()`,
+  `logistic_credibility_predictive()`, `logistic_credibility_quantiles()`,
+  `logistic_credibility_coverage()` and `logistic_credibility_profile()`
+  (#1235, #1286).
+- Logistic credibility experience panel, held-out scoring, account-level
+  bootstrap intervals and pre-modelling signal diagnostics in
+  `prospicio_glm::logistic_credibility` (`ExperiencePanel`,
+  `PanelStandardization`, `weighted_mse` on ratio and log scales,
+  `calibration_slope`, `score_predictions`, `signal_check`), bound in Python
+  (`prospicio.credibility`) and R (`experience_panel()`,
+  `experience_panel_new()`, `ewma_experience()`, `weighted_mse()`,
+  `calibration_slope()`, `score_predictions()`, `signal_check()`) (#1233, #1282).
+
+### Excel
+
+- Simulated-year reinsurance towers and counterparty `Panel` default on
+  the sheet (#1223, #1281): `PRO.CAP.TOWER.APPLY` (annual gross losses or a YLT
+  through `Tower::apply_annual` / `Tower::apply`), `PRO.CAP.TOWER.SIM`
+  (asynchronous `simulate_events` + `Tower::apply` with explicit `seed`),
+  `PRO.CAP.PANEL.APPLY` (`Panel::apply`: credit loss, net recovery and net
+  after default by layer) and `PRO.CAP.PANEL.REINSURERS`
+  (`Panel::by_reinsurer`: per-reinsurer credit loss, exposure after
+  collateral and default indicator). Results spill as a year-by-year table
+  (`Year`, `Gross`, `ceded:<layer>`, `Net`, ...) that chains directly into
+  the panel functions with no handles, or as a component summary exhibit
+  (mean, SD, CV, min, max, VaR and TVaR). Both worksheet tables and
+  `Tower`/`Panel` JSON documents are supported, along with optional
+  wrong-way drivers and `gaussian`, `student_t` and `clayton` default
+  factors. Existing grid tower formulas (`PRO.PRC.TOWER.PRICE`,
+  `PRO.PRC.LAYER.TERMS`) are unchanged.
+
+### Bindings
+
+- R: the package uses S7 1.0's hooks (`S7_on_load()`, `S7_on_unload()`
+  and `S7_on_build()` in `R/zzz.R`), so its namespace no longer holds
+  copies of `print`, `predict` and the other generics it adds methods to.
+  `S7_on_unload()` unregisters methods on S7 generics of other packages;
+  the S3 methods on base and stats generics stay registered after
+  `unloadNamespace()` until the next load replaces them. Rust errors raised in methods of S7 generics take their
+  call from `S7::S7_generic_call()` (#1261, #1280).
+
+### Packaging
+
+- The R package's CRAN source tarball: `validation/scripts/cran_tarball.py`
+  builds it with the third-party crates vendored in
+  `src/rust/vendor.tar.xz` and their authors in `inst/AUTHORS`, and checks
+  it with `R CMD check --as-cran` offline; the Release workflow runs it on
+  Linux, Windows and macOS (`cran.yml`). The package's `configure` now
+  checks for `cargo` and `rustc` 1.92 or later and prints their versions,
+  a vendored build runs offline with two jobs, and under `R CMD check` the
+  Rust code uses two threads. The submission to CRAN stays the
+  maintainer's (#1276, #1285).
+
+### Fixes
+
+- A logistic credibility fit now selects a converged optimizer start when its objective ties the best one within numerical precision. This allows the Bayesian fit to use that converged MAP solution (#1236, #1288).
+- Excel triangle imports use Calamine 0.39.0, which fixes denial-of-service issues in the XLS, XLSB and ODS readers. [RUSTSEC-2026-0628](https://rustsec.org/advisories/RUSTSEC-2026-0628.html) (#1235, #1286).
+- The Tweedie distribution with power near 2 (a Poisson mean above
+  10 million expected claims, as at mean 1, dispersion 0.05 and power
+  1.999999) gave a distribution and survival function of 0 and a quantile
+  that never returned. Above a Poisson mean of 1,000 the mixture is now
+  summed from its mode with saddle-point Poisson weights, above 1e6 by a
+  quadrature over real claim counts (so the largest power below 2 works),
+  and the quantile is a root search from a bounded bracket, in log scale
+  for lower quantiles near 0 (the 2.5% quantile at mean 1, dispersion 20,
+  power 1.99999 is 1.04e-31, not 2.9e-16); smaller means are unchanged.
+  The density keeps its value at subnormal totals (y = 1e-310 at mean 1,
+  dispersion 20, power 1.99999) and with severity shapes near 1e9 (power
+  1 + 1e-9), where it had been NaN and +inf. Every mean, dispersion and
+  power in range still constructs, with its moments, provided the derived
+  gamma scale and shape are positive finite doubles; where the sums are
+  not computed (an infinite Poisson mean, a Poisson mean beyond about
+  1e30, or more than the chosen budget of ten million terms for nearly
+  degenerate severities, a cost limit and not an impossibility), the
+  distribution function, survival function and layer moments are now NaN
+  and the quantile an error, with the reason from the new
+  `Tweedie::unresolved()`. Before, they returned wrong values or did not
+  return. The boundary values stay exact everywhere: the distribution and
+  survival functions at +inf are 1 and 0, an empty layer (limit 0 or
+  attachment +inf) is 0, and an unlimited layer from 0 or below returns
+  the mean, second moment, variance and third moment analytically
+  rather than by the sums (the variance as the variance, not as the
+  difference of two rounded moments); a shifted
+  distribution's unlimited third moment still pays only positive losses.
+  Extreme means and dispersions retain representable compound parameters
+  and moments. The 100th percentile is infinite even when the probability
+  of zero rounds to one.
+  The density is checked on its own at each point: near power 1 it is now
+  NaN where the gamma shapes are so large that the double parameters do
+  not determine it (mean 1, dispersion 1e-18, power 1 + 1e-13 returned a
+  log density of -1621.8 against +19.80 from a 90-digit sum), where it
+  had fallen back on Laplace's approximation; with it the logistic
+  credibility Tweedie fit's log-likelihood and score are NaN, and a fit
+  with no finite start is an error. The fit's Tweedie dispersion score no
+  longer loses precision near power 1: it comes from the new
+  `Tweedie::ln_pdf_with_dispersion_score`, formed about the series'
+  central count with the rounding remainders of y / theta, alpha and
+  theta, and matches 90-digit sums at the exact parameters to 1e-14
+  (1e-8 at power 1 + 1e-7, dispersion 1e-9, where the posterior spans
+  about ten counts; it
+  had been 4 against 2.857 at mean 1, dispersion 0.7, power 1 + 2^-52,
+  y = 3.5, and 4.25 against 4.50 at power 1 + 1e-7, dispersion 1e-9).
+  Near power 1 the score is ill-conditioned in its inputs: y one unit in
+  the last place lower or higher gives 0 or 5.71 there. The density and
+  score take y / theta at the exact parameters, not from the stored gamma
+  scale, which when subnormal is rounded far beyond double precision
+  (mean and dispersion 2^-1022 or 1e-300 at power 1 + 2^-52 gave scores of
+  -707 and 37,233,230.5 against 1.396 and 691.78). A gamma scale or Poisson
+  mean near the subnormal range is now rounded once, to nearest with ties
+  to even, deciding a value at or near a rounding midpoint by an exact
+  integer comparison where every power has a small binary denominator
+  (as p - 1 = 0.5 or 0.25), stepping past further midpoints where the
+  computed value is more than one away (mean bits 0x49384f03e93ff9f5,
+  dispersion 9 smallest subnormals, power 1.515625 now gives scale bits
+  0x01bc999d82c41fe7, one unit higher than before); the same rounding
+  applies to the variance and third moment, and a product far below the
+  smallest subnormal is zero. A variance close to a power of two uses the
+  spacing on each side. This also preserves the largest finite variance
+  at the overflow threshold. A scale of exactly half the smallest subnormal
+  is refused, one just above it is the smallest subnormal, and at
+  dispersion 2^-1074, power 1.5, mean 225 the scale of 7.5 units rounds to
+  8. Rust
+  `prospicio_prob::Tweedie` (and `Tweedie::ln_pdf_with_claim_excess`,
+  `Tweedie::ln_pdf_with_dispersion_score`, `Tweedie::unresolved`), Python
+  `prospicio.distributions.Tweedie`, R `tweedie()` (#1235, #1286).
+- The regularised incomplete gamma function summed its power series and
+  continued fraction for at most 1e5 terms without checking convergence,
+  so above shapes of about 1e8 it returned a truncated sum: at power 1.5
+  and dispersion 1e-12 the Tweedie's distribution function at its mean
+  was 0.386 against 0.5000000997, and its 95% interval held 88.7%. Above
+  shape 1e4 it now uses Temme's uniform asymptotic expansion, and a series
+  that does not converge gives NaN. Every gamma-based distribution function
+  is affected at those shapes (gamma, inverse gamma, Weibull and
+  exponential layers, Tweedie, chi-square p-values): Rust
+  `prospicio_math::special::gamma_inc`, through every binding (#1235, #1286).
+- Mack's sigma (`Development`, `Mack` and the methods built on them) is
+  exactly 0 at an age whose link ratios are all equal and make up the
+  factor alone (an origin moving from 0 to a positive value adds to the
+  volume factor and keeps the formula), instead of the
+  round-off of `y - f x` near 1e-15, and the Munich chain ladder's `rho` is
+  exactly 0 at an age whose paid-to-incurred ratios are all equal; ratios
+  that differ, by however little, are unchanged. Incurred proportional to
+  paid on non-integer values now gives the Munich chain ladder its chain
+  ladders instead of failing with a non-finite projection. Where ratios
+  differ but a residual `y - f x` rounds to 0, it is taken with a single
+  rounding, so their small sigma is no longer 0 (#1283).
+- R: a Rust error raised in `predict()`, `residuals()`, `hatvalues()`,
+  `rstandard()`, `cooks.distance()` or `vcov()` on a fitted model, or in
+  `vuong_test()`, `count_log_likelihoods()`, `quantreg_fit()` or
+  `expectreg_fit()`, names the call that reached it: the generic's or
+  function's name with the arguments as written (an S3 method shows the
+  bare generic name, so `stats::predict(...)` reads `predict(...)`). It
+  used to name `s7_call()`, or the function the call was made from
+  (#1261, #1280).
+
 ## 0.5.0 (2026-12-02)
 
 ### Breaking changes

@@ -316,6 +316,35 @@ and tail dependence (with their Python, R and JavaScript bindings, #1231,
 metrics' input checks (#1212). `pin-project-lite` 0.2.17, yanked on
 crates.io, moved to 0.2.19 (#1277) so that `cargo deny` passes.
 
+**0.6.0** (milestone 10): logistic credibility with temporal decay (Morris
+2026), the Munich chain ladder bootstrap, the completed triangle in the npm
+package, the R package on S7 1.0, simulated towers and counterparty default
+in Excel, and the R package's first CRAN submission.
+
+| Lane | Items |
+|---|---|
+| Models | #1232 (logistic credibility with temporal decay), #1233 (the experience panel and held-out scoring), #1234 (the joint gamma fit), #1235 (count and Tweedie likelihoods, predictive and profile intervals), #1236 (the NUTS fit) |
+| Reserving | #1275 (the Munich chain ladder bootstrap, Liu and Verrall 2010) |
+| Bindings | #1261 (the R package on S7 1.0), #1274 (the completed triangle in the npm package) |
+| Excel | #1223 (simulated-year towers and counterparty `Panel` default) |
+| Packaging | #1276 (the first CRAN submission) |
+
+Status on 2026-12-04: the release PR sets 0.6.0. Every item is merged
+(#1279 to #1286, #1288), and #1275 and #1276 stay open. #1275:
+`MunichBootstrap` merged in #1283, and its prediction errors on the Lloyd's
+data stay above Liu and Verrall's Table 9 (a total paid error of about 2192
+against 1911, 14 to 18 between-run standard deviations, with the means and
+Table 8 reproduced; `reserving-v02.md` decision 39, #1287, #1293); the
+discrepancy is open. #1276: the tarball and its checks merged in #1285 and
+#1290, and a rehearsal on the 0.6.0 version inputs (run 47474112875)
+built a 19.1 MB tarball and checked it with 0 ERRORs and 0 WARNINGs: 2
+NOTEs on Linux (the size and the clock), 1 on macOS and on Windows (the
+size). The submission stays the maintainer's, from the tag's run. Merged
+beyond the scope: Mack's sigma exactly 0 at equal link ratios (#1283), the
+Tweedie near power 2 and the incomplete gamma function above shape 1e4
+(#1286), Calamine 0.39.0 for RUSTSEC-2026-0628 (#1286), and the
+logistic credibility validation follow-ups (#1289, #1291, #1292, #1294).
+
 ## Each release
 
 1. On `main`, set `workspace.package.version`, the `prospicio-*`
