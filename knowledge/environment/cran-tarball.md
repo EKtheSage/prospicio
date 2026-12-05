@@ -162,7 +162,8 @@ examples and warned on the help pages:
   positive counts with no overdispersion; the example's counts are now
   overdispersed.
 - `bayes_new_year` took 7.3 s under `\donttest`; with 500 simulations it
-  runs as a plain example in about 1.2 s.
+  ran as a plain example in about 1.2 s (elapsed). Its CPU time later
+  reached 5.14 s on Windows (below); it now runs 200 simulations.
 - The usage-and-arguments WARNING: the help pages it listed had arguments
   in their usage but not in their `@param`s (S7 constructors' `ptr`,
   properties of fitted objects, method arguments). They are documented,
@@ -243,7 +244,24 @@ The `bayes_new_year` example was unchanged in #1288. Across three Windows
 runs it used 4.42 s (run 47186078631, #1285), 2.19 s (run 47289818346)
 and 5.14 s of user CPU time. The last timing crossed R's five-second
 reporting threshold. These measurements leave the cause of the variation
-undetermined.
+between runs undetermined.
+
+Timing the example's steps on Windows 11 (R 4.5.3, the installed 0.5.0
+package, `RAYON_NUM_THREADS=2` as under `--as-cran`) put almost all of its
+time in `monthly_pattern_draws(year, 48)`, the monthly reading of the new
+year's 500 simulated patterns: 2.1 to 3.3 s of CPU time, about 5 ms a
+row. The NUTS fit of 4 chains of 300 draws took about 0.05 s, and fewer
+or shorter chains saved nothing measurable (2 chains of 150 or 200 draws
+also failed the fit's R-hat checks and printed a warning). The example
+therefore keeps 4 chains of 300 draws, now written out, and runs 200
+simulations instead of 500 in the fit and the new year. With the package
+built from `1f28694e`, over ten fresh R sessions each, the whole example
+took 2.20 to 2.57 s of CPU time (user plus system) with 500 simulations
+and 0.92 to 1.05 s with 200. With 200 the new year's mean loss ratio is
+0.833 (0.833 with 500), its 5% and 95% points 0.651 and 1.027 (0.654 and
+1.041), and the monthly pattern is 200 by 48, finite and reaching 1 at 48
+months. Scaled from Windows CI's worst run, 5.14 s, the example should
+take about 2.1 s there.
 
 The maintainer takes the submission tarball from the release commit's
 run and reports the NOTEs from that run (`docs/release.md`).
