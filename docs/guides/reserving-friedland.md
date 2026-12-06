@@ -408,8 +408,8 @@ print(f"fitted tail {curve.tail:.4f}, book's selection 1.002")
 fitted tail 1.0011, book's selection 1.002
 ```
 
-The early factors pull a curve fitted to all ages. Use it as a second opinion
-beside a benchmark, as the book does, not as the answer.
+The early factors pull a curve fitted to all ages. Use it as a comparison beside
+a benchmark, as the book does, rather than as a standalone selection.
 
 ### XYZ Insurer: unstable factors and a pattern below 1
 
@@ -472,8 +472,8 @@ all     514,929  514,929    605,028  605,030
 
 The reported total equals the book's. The paid total is 2 less, and some single
 years differ by 1 either way (reported 2001, 2002 and 2004, paid 2001 and
-2005). The cause is the book's data, not the method: its spreadsheet holds
-claims with decimals and prints whole thousands. For example, 38,798 times
+2005). The difference comes from rounding in the published tables: the book's
+spreadsheet holds claims with decimals and prints whole thousands. For example, 38,798 times
 0.992 is 38,487.6, which rounds to 38,488, but 38,797.5 (printed as 38,798)
 gives the book's 38,487. Section 3 shows the same effect in a column total.
 
@@ -708,7 +708,7 @@ The methods part at the first projected cell. For 2008 the development
 technique expects 11,416 paid at 24 months and Bornhuetter-Ferguson 7,619,
 because their ultimates differ (74,995 against 41,049) and both reach them by
 the same CDFs. A year later the observed 24-month cell is a check of the two:
-an actual-against-expected comparison needs these projected cells, not only
+an actual-against-expected comparison needs these projected cells in addition to
 the ultimates.
 
 ## 5. The Benktander technique (chapter 9)
@@ -786,8 +786,8 @@ total unpaid                    72,750,309   72,750,309           0
 ultimate, BF at exactly 69.5%  570,783,246                         
 ```
 
-The totals agree to the unit. The book's spreadsheet holds a ratio of 69.544%,
-not the printed 69.5%; at exactly 69.5% the ultimate is 17,431 lower.
+The totals agree to the unit. The book's spreadsheet holds 69.544% rather than
+the printed 69.5%; at exactly 69.5% the ultimate is 17,431 lower.
 
 For XYZ (chapter 10, Exhibit II), Friedland first puts every year on the 2008
 basis: premium at current rate levels (column (4), typed below), and claims

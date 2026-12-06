@@ -341,11 +341,13 @@ The recovery is 30% of the gross loss of 37.49. The reinsurer's risk of
 non-performance is set with `default_probability` and `loss_given_default`:
 it reduces the asset, and every change in it goes to profit.
 
-## What it does not do yet
+## Scope and limitations
 
-- Contracts added to a group within its year at a weighted-average rate
-  (`[ifrs17-add-contracts]`).
-- Direct participation contracts (the variable fee approach).
+- All contracts in a group are recognised together; adding contracts to an open
+  cohort during the year at a weighted-average locked-in rate is outside this
+  API.
+- Direct participation contracts under the variable fee approach (VFA) are not
+  modelled here; this guide covers the GMM, PAA and reinsurance contracts held.
 
 ## See also
 

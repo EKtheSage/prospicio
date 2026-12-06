@@ -58,7 +58,7 @@ Unit C is the volatile one: a small mean and a loss of 64 in the worst year.
 `Portfolio` takes the rows directly. There is no frequency-severity model, no
 grid and no approximation.
 
-Pricing works on the distinct totals, not on the years. Four years each total
+Pricing operates on the distinct portfolio totals. Four years each total
 40, so the portfolio keeps one scenario at 40 with probability 0.4. For each
 unit, it keeps the average loss at that total, the conditional expectation
 `kappa`. Each row of the table adds up to its total, so a split of the price by
@@ -315,9 +315,8 @@ allocation. The premiums and margins are the same as the monograph's. Only the s
 of capital between units differs.
 
 The cause is the `aggregate` version. The monograph's code ran on 0.24.0, and
-0.30.1 prints its values. 1.0.1 gives prospicio's, and CI checks prospicio
-against 1.0.1 on InsCo at 1e-10, for both allocations and all five
-distortions. The monograph's own argument also gives prospicio's CCoC value:
+0.30.1 prints its values. 1.0.1 gives prospicio's, and prospicio matches
+1.0.1 on InsCo to 1e-10 for both allocations and all five distortions. The monograph's own argument also gives prospicio's CCoC value:
 every layer of capital earns 15%, so a unit's capital is its margin over 0.15
 (unit A: 0.339 / 0.15 = 2.261). Use the premiums and margins, which agree in
 all versions.

@@ -198,7 +198,7 @@ odds change in %, coefficient 0.24         27         27
 
 The rebased truck coefficient is 0.87 from the two-decimal coefficients of
 Table 4, and Table 5 prints 0.88. Unrounded estimates of 0.574 and -0.304
-would give 0.878. This is rounding, not an error.
+would give 0.878. This difference comes from rounding.
 
 The base level changes the standard errors (section 2.4.3). A coefficient
 measures a level against the base, so a thin base level makes every comparison
