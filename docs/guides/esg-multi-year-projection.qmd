@@ -25,7 +25,7 @@ capital rules along each economic path.
 
 This is the R twin of the Python guide
 [`esg-multi-year-projection.md`](esg-multi-year-projection.md), with the same
-sections, seeds and numbers.
+sections, simulation settings and results.
 
 Terms:
 

@@ -686,7 +686,7 @@ Ex 4.8, jump in F_S at 2,000  0.0552     0.0552
 
 ## 8. Simulation
 
-`simulate_events` draws a count, then that many claims, from a seed. Ex 4.14
+`simulate_events` draws a claim count, then a loss amount for each claim. Ex 4.14
 draws 10,000 years of Ex 4.2. Because a different generator draws different
 years, the check verifies accuracy within simulation error:
 

@@ -857,7 +857,7 @@ default and give `fit.reserves`, a joint distribution by origin with `mean()`,
 `quantile(p)`, `variance()`, `tvar(p)` and `total()`.
 
 **Read the tail carefully.** A 99.5% quantile from 10,000 simulations uses the
-worst 50 of them. Run again with other seeds to see the simulation error:
+worst 50 of them. Repeat the simulation to measure variation between runs:
 
 ```python
 seeds = []
@@ -877,7 +877,7 @@ for seed in [1, 2, 3]:
 3  1,890  1,984
 ```
 
-The seeds move the 99.5% by less than 10, far less than the 100 between the two
+Across runs the 99.5th percentile varies by less than 10, far less than the 100 between the two
 models. The large errors are in no bootstrap: seven years of residuals are a
 small sample from which to learn a tail shape, and model error (the choice of
 method and tail, an inflation shock) adds to it. Treat a 99.5% from a triangle

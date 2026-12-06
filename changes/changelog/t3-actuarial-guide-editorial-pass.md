@@ -1,10 +1,7 @@
 ### Guides
 
-- Full editorial pass across the actuarial guide collection and worked
-  examples: added an affirmative actuarial writing guideline in
-  `docs/guides/README.md`, corrected the `reserving-methods` IBNR glossary
-  phrasing and `BayesOdp`/`bayes_odp()` decision-table description in both
-  Python and R twins, replaced stock contrast templates, informal section
-  headings, and bare internal issue/CI references with direct actuarial prose
-  across 62 edited pages while keeping 31 clean pages and all executable code
-  and checked outputs unchanged (#1304, #1307).
+- Revised 71 of the 93 actuarial guide and example files for clarity. The
+  Python and R guides now explain how to add IFRS 17 contracts to an open
+  group, interpret reserve error and coverage, and read the midpoint PIT
+  when losses tie. The worked calculations and recorded outputs are preserved
+  (#1304, #1307).

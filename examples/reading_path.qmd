@@ -10,7 +10,7 @@ execute:
   warning: false
 ---
 
-The [guides](../docs/guides/reading-list.md) explain prospicio one topic at a time. Most of them reproduce a published text. This document is a map to the guides, in R. It is the R twin of [`reading_path.ipynb`](reading_path.ipynb), with the same data, seeds and models. Every number that it prints agrees with the notebook.
+The [guides](../docs/guides/reading-list.md) explain prospicio one topic at a time. Most of them reproduce a published text. This document is a map to the guides, in R. It is the R twin of [`reading_path.ipynb`](reading_path.ipynb), with the same data and models. Every number that it prints agrees with the notebook.
 
 It takes one small synthetic book through the stations of an actuary, from claims data to capital. At each station it runs a few lines of prospicio. It then names the guides to read next and the question that each guide answers.
 
@@ -29,7 +29,7 @@ The stations:
 6. Risk loads, distortions and capital allocation
 7. Where to go next: Bayesian models and GLMs
 
-Every chunk has a seed, and the whole document runs in a few seconds. To run it, install the R package (`remotes::install_github`, see `R/prospicio/bootstrap.R`). Then render it from anywhere in the repository with `quarto render examples/reading_path.qmd`. The document reads no data files. The links go to the Python guides. Most guides have an R twin of the same name, a `.qmd` beside them.
+The simulations use fixed random-number settings so you can reproduce the results. To run it, install the R package (`remotes::install_github`, see `R/prospicio/bootstrap.R`). Then render it from anywhere in the repository with `quarto render examples/reading_path.qmd`. The document reads no data files. The links go to the Python guides. Most guides have an R twin of the same name, a `.qmd` beside them.
 
 ```{r}
 #| label: setup

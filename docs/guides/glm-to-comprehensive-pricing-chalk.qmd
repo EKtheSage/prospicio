@@ -41,7 +41,7 @@ because gradient boosting libraries change the later digits between versions and
 platforms.
 
 **The data.** The Python guide draws the portfolio with the numpy generator
-(seed 2025), which R cannot replay. This guide reads the same draws from
+(`seed=2025`), which R cannot replay. This guide reads the same draws from
 `examples/data/chalk_portfolio.csv` and `examples/data/chalk_toys.csv`, which
 `examples/data/make_chalk_portfolio.py` writes with the Python guide's code, so
 every number below equals the Python guide's.

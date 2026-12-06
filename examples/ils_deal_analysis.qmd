@@ -12,7 +12,7 @@ execute:
 
 An investment fund gets an offer of a share of a cedant's 2026 premium as a **collateralised reinsurance** deal. The insurance-linked securities (ILS) market writes this kind of deal. The fund puts collateral in a trust, and the cedant pays premium into the trust. The trust pays the losses, and the fund gets the remainder when the deal commutes.
 
-The fund asks about the return to its investors. What return does the deal give, how likely is a loss, and how do the alternative structures compare? This document is the R twin of [`ils_deal_analysis.ipynb`](ils_deal_analysis.ipynb), with the same data, seeds and model, and its numbers agree with the notebook's numbers. It answers the questions in six steps:
+The fund asks about the return to its investors. What return does the deal give, how likely is a loss, and how do the alternative structures compare? This document is the R twin of [`ils_deal_analysis.ipynb`](ils_deal_analysis.ipynb), with the same data, simulation settings and model, and its numbers agree with the notebook's numbers. It answers the questions in six steps:
 
 1. read a submission and build the cedant's loss triangle,
 2. show the historical exhibits and test how well a Bayesian model forecasts the cedant's history,

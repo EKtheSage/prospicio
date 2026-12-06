@@ -43,7 +43,7 @@ chunks in order and checks each against the text below it.
 `validation/data/glm_policies.csv` is a synthetic portfolio of 600 policies,
 written by `validation/scripts/statsmodels_glm.py`. It has a driver age (18 to
 80), a region (A to D, A the most populous and D the thinnest), an exposure in
-years and a response for every family. A fixed seed draws them from a known
+years and a response for every family. We simulate these observations from a known
 model, so the guide shows what a GLM recovers and what it misses.
 
 - `claims` is Poisson with mean `exposure * exp(-1 - 0.01 (age - 40)) * r`. The
