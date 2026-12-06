@@ -1,0 +1,964 @@
+---
+title: "Logistic credibility with temporal decay"
+subtitle: "R version, with the prospicio R package"
+format:
+  html:
+    toc: true
+    code-tools: true
+    embed-resources: true
+execute:
+  warning: false
+  output: false
+---
+
+<!-- site: execute -->
+
+## Use this guide when
+
+You price commercial accounts at renewal from multi-year account history. Each
+account has an exposure, a prior loss history and a manual or portfolio
+complement. You want one likelihood that estimates three quantities together:
+
+- the **complement** `mu` for an account with no history;
+- the **credibility weight** `Z` as a logistic function of lookback exposure
+  (and optional account features);
+- the **experience decay** `lambda` that down-weights older policy years inside
+  an exponentially weighted moving average (EWMA).
+
+This is the R twin of the Python guide
+[`logistic-credibility.md`](logistic-credibility.md), with the same sections,
+seeds and numbers.
+
+This framework follows Jake Morris, *Logistic Credibility with Temporal Decay:
+Extending Bühlmann-Straub for Commercial Lines* (2026, `arXiv:2606.08692`;
+companion repository `jakem87/logistic-credibility`). Rolling Bühlmann-Straub
+is nested as a special case with `lambda = 1` and a fixed slope on log lookback
+exposure.
+
+The design note is `docs/design/logistic-credibility.md`. Conventions and
+comparisons with Morris (2026) are in
+`knowledge/references/morris-2026-logistic-credibility.md`. For classic
+Bühlmann-Straub and limited-fluctuation credibility on overall indications, read
+[`ratemaking-werner-modlin.qmd`](ratemaking-werner-modlin.qmd). For reinsurance
+layer experience and exposure blending, read
+[`experience-and-exposure-rating.md`](experience-and-exposure-rating.md). For
+the wider map of methods, read [`choosing-a-method.md`](choosing-a-method.md)
+and [`examples/reading_path.qmd`](../../examples/reading_path.qmd).
+
+**Units in this guide.** In the loss-ratio sections, earned premium and incurred
+losses are in thousands of currency units; loss ratios are dimensionless (loss
+divided by earned premium). In section 7's claim-count example, exposure is in
+vehicle-years, responses are whole claim counts, and claim frequency is in
+claims per vehicle-year. Every account record in this guide is synthetic.
+
+**How the numbers here are checked.** CI (`R/prospicio/tests/test-guides.R`)
+runs each chunk that has a text block after it and compares its output with
+that text.
+
+## 1. Response, exposure, and what is known at pricing
+
+`experience_panel()` builds an account-period table with strictly time-aligned
+lookback lags `t - 1` through `t - max_lags`. Choose `input` to match your
+data:
+
+- `"amount"`: developed and trended incurred losses paired with on-level earned
+  premium. The panel keeps losses and exposures separate and forms loss ratios
+  on demand.
+- `"ratio"`: pre-computed loss ratios or rates paired with an exposure weight.
+- `"count"`: whole claim counts paired with exposure units such as
+  vehicle-years. The panel keeps exact integer counts (including zero-claim
+  years) for Poisson and negative binomial models.
+
+Separate three calendar roles before you fit:
+
+1. **Warmup years** (`is_train = FALSE`, here 2019 and 2020): known historical
+   years that supply lookback lags for early training rows without entering
+   parameter estimation, training standardization, or exposure-band breaks.
+2. **Training years** (`is_train = TRUE`, here 2021 to 2024): estimation rows
+   that determine all standardization means and standard deviations, tercile
+   exposure-band breaks (`Small`, `Mid`, `Large`), and fitted parameters.
+3. **Held-out renewal year** (here 2025): withheld from training and scored
+   through `experience_panel_new()` using only the training standardization and
+   history available through 2024.
+
+We simulate a synthetic 36-account commercial fleet portfolio across 2019 to
+2025 (12 small, 12 mid-size and 12 large fleets) with persistent account
+differences, a drifting annual risk factor, and loss-ratio variance that
+declines with account size. Account `A16` leaves the book in 2022 and returns
+in 2023, so 2022 is a missing policy year.
+
+```{r}
+library(prospicio)
+library(ggplot2, exclude = "layer")
+library(gt)
+
+N_ACCOUNTS <- 36L
+YEARS <- 2019:2025
+N_YEARS <- length(YEARS)
+NORM <- normal_distribution(0, 1)
+
+z_perm <- draws(NORM, N_ACCOUNTS, seed = 201)
+z_trans <- matrix(draws(NORM, N_ACCOUNTS * N_YEARS, seed = 202), nrow = N_ACCOUNTS, byrow = TRUE)
+u_gamma <- matrix(draws(NORM, N_ACCOUNTS * N_YEARS, seed = 203), nrow = N_ACCOUNTS, byrow = TRUE)
+u_count <- matrix(draws(NORM, N_ACCOUNTS * N_YEARS, seed = 204), nrow = N_ACCOUNTS, byrow = TRUE)
+base_prem <- c(
+  seq(50, 125, length.out = 12),
+  seq(250, 580, length.out = 12),
+  seq(1200, 2800, length.out = 12)
+)
+
+accounts <- character()
+periods <- integer()
+premium <- numeric()
+losses <- numeric()
+veh_years <- numeric()
+claims <- numeric()
+
+for (i in seq_len(N_ACCOUNTS)) {
+  acc_id <- sprintf("A%02d", i)
+  perm <- 0.22 * z_perm[i]
+  trans <- 0.32 * z_trans[i, 1]
+  for (j in seq_len(N_YEARS)) {
+    yr <- YEARS[j]
+    if (j > 1L) {
+      trans <- 0.72 * trans + 0.32 * sqrt(1 - 0.72^2) * z_trans[i, j]
+    }
+    if (acc_id == "A16" && yr == 2022L) next
+    e <- round(base_prem[i] * (1 + 0.03 * (j - 1) + 0.02 * ((i * 7 + j * 3) %% 5 - 2)), 1)
+    mu <- 0.64 * (e / 400)^(-0.06) * exp(perm + trans)
+    shape <- 2.5 * (e / 100)^0.85
+    lr <- quantile(gamma_distribution(shape, mu / shape), cdf(NORM, u_gamma[i, j]))
+    vy <- round(e / 4.0)
+    mc <- vy * 0.08 * (mu / 0.64)
+    c_val <- quantile(
+      negative_binomial_count_from_mean_variance(mc, mc + mc * mc / 2.5),
+      cdf(NORM, u_count[i, j])
+    )
+    accounts <- c(accounts, acc_id)
+    periods <- c(periods, yr)
+    premium <- c(premium, e)
+    losses <- c(losses, round(e * lr, 2))
+    veh_years <- c(veh_years, vy)
+    claims <- c(claims, c_val)
+  }
+}
+
+known <- periods <= 2024L
+panel_train <- experience_panel(
+  accounts[known], periods[known], premium[known], losses[known],
+  is_train = periods[known] >= 2021L,
+  input = "amount",
+  max_lags = 5
+)
+
+bands <- c("Small", "Mid", "Large")
+band_summary <- do.call(rbind, lapply(bands, function(b) {
+  idx <- panel_train$is_train & panel_train$exposure_band_labels == b
+  exp_sum <- sum(panel_train$exposure[idx])
+  loss_sum <- sum(panel_train$raw_losses[idx])
+  data.frame(
+    band = b,
+    train_rows = sum(idx),
+    mean_prem = exp_sum / sum(idx),
+    total_prem = exp_sum,
+    loss_ratio = loss_sum / exp_sum,
+    stringsAsFactors = FALSE
+  )
+}))
+
+gt(band_summary, rowname_col = "band") |>
+  tab_header("Training portfolio by exposure tercile (2021 to 2024)",
+             "On-level earned premium in thousands; exposure-weighted loss ratio") |>
+  cols_label(train_rows = "rows", mean_prem = "mean prem (k)",
+             total_prem = "total prem (k)", loss_ratio = "loss ratio") |>
+  fmt_integer(columns = train_rows) |>
+  fmt_number(columns = c(mean_prem, total_prem), decimals = 1) |>
+  fmt_number(columns = loss_ratio, decimals = 3)
+```
+
+```text
+       rows  mean prem (k)  total prem (k)  loss ratio
+Small    48           96.7         4,643.8       0.851
+Mid      47          459.8        21,610.2       0.764
+Large    48        2,209.3       106,048.2       0.690
+```
+
+**Calendar-period normalization.** The default is `calendar_normalization = FALSE`
+(`"none"`), which expects losses and premiums to be trended and on-level. When
+you divide each year's loss ratio by a calendar-year portfolio mean, use
+`calendar_normalization = "training_only"` (or `TRUE`). That mode fits period
+means on training rows only and requires explicit `period_means` for warmup or
+future periods so realized future outcomes cannot enter a pricing model. The
+`"retrospective"` mode computes period means across all rows in the panel and
+is for reproducing historical benchmark tables (Morris 2026, Section 3.1,
+Option B; Morris's 27% wMSE reduction on Commercial Auto uses the realized
+test-year portfolio mean as complement, while the prior-year mean gives 25%).
+
+```{r}
+norm_train <- experience_panel(
+  accounts[known], periods[known], premium[known], losses[known],
+  is_train = periods[known] >= 2021L,
+  input = "amount",
+  max_lags = 5,
+  calendar_normalization = "training_only",
+  period_means = c("2019" = 0.65, "2020" = 0.65)
+)
+refused <- tryCatch({
+  experience_panel_new(norm_train, c("A01", "A01"), c(2024, 2025), c(60, 62), c(36, 38))
+  FALSE
+}, error = function(e) grepl("period", conditionMessage(e), ignore.case = TRUE))
+cat("missing 2025 period mean refused:", refused, "\n")
+
+scored_norm <- experience_panel_new(
+  norm_train, c("A01", "A01"), c(2024, 2025), c(60, 62), c(36, 38),
+  period_means = c("2025" = unname(norm_train$period_means[["2024"]]))
+)
+cat(sprintf("2024 fitted mean: %.4f; 2025 carried forward: %.4f\n",
+            norm_train$period_means[["2024"]], scored_norm$row_period_means[2]))
+```
+
+```text
+missing 2025 period mean refused: TRUE
+2024 fitted mean: 0.6983; 2025 carried forward: 0.6983
+```
+
+## 2. Pre-modelling historical signal check
+
+Before you fit a credibility model, check whether past experience predicts next
+year's loss ratio. `signal_check()` runs an exposure-weighted linear regression
+of each training row's loss ratio on its flat (`lambda = 1`) exposure-weighted
+past average, overall and by exposure band (Morris 2026, Section 3.2).
+
+```{r}
+sig <- signal_check(panel_train, training_only = TRUE)
+sig_df <- rbind(
+  sig$by_band[, c("band", "n_obs", "slope", "intercept", "r_squared", "total_exposure")],
+  as.data.frame(sig$overall, stringsAsFactors = FALSE)[, c("band", "n_obs", "slope", "intercept", "r_squared", "total_exposure")]
+)
+
+gt(sig_df, rowname_col = "band") |>
+  tab_header("Pre-modelling historical signal check (2021 to 2024)",
+             "Weighted OLS of loss ratio on flat past average; total exposure in thousands") |>
+  cols_label(n_obs = "rows", r_squared = "R^2", total_exposure = "exposure (k)") |>
+  fmt_integer(columns = n_obs) |>
+  fmt_number(columns = c(slope, intercept, r_squared), decimals = 3) |>
+  fmt_number(columns = total_exposure, decimals = 1)
+```
+
+```text
+         rows  slope  intercept    R^2  exposure (k)
+Small      48  0.027      0.830  0.000       4,643.8
+Mid        47  0.807      0.187  0.428      21,610.2
+Large      48  0.519      0.304  0.201     106,048.2
+overall   143  0.579      0.279  0.226     132,302.2
+```
+
+The Mid and Large bands show positive slopes and clear `R^2`, while the Small
+band carries higher sampling noise and a near-zero slope. That pattern calls
+for credibility `Z` that increases with lookback exposure.
+
+## 3. Fitting on earlier periods
+
+On training rows with positive exposure, `logistic_credibility()` models the
+expected loss ratio `r_it` as an arithmetic blend of the complement `mu_it` and
+the decayed historical loss ratio `f_it(lambda)`:
+
+- `mu_it = exp(alpha + beta * log_exposure_std_it)` by default (or a fixed
+  complement supplied from a manual rating plan via `complement = "fixed"`).
+- `Z_it = 1 / (1 + exp(-(a_Z + b_Z * log_lookback_exposure_std_it)))`, with
+  `Z_it = 0` when lookback exposure is zero.
+- `lambda_it = 1 / (1 + exp(-d . x_it))` weights lag `k` by
+  `lambda_it^(k - 1) * E_{i, t-k}` inside the arithmetic EWMA `f_it`.
+- `r_it = (1 - Z_it) * mu_it + Z_it * f_it` for `blend = "arithmetic"` (the
+  default). Setting `blend = "geometric"` gives `mu_it^(1 - Z_it) * f_it^Z_it`
+  using the same decayed arithmetic average `f_it`, floored at `1e-8` before
+  taking the logarithm.
+
+We fit three models by maximum likelihood (`priors = NULL`) under the default
+exposure-weighted gamma likelihood (`weight_exponent = 1`, case weights
+`E / mean_train(E)`):
+
+1. **Rolling Bühlmann-Straub (`fit_bs`)**: flat complement, no decay
+   (`decay_features = NULL`), and `z.log_lookback_exposure` fixed at the
+   training standard deviation `s` of `log(lookback_exposure)`. With `b_Z = s`,
+   `Z = E_tilde / (E_tilde + K)` where `K = exp(m - a_Z)`.
+2. **Flat-decay logistic credibility (`fit_flat`)**: log-linear complement and
+   free `b_Z`, with `lambda = 1`.
+3. **Scalar-decay logistic credibility (`fit_scalar`)**: adds a scalar decay
+   parameter `decay.intercept` (`logit(lambda)`).
+
+```{r}
+sd_lle <- panel_train$standardization$log_lookback_exposure[["sd"]]
+mean_lle <- panel_train$standardization$log_lookback_exposure[["mean"]]
+
+fit_bs <- logistic_credibility(
+  panel_train,
+  complement_features = "intercept",
+  decay_features = NULL,
+  fixed = c(z.log_lookback_exposure = sd_lle),
+  weight_exponent = 1
+)
+
+fit_flat_bs_slope <- logistic_credibility(
+  panel_train,
+  decay_features = NULL,
+  fixed = c(z.log_lookback_exposure = sd_lle),
+  weight_exponent = 1
+)
+
+fit_flat <- logistic_credibility(
+  panel_train,
+  decay_features = NULL,
+  weight_exponent = 1
+)
+
+fit_scalar <- logistic_credibility(
+  panel_train,
+  decay_features = "scalar",
+  weight_exponent = 1
+)
+
+lam_hat <- plogis(fit_scalar$coefficients[["decay.intercept"]])
+k_bs <- exp(mean_lle - fit_bs$coefficients[["z.intercept"]])
+raw_z <- fit_scalar$raw_z_coefficients
+
+par_df <- data.frame(
+  parameter = names(fit_scalar$coefficients),
+  estimate = unname(fit_scalar$coefficients),
+  sandwich_se = unname(fit_scalar$standard_errors),
+  stringsAsFactors = FALSE
+)
+gt(par_df, rowname_col = "parameter") |>
+  tab_header("Scalar-decay gamma fit on 2021 to 2024 (weight_exponent = 1)",
+             "Maximum likelihood estimates and account-clustered sandwich SEs") |>
+  cols_label(sandwich_se = "sandwich SE") |>
+  fmt_number(columns = c(estimate, sandwich_se), decimals = 4)
+```
+
+```text
+                         estimate  sandwich SE
+complement.intercept      -0.1693       0.2356
+complement.log_exposure    0.0108       0.2638
+z.intercept                0.0838       1.4256
+z.log_lookback_exposure    2.2387       0.9114
+log_shape                  1.8767       0.1393
+decay.intercept           -0.2833       0.6103
+```
+
+```{r}
+lrt_slope <- logistic_credibility_lrt(fit_flat, fit_flat_bs_slope)
+cat(sprintf("converged: %s; weighted log-likelihood: BS %.3f, flat %.3f, scalar %.3f\n",
+            fit_scalar$converged, fit_bs$log_likelihood, fit_flat$log_likelihood,
+            fit_scalar$log_likelihood))
+cat(sprintf("scalar lambda: %.4f; implied B-S K: %.1fk; raw Z coeffs on log(E_tilde): a = %.3f, b = %.3f\n",
+            lam_hat, k_bs, raw_z[["a"]], raw_z[["b"]]))
+cat(sprintf("LRT free b_Z vs B-S slope (lambda = 1): stat = %.3f, df = %d, p = %.3f, weighted = %s\n",
+            lrt_slope$statistic, as.integer(lrt_slope$df), lrt_slope$p_value, lrt_slope$weighted))
+```
+
+```text
+converged: TRUE; weighted log-likelihood: BS -11.215, flat -10.535, scalar -5.285
+scalar lambda: 0.4297; implied B-S K: 896.8k; raw Z coeffs on log(E_tilde): a = -11.766, b = 1.639
+LRT free b_Z vs B-S slope (lambda = 1): stat = 0.242, df = 1, p = 0.623, weighted = TRUE
+```
+
+Three facts help you read those numbers:
+
+- `raw_z_coefficients` maps `(a_Z, b_Z)` back from standardized
+  `log(lookback_exposure)` to natural `log(E_tilde)`. Here `b = 1.639` is
+  steeper than Bühlmann-Straub's `b = 1`, giving small accounts less weight and
+  large accounts more weight.
+- `logistic_credibility_lrt()` enforces strict nesting, convergence, identical
+  estimation rows, and maximum-likelihood status (`priors = NULL`). Because
+  `weight_exponent = 1` uses unequal case weights, the likelihood is a
+  quasi-likelihood (`weighted = TRUE`), so its chi-square p-value is
+  approximate. Under default finite bounds (`logit(lambda) <= 6`), `lambda = 1`
+  is a boundary limit outside the box, so `logistic_credibility_lrt()` refuses
+  to compare `decay_features = NULL` against bounded scalar decay.
+- Sandwich standard errors are `NaN` for fixed parameters and for any parameter
+  at a box bound. Section 5 computes a profile-likelihood interval for
+  `decay.intercept` on the unweighted exposure-dispersion likelihood, where the
+  chi-square(1) reference is exact.
+
+## 4. Predicting the held-out period and checking a blend by hand
+
+To price the 2025 renewal year without leaking 2025 outcomes into training
+statistics, score the 2025 accounts through `experience_panel_new()`. Pass the
+prior known years (2019 to 2024) alongside the 2025 rows so the panel builds
+time-aligned lags from 2024 back to 2020. We also append a brand-new account
+`NEW1` (earned premium 350 thousand in 2025, no prior history).
+
+```{r}
+score_accounts <- c(accounts, "NEW1")
+score_periods <- c(periods, 2025L)
+score_premium <- c(premium, 350.0)
+score_losses <- c(losses, 210.0)
+
+panel_2025 <- experience_panel_new(
+  panel_train, score_accounts, score_periods, score_premium, score_losses
+)
+pred_scalar <- logistic_credibility_predict(fit_scalar, panel_2025)
+pred_bs <- logistic_credibility_predict(fit_bs, panel_2025)
+
+show_ids <- c("A01", "A16", "A20", "A31", "NEW1")
+ex_df <- do.call(rbind, lapply(show_ids, function(aid) {
+  k <- which(panel_2025$accounts == aid & panel_2025$periods == 2025L)
+  data.frame(
+    account = aid,
+    band = panel_2025$exposure_band_labels[k],
+    prem_k = panel_2025$exposure[k],
+    complement = pred_scalar$complement[k],
+    z = pred_scalar$z[k],
+    experience = if (is.nan(pred_scalar$experience[k])) NA_real_ else pred_scalar$experience[k],
+    rate = pred_scalar$rate[k],
+    implied_k = if (is.nan(pred_scalar$implied_k[k])) NA_real_ else pred_scalar$implied_k[k],
+    stringsAsFactors = FALSE
+  )
+}))
+
+gt(ex_df, rowname_col = "account") |>
+  tab_header("Held-out 2025 renewal predictions (scalar-decay gamma fit)",
+             "Premium and implied K in thousands; rates are dimensionless loss ratios") |>
+  cols_label(prem_k = "prem (k)", implied_k = "implied K (k)") |>
+  fmt_number(columns = prem_k, decimals = 1) |>
+  fmt_number(columns = c(complement, z, experience, rate), decimals = 4) |>
+  fmt_number(columns = implied_k, decimals = 1) |>
+  sub_missing(missing_text = "-")
+```
+
+```text
+       band  prem (k)  complement       z  experience    rate  implied K (k)
+A01   Small      60.0      0.8305  0.0708      0.2449  0.7890        3,578.8
+A16     Mid     408.0      0.8436  0.5463      0.4602  0.6342        1,219.8
+A20     Mid     533.6      0.8455  0.7431      0.4806  0.5744          866.9
+A31   Large   2,487.3      0.8562  0.9715      1.0587  1.0529          331.3
+NEW1    Mid     350.0      0.8426  0.0000           -  0.8426              -
+```
+
+Notice `NEW1`: with zero lookback exposure, `Z = 0.0000`, `experience` is
+absent, and the indicated rate equals its complement (`0.8426`) exactly.
+
+**Hand-checkable blend for account `A16` in 2025.** Account `A16` was absent in
+2022 (`lag 3` is missing). Because `experience_panel()` aligns lags by calendar
+period, 2022 has `lag_present = FALSE` and `lag_exposure = 0`, while 2021 keeps
+exponent `k - 1 = 3` (`lambda^3`) and 2020 keeps `k - 1 = 4` (`lambda^4`). The
+chunk below verifies the decayed experience `f_hat`, the arithmetic blend
+`(1 - Z) * mu + Z * f_hat`, the implied Bühlmann-Straub constant
+`K = E_tilde * (1 - Z) / Z`, the 90% effective lookback
+`W*(lambda) = ceiling(log(0.1) / log(lambda))`, and the mean memory
+`1 / (1 - lambda)`.
+
+```{r}
+k16 <- which(panel_2025$accounts == "A16" & panel_2025$periods == 2025L)
+lam <- pred_scalar$decay[k16]
+lags <- seq_len(panel_2025$max_lags)
+present <- panel_2025$lag_present[k16, ]
+e_lag <- panel_2025$lag_exposures[k16, ]
+lr_lag <- panel_2025$lag_ratios[k16, ]
+decay_wt <- lam^(lags - 1)
+eff_wt <- ifelse(present, decay_wt * e_lag, 0)
+
+lag_df <- data.frame(
+  lag = sprintf("lag %d (%d)", lags, 2025L - lags),
+  present = ifelse(present, "yes", "no"),
+  prem_k = e_lag,
+  loss_ratio = ifelse(present, lr_lag, NA_real_),
+  decay_wt = decay_wt,
+  eff_wt = eff_wt,
+  stringsAsFactors = FALSE
+)
+
+gt(lag_df, rowname_col = "lag") |>
+  tab_header("Lookback lags for account A16 at 2025 renewal",
+             "Earned premium and effective weight in thousands; missing 2022 keeps true exponents") |>
+  cols_label(prem_k = "prem (k)", loss_ratio = "loss ratio",
+             decay_wt = "lambda^(k-1)", eff_wt = "weight (k)") |>
+  fmt_number(columns = c(prem_k, eff_wt), decimals = 1) |>
+  fmt_number(columns = c(loss_ratio, decay_wt), decimals = 4) |>
+  sub_missing(missing_text = "-")
+```
+
+```text
+              present  prem (k)  loss ratio  lambda^(k-1)  weight (k)
+lag 1 (2024)      yes     377.4      0.4869        1.0000       377.4
+lag 2 (2023)      yes     380.8      0.3466        0.4297       163.6
+lag 3 (2022)       no       0.0           -        0.1846         0.0
+lag 4 (2021)      yes     353.6      0.6567        0.0793        28.0
+lag 5 (2020)      yes     357.0      0.7088        0.0341        12.2
+```
+
+```{r}
+f_hand <- sum(eff_wt[present] * lr_lag[present]) / sum(eff_wt[present])
+z16 <- pred_scalar$z[k16]
+mu16 <- pred_scalar$complement[k16]
+r_hand <- (1 - z16) * mu16 + z16 * f_hand
+k_hand <- panel_2025$lookback_exposure[k16] * (1 - z16) / z16
+w_star_hand <- ceiling(log(0.1) / log(lam))
+mem_hand <- 1 / (1 - lam)
+
+cat(sprintf("decayed experience f_hat: hand %.6f  prospicio %.6f\n", f_hand, pred_scalar$experience[k16]))
+cat(sprintf("blended account rate:     hand %.6f  prospicio %.6f\n", r_hand, pred_scalar$rate[k16]))
+cat(sprintf("implied K (thousands):    hand %.2f    prospicio %.2f\n", k_hand, pred_scalar$implied_k[k16]))
+cat(sprintf("effective lookback W*:    hand %.0f years   prospicio %.0f years\n",
+            w_star_hand, pred_scalar$effective_lookback[k16]))
+cat(sprintf("mean memory 1/(1-lambda): hand %.4f years  prospicio %.4f years\n",
+            mem_hand, pred_scalar$mean_memory[k16]))
+```
+
+```text
+decayed experience f_hat: hand 0.460213  prospicio 0.460213
+blended account rate:     hand 0.634163  prospicio 0.634163
+implied K (thousands):    hand 1219.83    prospicio 1219.83
+effective lookback W*:    hand 3 years   prospicio 3 years
+mean memory 1/(1-lambda): hand 1.7533 years  prospicio 1.7533 years
+```
+
+Every component matches the formula to the last printed digit. Plotting the
+credibility weight `Z` against lookback exposure on 2025 renewals compares the
+fitted logistic curve with rolling Bühlmann-Straub (`b = 1`).
+
+```{r}
+hold_existing <- panel_2025$periods == 2025L & panel_2025$accounts != "NEW1"
+e_look <- panel_2025$lookback_exposure[hold_existing]
+z_df <- rbind(
+  data.frame(exposure = e_look, z = pred_scalar$z[hold_existing],
+             model = "Logistic credibility (scalar decay)"),
+  data.frame(exposure = e_look, z = pred_bs$z[hold_existing],
+             model = "Rolling Bühlmann-Straub (b = 1)")
+)
+z_df <- z_df[order(z_df$model, z_df$exposure), ]
+
+p1 <- ggplot(z_df, aes(x = exposure, y = z, colour = model, linetype = model)) +
+  geom_line() +
+  geom_point(data = z_df[z_df$model == "Logistic credibility (scalar decay)", ], size = 1.6) +
+  scale_x_log10() +
+  labs(
+    title = "Credibility weight by lookback exposure on 2025 renewals",
+    x = "lookback earned premium, thousands (log scale)",
+    y = "credibility weight Z",
+    colour = NULL,
+    linetype = NULL
+  )
+print(p1)
+```
+
+## 5. Held-out scoring, dispersion by exposure, and profile likelihood
+
+We score the 36 existing accounts' 2025 renewal predictions against realized
+2025 loss ratios with `score_predictions()`, using rolling Bühlmann-Straub as
+`reference` and 2,000 account-level bootstrap replications (`level = 0.90`,
+`seed = 48`). `wMSE` is exposure-weighted mean squared error on the loss-ratio
+scale; `log_wmse` is exposure-weighted MSE on `log(loss ratio)` (Morris 2026,
+Table 3).
+
+```{r}
+hold_acc <- panel_2025$accounts[hold_existing]
+hold_act <- panel_2025$raw_ratios[hold_existing]
+hold_exp <- panel_2025$exposure[hold_existing]
+hold_bands <- panel_2025$exposure_band_labels[hold_existing]
+hold_pred <- pred_scalar$absolute_rate[hold_existing]
+hold_ref <- pred_bs$absolute_rate[hold_existing]
+
+scored <- score_predictions(
+  hold_acc, hold_act, hold_pred, hold_exp,
+  bands = hold_bands, reference = hold_ref, n_draws = 2000, level = 0.90, seed = 48
+)
+ov <- scored$overall
+metric_df <- data.frame(
+  metric = c("wMSE", "log-wMSE", "normalized Gini", "calibration slope", "wMSE change vs B-S"),
+  estimate = c(ov$wmse$estimate, ov$log_wmse$estimate, ov$normalized_gini$estimate,
+               ov$calibration_slope$estimate, ov$wmse_change_vs_reference$estimate),
+  lo90 = c(ov$wmse$lower, ov$log_wmse$lower, ov$normalized_gini$lower,
+           ov$calibration_slope$lower, ov$wmse_change_vs_reference$lower),
+  hi90 = c(ov$wmse$upper, ov$log_wmse$upper, ov$normalized_gini$upper,
+           ov$calibration_slope$upper, ov$wmse_change_vs_reference$upper),
+  stringsAsFactors = FALSE
+)
+gt(metric_df, rowname_col = "metric") |>
+  tab_header("Held-out 2025 scoring (36 existing accounts)",
+             "Account-level bootstrap 90% intervals from 2,000 draws") |>
+  cols_label(lo90 = "5%", hi90 = "95%") |>
+  fmt_number(columns = c(estimate, lo90, hi90), decimals = 4)
+```
+
+```text
+                    estimate       5%      95%
+wMSE                  0.0421   0.0201   0.0715
+log-wMSE              0.0623   0.0413   0.0898
+normalized Gini       0.8883   0.7802   0.9435
+calibration slope     0.9488   0.6469   1.2301
+wMSE change vs B-S   -0.2304  -0.3254  -0.0793
+```
+
+Scalar decay lowers held-out `wMSE` by 23.0% relative to rolling
+Bühlmann-Straub, with the full 90% bootstrap interval below zero (`-32.5%` to
+`-7.9%`), a normalized Gini of `0.888`, and an overall calibration slope near
+`1.0`. `calibration_slope()` also checks calibration within each exposure band:
+
+```{r}
+cal <- calibration_slope(hold_act, hold_pred, hold_exp, bands = hold_bands)
+cal_df <- rbind(
+  cal$by_band[, c("band", "n_obs", "slope", "intercept", "r_squared")],
+  as.data.frame(cal$overall, stringsAsFactors = FALSE)[, c("band", "n_obs", "slope", "intercept", "r_squared")]
+)
+gt(cal_df, rowname_col = "band") |>
+  tab_header("Held-out 2025 calibration by exposure band",
+             "Exposure-weighted OLS of realized loss ratio on predicted rate") |>
+  cols_label(n_obs = "rows", r_squared = "R^2") |>
+  fmt_integer(columns = n_obs) |>
+  fmt_number(columns = c(slope, intercept, r_squared), decimals = 3)
+```
+
+```text
+         rows  slope  intercept    R^2
+Small      12  6.370     -4.469  0.318
+Mid        12  0.581      0.154  0.695
+Large      12  1.067     -0.046  0.719
+overall    36  0.949      0.009  0.611
+```
+
+In the Small band, strong shrinkage toward the complement compresses predicted
+rates into a narrow range, which produces a steep within-band slope (`6.370`)
+even when overall calibration (`0.949`) is well balanced. Morris (2026) notes
+the same Small-band compression on Commercial Auto.
+
+**Exposure-dependent dispersion and profile likelihood.** Under
+`weight_exponent = 1`, large accounts dominate the single gamma shape
+parameter, so plug-in predictive intervals are too narrow for small accounts.
+Setting `dispersion = "by_exposure"` models `log_shape = phi0 + phi1 * log(E)`
+(centred internally at the training mean of `log(E)`), where `phi1 = 1` matches
+Bühlmann-Straub variance scaling `Var proportional to 1 / E` (Morris 2026,
+Section 2.5.2). Fitting unweighted (`weight_exponent = 0`) lets us test
+`dispersion = "by_exposure"` against constant dispersion with an exact
+likelihood-ratio test (`weighted = FALSE`) and compute an exact
+profile-likelihood interval for `decay.intercept` (preferred over Wald
+intervals when decay can approach 0 or 1).
+
+```{r}
+fit_const_w0 <- logistic_credibility(
+  panel_train, decay_features = "scalar", weight_exponent = 0, dispersion = "constant"
+)
+fit_disp_w0 <- logistic_credibility(
+  panel_train, decay_features = "scalar", weight_exponent = 0, dispersion = "by_exposure"
+)
+
+lrt_disp <- logistic_credibility_lrt(fit_disp_w0, fit_const_w0)
+dc <- fit_disp_w0$dispersion_coefficients
+prof_decay <- logistic_credibility_profile(fit_disp_w0, panel_train, "decay.intercept", level = 0.95)
+
+cat(sprintf("dispersion by exposure (w = 0): phi0 = %.3f, phi1 = %.3f; LRT = %.2f, df = %d, p = %.2e, weighted = %s\n",
+            dc[["phi0"]], dc[["phi1"]], lrt_disp$statistic, as.integer(lrt_disp$df),
+            lrt_disp$p_value, lrt_disp$weighted))
+cat(sprintf("profile 95%% CI for decay.intercept: [%.3f, %.3f] (open: %s, %s)\n",
+            prof_decay$lower, prof_decay$upper, prof_decay$lower_open, prof_decay$upper_open))
+cat(sprintf("profile 95%% CI on lambda scale:     %.3f [%.3f, %.3f]\n",
+            plogis(prof_decay$estimate), plogis(prof_decay$lower), plogis(prof_decay$upper)))
+```
+
+```text
+dispersion by exposure (w = 0): phi0 = -0.681, phi1 = 0.355; LRT = 16.74, df = 1, p = 4.29e-05, weighted = FALSE
+profile 95% CI for decay.intercept: [-1.320, 3.062] (open: FALSE, FALSE)
+profile 95% CI on lambda scale:     0.507 [0.211, 0.955]
+```
+
+```{r}
+cov_w1 <- logistic_credibility_coverage(fit_scalar, panel_2025, rows = hold_existing, level = 0.90)
+cov_c0 <- logistic_credibility_coverage(fit_const_w0, panel_2025, rows = hold_existing, level = 0.90)
+cov_d0 <- logistic_credibility_coverage(fit_disp_w0, panel_2025, rows = hold_existing, level = 0.90)
+
+cov_df <- data.frame(
+  band = c(cov_w1$bands$band, "overall"),
+  const_w1 = c(cov_w1$bands$rate, cov_w1$rate),
+  const_w0 = c(cov_c0$bands$rate, cov_c0$rate),
+  by_exp_w0 = c(cov_d0$bands$rate, cov_d0$rate),
+  stringsAsFactors = FALSE
+)
+gt(cov_df, rowname_col = "band") |>
+  tab_header("Held-out 2025 empirical coverage of 90% plug-in intervals",
+             "Share of realized 2025 loss ratios inside the equal-tailed 90% interval (12 accounts per band)") |>
+  cols_label(const_w1 = "constant (w=1)", const_w0 = "constant (w=0)", by_exp_w0 = "by exposure (w=0)") |>
+  fmt_percent(columns = c(const_w1, const_w0, by_exp_w0), decimals = 1)
+```
+
+```text
+         constant (w=1)  constant (w=0)  by exposure (w=0)
+Small             75.0%           83.3%              91.7%
+Mid              100.0%          100.0%             100.0%
+Large            100.0%          100.0%             100.0%
+overall           91.7%           94.4%              97.2%
+```
+
+At matched unweighted estimation (`weight_exponent = 0`), allowing shape to
+grow with exposure lifts Small-band 90% coverage from `83.3%` to `91.7%` (up
+from `75.0%` under the exposure-weighted constant-shape fit).
+
+## 6. Conservative posterior rates versus future outcomes
+
+Plug-in predictive intervals treat fitted parameters as known.
+`bayes_logistic_credibility()` samples the joint posterior with the No-U-Turn
+Sampler (NUTS), starting every chain from the unbounded MAP mode.
+
+**Sampler settings.** To keep this guide well within CI execution limits, we
+use 2 chains of 300 warm-up and 300 kept draws (`sampler_seed = 48`). For
+production pricing or reproducing Morris (2026) Listing 2, use
+`bayes_logistic_credibility_paper()` (4 chains of 1,000 warm-up and 1,000 kept
+draws, `target_accept = 0.97`, `sampler_seed = 48`, tercile decay, `listing_2`
+priors).
+
+Two distinct actuarial quantities come from the posterior:
+
+1. **Conservative rate `R*(q)`** (`bayes_logistic_credibility_conservative()`):
+   the `q` quantile of the account's posterior **expected loss ratio** (Morris
+   2026, equation 9). It measures **parameter uncertainty only**. The gap
+   `R*(0.95) - E[r_it | data]` is an estimation-risk load on the technical rate.
+2. **Posterior predictive outcome** (`bayes_logistic_credibility_predictive()`
+   and `bayes_logistic_credibility_intervals()`): draws a posterior parameter
+   vector and then simulates one future annual loss ratio from the Gamma
+   likelihood. It adds **process uncertainty** on top of parameter uncertainty,
+   so its 95% upper bound is far wider than `R*(0.95)`.
+
+Because the last bit of `exp` and `log` differs across operating systems, NUTS
+trajectories and exact Monte Carlo digits differ slightly between Windows and
+Linux. The checked chunk below verifies the exact MAP log-posterior, MCMC
+convergence diagnostics, the ordering among posterior mean rate, `R*(0.95)`,
+and the 95% posterior predictive upper bound, and PSIS-LOO model comparison
+against a flat-decay Bayesian model. Remember that
+`bayes_logistic_credibility_loo()` is computed at the observation level, so
+PSIS-LOO is optimistic on panel data where accounts repeat across years.
+
+```{r}
+bayes_priors <- list(preset = "listing_2", log_shape_slope = c(0, 1))
+bfit <- bayes_logistic_credibility(
+  panel_train,
+  decay_features = "scalar",
+  weight_exponent = 0,
+  dispersion = "by_exposure",
+  priors = bayes_priors,
+  chains = 2, tune = 300, draws = 300, sampler_seed = 48
+)
+bfit_flat <- bayes_logistic_credibility(
+  panel_train,
+  decay_features = NULL,
+  weight_exponent = 0,
+  dispersion = "by_exposure",
+  priors = bayes_priors,
+  chains = 2, tune = 300, draws = 300, sampler_seed = 48
+)
+
+diag <- bfit$diagnostics
+acc_post <- bayes_logistic_credibility_account(bfit, panel_2025, rows = hold_existing, level = 0.95)
+cons_95 <- bayes_logistic_credibility_conservative(bfit, panel_2025, q = 0.95, rows = hold_existing)
+pred_iv <- bayes_logistic_credibility_intervals(bfit, panel_2025, level = 0.95, seed = 48)
+pred_dist <- bayes_logistic_credibility_predictive(bfit, panel_2025, rows = hold_existing, n_sims = 1000, seed = 48)
+loo_decay <- bayes_logistic_credibility_loo(bfit)
+loo_cmp <- bayes_logistic_credibility_compare(bfit, bfit_flat)
+
+post_means <- acc_post$absolute_rate_mean
+cons_rates <- cons_95$absolute_rate
+pred_uppers <- pred_iv$upper[acc_post$row]
+map_rates <- logistic_credibility_predict(bfit$map, panel_2025)$absolute_rate[acc_post$row]
+
+checks <- list(
+  c("chains and kept draws", diag$n_draws == 600 && bfit$chains == 2),
+  c("zero divergent transitions", bfit$divergences == 0),
+  c("max R-hat < 1.05", diag$max_rhat < 1.05),
+  c("min bulk ESS > 150", diag$min_ess_bulk > 150),
+  c("Pareto k < 0.7 on at least 140 of 143 rows", sum(loo_decay$pareto_k < 0.7) >= 140),
+  c("R*(0.95) > posterior mean rate for all 36 accounts", all(cons_rates > post_means)),
+  c("95% predictive upper > R*(0.95) for all 36 accounts", all(pred_uppers > cons_rates)),
+  c("posterior mean agrees with MAP within 0.08", all(abs(post_means - map_rates) < 0.08)),
+  c("PSIS-LOO favors scalar decay (elpd_diff > 0)", loo_cmp$elpd_diff > 0),
+  c("joint predictive distribution shape matches 36 accounts",
+    nrow(pred_dist@keys) == 36 && pred_dist@n_sims == 1000)
+)
+cat(sprintf("unbounded MAP log-posterior: %.4f\n", bfit$map_log_density))
+for (item in checks) {
+  cat(sprintf("%-55s %s\n", item[1], item[2]))
+}
+```
+
+```text
+unbounded MAP log-posterior: -55.2399
+chains and kept draws                                   TRUE
+zero divergent transitions                              TRUE
+max R-hat < 1.05                                        TRUE
+min bulk ESS > 150                                      TRUE
+Pareto k < 0.7 on at least 140 of 143 rows              TRUE
+R*(0.95) > posterior mean rate for all 36 accounts      TRUE
+95% predictive upper > R*(0.95) for all 36 accounts     TRUE
+posterior mean agrees with MAP within 0.08              TRUE
+PSIS-LOO favors scalar decay (elpd_diff > 0)            TRUE
+joint predictive distribution shape matches 36 accounts TRUE
+```
+
+The figure below displays nine representative held-out accounts (three from
+each exposure band): the posterior mean rate, the conservative rate `R*(0.95)`
+(parameter uncertainty only), the 95% posterior predictive upper bound
+(parameter plus process uncertainty), and the realized 2025 loss ratio in grey.
+
+```{r}
+pick <- c(1L, 4L, 9L, 13L, 16L, 21L, 25L, 29L, 31L)
+labels <- sprintf("%s\n(%s)", acc_post$account[pick],
+                  substr(panel_2025$exposure_band_labels[acc_post$row[pick]], 1, 1))
+obs_df <- data.frame(
+  account = factor(labels, levels = labels),
+  loss_ratio = panel_2025$raw_ratios[acc_post$row[pick]]
+)
+series_df <- rbind(
+  data.frame(account = factor(labels, levels = labels), loss_ratio = post_means[pick],
+             series = "posterior mean rate"),
+  data.frame(account = factor(labels, levels = labels), loss_ratio = cons_rates[pick],
+             series = "conservative rate R*(0.95)"),
+  data.frame(account = factor(labels, levels = labels), loss_ratio = pred_uppers[pick],
+             series = "95% predictive upper bound")
+)
+
+p2 <- ggplot(series_df, aes(x = account, y = loss_ratio, group = series, colour = series, linetype = series)) +
+  geom_point(data = obs_df, aes(x = account, y = loss_ratio), inherit.aes = FALSE,
+             colour = "grey75", size = 2.4) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(
+    title = "Parameter uncertainty R*(0.95) vs single-year outcome uncertainty",
+    x = NULL,
+    y = "loss ratio",
+    colour = NULL,
+    linetype = NULL
+  )
+print(p2)
+```
+
+For every account, the estimation-risk load from posterior mean to `R*(0.95)`
+is modest and shrinks with account size, while the 95% upper bound of a single
+future year sits much higher because annual loss volatility dominates
+one-period outcomes.
+
+## 7. Choosing the likelihood: gamma, Tweedie, Poisson, and negative binomial
+
+Match the likelihood family to the response scale and the presence of zero
+observations:
+
+| Family | Panel `input` | Zeros in training | Exposure role | Case weights | Dispersion |
+|---|---|---|---|---|---|
+| `"gamma"` | `"amount"` or `"ratio"` | Not allowed (`y > 0`) | Case weight `E^omega` and covariates | `E^omega / mean(E^omega)` | `"constant"` or `"by_exposure"` |
+| `"tweedie"` | `"amount"` or `"ratio"` | Allowed (`y >= 0`) | Case weight `E^omega` and covariates | `E^omega / mean(E^omega)` | `"constant"` or `"by_exposure"` (`1 < power < 2`) |
+| `"poisson"` | `"count"` | Allowed (`C >= 0`) | Offset (`mean = E * rate`) | Unit weight (`omega` ignored) | None |
+| `"negative_binomial"` | `"count"` | Allowed (`C >= 0`) | Offset (`mean = E * rate`) | Unit weight (`omega` ignored) | `"constant"` or `"by_exposure"` |
+
+**Zero-loss account-years with Tweedie.** Suppose small account `A02` had zero
+incurred loss in 2023. The gamma likelihood rejects a zero training response,
+while `family = "tweedie"` with `power = 1.5` models the point mass at zero and
+positive losses together.
+
+```{r}
+losses_with_zero <- losses
+losses_with_zero[accounts == "A02" & periods == 2023L] <- 0.0
+
+panel_zero <- experience_panel(
+  accounts[known], periods[known], premium[known], losses_with_zero[known],
+  is_train = periods[known] >= 2021L,
+  input = "amount",
+  max_lags = 5
+)
+gamma_refused <- tryCatch({
+  logistic_credibility(panel_zero, family = "gamma", decay_features = "scalar")
+  FALSE
+}, error = function(e) grepl("positive", conditionMessage(e), ignore.case = TRUE))
+cat("gamma on zero-loss training row refused:", gamma_refused, "\n")
+
+fit_tw <- logistic_credibility(
+  panel_zero, family = "tweedie", power = 1.5, decay_features = "scalar",
+  weight_exponent = 0, n_starts = 2
+)
+tw_q <- logistic_credibility_quantiles(fit_tw, panel_zero, c(0.05, 0.50, 0.95))
+k_a02 <- which(panel_zero$accounts == "A02" & panel_zero$periods == 2024L)
+cat(sprintf("Tweedie (p = 1.5) converged: %s; log-likelihood: %.3f; A02 2024 quantiles [5%%, 50%%, 95%%]: %.3f, %.3f, %.3f\n",
+            fit_tw$converged, fit_tw$log_likelihood,
+            tw_q[k_a02, 1], tw_q[k_a02, 2], tw_q[k_a02, 3]))
+```
+
+```text
+gamma on zero-loss training row refused: TRUE
+Tweedie (p = 1.5) converged: TRUE; log-likelihood: -66.192; A02 2024 quantiles [5%, 50%, 95%]: 0.213, 0.726, 1.532
+```
+
+**Claim counts with Poisson and negative binomial.** Now price claim frequency
+on the same 36 commercial fleets using vehicle-years as exposure and whole
+claim counts as response (`input = "count"`). Exposure enters as a rate offset
+(`expected_count = vehicle_years * rate`), and every estimation row carries
+unit weight regardless of `weight_exponent`. When counts are overdispersed
+relative to the Poisson, `family = "negative_binomial"` widens the predictive
+count intervals to match observed variance. For a Bayesian negative binomial
+fit, provide a proper prior (normal or `log_shape_gamma`) or a fixed value on
+`log_shape`, because a flat prior leaves the posterior improper in the Poisson
+limit.
+
+```{r}
+cpanel_train <- experience_panel(
+  accounts[known], periods[known], veh_years[known], claims[known],
+  is_train = periods[known] >= 2021L,
+  input = "count",
+  max_lags = 5
+)
+cpanel_2025 <- experience_panel_new(cpanel_train, accounts, periods, veh_years, claims)
+chold <- periods == 2025L
+zero_train <- sum(claims == 0 & periods >= 2021L & periods <= 2024L)
+
+fit_pois <- logistic_credibility(cpanel_train, family = "poisson", decay_features = "scalar")
+fit_nb <- logistic_credibility(cpanel_train, family = "negative_binomial", decay_features = "scalar")
+
+cov_pois_90 <- logistic_credibility_coverage(fit_pois, cpanel_2025, rows = chold, level = 0.90)
+cov_pois_95 <- logistic_credibility_coverage(fit_pois, cpanel_2025, rows = chold, level = 0.95)
+cov_nb_90 <- logistic_credibility_coverage(fit_nb, cpanel_2025, rows = chold, level = 0.90)
+cov_nb_95 <- logistic_credibility_coverage(fit_nb, cpanel_2025, rows = chold, level = 0.95)
+
+nb_size <- exp(fit_nb$coefficients[["log_shape"]])
+cat(sprintf("training rows with zero claims: %d of %d; negative binomial size k = %.2f\n",
+            zero_train, as.integer(fit_pois$n_obs), nb_size))
+
+count_df <- data.frame(
+  family = c("poisson", "negative_binomial"),
+  log_lik = c(fit_pois$log_likelihood, fit_nb$log_likelihood),
+  lambda = c(plogis(fit_pois$coefficients[["decay.intercept"]]),
+             plogis(fit_nb$coefficients[["decay.intercept"]])),
+  cov90 = c(cov_pois_90$rate, cov_nb_90$rate),
+  cov95 = c(cov_pois_95$rate, cov_nb_95$rate),
+  stringsAsFactors = FALSE
+)
+gt(count_df, rowname_col = "family") |>
+  tab_header("Claim-count models on vehicle-years (2021 to 2024 fit, 2025 held out)",
+             "Unit row weights; predictive intervals on the whole-claim count scale") |>
+  cols_label(log_lik = "log-lik", cov90 = "90% cov", cov95 = "95% cov") |>
+  fmt_number(columns = log_lik, decimals = 2) |>
+  fmt_number(columns = lambda, decimals = 3) |>
+  fmt_percent(columns = c(cov90, cov95), decimals = 1)
+```
+
+```text
+training rows with zero claims: 13 of 143; negative binomial size k = 1.64
+                     log-lik  lambda  90% cov  95% cov
+poisson            -1,113.18   0.184    52.8%    61.1%
+negative_binomial    -479.53   0.303    91.7%    94.4%
+```
+
+Because these fleet claim counts are overdispersed, the Poisson predictive
+intervals under-cover the 2025 claim counts (`52.8%` at 90% nominal), while the
+negative binomial restores held-out coverage (`91.7%` at 90% nominal, `94.4%` at
+95% nominal).
+
+## See also
+
+- [`ratemaking-werner-modlin.qmd`](ratemaking-werner-modlin.qmd): overall rate
+  indications, policy earning, on-leveling, and classic Bühlmann-Straub
+  credibility.
+- [`experience-and-exposure-rating.md`](experience-and-exposure-rating.md):
+  reinsurance layer experience rating, exposure curves, and credibility
+  blending.
+- [`choosing-a-method.md`](choosing-a-method.md): decision table across
+  prospicio's pricing, reserving, and capital methods.
+- [`examples/reading_path.qmd`](../../examples/reading_path.qmd): worked tour
+  of a single synthetic book across the library.
+- `docs/design/logistic-credibility.md`: model specification, nesting rules,
+  and validation design.
+- `knowledge/references/morris-2026-logistic-credibility.md`: conventions and
+  comparisons with Morris (2026) and `jakem87/logistic-credibility`.
