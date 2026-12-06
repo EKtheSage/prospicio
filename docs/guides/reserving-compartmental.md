@@ -27,10 +27,10 @@ seconds in a release build. A model 2 fit takes about a minute and a one-year
 view takes several minutes, so CI does not run them. Two points apply to every
 comparison:
 
-* A Bayesian result is a Monte Carlo estimate. Another seed gives a slightly
-  different number, and the paper's own run has the same error. Each
-  comparison states how far a number moves from seed to seed. These amounts
-  come from the 200-seed studies in
+* A Bayesian result is a Monte Carlo estimate. Repeat runs give slightly different
+  estimates. The paper's estimates are also subject to Monte Carlo error. Each
+  comparison states how far a number moves between runs. These amounts
+  come from the studies of 200 runs in
   `knowledge/findings/compartmental-gm1-parity.md` and
   `compartmental-gm2-parity.md` (CI does not run these studies).
 * The exact digits of a NUTS run depend on the platform. The last bit of `exp`
@@ -40,7 +40,7 @@ comparison:
   the tolerance. Where the paper prints no value, the block uses the paper's
   code, run again in Stan. prospicio's own values are in blocks marked
   `python no-run`, from one run of this guide (Windows x86_64, release build,
-  seed 0). **CI does not run the `no-run` blocks, which include
+  `seed=0`). **CI does not run the `no-run` blocks, which include
   every model 2 fit and both one-year views.**
 
 ## 1. The compartmental idea
@@ -225,8 +225,8 @@ and the sds `tau` of the accident-year effects on that scale. It also gives
 their correlation `rho` and the `log sigma` of each type. prospicio reports
 the same names.
 
-prospicio's means move by at most 0.032 posterior sds from seed to seed, and
-its sds by at most 2.3% (200 seeds). The paper's run had about 1,300 to 2,200
+prospicio's means move by at most 0.032 posterior sds between runs, and
+its sds by at most 2.3% (200 runs). The paper's run had about 1,300 to 2,200
 effective draws, so its means also have about 0.03 sds of error. The paper
 rounds to two decimals. A tolerance of 0.15 printed sds plus 0.005 (for the
 rounding) on a mean, and 10% on an sd, is about three combined errors wide.
@@ -288,7 +288,7 @@ log_sigma_pd sd          paper    0.2000  tolerance  0.0250  agrees: True
 rows agreeing 18 of 18
 ```
 
-Every row agrees. On Windows at seed 0, prospicio gives these posterior means
+Every row agrees. On Windows with `seed=0`, prospicio gives these posterior means
 (sds in parentheses):
 
 | Parameter | Mean (sd) | Parameter | Mean (sd) |
@@ -435,7 +435,7 @@ process error.
 
 The paper prints no reserve. Thus the comparison is with the Stan
 reconstruction of the paper's code (100,000 draws). At 10,000 simulations,
-prospicio's mean moves by about 0.016 sds from seed to seed and its sd by
+prospicio's mean moves by about 0.016 sds between runs and its sd by
 about 1.4%. These blocks use 2,000 simulations, so the tolerances are 0.1 sds
 and 7%:
 
@@ -497,9 +497,8 @@ percentile. It is inside the 90% interval, but high.
 
 Model 2 changes three things:
 
-* **The response.** Model 2 models loss ratios to premium, not amounts. For
-  paid, it uses the incremental paid loss ratio of each year, not the
-  cumulative one. An incremental cell is the difference of the paid curve
+* **The response.** Model 2 models loss ratios to premium rather than dollar
+  amounts, and uses incremental paid loss ratios rather than cumulative paid. An incremental cell is the difference of the paid curve
   between `t - 1` and `t`. Cumulative paid cells are strongly correlated, and
   an independent likelihood on them overstates their information. Incremental
   cells are closer to independent.
@@ -519,7 +518,7 @@ Model 2 changes three things:
 `Compartmental.model_2(CompartmentalPriors.gesmann_morris_2())` builds model 2. It has a longer sampler than model 1: 4 chains of 2,000 warm-up
 draws and 8,000 kept draws, at target acceptance 0.999. The model has 87
 parameters, several effect sds near zero and a slowly mixing `k_p`. With the
-sampler of model 1, it gave divergent transitions on most seeds. Its prior
+sampler of model 1, it gave divergent transitions in most runs. Its prior
 predictive check is fast, so it runs:
 
 ```python
@@ -594,11 +593,11 @@ Every mean is within 0.08 printed sds of the paper's mean. Every sd is within
 on `k_p`: 0.511 against the printed 0.43. This sd has a heavy tail and mixes
 slowly. The paper's own run had only about 500 effective draws on the
 parameters of `k_p`. The Stan reconstruction of the paper's code with 100,000
-draws gives 0.518. Thus the difference is the paper's Monte Carlo error, not
-a difference of model.
+draws gives 0.518. The difference reflects Monte Carlo error in the paper's run
+rather than a model difference.
 
-prospicio's means move by at most 0.036 posterior sds from seed to seed (200
-seeds). Every draw keeps `k_er` above `k_p` in every observed cell.
+prospicio's means move by at most 0.036 posterior sds between runs (200
+runs). Every draw keeps `k_er` above `k_p` in every observed cell.
 
 The block below gives the reserves and ultimate loss ratios of the two models,
 and the paid of each accident year at 120 months:
@@ -647,7 +646,7 @@ One triangle gives one outcome. Thus this result does not show the calibration
 of the models in general. It shows only that the shrinkage of young years
 needs a judgement when the market changes.
 
-## 8. Do not compare the two models by elpd_loo
+## 8. Why elpd_loo does not compare models 1 and 2
 
 Both fits report PSIS-LOO (`fit.loo()`): the expected log predictive density of
 each observed cell, with that cell left out. Do not compare the elpd_loo of
@@ -659,7 +658,7 @@ predicts better.
 
 Compare elpd_loo only between fits of the same responses, for example two
 prior sets for model 1. CI runs the elpd_loo of model 1 and checks it against
-the Stan reconstruction, which moves by about 0.35 from seed to seed:
+the Stan reconstruction, which moves by about 0.35 between runs:
 
 ```python
 loo1 = fit1.loo()
@@ -691,20 +690,20 @@ model 2: elpd_loo 203.8 (se 11.5), outstanding 71.5, paid 132.2; Pareto k above 
 A few cells have Pareto `k` above 0.7. In these cells, the importance sampling
 approximation behind PSIS-LOO is not reliable. The left-out cell moves the
 posterior too much, so the draws of the full posterior do not represent the
-fit without that cell. The elpd_loo is then an estimate with an unknown error,
-not a measure of predictive accuracy. Exact LOO, a refit without those cells,
+fit without that cell. In that case elpd_loo carries an unknown approximation
+error. Exact LOO, a refit without those cells,
 removes this uncertainty.
 
 For model 2, the elpd_loo agreed with the arviz calculation on the same draws
-(finding `compartmental-gm2-parity.md`). Thus that row checks the arithmetic,
-not the fit. To select between the two models, compare their forecasts of the
+(finding `compartmental-gm2-parity.md`). That row verifies the PSIS-LOO
+computation rather than ranking the two models. To select between the two models, compare their forecasts of the
 test diagonal and of the outcome (sections 5 to 7). These forecasts are on
 the same scale.
 
 ## 9. The one-year view
 
-A solvency view asks how far the best estimate can move in the next year. It
-does not ask how far the reserve can move over its full life. This movement is the claims
+A solvency view measures how far the best estimate can move in the next year
+rather than over its full run-off. This movement is the claims
 development result (CDR): the opening reserve, less the paid of the year, less
 the reserve estimated again one year later.
 
@@ -744,7 +743,7 @@ them, and NUTS refits the others, which takes most of the run time. The
 warning is about the refits: 8 of them missed an MCMC diagnostic threshold.
 Thus read `view1.refit_warnings` before you use the far tail of the CDR. About 78% of the
 sd of the lifetime reserve emerges in the first year, which agrees with the
-200-seed study (0.80, sd 0.03). The mean of the CDR is about zero, as
+study of 200 runs (0.80, sd 0.03). The mean of the CDR is about zero, as
 expected.
 
 For model 2, matching rescues none of the flagged simulations. Its posterior
@@ -788,13 +787,13 @@ total CDR mean 103, sd 11,379; lifetime reserve sd 13,729; ratio 0.83
 
 Every simulation is flagged and reweighted only. The view reports this in
 `approximate` and in a warning. Its CDR sd is 0.83 of the lifetime sd (0.82 in
-the study, 0.78 to 0.84 over three seeds). Use it as an approximation good to
-about 0.4 sds, not as a value of refit quality.
+the study, 0.78 to 0.84 across three runs). Treat it as a fast approximation
+(within about 0.4 standard deviations) rather than a full-refit result.
 
 ## 10. Several triangles and the backtest
 
-`Compartmental.fit_segments` fits segments on their own seeds, independent or
-rank-correlated. `one_year_segments` does the same for the one-year view.
+`Compartmental.fit_segments` uses separate random-number sequences for each segment and supports independent or
+rank-correlated results. `one_year_segments` does the same for the one-year view.
 `Compartmental.candidate(...)` puts the model in `diagonal_backtest` next to
 the other Bayesian models. `CompartmentalCandidate.outstanding_backtest`
 scores the held-out outstanding diagonals as well as the paid diagonals.
@@ -823,18 +822,16 @@ the library keeps to them.
   sd up to 54% wider for a 30% season, the mean up to 0.94 sd off), and model 2's
   per-age levels do not absorb a season unless every origin starts in the same
   calendar quarter. A calendar-quarter factor is not built.
-- Cumulative paid: its interval narrows as the cells get finer. That is right
-  where the noise of the cells is independent, and too narrow where it persists
-  from cell to cell. In the study, at one persistence chosen by hand and fitted
-  to no book (`PERSIST_PHI` 25, `PERSIST_RHO` 0.95; a smaller fall is expected
-  with less, untested), the 90% interval covered 88%, 70% and 56% at annual,
-  quarterly and monthly cells and the RMSE rose from 1,623 to 2,033. A fit with
-  cumulative paid on cells finer than a year therefore warns, asking you to
-  check the residuals, and it warns on a calibrated fit too, since the data do
-  not say which world they are in. Incremental paid keeps the interval but, in
-  the study's persistent-noise world, ran 1.3 to 2 times too wide, with a worse
-  RMSE at quarterly and monthly grain and a failing Meyers' D at annual grain.
-  The library picks neither form for you.
+- With cumulative paid, intervals narrow as the development periods get shorter.
+  In the simulation with serial correlation of 0.95, the nominal 90% interval
+  covered 88% of outcomes using annual cells, 70% using quarterly cells and 56%
+  using monthly cells. RMSE rose from 1,623 to 2,033. The study did not measure
+  coverage at lower positive correlations. When you fit cumulative paid to
+  periods shorter than a year, the package prompts you to check the residuals
+  for dependence. It gives this reminder even for a well-calibrated fit.
+  With incremental paid in the same simulation, intervals were 1.3 to 2 times
+  too wide. Quarterly and monthly fits had higher RMSE, and the annual fit
+  failed Meyers' D.
 - Earned exposure: all of an origin's exposure starts at age 0, so quarterly
   development of annual origins fits an exposure the model does not have. Use
   quarterly origins where the data allow. On simulated books with earned

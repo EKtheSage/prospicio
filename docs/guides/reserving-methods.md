@@ -27,7 +27,8 @@ Terms:
   - On a **paid** column, `ultimate - paid` is **total unpaid claims** (case
     outstanding plus IBNR).
   - On a **reported** (incurred) column, `ultimate - reported` is **IBNR**
-    (including development on known claims, IBNER), not total unpaid.
+    (including development on known claims, IBNER); add case outstanding
+    (`reported - paid`) to obtain total unpaid.
   - For a common ultimate, **case outstanding** (`reported - paid`) reconciles
     the two: `total unpaid = ultimate - paid = case outstanding + IBNR`. For
     example, if paid is 600, reported is 750 (case outstanding 150) and
@@ -80,10 +81,10 @@ Terms:
 | An origin with no paid or reported amount yet | Expected loss | `ExpectedLoss(apriori)` | Uses the user-selected ELR prior alone, ignores the triangle data |
 | Few ages, you need a smooth pattern to compare with the chain ladder | Clark growth curve | `ClarkLdf(curve, max_age)`, `ClarkCapeCod` | One curve for all cells. Set `max_age` where development stops |
 | Development continues after the oldest age | Tail factor | `tail=` on `ChainLadder`, `Mack`, the expected-loss methods and the two bootstraps | A constant, or a curve fitted to the factors |
-| You need the projected cells, not only the ultimate | Completed triangle | `fit.completed(tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
+| You need projected future cells in addition to the ultimate | Completed triangle | `fit.completed(tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
 | A distribution of the reserve, ODP assumptions | ODP bootstrap | `OdpBootstrap().fit` | Resamples residuals, draws gamma process error |
 | A distribution that agrees with the standard error of Mack | Mack bootstrap | `MackBootstrap().fit` | Same variance structure as Mack, simulated |
-| A posterior with a prior on the development or origin effects | Bayesian ODP | `BayesOdp().fit` | Posterior predictive reserve by NUTS |
+| A posterior with a prior on the development or origin effects | Bayesian ODP | `BayesOdp().fit` | Samples model parameters with NUTS, then simulates posterior predictive reserves conditional on those draws |
 | Premium, 10 or more years, positive cells, a prior on the loss ratio | Meyers CRC or CSR | `Meyers(model).fit` | Log-normal ultimates with a prior on the loss ratio |
 | One-year risk of the chain ladder, no simulation | Merz-Wuthrich | `Mack().fit(...).claims_development_result()` | Closed form. Volume-weighted factors, no tail, one segment |
 | One-year risk of chain ladder, BF, Benktander, Cape Cod or expected loss, with a tail or another grain | Simulated one-year view | `MackBootstrap().one_year`, `OdpBootstrap().one_year` | Re-reserves each simulation |
@@ -323,7 +324,7 @@ regression 1538.0
 The three differ by less than 5 in 1,540. They differ more when one origin has
 an outlying link ratio: then compare all three.
 
-**Pitfalls.** The chain ladder assumes that the next diagonal develops like the
+**Cautions.** The chain ladder assumes that the next diagonal develops like the
 last ones. A change in claims handling or case reserving makes this false, and
 the chain ladder does not show it. The diagonal backtest (section 9) can.
 
@@ -451,8 +452,9 @@ and adds its standard error, in two parts:
 **Use it when** a mean and a standard deviation are sufficient (a reserve
 range, a CV).
 
-**Do not use it when** you need a quantile of the reserve. A standard error is
-not a distribution. For the 99.5% reserve, use a bootstrap (section 6).
+**Do not use it when** you need a quantile of the reserve. Mack provides only a
+mean and standard error rather than a full distribution. For the 99.5% reserve,
+use a bootstrap (section 6).
 
 ```python
 mack = Mack().fit(tri, "paid")
@@ -707,8 +709,8 @@ plan                  0.700  0.700  0.690  0.680  0.670  0.660  0.650
 The chain ladder puts 2023 and 2024 at 0.761 and 0.780, above all earlier years
 (0.67 to 0.73) and far above the plan. Either the business became worse, or the
 first cells of the young origins are high and the chain ladder multiplies them
-by its largest factors. This question, not the arithmetic, decides between the
-chain ladder and BF for those two years.
+by its largest factors. That underwriting and claims question decides between
+the chain ladder and BF for those two years.
 
 ## 5. Clark: a growth curve instead of factors
 
@@ -782,11 +784,11 @@ The curves miss the last two factors (log-logistic 1.069 and 1.052, triangle
 cannot bend enough for this pattern, so it puts too much development after 84
 months (the log-logistic curve says that only 63% is paid at 84 months).
 
-On a triangle this mature, use Clark as a comparison, not as the booked method.
+On a triangle this mature, use Clark as a comparison rather than the booked method.
 Use it when the triangle has few ages and the factors are too noisy to read one
 by one. Set `max_age` to the age at which you think that development stops.
 
-## 6. When you need a distribution, not a number
+## 6. Predictive reserve distributions
 
 The methods above give a mean and at most a standard error. A 99.5% capital
 figure, an adverse development cover, a risk margin and a reserve range need a
@@ -855,7 +857,7 @@ default and give `fit.reserves`, a joint distribution by origin with `mean()`,
 `quantile(p)`, `variance()`, `tvar(p)` and `total()`.
 
 **Read the tail carefully.** A 99.5% quantile from 10,000 simulations uses the
-worst 50 of them. Run again with other seeds to see the simulation error:
+worst 50 of them. Repeat the simulation to measure variation between runs:
 
 ```python
 seeds = []
@@ -875,7 +877,7 @@ for seed in [1, 2, 3]:
 3  1,890  1,984
 ```
 
-The seeds move the 99.5% by less than 10, far less than the 100 between the two
+Across runs the 99.5th percentile varies by less than 10, far less than the 100 between the two
 models. The large errors are in no bootstrap: seven years of residuals are a
 small sample from which to learn a tail shape, and model error (the choice of
 method and tail, an inflation shock) adds to it. Treat a 99.5% from a triangle
@@ -905,7 +907,7 @@ The tail raises the lifetime mean to 1,660 (the plug-in chain ladder with that
 tail gives 1,657.5) and the standard deviation to 191. The one-year mean is
 about zero and its standard deviation is 130, against 127.2 without a tail (section 7).
 
-Pitfall: an estimated tail that the ODP refits on its pseudo factors is
+Caution: an estimated tail that the ODP refits on its pseudo factors is
 sometimes exactly 1. The ODP bootstrap with `TailLogLinear` is therefore less
 stable than a constant with a standard error (the finding
 [`bootstrap-tail-parameter-error.md`](../../knowledge/findings/bootstrap-tail-parameter-error.md)).
@@ -955,10 +957,11 @@ simulations: fit with `cells=True`, or set `cell_levels` before the fit.
 ### Bayesian models
 
 **`BayesOdp`** puts normal priors on the log-scale origin and development
-effects of the same ODP model. It samples the posterior with NUTS and gives the
-posterior predictive distribution of the reserve. The priors are on the
-log-scale effects, not on an ultimate or a loss ratio, so they are hard to state
-from actuarial judgment. `intercept_sd`, `origin_sd` and `development_sd` set
+effects of the same ODP model. It samples the model parameters with NUTS and
+simulates the posterior predictive reserve distribution conditional on those
+parameter draws. Because the priors act on log-scale effects rather than
+directly on an ultimate or loss ratio, they are harder to set from actuarial
+judgment. `intercept_sd`, `origin_sd` and `development_sd` set
 their widths (10 by default). It takes a cumulative triangle with no tail and no
 exposure column.
 
@@ -1228,9 +1231,9 @@ as `prior x (1 / cdf(k + 1) - 1 / cdf(k))`, with the age-to-ultimate factors
 A reserve distribution is a `PredictiveDistribution`, the type that the pricing
 guides use, so it goes directly into a reinsurance structure.
 
-- **Capital.** `reserves.quantile(0.995)` is the 99.5% reserve, not the
-  capital: the capital is the amount by which it exceeds the mean (or the booked
-  reserve). `reserves.tvar(0.995)` is the tail value at risk. For a one-year
+- **Capital.** `reserves.quantile(0.995)` is the 99.5% reserve; capital is the
+  amount by which that quantile exceeds the mean (or the booked reserve).
+  `reserves.tvar(0.995)` is the tail value at risk. For a one-year
   standard, the capital is `-cdr.quantile(0.005)`.
 - **Adverse development cover (ADC).** A stop-loss layer on the total reserve.
   `Tower.apply_aggregate` treats the total of each simulation as one loss and
@@ -1297,8 +1300,8 @@ for the risk and subtracts a discount for the time to pay. Use
    falls with the share of the loss still unpaid. Give it the same cost of
    capital or distortion as step 1.
 
-A reserve on the books needs its run-off pattern from the valuation date, not
-the pattern of a new origin. Make it from the paid chain ladder: for each
+An existing reserve needs its run-off pattern from the valuation date rather
+than the pattern of a new origin. Make it from the paid chain ladder: for each
 calendar year `j` after the valuation, add the expected payments of all origins,
 `ultimate x (1 / cdf(k + j) - 1 / cdf(k + j - 1))` (`cdf(k)` is the factor at
 the current age of the origin), divide by the total reserve, and give the times
@@ -1361,8 +1364,8 @@ discount factor by origin: [1.0, 0.985, 0.976, 0.969, 0.962, 0.956, 0.948]
 ```
 
 Each simulation is discounted on its own timing and the origins are then
-summed, so the 99.5% of the discounted total is read from the discounted
-draws, not by scaling the undiscounted 99.5%. The oldest origins pay sooner
+summed, so the 99.5% of the discounted total is read directly from the
+discounted draws rather than by scaling the undiscounted 99.5% quantile. The oldest origins pay sooner
 and are discounted less. Payments at the end of each period are half a period
 later than at the middle, so they are discounted more.
 
@@ -1402,7 +1405,7 @@ the expected loss is that less the expected loss, `-cdr.mean()`, so
 `cdr.mean() - cdr.quantile(0.005)`. It can be brought to the cost of capital as
 an amount, which is how a risk margin in the manner of Solvency II's is built
 on the lifetime run-off (an approximation in the spirit of EIOPA's
-proportional run-off simplification, not a full Solvency II calculation:
+proportional run-off simplification rather than a full Solvency II calculation:
 it runs on the one segment's reserve risk alone, at this curve).
 
 ```python

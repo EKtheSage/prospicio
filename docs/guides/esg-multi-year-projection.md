@@ -136,8 +136,8 @@ independent  ruin 0.0150 (se 0.0027), breach of 60% of premium 0.1615, mean shor
 The claims index already moves the losses' level with the economy. A bad year
 for inflation is often a bad year for losses beyond that (the same courts,
 the same supply shortages), which `dependence` adds: a copula on the ranks of
-each year's losses and the path's index growth. A Gumbel copula puts the
-dependence in the upper tail, which is where it hurts.
+each year's losses and the path's index growth. A Gumbel copula concentrates
+dependence in the upper tail, where inflation spikes and severe losses compound.
 
 ```python
 dependent = Projection(losses, 2_000.0, **plan, dependence="gumbel", dependence_parameter=1.5,

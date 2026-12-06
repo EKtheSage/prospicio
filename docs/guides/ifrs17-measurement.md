@@ -341,11 +341,12 @@ The recovery is 30% of the gross loss of 37.49. The reinsurer's risk of
 non-performance is set with `default_probability` and `loss_given_default`:
 it reduces the asset, and every change in it goes to profit.
 
-## What it does not do yet
+## Scope and limitations
 
-- Contracts added to a group within its year at a weighted-average rate
-  (`[ifrs17-add-contracts]`).
-- Direct participation contracts (the variable fee approach).
+- The example recognises the contracts in each group together. Use
+  `group.add_contracts(...)` to add contracts to an open GMM group later in the year.
+- The examples cover the GMM, PAA and reinsurance contracts held. Direct
+  participation contracts use the variable fee approach and are outside this guide.
 
 ## See also
 

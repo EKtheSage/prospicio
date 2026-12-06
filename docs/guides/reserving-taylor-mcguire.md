@@ -204,8 +204,8 @@ the actual total in each row and column, as the chain ladder does (chapter 3).
 
 The other model of chapter 3, *ODP Mack*, works on the age-to-age factors. Each
 observed `f[k, j] - 1` is ODP with mean `f[j] - 1` and weight the cumulative
-paid `X[k, j]` at the start of the link. It is a GLM on the links, not the
-increments, with one column per development year, a log link and prior weights,
+paid `X[k, j]` at the start of the link. It fits a GLM to the link ratios rather
+than the increments, with one column per development year, a log link and prior weights,
 so the general `Glm` fits it (`dispersion="pearson"`):
 
 ```python
@@ -375,10 +375,10 @@ Total, book  374,992  14,286    3.8
 
 Means and RMSEPs agree with Table 5-5 within simulation noise: with 10,000
 draws a standard deviation has a relative error of about 0.7%. The total RMSEPs
-are 1.0% apart, which two seeds can also give. Both are slightly above the delta method.
+are 1.0% apart, a difference consistent with simulation variability. Both are slightly above the delta method.
 
 Both sets of means are *above* the chain ladder's forecasts (374,992 in the
-monograph against 373,346). This is not noise: a cell `exp(x' beta)` with
+monograph against 373,346). This upward shift is structural: a cell `exp(x' beta)` with
 `beta` drawn from a normal has the mean `mu * exp(v / 2)`, where
 `v = x' Sigma x` is the variance of the linear predictor (the lognormal bias).
 `predictive_means()` gives the simulation's exact expectation for each cell:
@@ -774,7 +774,7 @@ development year 1, where the pattern changed, falls from 105,874 to about
 Table 7-7 compares the four models by AIC, BIC and generalized
 cross-validation (GCV). The monograph's log-likelihood is the Poisson kernel
 `sum(y log(mu) - mu) / phi`, with `phi` held at the interaction model's value
-for all models, so the comparison measures fit, not a change of scale. GCV
+for all models, so the comparison isolates model fit at a common scale. GCV
 (section 4.4) is `n * RSS / (n - p)**2`, with `RSS` the plain sum of squared
 differences between actual and fitted.
 

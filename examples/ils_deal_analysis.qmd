@@ -12,7 +12,7 @@ execute:
 
 An investment fund gets an offer of a share of a cedant's 2026 premium as a **collateralised reinsurance** deal. The insurance-linked securities (ILS) market writes this kind of deal. The fund puts collateral in a trust, and the cedant pays premium into the trust. The trust pays the losses, and the fund gets the remainder when the deal commutes.
 
-The fund asks about the return to its investors. What return does the deal give, how likely is a loss, and how do the alternative structures compare? This document is the R twin of [`ils_deal_analysis.ipynb`](ils_deal_analysis.ipynb), with the same data, seeds and model, and its numbers agree with the notebook's numbers. It answers the questions in six steps:
+The fund asks about the return to its investors. What return does the deal give, how likely is a loss, and how do the alternative structures compare? This document is the R twin of [`ils_deal_analysis.ipynb`](ils_deal_analysis.ipynb), with the same data, simulation settings and model, and its numbers agree with the notebook's numbers. It answers the questions in six steps:
 
 1. read a submission and build the cedant's loss triangle,
 2. show the historical exhibits and test how well a Bayesian model forecasts the cedant's history,
@@ -23,7 +23,7 @@ The fund asks about the return to its investors. What return does the deal give,
 
 The prose is shorter than the prose of the notebook, which explains each step. Read the two together.
 
-**The data.** The submission is the synthetic one of `submission_evaluation.ipynb`. `examples/data/make_submission.py` wrote it from known parameters. Here the cedant offers a **20% quota share** of its commercial property book for 2026. Thus the loss to the fund is a share of the loss ratio of the cedant's whole book. All the deal terms below (the share, the commission, the collateral rule, the yield) are assumptions for the demonstration, not values in the files.
+**The data.** The submission is the synthetic one of `submission_evaluation.ipynb`. `examples/data/make_submission.py` wrote it from known parameters. Here the cedant offers a **20% quota share** of its commercial property book for 2026. Thus the loss to the fund is a share of the loss ratio of the cedant's whole book. All the deal terms below (the share, the commission, the collateral rule, the yield) are illustrative assumptions rather than values from the files.
 
 To run the document:
 
@@ -143,7 +143,7 @@ if (nrow(backtest@warnings)) print(backtest@warnings)
 
 ## 3. The industry prior
 
-`industry_prior()` estimates an outside view of the line from other companies' triangles of the same line (#604): the mean ultimate loss ratio (`apriori`), how far a company's level strays from it (`between_cv`), how far an origin strays from its company (`cv`), and a prior on the development pattern. [`reserving-industry-prior.qmd`](../docs/guides/reserving-industry-prior.qmd) builds one from a Schedule P line, and tests it on held-out companies.
+`industry_prior()` estimates an outside view of the line from other companies' triangles of the same line: the mean ultimate loss ratio (`apriori`), how far a company's level strays from it (`between_cv`), how far an origin strays from its company (`cv`), and a prior on the development pattern. [`reserving-industry-prior.qmd`](../docs/guides/reserving-industry-prior.qmd) builds one from a Schedule P line, and tests it on held-out companies.
 
 The peer triangles below are **synthetic**, so that the document runs without the fetch. A fixed low-discrepancy sequence draws them, so that this document has the numbers of the notebook. There are twelve companies with nine accident years at nine ages (the ages of the fit in section 4, since the pattern prior's ages must be the triangle's). Each has its own level, its own pattern and noise in each cell. With real data, replace `peers` with the companies' triangles and premiums. The method is the same.
 
@@ -217,7 +217,7 @@ cat("sampler diagnostics: max R-hat", format(fit@diagnostics$max_rhat), "\n")
 
 ## 5. The 2026 loss ratio
 
-The model forecasts the cells of the years in the triangle. Section 4 reads a loss ratio for each simulation with `loss_ratio_draws()`: latest paid plus the reserve of that simulation, divided by premium (#602). For 2026, a year that is not in the triangle, `bayes_new_year()` draws the posterior predictive (#598). Each simulation takes a posterior draw of the cedant's level (the common multiplier), draws the year's expected ultimate about it with the prior's `cv`, and adds process error. The draws are paired row by row with the pattern of the same posterior draw, which section 7 uses.
+The model forecasts the cells of the years in the triangle. Section 4 reads a loss ratio for each simulation with `loss_ratio_draws()`: latest paid plus the reserve of that simulation, divided by premium. For 2026, a year that is not in the triangle, `bayes_new_year()` draws the posterior predictive. Each simulation takes a posterior draw of the cedant's level (the common multiplier), draws the year's expected ultimate about it with the prior's `cv`, and adds process error. The draws are paired row by row with the pattern of the same posterior draw, which section 7 uses.
 
 Without `common_cv` the new year would be the prior itself, whatever the triangle says. With it, the level is the cedant's own, pooled over all the years. **The model has no trend.** The chunk prints the mean of the last five years beside the forecast: loss ratios have increased over the ten years, so a level pooled over all of them can understate 2026. The returns in section 8 rest on this forecast, so they flatter the deal by that gap, and a reviewer should challenge it.
 
@@ -275,7 +275,7 @@ cat("ceded premium", money(CEDED_PREMIUM), "\n")
 
 The money moves monthly. The parts:
 
-* **Payment pattern.** Each simulation pays on its own pattern (#600, #673). `monthly_pattern_draws(year_2026, 120, basis = underwriting_basis())` reads the pattern of each simulation's posterior draw, paired row by row with `LR`, month by month for a year of policies written evenly through 2026, each earning over twelve months (#722). The rows run for as many months as the converted patterns need to reach 1, though the deal commutes at month 60. `cashflow_run(paid_patterns =)` pays each simulation on its row. The terms' own paid pattern, the mean of the rows, is what `deal_ave()` compares with in section 10.
+* **Payment pattern.** Each simulation pays on its own pattern. `monthly_pattern_draws(year_2026, 120, basis = underwriting_basis())` reads the pattern of each simulation's posterior draw, paired row by row with `LR`, month by month for a year of policies written evenly through 2026, each earning over twelve months. The rows run for as many months as the converted patterns need to reach 1, though the deal commutes at month 60. `cashflow_run(paid_patterns =)` pays each simulation on its row. The terms' own paid pattern, the mean of the rows, is what `deal_ave()` compares with in section 10.
 * **Premium.** The cedant writes premium evenly over 2026 and collects it as written. Each policy earns over twelve months, so a year of policies written evenly earns over 24 months and is fully earned after that. The written and earned shares are on the same basis as the paid rows.
 * **Collateral.** The trust must hold 30% of the unearned premium plus 125% of the outstanding loss (the ultimate loss of the deal less paid to date).
 * **Yield, expenses and commutation.** The trust earns 3% a year, and expenses are 0.5% a year of the requirement. At month 60 the deal commutes.
@@ -345,7 +345,7 @@ cat("capital called from the fund over the term, summed (mean; it is recycled as
 
 For each structure, the chunk computes the return of each simulation:
 
-* the **IRR**. The search starts between -95% and 100% a year. The best years of this deal are above 100%, so the chunk sets `extend = TRUE` (#675): when the search finds no root in that range, it looks above and below it, so no simulation drops out of the percentiles (#670). The chunk still excludes and counts any simulation with no root at all.
+* the **IRR**. The search starts between -95% and 100% a year. The best years of this deal are above 100%, so the chunk sets `extend = TRUE`: when the search finds no root in that range, it looks above and below it, so no simulation drops out of the percentiles. The chunk still excludes and counts any simulation with no root at all.
 * the **MOIC**: one plus the net flows divided by the capital called from the fund.
 * the downside: the probability of a negative IRR or a MOIC below 1, and the mean of the worst 5% of IRRs.
 
@@ -407,7 +407,7 @@ Each quarter brings a new diagonal of actual paid losses. The check holds out th
 
 The realised result is the opening reserve, less the amount paid in the year, less the closing reserve, for each accident year in the triangle. The model fitted to the full triangle estimates the closing reserve.
 
-This check is on the cedant's *history*. The second chunk checks the **deal** itself (#603). `deal_ave()` compares the deal's actual cumulative paid at the end of each month with the paid that the priced simulations expected. The submission has no data after binding, so the actual paid below is an **illustration**: losses emerge on the pattern at a loss ratio 25% above the priced mean, for the first 24 months. With real data, replace `actual` with the cedant's reported paid, as a share of the deal. `cashflow_valuation()` then projects the remaining flows from the state of the trust at that month.
+This check is on the cedant's *history*. The second chunk checks the **deal** itself. `deal_ave()` compares the deal's actual cumulative paid at the end of each month with the paid that the priced simulations expected. The submission has no data after binding, so the actual paid below is an **illustration**: losses emerge on the pattern at a loss ratio 25% above the priced mean, for the first 24 months. With real data, replace `actual` with the cedant's reported paid, as a share of the deal. `cashflow_valuation()` then projects the remaining flows from the state of the trust at that month.
 
 ```{r}
 #| label: monitoring
@@ -446,7 +446,7 @@ print(data.frame(month = at, actual_paid = thousands(ave$actual[at]), expected =
 
 ## 11. A summary for the investor
 
-One table of the results, as a plain printout of the quantities above. `docs/guides/submission-schema.md` writes the tables of a report for an investment committee, and the templates in `examples/templates/` render them (#605).
+One table of the results, as a plain printout of the quantities above. `docs/guides/submission-schema.md` writes the tables of a report for an investment committee, and the templates in `examples/templates/` render them.
 
 ```{r}
 #| label: report

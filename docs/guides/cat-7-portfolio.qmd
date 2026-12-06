@@ -297,12 +297,12 @@ By deal:
   that drive the whole book.
 - `bracken_agg` looks risky alone: in its worst 1% of years it pays its whole
   aggregate limit. Those are mostly years of one large flood or storm outbreak
-  on the plains (page 3, section 5), not the worst of the book, so it adds
-  little to the tail of the book.
+  on the plains (page 3, section 5) rather than the book's worst coastal storms,
+  so it adds little to the tail of the book.
 - Contributions add up to the TVaR of the book. Marginals do not: removing a deal
   changes the worst years.
 
-## 5. A trap: the total row
+## 5. Excluding the total row
 
 `book_amounts()` holds every item for each deal *and* a `"total"` deal. A
 selection on the item alone keeps that total, so `capital_allocation()` adds it
@@ -439,7 +439,7 @@ P = EL + r * (dA - P),   so   P = (EL + r * dA) / (1 + r)
 ```
 
 Below, each deal in turn is the last one written. The chunk computes the price
-from `marginal` (#588).
+from `marginal`.
 
 ```{r}
 #| label: marginal-table
@@ -531,9 +531,9 @@ shareholder capital here, and a ratio over negative capital has no meaning.
 
 The VaR of the book is the default inverted-cdf quantile; page 2, section 2
 compares the other conventions. Every number on this page follows from four
-committed files and one seed.
+data files and one reproducible simulation.
 
-- `examples/data/make_cat_book.py` writes the files with a fixed seed. A test
+- `examples/data/make_cat_book.py` writes the same files each time. A test
   checks that the committed files are what the script writes.
 - No step draws a random number: the book adds the same 2,000 years for every
   contract.
