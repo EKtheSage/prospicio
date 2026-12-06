@@ -108,7 +108,7 @@ answer different questions:
 | Operation | Inputs | Key assumption | Output |
 |---|---|---|---|
 | **Policy earning** (`earned_exposure`, `calendar_windows`, `in_force`) | Policy effective/expiration dates, caller-supplied full-term exposure or premium amounts, windows (plus optional endorsements, cancellations, short rates, audits) | Even earning over each term under `"daily"` (exact days), `"half_month"` (Werner and Modlin's grid) or `"twenty_fourths"` (mid-month rule); does not change rate levels | Written, earned, unearned and in-force amounts by calendar or policy window |
-| **Aggregate on-leveling** (`RateHistory.rate_level(...).on_level_factor`; R `rate_level(...)$on_level_factor`) | Aggregate period premium totals, rate-change dates and changes (or cumulative levels, written vs in-force), policy term | Uniform writing and earning over time | Period average rate level and on-level factor |
+| **Aggregate on-leveling** (`RateHistory.rate_level(...).on_level_factor`; R `rate_level(...)$on_level_factor`) | Experience period, policy term and rate history (effective dates and changes or levels, written or in-force) | Uniform writing and pro-rata earning | Period average rate level and on-level factor. Multiply historical earned premium for the period by this factor to get premium at the current rate level. |
 | **Extension of exposures** | Historical policy-level rating characteristics and the carrier's current rating plan / algorithm | None on historical writing pattern | Current-rate policy premiums, which can then be earned with `earned_exposure` |
 
 For policy earning, `prospicio.pricing` provides `earned_exposure`,

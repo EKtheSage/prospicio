@@ -156,7 +156,7 @@ uv run python        # a Python shell with prospicio installed
 Without a checkout, with R >= 4.2.0, GNU make and Rust (`cargo`, `rustc` >= 1.92) installed:
 
 ```r
-install.packages(c("remotes", "S7"))
+install.packages(c("remotes", "pkgbuild", "S7"))
 remotes::install_github("EKtheSage/prospicio", subdir = "R/prospicio")
 ```
 

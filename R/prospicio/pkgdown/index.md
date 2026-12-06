@@ -28,7 +28,7 @@ Requires R >= 4.2.0, `S7` >= 1.0.0, GNU make and Rust (`cargo`, `rustc` >=
 `nn`, `bayes` and triangle file `io`.
 
 ```r
-install.packages(c("remotes", "S7"))
+install.packages(c("remotes", "pkgbuild", "S7"))
 remotes::install_github("EKtheSage/prospicio", subdir = "R/prospicio")
 ```
 
