@@ -2,10 +2,10 @@
 
 <!-- site: execute -->
 
-## A renewal example first
+## Pricing a fleet renewal
 
-Mid-size commercial fleet `A16` renews for 2025 with `408.0` thousand in
-on-level earned premium. It was insured in 2020, 2021, 2023, and 2024 (it left
+Mid-size commercial fleet `A16` has projected on-level earned premium of 408,000
+for its 2025 renewal. It was insured in 2020, 2021, 2023, and 2024 (it left
 the book in 2022). Its recent loss ratios were `0.4869` in 2024 and `0.3466` in
 2023, well below the portfolio complement of `0.8724` for an account of its
 size.
@@ -20,7 +20,7 @@ quantities together in one likelihood:
 - the **credibility weight** `Z = 0.6489`, a logistic function of log lookback
   exposure.
 
-You can check the indicated 2025 loss ratio by hand right away:
+The indicated 2025 loss ratio is 60.8%:
 
 `(1 - 0.6489) * 0.8724 + 0.6489 * 0.4650 = 0.3063 + 0.3017 = 0.6080`.
 
@@ -58,13 +58,12 @@ Large; `A16` absent in 2022) and split the history by what is known at renewal:
 - **Renewal (`2025`):** priced through `panel_train.score_new(...)` using only
   history through 2024 and 2025 exposure.
 
-We fit an unweighted gamma model with scalar decay and exposure-dependent
-dispersion (`log_shape = phi0 + phi1 * log(E)`), so loss-ratio variance can
-decline as fleet size grows. Because 2025 losses are unknown at pricing time,
-we pass `0.0` as a permissible non-negative placeholder in `values` for every
-2025 row (including brand-new account `NEW1`, earned premium `350.0` thousand),
-and verify that changing all 2025 placeholder losses to `999.0` produces the
-exact same 2025 rates.
+Each training row has equal weight. The fleets share a decay rate, and Gamma
+dispersion varies with exposure. At quotation, use historical losses valued by
+that date and prospective premium available for the renewal. The panel requires
+a loss amount for every row. We enter zero for the unknown 2025 losses,
+including the new fleet `NEW1`, then replace those entries with 999 to check
+that every renewal price stays the same.
 
 ```python
 import math
@@ -142,6 +141,7 @@ pred_alt = fit.predict(panel_alt)
 
 is_2025 = [p == 2025 for p in price_per]
 max_diff = max(abs(a - b) for a, b, m in zip(pred["rate"], pred_alt["rate"], is_2025) if m)
+assert max_diff == 0.0
 phi0, phi1 = fit.dispersion_coefficients
 lam_hat = 1.0 / (1.0 + math.exp(-fit.coefficients["decay.intercept"]))
 print(f"converged: {fit.converged}; log-likelihood: {fit.log_likelihood:.3f}; "
@@ -242,21 +242,27 @@ f_hand = num / den
 z16, mu16 = pred["z"][k16], pred["complement"][k16]
 r_hand = (1.0 - z16) * mu16 + z16 * f_hand
 k_hand = panel_price.lookback_exposure[k16] * (1.0 - z16) / z16
-w_star = math.ceil(math.log(0.1) / math.log(lam))
-mem = 1.0 / (1.0 - lam)
+mean_lag = sum(k * row["eff_wt"] for k, row in enumerate(lag_rows, start=1)) / den
 
 print(f"decayed experience f_hat: hand {f_hand:.4f}  prospicio {pred['experience'][k16]:.4f}")
 print(f"blended account rate:     hand {r_hand:.4f}  prospicio {pred['rate'][k16]:.4f}")
 print(f"implied K (thousands):    hand {k_hand:.1f}   prospicio {pred['implied_k'][k16]:.1f}")
-print(f"memory: W* = {w_star} years (90% cumulative weight), mean memory = {mem:.2f} years")
+print(f"observed premium: {panel_price.lookback_exposure[k16]:,.1f}k; after decay: {den:.2f}k; average lag: {mean_lag:.2f} years")
 ```
 
 ```text
 decayed experience f_hat: hand 0.4650  prospicio 0.4650
 blended account rate:     hand 0.6080  prospicio 0.6080
 implied K (thousands):    hand 794.6   prospicio 794.6
-memory: W* = 4 years (90% cumulative weight), mean memory = 2.03 years
+observed premium: 1,468.8k; after decay: 640.54k; average lag: 1.67 years
 ```
+
+The credibility weight uses all 1,468.8 thousand of observed premium. That
+amount and `Z` give the implied Bühlmann-Straub `K` of 794.6 thousand.
+The historical loss ratio uses the premium after decay, 640.54 thousand.
+With those weights A16's experience averages 1.67 years old. For comparison,
+at the same decay rate with equal premium every year and unlimited history,
+the mean lag is 2.03 years and the latest four years carry over 90% of the weight.
 
 Now bring in the realized 2025 loss ratios for the 36 existing accounts and
 evaluate out-of-time accuracy with `score_predictions` (2,000 account-level
@@ -295,13 +301,14 @@ normalized Gini      0.8895  0.7841  0.9452
 calibration slope    0.9271  0.6242  1.2243
 ```
 
-## 4. Parameter uncertainty versus future outcomes
+## 4. Allow for uncertainty at renewal
 
-`BayesLogisticCredibility` samples the same model with NUTS, starting every
-chain from the unbounded MAP mode. To stay well inside CI budgets, this example
-uses 2 chains of 300 warm-up and 300 kept draws (`seed=48`). Production work
-uses `BayesLogisticCredibility.paper()` (4 chains of 1,000 warm-up and 1,000
-kept draws, `target_accept=0.97`).
+The Bayesian fit keeps the shared decay rate, equal row weights and
+exposure-dependent Gamma dispersion. We use two NUTS chains with 300 warmup
+and 300 retained draws per chain. For a longer run of this model, increase
+`chains`, `tune` and `draws`. To reproduce Morris's specification, use
+`BayesLogisticCredibility.paper()`. It uses exposure weights, separate decay rates for
+three exposure bands, and constant Gamma shape.
 
 Two 95th-percentile quantities answer different pricing questions:
 
@@ -313,10 +320,12 @@ Two 95th-percentile quantities answer different pricing questions:
   95th percentile of a single future annual loss ratio, combining parameter
   uncertainty with Gamma process volatility.
 
-Because last-bit `exp` and `log` differences across platforms shift NUTS draws
-slightly, the block below checks the deterministic MAP log-posterior, chain
-convergence, and the ordering of the two 95th percentiles across all 36
-accounts.
+Check how well the chains agree using R-hat. The bulk and tail effective
+sample sizes describe the information in the draws about the centre and tails
+of the posterior. In one run, the maximum R-hat was 1.023, the smallest bulk
+and tail effective sample sizes were 241 and 250, and there were zero
+divergences. Use longer chains and recheck these diagnostics before relying
+on a tail estimate for pricing. Individual runs can give different estimates.
 
 ```python
 bfit = BayesLogisticCredibility(
@@ -338,17 +347,10 @@ post_means = acc_post["absolute_rate"]["mean"]
 cons_rates = cons_95["absolute_rate"]
 future_q95 = [pred_90["upper"][i] for i in acc_post["rows"]]
 
-print(f"unbounded MAP log-posterior: {bfit.map_log_density:.4f}")
-print(f"NUTS diagnostics ok (0 divergences, max R-hat < 1.05): "
-      f"{bfit.divergences == 0 and diag['max_rhat'] < 1.05}")
-print(f"mean < R*(0.95) < future 95th percentile for all 36 accounts: "
-      f"{all(m < c < u for m, c, u in zip(post_means, cons_rates, future_q95))}")
-```
-
-```text
-unbounded MAP log-posterior: -55.2399
-NUTS diagnostics ok (0 divergences, max R-hat < 1.05): True
-mean < R*(0.95) < future 95th percentile for all 36 accounts: True
+print(f"Maximum R-hat: {diag['max_rhat']:.3f}; divergences: {bfit.divergences}")
+print(f"Minimum effective sample sizes: bulk {diag['min_ess_bulk']:.0f}, tail {diag['min_ess_tail']:.0f}")
+j = acc_post["accounts"].index("A16")
+print(f"A16: mean {post_means[j]:.1%}, conservative {cons_rates[j]:.1%}, future 95th percentile {future_q95[j]:.1%}")
 ```
 
 The figure compares those three quantities across nine held-out accounts (three
@@ -371,9 +373,11 @@ ax.set_title("95th percentile of expected rate R*(0.95) vs 95th percentile of fu
 ax.legend()
 ```
 
-The estimation-risk load from posterior mean to `R*(0.95)` shrinks as account
-size grows, while the 95th percentile of a single future year stays far higher
-because annual loss volatility dominates one-period outcomes.
+For A16, the posterior mean expected loss ratio was about 62.2%. Allowing for
+uncertainty in that expected ratio gave a conservative estimate of 69.0%.
+For one future year, annual loss volatility brought the 95th percentile to
+122.5%. The gap between the mean and conservative estimates varies by fleet,
+including among fleets in the same size band.
 
 ## Further reading
 

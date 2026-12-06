@@ -13,10 +13,10 @@ execute:
 
 <!-- site: execute -->
 
-## A renewal example first
+## Pricing a fleet renewal
 
-Mid-size commercial fleet `A16` renews for 2025 with `408.0` thousand in
-on-level earned premium. It was insured in 2020, 2021, 2023, and 2024 (it left
+Mid-size commercial fleet `A16` has projected on-level earned premium of 408,000
+for its 2025 renewal. It was insured in 2020, 2021, 2023, and 2024 (it left
 the book in 2022). Its recent loss ratios were `0.4869` in 2024 and `0.3466` in
 2023, well below the portfolio complement of `0.8724` for an account of its
 size.
@@ -31,7 +31,7 @@ quantities together in one likelihood:
 - the **credibility weight** `Z = 0.6489`, a logistic function of log lookback
   exposure.
 
-You can check the indicated 2025 loss ratio by hand right away:
+The indicated 2025 loss ratio is 60.8%:
 
 `(1 - 0.6489) * 0.8724 + 0.6489 * 0.4650 = 0.3063 + 0.3017 = 0.6080`.
 
@@ -75,13 +75,12 @@ Large; `A16` absent in 2022) and split the history by what is known at renewal:
 - **Renewal (`2025`):** priced through `experience_panel_new()` using only
   history through 2024 and 2025 exposure.
 
-We fit an unweighted gamma model with scalar decay and exposure-dependent
-dispersion (`log_shape = phi0 + phi1 * log(E)`), so loss-ratio variance can
-decline as fleet size grows. Because 2025 losses are unknown at pricing time,
-we pass `0` as a permissible non-negative placeholder in `values` for every
-2025 row (including brand-new account `NEW1`, earned premium `350.0` thousand),
-and verify that changing all 2025 placeholder losses to `999` produces the
-exact same 2025 rates.
+Each training row has equal weight. The fleets share a decay rate, and Gamma
+dispersion varies with exposure. At quotation, use historical losses valued by
+that date and prospective premium available for the renewal. The panel requires
+a loss amount for every row. We enter zero for the unknown 2025 losses,
+including the new fleet `NEW1`, then replace those entries with 999 to check
+that every renewal price stays the same.
 
 ```{r}
 library(prospicio)
@@ -159,6 +158,7 @@ pred_alt <- logistic_credibility_predict(fit, panel_alt)
 
 is_2025 <- price_per == 2025L
 max_diff <- max(abs(pred$rate[is_2025] - pred_alt$rate[is_2025]))
+stopifnot(max_diff == 0)
 phi1 <- fit$dispersion_coefficients[["phi1"]]
 lam_hat <- plogis(fit$coefficients[["decay.intercept"]])
 cat(sprintf("converged: %s; log-likelihood: %.3f; lambda: %.4f; dispersion phi1: %.3f\n",
@@ -260,21 +260,29 @@ z16 <- pred$z[k16]
 mu16 <- pred$complement[k16]
 r_hand <- (1 - z16) * mu16 + z16 * f_hand
 k_hand <- panel_price$lookback_exposure[k16] * (1 - z16) / z16
-w_star <- ceiling(log(0.1) / log(lam))
-mem <- 1 / (1 - lam)
+mean_lag <- weighted.mean(lags, eff_wt)
 
 cat(sprintf("decayed experience f_hat: hand %.4f  prospicio %.4f\n", f_hand, pred$experience[k16]))
 cat(sprintf("blended account rate:     hand %.4f  prospicio %.4f\n", r_hand, pred$rate[k16]))
 cat(sprintf("implied K (thousands):    hand %.1f   prospicio %.1f\n", k_hand, pred$implied_k[k16]))
-cat(sprintf("memory: W* = %.0f years (90%% cumulative weight), mean memory = %.2f years\n", w_star, mem))
+cat(sprintf("observed premium: %sk; after decay: %.2fk; average lag: %.2f years\n",
+            formatC(panel_price$lookback_exposure[k16], format = "f", digits = 1, big.mark = ","),
+            sum(eff_wt), mean_lag))
 ```
 
 ```text
 decayed experience f_hat: hand 0.4650  prospicio 0.4650
 blended account rate:     hand 0.6080  prospicio 0.6080
 implied K (thousands):    hand 794.6   prospicio 794.6
-memory: W* = 4 years (90% cumulative weight), mean memory = 2.03 years
+observed premium: 1,468.8k; after decay: 640.54k; average lag: 1.67 years
 ```
+
+The credibility weight uses all 1,468.8 thousand of observed premium. That
+amount and `Z` give the implied Bühlmann-Straub `K` of 794.6 thousand.
+The historical loss ratio uses the premium after decay, 640.54 thousand.
+With those weights A16's experience averages 1.67 years old. For comparison,
+at the same decay rate with equal premium every year and unlimited history,
+the mean lag is 2.03 years and the latest four years carry over 90% of the weight.
 
 Now bring in the realized 2025 loss ratios for the 36 existing accounts and
 evaluate out-of-time accuracy with `score_predictions()` (2,000 account-level
@@ -311,13 +319,14 @@ normalized Gini      0.8895  0.7841  0.9452
 calibration slope    0.9271  0.6242  1.2243
 ```
 
-## 4. Parameter uncertainty versus future outcomes
+## 4. Allow for uncertainty at renewal
 
-`bayes_logistic_credibility()` samples the same model with NUTS, starting every
-chain from the unbounded MAP mode. To stay well inside CI budgets, this example
-uses 2 chains of 300 warm-up and 300 kept draws (`sampler_seed = 48`).
-Production work uses `bayes_logistic_credibility_paper()` (4 chains of 1,000
-warm-up and 1,000 kept draws, `target_accept = 0.97`).
+The Bayesian fit keeps the shared decay rate, equal row weights and
+exposure-dependent Gamma dispersion. We use two NUTS chains with 300 warmup
+and 300 retained draws per chain. For a longer run of this model, increase
+`chains`, `tune` and `draws`. To reproduce Morris's specification, use
+`bayes_logistic_credibility_paper()`. It uses exposure weights, separate decay rates for
+three exposure bands, and constant Gamma shape.
 
 Two 95th-percentile quantities answer different pricing questions:
 
@@ -331,10 +340,12 @@ Two 95th-percentile quantities answer different pricing questions:
   percentile of a single future annual loss ratio, combining parameter
   uncertainty with Gamma process volatility.
 
-Because last-bit `exp` and `log` differences across platforms shift NUTS draws
-slightly, the chunk below checks the deterministic MAP log-posterior, chain
-convergence, and the ordering of the two 95th percentiles across all 36
-accounts.
+Check how well the chains agree using R-hat. The bulk and tail effective
+sample sizes describe the information in the draws about the centre and tails
+of the posterior. In one run, the maximum R-hat was 1.023, the smallest bulk
+and tail effective sample sizes were 241 and 250, and there were zero
+divergences. Use longer chains and recheck these diagnostics before relying
+on a tail estimate for pricing. Individual runs can give different estimates.
 
 ```{r}
 bfit <- bayes_logistic_credibility(
@@ -355,17 +366,11 @@ post_means <- acc_post$absolute_rate_mean
 cons_rates <- cons_95$absolute_rate
 future_q95 <- pred_90$upper[acc_post$row]
 
-cat(sprintf("unbounded MAP log-posterior: %.4f\n", bfit$map_log_density))
-cat("NUTS diagnostics ok (0 divergences, max R-hat < 1.05):",
-    bfit$divergences == 0 && diag$max_rhat < 1.05, "\n")
-cat("mean < R*(0.95) < future 95th percentile for all 36 accounts:",
-    all(post_means < cons_rates & cons_rates < future_q95), "\n")
-```
-
-```text
-unbounded MAP log-posterior: -55.2399
-NUTS diagnostics ok (0 divergences, max R-hat < 1.05): TRUE
-mean < R*(0.95) < future 95th percentile for all 36 accounts: TRUE
+cat(sprintf("Maximum R-hat: %.3f; divergences: %d\n", diag$max_rhat, bfit$divergences))
+cat(sprintf("Minimum effective sample sizes: bulk %.0f, tail %.0f\n", diag$min_ess_bulk, diag$min_ess_tail))
+j <- match("A16", acc_post$account)
+cat(sprintf("A16: mean %.1f%%, conservative %.1f%%, future 95th percentile %.1f%%\n",
+            100 * post_means[j], 100 * cons_rates[j], 100 * future_q95[j]))
 ```
 
 The figure compares those three quantities across nine held-out accounts (three
@@ -403,9 +408,11 @@ p <- ggplot(series_df, aes(x = account, y = loss_ratio, group = series, colour =
 print(p)
 ```
 
-The estimation-risk load from posterior mean to `R*(0.95)` shrinks as account
-size grows, while the 95th percentile of a single future year stays far higher
-because annual loss volatility dominates one-period outcomes.
+For A16, the posterior mean expected loss ratio was about 62.2%. Allowing for
+uncertainty in that expected ratio gave a conservative estimate of 69.0%.
+For one future year, annual loss volatility brought the 95th percentile to
+122.5%. The gap between the mean and conservative estimates varies by fleet,
+including among fleets in the same size band.
 
 ## Further reading
 
