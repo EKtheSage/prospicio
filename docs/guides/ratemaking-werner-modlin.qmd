@@ -113,6 +113,52 @@ a term before the year's midpoint, and a policy year's losses occur half a term
 after it. So the book's rule "effective date plus half the rate period, plus
 half the term for losses" needs no special case.
 
+### Policy earning, parallelogram on-leveling and extension of exposures
+
+Chapters 4 and 5 separate three operations that take different inputs and
+answer different questions:
+
+| Operation | Inputs | Key assumption | Output |
+|---|---|---|---|
+| **Policy earning** (`earned_exposure()`, `calendar_windows()`, `in_force_amount()`) | Policy effective/expiration dates, caller-supplied full-term exposure or premium amounts, windows (plus optional endorsements, cancellations, short rates, audits) | Even earning over each term under `"daily"` (exact days), `"half_month"` (Werner and Modlin's grid) or `"twenty_fourths"` (mid-month rule); does not change rate levels | Written, earned, unearned and in-force amounts by calendar or policy window |
+| **Aggregate on-leveling** (`rate_level(...)$on_level_factor`; Python `RateHistory.rate_level(...).on_level_factor`) | Experience period, policy term and rate history (effective dates and changes or levels, written or in-force) | Uniform writing and pro-rata earning | Period average rate level and on-level factor. Multiply historical earned premium for the period by this factor to get premium at the current rate level. |
+| **Extension of exposures** | Historical policy-level rating characteristics and the carrier's current rating plan / algorithm | None on historical writing pattern | Current-rate policy premiums, which can then be earned with `earned_exposure()` |
+
+For policy earning, prospicio provides `earned_exposure()`,
+`calendar_windows()`, `in_force_amount()` and `short_rate_table()` (design
+note: `docs/design/primary-rating.md`; tests in
+`validation/tests/pricing_earned_exposure.rs` and
+`R/prospicio/tests/test-pricing-earned.R`). On Werner and Modlin's chapter 4
+policies (Tables 4.7, 4.11 and 4.24):
+
+```{r}
+eff_ch4 <- c("2010-10-01", "2011-01-01", "2011-04-01", "2011-07-01", "2011-10-01", "2012-01-01")
+exp_ch4 <- c("2011-10-01", "2012-01-01", "2012-04-01", "2012-07-01", "2012-10-01", "2013-01-01")
+win_ch4 <- calendar_windows(2010, 2012)
+half <- earned_exposure(eff_ch4, exp_ch4, rep(1, 6), win_ch4, method = "half_month")
+daily <- earned_exposure(eff_ch4, exp_ch4, rep(1, 6), win_ch4, method = "daily")
+tf <- earned_exposure(c("2010-01-09", "2010-12-28"), c("2011-01-09", "2011-12-28"), c(240, 240),
+                      calendar_windows(2010, 2011), method = "twenty_fourths", label = c("jan", "dec"))
+cat("half-month earned (Table 4.11):", paste(round(half$earned, 2), collapse = " "), "\n")
+cat("exact-day 2010 earned (92/365):", sprintf("%.4f", daily$earned[1]), "\n")
+cat("in-force 2011-06-15 (Table 4.15):", in_force_amount(eff_ch4, exp_ch4, rep(1, 6), "2011-06-15"), "\n")
+cat("24ths earned (Table 4.24, dec then jan):", paste(round(tf$earned, 1), collapse = " "), "\n")
+```
+
+```text
+half-month earned (Table 4.11): 0.25 3.25 2.5
+exact-day 2010 earned (92/365): 0.2521
+in-force 2011-06-15 (Table 4.15): 3
+24ths earned (Table 4.24, dec then jan): 10 230 230 10
+```
+
+Specific rating-plan mechanics exist in prospicio (increased limit factors,
+deductibles, experience modification, retrospective, large-deductible and
+dividend plans, bonus-malus scales, and GLMs for class relativities). General
+extension-of-exposures rerating still requires the carrier's rating algorithm
+and filed rating inputs; once historical policies are rerated at current
+rates, `earned_exposure()` earns those current-level amounts by window.
+
 ## 2. Premium at the current rate level: the parallelogram method
 
 The parallelogram method (Tables 5.15 to 5.23) restates historical premium at

@@ -12,12 +12,14 @@ give the same numbers.
 - **Aggregate losses and reinsurance.** Combine a claim count and a claim
   size into an aggregate loss distribution. Apply layers, towers,
   reinstatements and other treaty terms.
-- **Pricing.** Price a layer or a tower with a risk load. Calculate
-  credibility and the overall rate indication.
+- **Pricing and ratemaking.** Price a layer or a tower with a risk load.
+  Earn policy amounts, bring premium on-level, fit premium and loss trends,
+  calculate credibility and run loss-ratio or pure-premium rate indications.
 - **Distributions.** Use parametric distributions, copulas and extreme value
   methods. Save a distribution as JSON and load it again.
-- **Models.** Fit GLMs, GAMs, elastic nets, neural networks and Bayesian
-  models through one model interface.
+- **Models.** Fit GLMs, GAMs, elastic nets, neural networks (CANN, attention
+  CANN, tabular networks and ONNX import) and Bayesian models with NUTS
+  diagnostics through one model interface.
 
 The tests in `validation/` compare the results with reference
 implementations, for example R ChainLadder, chainladder-python, actuar,
@@ -57,10 +59,14 @@ dependency cycles.
 **Packages**
 
 - `prospicio` is the Rust umbrella crate. It re-exports the other crates.
-  The `bayes`, `nn` and `arrow` features are optional.
+  Its `bayes`, `nn`, `io` and `arrow` features are optional (`full` turns on
+  all four), so default Rust builds stay light and WASM-compatible.
 - `prospicio-python` (with `python/`) and `prospicio-r` (with
-  `R/prospicio`) wrap the Rust code for Python and R. Neither package
-  includes `nn` at this time.
+  `R/prospicio`) wrap the Rust code for Python and R. Both enable `nn` by
+  default alongside `bayes` and triangle file `io`, exposing `Cann`,
+  `AttentionCann`, `TabularNet` and `OnnxModel` in `prospicio.models`
+  (Python) and `cann_fit()`, `attention_cann_fit()`, `tabular_net_fit()` and
+  `onnx_model()` in R.
 
 **Example: the price of a reinsurance layer**
 
@@ -71,39 +77,70 @@ dependency cycles.
 3. `pricing` adds the risk load and gives the price.
 4. The Python or R package returns the result to you.
 
+## P&C task map
+
+Start with the [method chooser](docs/guides/choosing-a-method.md) or jump
+straight to a worked guide (each guide has tested code; R `.qmd` twins sit
+beside the `.md` files and on the [docs site](https://ekthesage.github.io/prospicio/)):
+
+| Actuarial task | Python entry points | R entry points | Worked guides |
+|---|---|---|---|
+| Chain ladder & Mack (reserves, SE, one-year view) | `Triangle`, `ChainLadder`, `Mack`, `OdpBootstrap` | `triangle()`, `chain_ladder()`, `mack()`, `odp_bootstrap()` | [Reserving methods](docs/guides/reserving-methods.md), [Friedland](docs/guides/reserving-friedland.md) |
+| Bornhuetter-Ferguson & Cape Cod | `BornhuetterFerguson`, `Benktander`, `CapeCod` | `bornhuetter_ferguson()`, `benktander()`, `cape_cod()` | [Reserving methods](docs/guides/reserving-methods.md), [Friedland](docs/guides/reserving-friedland.md) |
+| Premium on-leveling & policy earning | `RateHistory`, `Period`, `earned_exposure` | `rate_level()`, `earned_exposure()` | [Werner-Modlin workflow](docs/guides/ratemaking-werner-modlin.md) |
+| Premium & loss trend | `TrendFit`, `trend_factor`, `schedule_trend` | `trend_fit()`, `trend_factor()`, `schedule_trend()` | [Werner-Modlin workflow](docs/guides/ratemaking-werner-modlin.md) |
+| Loss-ratio & pure-premium indications | `LossRatioExperience`, `PurePremiumExperience`, `Provisions`, `LimitedFluctuation` | `loss_ratio_experience()`, `pure_premium_experience()`, `indicated_change()`, `indicated_rate()` | [Werner-Modlin workflow](docs/guides/ratemaking-werner-modlin.md), [Worked indications](docs/guides/ratemaking-werner-modlin-indications.md) |
+| Bayesian MCMC & diagnostics (NUTS, R-hat, ESS) | `BayesOdp`, `Meyers`, `BayesGlm`, `mcmc_diagnostics` | `bayes_odp()`, `meyers()`, `bayes_glm_fit()`, `mcmc_diagnostics()` | [Reserving methods](docs/guides/reserving-methods.md), [Meyers MCMC](docs/guides/reserving-meyers.md) |
+| Aggregate loss & reinsurance pricing | `fft_auto`, `panjer`, `Layer`, `Tower`, `price` | `compound_distribution()`, `xol_layer()`, `reinsurance_tower()`, `risk_loaded_price()` | [Aggregate distributions](docs/guides/aggregate-distributions.md), [Reinsurance price](docs/guides/reinsurance-price.md), [Reinsurance pricing notebook](examples/reinsurance_pricing.ipynb) |
+
 ## Where to read more
 
 | Path | What |
 |---|---|
-| [docs/guides/](docs/guides/) | Guides for actuaries, for example how a reinsurer arrives at a price |
-| [examples/](examples/) | Notebooks that use the Python package from start to end |
+| [Published docs](https://ekthesage.github.io/prospicio/) | Python, R and Rust reference docs and rendered guides |
+| [docs/guides/](docs/guides/) | Guides for actuaries (Python `.md` and R `.qmd` twins) |
+| [examples/](examples/) | Worked end-to-end notebooks (`.ipynb`) and R twins (`.qmd`) |
 | [docs/architecture.md](docs/architecture.md) | The plan for the library |
 | [docs/design/](docs/design/) | Design notes for the core abstractions |
 | [validation/](validation/) | Reference datasets and the parity tests |
 | [knowledge/](knowledge/) | Facts collected while building the library |
 
-## Build and test
+## Install, build and test
 
 ### Prerequisites
 
+Installing the published Python wheel needs only **Python >= 3.9** (it pulls in
+`numpy >= 1.22` and requires no Rust compiler). Compiling from source (for the
+Rust workspace, a Python checkout or the R package) requires **Rust >= 1.92**
+(the workspace minimum in `Cargo.toml` for Burn in `prospicio-nn`).
+
 | | macOS / Linux | Windows (PowerShell) |
 |---|---|---|
-| Rust ≥ 1.85 | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` then `winget install Rustlang.Rustup` |
-| uv (Python) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install astral-sh.uv` |
-| R ≥ 4.2 | from CRAN | R from CRAN, **Rtools** matching your R version, then `rustup target add x86_64-pc-windows-gnu` |
-| Quarto (docs only) | from [quarto.org](https://quarto.org/docs/get-started/) | `winget install Posit.Quarto` |
+| Python >= 3.9 (wheel install) | `pip install prospicio` | `pip install prospicio` |
+| Rust >= 1.92 (source builds & R) | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` then `winget install Rustlang.Rustup` |
+| uv (Python source builds) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install astral-sh.uv` |
+| R >= 4.2.0, S7 >= 1.0.0, GNU make | R from CRAN, then `install.packages("S7")` | R from CRAN, **Rtools** matching your R version, `install.packages("S7")`, then `rustup target add x86_64-pc-windows-gnu` |
+| Quarto (docs only; Python docs need Python >= 3.11) | from [quarto.org](https://quarto.org/docs/get-started/) | `winget install Posit.Quarto` |
 
 Open a new terminal after installing so `cargo`, `uv` and `R` are on `PATH`.
 
 ### Rust
 
-All pure-Rust crates and the parity suite:
+All pure-Rust crates and the parity suite (requires Rust >= 1.92):
 
 ```bash
 cargo test
 ```
 
-### Python (uv)
+### Python
+
+Install the published wheel (Python >= 3.9; no Rust toolchain required):
+
+```bash
+pip install prospicio
+```
+
+Build and test from a checkout with `uv` (requires Rust >= 1.92):
 
 ```bash
 cd python
@@ -116,10 +153,10 @@ uv run python        # a Python shell with prospicio installed
 
 ### R
 
-Without a checkout, with Rust (`cargo`, rustc 1.85 or later) installed:
+Without a checkout, with R >= 4.2.0, GNU make and Rust (`cargo`, `rustc` >= 1.92) installed:
 
 ```r
-install.packages(c("remotes", "S7"))
+install.packages(c("remotes", "pkgbuild", "S7"))
 remotes::install_github("EKtheSage/prospicio", subdir = "R/prospicio")
 ```
 
@@ -128,7 +165,7 @@ remotes::install_github("EKtheSage/prospicio", subdir = "R/prospicio")
 tarball compiles on its own (third-party crates still come from crates.io).
 
 From a checkout, at the repository root (a terminal where `cargo --version` works). The
-package's R API is built on [S7](https://rconsortium.github.io/S7/), so
+package's R API is built on [S7](https://rconsortium.github.io/S7/) (>= 1.0.0), so
 install that first:
 
 ```bash
