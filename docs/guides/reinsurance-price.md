@@ -793,7 +793,7 @@ for correlation in (0.0, 0.5):
 0.5, in the book            0.947     3.60    0.360
 ```
 
-The draws use a fixed seed, so the stand-alone risk premium differs slightly
+Sampling variation makes the stand-alone risk premium differ slightly
 from the grid's 1.240. Diversification is a discount on capital: in an
 unrelated book, the risk premium is about half its stand-alone value and the
 **loading** falls by much more. At a correlation of 0.5, much of the discount

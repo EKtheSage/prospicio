@@ -12,7 +12,7 @@ investor or a committee can read without the code.
 The sample submission is in
 [`examples/data/submission/`](../../examples/data/submission/). It is
 synthetic: [`examples/data/make_submission.py`](../../examples/data/make_submission.py)
-writes it from a seeded model of a commercial property book, and a test checks
+generates it from a reproducible simulation of a commercial property book, and a test checks
 the committed files against that script. Two notebooks read it:
 [`submission_evaluation.ipynb`](../../examples/submission_evaluation.ipynb)
 prices the per-risk excess of loss program, and

@@ -727,7 +727,7 @@ Pass the weights to
 `do.call(chain_ladder, c(list(book, "high", tail = p@tail), excess_selected(p, w)))`.
 
 One book cannot rank the methods, because a few large claims decide the result.
-So we simulate a hundred books (seeds 1 to 100, the same model) and compare the
+So we simulate 100 books independently from the same model and compare the
 error of each layer's total ultimate under four methods: the layer's own chain
 ladder, the derived pattern, the blend with `k = 20`, and the BF with the derived
 pattern. Mean error and root mean square error (RMSE) are relative to the mean
@@ -906,11 +906,11 @@ each origin stays near its prior with the loss ratio's own cv, so the common
 share gives the narrower fitted interval.
 
 On a validation layer (a quarter of GenIns's paid triangle, in
-`knowledge/findings/excess-bayes-prior.md`), the mean total-reserve sd over seeds
-1 to 20 (common share) or 10 (independent errors) was about 497,000 at a share
+`knowledge/findings/excess-bayes-prior.md`), the average total-reserve SD across
+20 fits (common share) or 10 fits (independent errors) was about 497,000 at a share
 cv of 0.3 under the common share, and rose only about 2% as the cv went to 1.5.
 Under independent errors it rose from 514,000 to 730,000 (about 42%). One fit's
-sd moves by about 1.5% between seeds, so compare runs over several seeds. Where
+sd moves by about 1.5% between runs, so repeat the fit several times. Where
 the data cannot identify the share (few origins, or all origins immature), the
 common model's total stays wider.
 

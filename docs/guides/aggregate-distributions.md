@@ -496,10 +496,11 @@ severity that exists only as simulated losses. **Do not use it** for a tail
 quantile of a single book when FFT applies: the error is large and shrinks
 slowly.
 
-### 5.1 Sampling error and seeds
+### 5.1 Sampling error across runs
 
-A simulated number is random, and its error shrinks with the square root of the
-years. Ten seeds at two sizes, as average and standard deviation across seeds:
+The table shows the mean and standard deviation across ten independent runs at
+each simulation size. For the mean, the standard error decreases in proportion
+to the inverse square root of the number of years simulated.
 
 ```python
 import statistics
@@ -551,9 +552,8 @@ A standard error from the sample variance (section 6) assumes a finite
 variance. For the Pareto of section 3.5 the variance is infinite, the error bar
 understates the noise and the mean settles slowly. Prefer the grid there.
 
-The **seed** fixes the draws, for any number of threads
-(`docs/design/aggregate.md`, tested in the Rust crate). Each year has its own
-stream, so you can replay year `i` alone. Record the seed with every result.
+The `seed` argument sets the random-number sequence. Each simulated year has
+its own sequence, so you can reproduce a single year with any number of threads.
 
 ```python
 a = simulate_events(freq, sev, 1000, 5)
@@ -886,8 +886,8 @@ severity, 0.1557 on the grid.
 |---|---|---|
 | Layer pricing (expected loss, loss on line, a risk load) | `CollectiveModel.layer_mean`, `occurrence_layer_statistics`, `Tower.on_grid` | Closed form or FFT. Use `local_moment` so means are right. A distortion price needs the grid (`TowerGrids.price(distortion)` for the stand-alone price of each layer, or `price(grid, Distortion.tvar(p), cost_of_capital=r)` for any grid at a chosen capital standard). See [What a reinsurance price is](reinsurance-price.md) |
 | Capital on one book (99% or 99.5% VaR or TVaR) | `fft_auto`, then the halving check | The grid is exact where simulation is noisy in the tail. Report `tail_mass` and `aliasing_error` |
-| Capital with dependence between lines or across treaties | Simulation, `PredictiveDistribution`, a copula | Needs joint draws ([Choosing a method](choosing-a-method.md#8-capital-risk-measures-and-allocation)). Fix the seed, use many years, report the standard error (section 5.1) |
-| Reporting a result others must reproduce | FFT, with its report stored beside it | Deterministic. If you simulate, record the seed and `n_sims` |
+| Capital with dependence between lines or across treaties | Simulation, `PredictiveDistribution`, a copula | Needs joint draws ([Choosing a method](choosing-a-method.md#8-capital-risk-measures-and-allocation)). Use the same simulated years for each treaty and report the standard error (section 5.1) |
+| Reporting a result others must reproduce | FFT, with its report stored beside it | Deterministic. If you simulate, record the simulation settings (`seed` and `n_sims`) |
 | Sizing a catastrophe or per-risk limit | `occurrence_pml`, `occurrence_layer_statistics` | Use the occurrence curve rather than the annual total |
 
 A grid gives both capital measures. TVaR at `p` is the mean of the worst
@@ -916,8 +916,8 @@ beside `1 - p`. Run the halving check (section 3.4) on the TVaR itself.
 - **Trusting a quantile to the step.** A grid quantile is a grid point. Halve the
   step and judge a smooth number as well.
 - **Moment fits in the tail.** They match three numbers and no more (section 2).
-- **Comparing simulations on different seeds.** Keep the seed fixed when you
-  compare two versions of a treaty, so the years differ only by your change.
+- **Comparing two versions of a treaty.** Apply both treaties to the same
+  simulated years so the difference reflects the contract terms.
 - **Pricing a per-occurrence layer on the OEP.** The OEP gives the probability of
   a loss to the layer. The annual loss comes from the compound.
 - **Adding layer grids.** You can add means, but not get the distribution of the
@@ -947,5 +947,4 @@ beside `1 - p`. Run the halving check (section 3.4) on the TVaR itself.
 - **Aliasing**: an FFT is circular, so probability beyond the end of its buffer
   wraps onto the start. **Tail mass** is the probability beyond the last grid
   point, which the grid puts on that point.
-- **Seed**: the number that fixes the random draws of a simulation, so you can
-  repeat a run.
+- **Random-number setting** (`seed`): the value that lets you repeat a simulation.

@@ -19,7 +19,7 @@ not published), so this guide does not recompute their coefficients or plots. It
 reproduces every worked example whose inputs the monograph prints, each with the
 monograph's value beside prospicio's. To show the methods on data, it simulates
 a motor portfolio with a known ground truth, as section 2.3 of the monograph
-does (section 1.2 builds it with a fixed seed). Models are compared by ranking
+does (section 1.2 generates the data). Models are compared by ranking
 and by pseudo-R2 rounded to three decimals, because gradient boosting libraries
 change the later digits between versions.
 

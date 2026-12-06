@@ -825,7 +825,7 @@ capital of the units from `price_portfolio`, `Portfolio.price` and `capital`
   brokerage=, limit=)` adds expenses and brokerage to the risk premium (see [the
   price guide](reinsurance-price.md)).
 - **Few draws, noisy tail.** A 99% TVaR from 20,000 draws rests on 200 of them.
-  Use a grid and `fft` where you can, or more draws and a fixed seed.
+  Use a grid and `fft` where you can, or more simulated years with reproducible draws.
 
 ## See also
 

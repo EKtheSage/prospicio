@@ -499,9 +499,9 @@ shareholder capital here, and a ratio over negative capital has no meaning.
 
 The VaR of the book is the default inverted-cdf quantile; page 2, section 2
 compares the other conventions. Every number on this page follows from four
-committed files and one seed.
+data files and one reproducible simulation.
 
-- `examples/data/make_cat_book.py` writes the files with a fixed seed. A test
+- `examples/data/make_cat_book.py` writes the same files each time. A test
   checks that the committed files are what the script writes.
 - No step draws a random number: the book adds the same 2,000 years for every
   contract.

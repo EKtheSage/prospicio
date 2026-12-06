@@ -450,7 +450,7 @@ the pseudo-R2 goes in with a negative sign.
 
 The make encoding changes with each held-out fold, so the `splits` argument
 cannot fit the models here. The loop fits both models on each fold, explains
-them on the held-out rows (the fold number seeds the shuffle) and combines the
+them on the held-out rows (each fold has a reproducible shuffle) and combines the
 seven results. It also runs `partial_dependence()` on age and the pairwise
 `interaction_screen()` for the next two sections:
 

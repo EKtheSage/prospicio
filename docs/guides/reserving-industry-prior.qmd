@@ -318,7 +318,7 @@ Three patterns stand out in the table, and the coverage result is the most
 important:
 
 * **Against the vague model, the prior stabilises thin triangles.**
-  Mean relative error falls on workers' compensation and commercial auto, and
+  Root mean squared relative error falls on workers' compensation and commercial auto, and
   drops sharply on other liability, where sparse triangles produce very unstable
   ultimates under a vague prior. Because a few extreme posteriors dominate that
   other-liability average, it is sensitive to MCMC variation (1.8 in the Python

@@ -518,7 +518,7 @@ package has them as `occurrence_layer_statistics()`,
 
 Simulate the casualty book five times at 20,000 years each and read the 99.9% quantile.
 `simulate_events()` draws each year from its own stream of the generator, so the
-same seed gives the same years in R, Python and Rust:
+same random-number setting gives the same simulated years in R, Python and Rust:
 
 ```{r}
 exact <- quantile(casualty, 0.999)

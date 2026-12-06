@@ -104,7 +104,7 @@ each treaty pays.
 ## The files
 
 The book is in four CSV files in `examples/data/`. The script
-`examples/data/make_cat_book.py` writes them from a fixed seed, and a test
+`examples/data/make_cat_book.py` uses fixed random-number settings to generate them, and a test
 checks that the committed files match its output.
 
 | File | One row per |

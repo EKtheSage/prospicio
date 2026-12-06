@@ -359,15 +359,14 @@ charter specified, does it calculate correctly, and is it realistic? The third
 is validation, in four steps: best estimates that agree with plan, variability
 that matches experience, back testing, and repetition.
 
-Back testing uses the probability integral transform (PIT). For each past
-year, the PIT is the model's probability of a result no worse than the actual
-result. Over many years, a good model gives uniform PIT values. Values at the
-ends show bias or too little spread. Values in the middle show too much
-spread.
+The probability integral transform (PIT) locates each observed annual loss in
+its forecast distribution. With a calibrated continuous forecast, PIT values
+are uniformly distributed. Many observations near the ends can indicate that
+the forecast is too narrow.
 
-The example uses InsCo as the model and six past totals (hypothetical, for
-illustration). The chunk computes the randomized PIT as the share of draws below
-the observed value plus half the share equal to it.
+For six hypothetical annual totals, we use the midpoint PIT: the proportion of
+simulated losses below the observed total plus half the proportion tied with it.
+For discrete losses, ties can produce clusters even under a calibrated model.
 
 ```{r}
 #| label: table-pit
