@@ -178,7 +178,7 @@ odds change in %, coefficient 0.24         27         27
 
 The rebased truck coefficient is 0.87 from the two-decimal coefficients of
 Table 4, and Table 5 prints 0.88. Unrounded estimates of 0.574 and -0.304
-would give 0.878. This is rounding, not an error.
+would give 0.878. This difference comes from rounding.
 
 The base level changes the standard errors (section 2.4.3). A coefficient
 measures a level against the base, so a thin base level makes every comparison
@@ -591,4 +591,4 @@ mention:
 prospicio also has GAMs with P-spline, cyclic, monotone and tensor smooths, and
 elastic nets for every family. It has sandwich standard errors
 (`GlmFit.robust_std_errors`), `predict_distribution` for the full predictive
-distribution of a fitted GLM, and JSON artifacts for a fitted rating model.
+distribution of a fitted GLM, and JSON serialization for fitted rating models.

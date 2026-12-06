@@ -94,7 +94,7 @@ expected loss ratio 60.9%
 
 The library works on a **grid** that rounds each size to a step of 0.1. `fft`
 combines frequency and severity into the annual total, with no simulation
-error. The reinsurer needs the whole distribution, not the 60.9% mean: a layer
+error. The reinsurer needs the full distribution in addition to the 60.9% mean: a layer
 above a high attachment depends on the tail.
 
 ### The pricing pentagon
@@ -415,8 +415,8 @@ The proportional hazard rule does not give a constant return on capital: a
 constant-return rule makes the working layer cheaper and the top layer dearer,
 because a one-parameter distortion charges the remote tail less. Calibrate to
 market quotes on more than one layer. The rate on line moves the other way,
-because the top layer pays much less often: it is the cost per unit of limit,
-the multiple the loading for risk. A loss ratio alone cannot price a layer. Two
+because the top layer pays much less often: rate on line is the cost per unit
+of limit, whereas the multiple measures the loading for risk. A loss ratio alone cannot price a layer. Two
 layers with the same expected loss have different prices when one is a
 1-in-100 event.
 
@@ -628,7 +628,7 @@ blends them:
 - **Blending**: weight the two by credibility: more on experience when the
   cedant has many large losses and a stable book.
 
-### The levers
+### Key pricing drivers
 
 These parts of the profile change the price of a layer:
 
@@ -658,7 +658,7 @@ The code prices the same program with the rule of section 3 for the base book
 and four variants: 25% more large losses; 5% inflation on each loss (with a
 Pareto tail, this multiplies the number of losses above 1 by 1.05 to the power
 1.8 and keeps their shape); a count with twice the Poisson variance; and a
-heavier tail (alpha 1.5, not 1.8). The base row is in money, the others are
+heavier tail (alpha 1.5 instead of 1.8). The base row is in money, the others are
 changes from it.
 
 ```python
@@ -1120,7 +1120,7 @@ no diversification benefit. **Subject premium**: the cedant's premium that the
 reinsurance applies to. **Technical commission**: the ceding commission that
 the reinsurer's model supports. **Technical premium**: the price that the
 reinsurer's model supports, after expenses and brokerage. **Treaty**: a
-reinsurance contract that covers a whole book, not one policy. **TVaR**: the
+reinsurance contract that covers a portfolio rather than a single policy. **TVaR**: the
 average of the worst outcomes beyond a probability level.
 
 Further reading, by question:

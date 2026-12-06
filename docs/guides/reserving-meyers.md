@@ -86,8 +86,8 @@ case incurred (paid plus case reserves, no bulk reserves), as in the database.
 
 ## 2. The starting point: Mack's model and the outcome's percentile
 
-Meyers starts from Mack's distribution-free chain ladder. Mack gives a mean and
-a standard error of the ultimate, not a distribution. Meyers fits a log-normal
+Meyers starts from Mack's distribution-free chain ladder. Mack provides a mean
+and standard error of the ultimate rather than a full distribution. Meyers fits a log-normal
 with that mean and sd to the total and reads the percentile of the outcome
 (Table 3.1 for incurred, Table 4.1 for paid, which adds the ODP bootstrap). One
 percentile tells little: 86 is not alarming. Section 3 shows what matters.
@@ -192,7 +192,8 @@ prospicio's default `process="gamma"`).
 
 ## 3. The validation method: percentiles, p-p plots and the KS test
 
-The monograph tests a model's reputation, not one triangle. If a model's
+The monograph evaluates each model across a panel of triangles rather than a
+single book. If a model's
 predictive distributions are correct, the percentile of each outcome is
 uniform on 0 to 100 across many triangles. Meyers fits each model to 200
 triangles (50 each of commercial auto, personal auto, workers' compensation
@@ -286,7 +287,7 @@ with premium as the base:
 Against Mack, CRC gives a full distribution instead of two moments, puts a
 prior on a quantity actuaries know (the loss ratio), and has a variance that
 falls with age. It keeps the chain ladder's structure. The priors are wide on
-purpose: Meyers treats them as part of the model, not as beliefs.
+purpose: Meyers uses them as weakly informative model priors rather than strong subjective beliefs.
 
 prospicio's `Meyers` uses the priors of his published Stan code. They differ in
 detail from the text: the prior sd is 3.162 (`sqrt(10)`), where the text says
@@ -830,7 +831,7 @@ lifetime sd of 2,538 (ratio 0.78). The block uses 1,000 one-year simulations;
 the default is 2,000. The finding measures the sd ratio at 0.77, with a
 seed-to-seed sd of 0.08.
 
-The check compares interquartile ranges, not sds. With nearly every simulation
+The check compares interquartile ranges rather than standard deviations. With nearly every simulation
 flagged, a few reweighted simulations can carry most of the weight and inflate
 the sd of the CDR. Over seeds 0 to 9, the sd ratio ran from 0.71 to 1.13; the
 IQR ratio stayed between 0.73 and 0.84.

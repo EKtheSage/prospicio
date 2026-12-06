@@ -366,8 +366,8 @@ ends show bias or too little spread. Values in the middle show too much
 spread.
 
 The example uses InsCo as the model and six past totals (hypothetical, for
-illustration). The chunk calculates the PIT as the share of draws below the
-value plus half the share equal to it (#382).
+illustration). The chunk computes the randomized PIT as the share of draws below
+the observed value plus half the share equal to it.
 
 ```{r}
 #| label: table-pit

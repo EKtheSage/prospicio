@@ -364,8 +364,8 @@ exponential  1.83  2.12   2.29  20.7%  10.0%   4.5%
 
 How each distortion weights the tail:
 
-- **TVaR** charges every layer the same multiple. Here `tvar(p)` is a pricing
-  shape, not a capital level: g(s) = s / (1 - p) below 1 - p. The fitted level
+- **TVaR** charges every layer the same multiple. Here `tvar(p)` acts as a
+  pricing distortion rather than a capital level: g(s) = s / (1 - p) below 1 - p. The fitted level
   is 0.527 and every layer is reached with a probability below 47.3%, so only
   the straight part applies and the cover pays 1 / (1 - p) times its expected
   loss, with no charge for a remote tail. It is a poor choice for remote
@@ -398,8 +398,8 @@ expected loss gives the same answer with less work. **Pitfalls:**
   with no floor. Outside its range `calibrate` raises `ValueError` ("no <family>
   distortion gives (or reaches) the premium", example below).
 - Do not carry a parameter across books. The hazard parameter is 0.686 for this
-  layer and 0.690 for the book of section 6. Each is the price of risk for one
-  cover and one capital standard, not a property of the market.
+  layer and 0.690 for the book of section 6. Each reflects one cover and one
+  capital standard rather than a universal market constant.
 
 ```python
 for r0, premium in [(0.0, target.premium), (0.10, target.premium), (0.0, 5.0)]:
@@ -626,7 +626,7 @@ benefit. The five methods answer different questions:
 | Method | Answers | Adds up? |
 |---|---|---|
 | `euler` (the default, also `allocate(pd, d)`) | What does each line contribute in the bad years of the book? For TVaR, the average loss of each line in the worst 1% of the years of the book | Yes |
-| `covariance` | Who moves with the total, over the whole distribution and not only the tail | Yes |
+| `covariance` | Who moves with the total over the entire distribution rather than the tail alone | Yes |
 | `proportional` | Stand-alone measures scaled to the total. It ignores dependence | Yes |
 | `marginal` | What would the book save without the line (Merton and Perold)? | No: it falls short, and the shortfall belongs to no line |
 | `shapley` | Average marginal contribution over every order of joining (at most 12 lines) | Yes |
@@ -638,10 +638,10 @@ stand-alone assets. For a distortion it is the natural (co-measure) allocation
 that `price_portfolio` and `Portfolio.price` use below. Casualty diversifies,
 and cat drives the tail of the book.
 
-Use `marginal` for the one-off question "what is this contract worth to the
-book", not to split the book.
+Use `marginal` to evaluate adding or removing one contract rather than to split
+the book.
 
-`price_portfolio` prices the lines, not only the capital. It applies a cost of
+`price_portfolio` prices each line and allocates capital together. It applies a cost of
 capital to the assets and allocates both by co-measure (the natural allocation,
 the same split as `euler`), so the component prices sum to the portfolio price:
 
@@ -768,7 +768,7 @@ reinsurers.
 
 ## 7. Which family for which market
 
-This table is judgment, not theorem. Check it against your own quotes.
+This table offers practical starting points rather than rigid rules. Check it against your own quotes.
 
 | Market | What matters | Reasonable starting point | Why |
 |---|---|---|---|
@@ -789,7 +789,7 @@ and test how much each moves the price.
 - The **distortion family**. It sets the price of every layer that you have no
   quote for, and it matters most for remote layers.
 - The **dependence** between the contract and the book, and between lines.
-- The **allocation method**, which changes the return by line, not the total.
+- The **allocation method**, which changes each line's return while leaving the total unchanged.
 - Pricing **stand-alone** or **in the book**. The stand-alone price is the
   reference. The in-book price is what this reinsurer can accept.
 - **Time value**. The risk premium here is on undiscounted loss, with the
@@ -803,12 +803,12 @@ and test how much each moves the price.
   is different from a load for its spread. Build it into the loss model (a
   heavier tail, a mixed parameter) or load it separately, and say which.
 
-These are not choices: a distortion price is at least the expected loss, the
+Three properties hold for every distortion: the price is at least the expected loss, the
 prices of the pieces of one loss add up to the whole, and the premium and
 capital of the units from `price_portfolio`, `Portfolio.price` and `capital`
 (except `marginal`) add up to the total.
 
-## 8. Pitfalls in one place
+## 8. Practical checks
 
 - **Properties and methods.** Properties (no parentheses): on a `Distortion`,
   `mass`, `family`, `parameters`; on a `Pentagon`, `loss`, `margin`, `premium`,
@@ -819,9 +819,9 @@ capital of the units from `price_portfolio`, `Portfolio.price` and `capital`
   `weights(n)`, `diversification_benefit()`, `diversification()`, `assets(p)`,
   `epd(a)`, `bodoff(...)`.
 - **Price the annual loss of the cover**, after reinstatements and the annual
-  limit, not a single loss. Pricing each occurrence and adding the prices counts
-  the load twice.
-- **Risk premium, not technical premium.** `Quote.technical(price, expenses=,
+  limit, rather than a single occurrence. Pricing each occurrence and adding the
+  prices counts the load twice.
+- **Risk premium versus technical premium.** `Quote.technical(price, expenses=,
   brokerage=, limit=)` adds expenses and brokerage to the risk premium (see [the
   price guide](reinsurance-price.md)).
 - **Few draws, noisy tail.** A 99% TVaR from 20,000 draws rests on 200 of them.

@@ -25,7 +25,7 @@ Every file is a CSV with one header row, comma separated, UTF-8, with no
 empty cells. Dates are ISO dates (`YYYY-MM-DD`), amounts are in the
 program's currency (`currency` in `treaty_program.csv`) at the prices of the
 date they refer to, and rates and shares are fractions (0.03 is 3%). The
-column names are the contract: the notebooks read the columns by name, so a
+column names define the schema: the notebooks read the columns by name, so a
 file may carry more columns but not fewer, and a renamed column is a missing
 one.
 
@@ -202,11 +202,11 @@ and then `expected_layer_loss(limit, attachment)`.
 
 ## Checking a submission
 
-A file that reads is not yet a file an analysis can use. The function below
+A file that parses cleanly can still hold inconsistent values. The function below
 holds the checks the examples rely on and returns a list of problems, empty
-when there are none. Each check holds on the sample. Two things that look
-like checks are not among them, because real data breaks them and the sample
-does too: development need not be monotone (incurred falls in three cells of
+when there are none. Each check holds on the sample. Two stricter rules are
+omitted because real submissions and this sample legitimately violate them:
+development need not be monotone (incurred falls in three cells of
 the triangle and on 255 rows of the listing, as case reserves are released),
 and a quarter's date in the cost index need not be the first of its month.
 
@@ -461,7 +461,7 @@ The investor's cash flows come from the cash-flow engine: the premium paid
 into a trust, collateral of 30% of the unearned premium and 125% of the
 outstanding loss, commutation at five years. Each simulation pays its
 claims on its own pattern. The bootstrap draws a development pattern with
-each simulation's loss (`boot.patterns`, #673), in the same order as its
+each simulation's loss (`boot.patterns`), in the same order as its
 ultimates, so the 2026 loss ratios above pair with the patterns row by row.
 `boot.patterns.monthly` reads each drawn pattern month by month for a year
 of policies written evenly through 2026, each earning over twelve months
@@ -478,7 +478,7 @@ keeps it on the deal for `DealBook.calendar`, which this example does not
 call. Reading the pattern from each accident date instead
 (`monthly_patterns` with the chain ladder's accident-year pattern) would
 pay 7% of the ultimate by month 12 against about 15% on the underwriting
-basis (#722). On this deal the basis matters more than the draws: paying
+basis. On this deal the basis matters more than the draws: paying
 every simulation on the rows' mean pattern gives the same median IRR, mean
 MOIC and 5th and 95th percentiles to within 0.1 point, because a
 bootstrap's patterns carry only the factors' parameter uncertainty.
@@ -489,7 +489,7 @@ its IRR and multiple (MOIC) in each simulation, and a book of both gives the
 side-by-side means. The IRR is searched between -95% and 100% by default.
 The best years of this deal return more than that, and a simulation with no
 root in the range would drop out of the statistics, so `extend=True` looks
-beyond the range when it holds no root (#675).
+beyond the range when it holds no root.
 
 ```python
 T, MONTHS = 60, 120

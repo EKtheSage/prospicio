@@ -9,8 +9,8 @@ now do reinsurance work. This guide is the map of the guide set. For each
 situation it gives the usual data, the method and why, the calls, the pitfalls
 and the guide with more detail. It does not teach the methods.
 
-Money is in millions of a synthetic currency. The numbers show how to read the
-output, not what a market pays. Each code block runs alone, except where it
+Money is in millions of a synthetic currency. The numbers illustrate how to read
+the output rather than market pricing. Each code block runs alone, except where it
 says that it uses an earlier block. A layer is limit xs attachment: "4 xs 6"
 pays the part of a loss between 6 and 10. Calls take the limit first:
 `Layer("4x6", 4.0, 6.0)`, `expected_layer_loss(4.0, 6.0)`.
@@ -25,8 +25,8 @@ pays the part of a loss between 6 and 10. Calls take the limit first:
 | Casualty excess of loss, you have a profile of policy limits and premium | Exposure rating with increased limit factors: the premium of each limit times an expected loss ratio, split into the layer by ILFs | `ilf` in a loop over the limits | There are too few excess losses, and you know the limits written | This guide, section 3 |
 | Casualty excess of loss, you have a price for one layer and need it for another | Increased limit factors and Pareto extrapolation, or match a tower | `ilf`, `pareto_extrapolation`, `match_tower` | The layers that you can see give the price of the layers above the data | [Experience and exposure rating](experience-and-exposure-rating.md) |
 | Catastrophe excess of loss | Use the output of the cat model: an event loss table, a year loss table, or return period points | `EventLossTable` (events with secondary uncertainty), `EventSet.from_years`, `EventSet.from_long`, `EventSet.grouped`, `fit_pml_curve`, `Tower.apply` | The model gives frequency and severity. You apply the terms and price the risk | [What a reinsurance price is](reinsurance-price.md) |
-| Quota share, surplus | Technical commission from the loss ratio distribution, with its centre at the indicated loss ratio of the cedant (first row) | `Layer.quota_share`, `Layer.surplus`, `with_sliding_scale`, `Tower.on_grid`. `Tower.on_annual_grid` on a loss-ratio grid. `price(grid, Distortion.tvar(0.99), cost_of_capital=r)` for the margin | The price is the commission. The full loss ratio is at risk, not only large losses | [What a reinsurance price is](reinsurance-price.md) |
-| Aggregate stop loss, adverse development or loss portfolio cover | Distribution of the aggregate, then the cover on it. For reserves, a reserve bootstrap | `Layer.stop_loss`, `Tower.on_grid`. `OdpBootstrap` or `MackBootstrap`, then `Tower.apply_aggregate` | The cover pays on the total of the year, so you need the distribution of the total, not one loss | [Aggregate distributions](aggregate-distributions.md) |
+| Quota share, surplus | Technical commission from the loss ratio distribution, with its centre at the indicated loss ratio of the cedant (first row) | `Layer.quota_share`, `Layer.surplus`, `with_sliding_scale`, `Tower.on_grid`. `Tower.on_annual_grid` on a loss-ratio grid. `price(grid, Distortion.tvar(0.99), cost_of_capital=r)` for the margin | The commission sets the price, and the full loss ratio is at risk | [What a reinsurance price is](reinsurance-price.md) |
+| Aggregate stop loss, adverse development or loss portfolio cover | Distribution of the aggregate, then the cover on it. For reserves, a reserve bootstrap | `Layer.stop_loss`, `Tower.on_grid`. `OdpBootstrap` or `MackBootstrap`, then `Tower.apply_aggregate` | The cover pays on the annual total, so it requires the aggregate distribution | [Aggregate distributions](aggregate-distributions.md) |
 | Reserve and its uncertainty, lifetime or one year | Chain ladder, Mack, Bornhuetter-Ferguson, Cape Cod. Bootstraps for a distribution | `Triangle`, `ChainLadder`, `Mack`, `BornhuetterFerguson`, `CapeCod`, `OdpBootstrap`, `MackBootstrap` | Triangles show development. Bootstraps give a distribution that you can combine | [Reserving methods](reserving-methods.md), [Friedland reserving techniques](reserving-friedland.md) |
 | Bayesian reserving with MCMC/NUTS and diagnostics | NUTS samples model parameters. The fit simulates future claims conditional on those draws to obtain predictive reserves. | `BayesOdp`, `Meyers` (`fit.diagnostics`), `prospicio.models.mcmc_diagnostics` | R-hat, ESS and divergences diagnose the parameter chains. | [Reserving methods](reserving-methods.md), [Bayesian MCMC reserving (Meyers)](reserving-meyers.md) |
 | Capital, risk measures, allocation | Distortion risk measures. Euler allocation | `Distortion`, `capital`, `allocate` | One coherent family prices and allocates | [Risk loads and distortions](risk-loads-and-distortions.md) |
@@ -105,7 +105,7 @@ rate changes, losses with development factors, trend selections, and expense
 and profit provisions.
 
 **When to use it.** For the average rate level of a book that has a rating
-plan. Not for one treaty, which has no rate history to put on-level.
+plan. Single treaties usually lack a rate history to put on-level.
 
 **The calls.**
 
@@ -267,7 +267,7 @@ standards = pd.DataFrame(rows, columns=["standard", "z", "blend"])
 ```
 
 A stricter standard (0.05 instead of 0.10) halves the weight. A Bühlmann-type
-weight is also common. The blend is an illustration, not a rule.
+weight is also common. The blend is an example rather than a fixed rule.
 
 **Pitfalls.**
 
@@ -520,7 +520,7 @@ applies reinstatements pro rata as to time.
 
 - A fitted OEP curve describes events above its lowest point only. Here it
   models nothing below 30.
-- Return period points give the loss of one event, not the total of the year,
+- Return period points describe single-event losses rather than the annual total,
   so the number of events matters for a cover with an annual limit or paid
   reinstatements. When the vendor's events cluster, a Poisson count fitted to
   OEP points gives too few years with several events. Use the year loss table
@@ -548,7 +548,7 @@ above the retention line of the cedant, up to a given number of lines, so the
 ceded share differs by risk. The reinsurer pays the cedant a **ceding
 commission**, and the commission is the price.
 
-**What sets the price.** The loss ratio of the full book, not only the large
+**What sets the price.** The loss ratio of the full book, including attritional
 losses: you need its annual distribution and the terms that move the
 commission with it:
 
@@ -736,7 +736,7 @@ price: state both with the quote. An ADC is the same call on a different total
   total (`compound_moments(...).approximate`) gives a heavy tail that is too
   small. The grid does not.
 - For an ADC or LPT, the uncertainty is in the reserve, so use a bootstrap or
-  a Bayesian model, not a point estimate. A bootstrap has only parameter and
+  a Bayesian model to capture reserve uncertainty. A bootstrap has only parameter and
   process error under its model's assumptions (here the chain ladder, with no
   tail unless you give one). It has no calendar-year inflation shock and no
   change in claims handling, which usually cause an ADC loss. Treat its result
@@ -961,8 +961,8 @@ marginal       56.3     38.0  40.4  134.7      6.3      8.0  30.4
 Euler and covariance add to the total but split it differently: covariance
 gives the stable reserve line less than its mean. Under both, the cat line
 (expected loss 10) takes most of the capital, because it drives the worst
-years. The marginal method (the fall of the total without the line) does not
-add to the total, so it is a diagnostic, not an allocation. The total is much
+years. The marginal method (the reduction in the total without the line) does not
+add to the total, so use it as a diagnostic rather than a full allocation. The total is much
 smaller than the lines alone: the diversification benefit.
 
 **Pitfalls.**

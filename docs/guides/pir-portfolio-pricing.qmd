@@ -353,7 +353,7 @@ standard deviation  104.747  1.324   104.747  103.275   1.214
 fischer             104.778  1.355   104.778  103.046   1.140
 ```
 
-The deltas show that the formula of a principle, not the data, sets its view of
+The deltas show that a principle's formula determines its view of
 diversification:
 
 - Expected value, variance, Esscher and exponential are additive for
@@ -464,8 +464,8 @@ exponential premium of Cat at loading 0.014: grid to 1,024 35.497, grid to 512 2
 ```
 
 A lognormal has no exponential moment: E[exp(t X)] is infinite for every t > 0,
-so both premiums are artifacts of where the grid stops (the book's numbers are
-what its grid gave). The book does not apply them to the Hurricane/SCS case for
+so both premiums depend on where the grid stops (the book's numbers reflect its
+grid cutoff). The book does not apply them to the Hurricane/SCS case for
 this reason. Do not use them for a loss
 without a light tail.
 

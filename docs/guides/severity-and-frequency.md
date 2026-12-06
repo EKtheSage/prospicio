@@ -387,7 +387,7 @@ C   12.50  12.00               0.102
 ```
 
 With 100 claims per segment, a fitted mean several percent from the truth is
-noise. A gamma has a light tail: use it for the **mean** by segment, not to
+noise. A gamma has a light tail: use it for segment **means** rather than to
 price layers far above the average claim.
 
 ## 5. The body and the tail matter for different layers
@@ -471,8 +471,8 @@ and the AIC and BIC.
 with the product-limit estimate of the same losses: the largest gap between the
 two survival functions, and the Q-Q pairs.
 
-A sample cut at 1, because the claims above 1 go to the tail fit, is not claims
-capped at 1. Do not treat the cut as censoring: that puts the body's own mass
+A sample truncated at 1 (because claims above 1 go to the tail fit) differs from
+claims capped at 1 by a policy limit. Do not treat the cut as censoring: that puts the body's own mass
 above 1, where the tail's mass is. `fit_lognormal_between` below fits, by
 maximum likelihood, a lognormal seen only between `lower` and `upper`. Its
 likelihood subtracts the log of the window's probability:
@@ -754,7 +754,7 @@ it is a judgment from several diagnostics together:
   2.36 at 300, where body
   claims enter. The high values at small `k` are noise (above 1 this example is
   exactly Pareto). With real data the estimate is also biased where the tail is
-  not exactly Pareto: look for a flat range, not for its value.
+  not exactly Pareto: look for a flat range rather than reading a single point.
 - **Fit check.** The size table compares the observed share above each size with
   the fitted Pareto's. They agree from 2 up. At 1.5 the data has a few more
   losses than the Pareto (0.538 against 0.489). The 5 losses above 5 are too
@@ -825,7 +825,7 @@ The bootstrap has two limits:
 - With few losses it is optimistic: it can only reproduce the losses you have.
   Anchor on an alpha from the market or a larger book (section 9).
 
-### 7.4 When one alpha is not enough: piecewise Pareto and the generalized Pareto
+### 7.4 Varying tail slopes: piecewise Pareto and the generalized Pareto
 
 If the alpha clearly differs between ranges, use:
 
@@ -929,11 +929,11 @@ piecewise Pareto). The 156 losses cannot separate these tails, yet the tails
 price 20 xs 20 very differently. (The truth here is a single Pareto; in
 practice you do not know that.)
 
-More flexibility is not more information. **Prefer the simpler tail unless a
+Extra parameters do not add data. **Prefer the simpler tail unless a
 likelihood comparison and market evidence both support the extra parameter.
-Show the price under the alternatives.** For a high layer, the lower alpha of a
-range is a conservative choice, not an unbiased one: it loads the price for the
-uncertainty and does not estimate it.
+Show the price under the alternatives.** For a high layer, selecting the lower
+end of an alpha range adds a conservative margin rather than producing an
+unbiased estimate.
 
 ### 7.5 Extreme value theory: Gpd and PotTail
 
@@ -1150,15 +1150,15 @@ relativity of C to between 1.6 and 2.2, and narrows the 90 percent range of
 segment C's mean below the GLM's (7.54 to 18.53).
 
 A prior is an assumption. It helps here because the true relativities are
-modest. The code prints checks, not posterior values, because a sampler's draws
-differ in their last digits between platforms. Take `prior_sd` from a larger
+modest. The code prints range checks rather than exact posterior values because
+MCMC draws vary slightly in their last digits across platforms. Take `prior_sd` from a larger
 book or a market study, never from the answer you want.
 
 With very few losses above the threshold, use the same method for the tail: a
 prior alpha from the market or a larger similar book, updated by the fit. Price
 the layer at several alphas (section 7.3), weighted by your belief.
 
-## 10. Checklist and pitfalls
+## 10. Checklist and common mistakes
 
 - Fit **frequency and severity on the same definition of a claim**: the same
   threshold, trend, development and currency basis.
@@ -1180,8 +1180,8 @@ the layer at several alphas (section 7.3), weighted by your belief.
 - For the tail fit, keep the losses that the burning cost keeps: those whose
   `amount` times `factor` (in `to_dict()`) is at least
   `PreparedLosses.complete_above`. Then fit their `trended` values.
-  Development and conversion change a loss's size, not whether its record is
-  complete. With one FX rate, the threshold in the pricing currency is
+  Development and currency conversion change a loss amount without changing
+  whether its record exceeds the reporting threshold. With one FX rate, the threshold in the pricing currency is
   `complete_above` times the rate.
 
 ## See also
@@ -1207,7 +1207,7 @@ the layer at several alphas (section 7.3), weighted by your belief.
   Poisson count has dispersion 1. **Over-dispersion** is a value above 1. Counts
   of all claims in a book often have it (weather, or a good or bad year for the
   whole book). Counts of large losses above a high threshold are often near
-  Poisson. Test it, do not assume it.
+  Poisson. Check dispersion in the data before selecting Poisson.
 - In a GLM, the dispersion `phi` scales the variance function, `Var = phi *
   V(mu)`. For a Poisson, `phi` is the variance over the mean. For a gamma, it
   is `1 / shape`, the squared coefficient of variation.

@@ -10,7 +10,7 @@ unstable or fails.
 
 The usual method derives the layer's development from the dense ground-up
 triangle and a claim size distribution, then blends it with the layer's own
-data. `prospicio.reserving` has the parts (#192, design note
+data. `prospicio.reserving` has the parts (see
 `docs/design/reserving-excess.md`):
 
 * `ExcessPattern.from_ground_up` derives a layer pattern under a scale shift
@@ -75,7 +75,7 @@ The higher the layer, the larger its factor (near 2 on the highest). The
 layer's own triangle shows this only late, so the rest of this guide takes the
 factors from the dense ground-up triangle.
 
-## 2. Bloom and Patrik's example: the pitfall and the cure
+## 2. Bloom and Patrik's example: inflation bias and the scale-shift fix
 
 Year One has four claims, reported at 100, 375, 250 and 500 at 12 months.
 Ground-up losses develop by 3.60 from 12 to 24 months and by 1.25 from 24 to
@@ -126,7 +126,7 @@ Year 2, 24 months    3230.50  3,231
 Year 3, 12 months     264.69    265
 ```
 
-The trap is to develop this excess triangle alone. Inflation moved more of
+Developing this excess triangle directly introduces a bias. Inflation moved more of
 Year Two's claims above the deductible early, so the 12 to 24 month factor,
 from Years One and Two, overstates the development of Year Three:
 
@@ -159,7 +159,8 @@ True ultimate          4,677.5  4,678
 Overstatement (%)         22.5   22.5
 ```
 
-The cure is to trend the severity, not the pattern: cut the layer from each
+The remedy is to trend the severity to each year's price level rather than
+trending the pattern: cut the layer from each
 year's claim sizes at that year's price level. The severity is each year's
 ultimate claims (450, 1,687.5, 1,125 and 2,250 at Year One's prices), a `Grid`
 of four equal point masses. A step of 112.5 hits all four exactly, so the layer
@@ -300,7 +301,7 @@ is the development of the losses excess of `k` times `c^(q_i - q_j)`; with the
 counts above `k` as the base it also has a ratio of `(q - 1)` terms.
 `ParetoShape` takes the threshold, a shape at every age and at ultimate, and
 the base that the column holds (`base="counts"`, or an `ExcessLayer`). The
-column then holds the base development, not the ground-up losses.
+column then holds the base development rather than the ground-up losses.
 
 ```python
 from prospicio.reserving import ParetoShape
@@ -807,7 +808,7 @@ prints only the exact prior. `fit.reserves` is the predictive distribution of
 the reserve.
 
 The layer has one share, so its error is common to every origin.
-`LayerSharePrior` models it so by default (`share_dependence="common"`, #518):
+`LayerSharePrior` models it so by default (`share_dependence="common"`):
 one gamma multiplier with mean 1 and cv `share_cv` applies to every origin's
 prior and is drawn with the other parameters, so all origins update the share
 together. `"per_origin"` draws an independent error at each origin. Each

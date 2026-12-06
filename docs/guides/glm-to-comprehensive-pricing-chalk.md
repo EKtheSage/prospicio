@@ -314,7 +314,7 @@ centimetres         0.0200  0.019998            1.9998
 ```
 
 The monograph prints 0.019 and 1.9 for centimetres: it truncated the exact
-values. The units, not the data, set the effect of the penalty.
+values. Measurement units change the effect of the penalty even when the data are unchanged.
 
 Standardizing each feature to unit standard deviation before the penalty removes
 this. `ElasticNet` does it by default and returns coefficients on the original
@@ -658,8 +658,8 @@ show = [0, 2, 4, 6, 10, 15, 20]
 
 The monotone fit bends more gradually than the true hinge and keeps falling a
 little after age 6, but it cannot turn back up. A constraint hides a reversal if
-the data has one, so use it where the shape is known (claim history,
-deductibles), not to make a factor look tidy.
+the data has one, so use it only where domain knowledge guarantees monotonicity
+(such as claim history or deductibles) rather than for cosmetic smoothness.
 
 ## 4. High cardinality categorical variables (chapter 6)
 

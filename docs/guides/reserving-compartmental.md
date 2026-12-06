@@ -497,9 +497,8 @@ percentile. It is inside the 90% interval, but high.
 
 Model 2 changes three things:
 
-* **The response.** Model 2 models loss ratios to premium, not amounts. For
-  paid, it uses the incremental paid loss ratio of each year, not the
-  cumulative one. An incremental cell is the difference of the paid curve
+* **The response.** Model 2 models loss ratios to premium rather than dollar
+  amounts, and uses incremental paid loss ratios rather than cumulative paid. An incremental cell is the difference of the paid curve
   between `t - 1` and `t`. Cumulative paid cells are strongly correlated, and
   an independent likelihood on them overstates their information. Incremental
   cells are closer to independent.
@@ -594,8 +593,8 @@ Every mean is within 0.08 printed sds of the paper's mean. Every sd is within
 on `k_p`: 0.511 against the printed 0.43. This sd has a heavy tail and mixes
 slowly. The paper's own run had only about 500 effective draws on the
 parameters of `k_p`. The Stan reconstruction of the paper's code with 100,000
-draws gives 0.518. Thus the difference is the paper's Monte Carlo error, not
-a difference of model.
+draws gives 0.518. The difference reflects Monte Carlo error in the paper's run
+rather than a model difference.
 
 prospicio's means move by at most 0.036 posterior sds from seed to seed (200
 seeds). Every draw keeps `k_er` above `k_p` in every observed cell.
@@ -647,7 +646,7 @@ One triangle gives one outcome. Thus this result does not show the calibration
 of the models in general. It shows only that the shrinkage of young years
 needs a judgement when the market changes.
 
-## 8. Do not compare the two models by elpd_loo
+## 8. Why elpd_loo does not compare models 1 and 2
 
 Both fits report PSIS-LOO (`fit.loo()`): the expected log predictive density of
 each observed cell, with that cell left out. Do not compare the elpd_loo of
@@ -691,20 +690,20 @@ model 2: elpd_loo 203.8 (se 11.5), outstanding 71.5, paid 132.2; Pareto k above 
 A few cells have Pareto `k` above 0.7. In these cells, the importance sampling
 approximation behind PSIS-LOO is not reliable. The left-out cell moves the
 posterior too much, so the draws of the full posterior do not represent the
-fit without that cell. The elpd_loo is then an estimate with an unknown error,
-not a measure of predictive accuracy. Exact LOO, a refit without those cells,
+fit without that cell. In that case elpd_loo carries an unknown approximation
+error. Exact LOO, a refit without those cells,
 removes this uncertainty.
 
 For model 2, the elpd_loo agreed with the arviz calculation on the same draws
-(finding `compartmental-gm2-parity.md`). Thus that row checks the arithmetic,
-not the fit. To select between the two models, compare their forecasts of the
+(finding `compartmental-gm2-parity.md`). That row verifies the PSIS-LOO
+computation rather than ranking the two models. To select between the two models, compare their forecasts of the
 test diagonal and of the outcome (sections 5 to 7). These forecasts are on
 the same scale.
 
 ## 9. The one-year view
 
-A solvency view asks how far the best estimate can move in the next year. It
-does not ask how far the reserve can move over its full life. This movement is the claims
+A solvency view measures how far the best estimate can move in the next year
+rather than over its full run-off. This movement is the claims
 development result (CDR): the opening reserve, less the paid of the year, less
 the reserve estimated again one year later.
 
@@ -788,8 +787,8 @@ total CDR mean 103, sd 11,379; lifetime reserve sd 13,729; ratio 0.83
 
 Every simulation is flagged and reweighted only. The view reports this in
 `approximate` and in a warning. Its CDR sd is 0.83 of the lifetime sd (0.82 in
-the study, 0.78 to 0.84 over three seeds). Use it as an approximation good to
-about 0.4 sds, not as a value of refit quality.
+the study, 0.78 to 0.84 over three seeds). Treat it as a fast approximation
+(within about 0.4 standard deviations) rather than a full-refit result.
 
 ## 10. Several triangles and the backtest
 
@@ -825,9 +824,9 @@ the library keeps to them.
   calendar quarter. A calendar-quarter factor is not built.
 - Cumulative paid: its interval narrows as the cells get finer. That is right
   where the noise of the cells is independent, and too narrow where it persists
-  from cell to cell. In the study, at one persistence chosen by hand and fitted
-  to no book (`PERSIST_PHI` 25, `PERSIST_RHO` 0.95; a smaller fall is expected
-  with less, untested), the 90% interval covered 88%, 70% and 56% at annual,
+  from cell to cell. In the study, under a synthetic high-persistence error
+  process (AR(1) correlation 0.95; smaller persistence is expected to cause a
+  smaller drop), the 90% interval covered 88%, 70% and 56% at annual,
   quarterly and monthly cells and the RMSE rose from 1,623 to 2,033. A fit with
   cumulative paid on cells finer than a year therefore warns, asking you to
   check the residuals, and it warns on a calibrated fit too, since the data do

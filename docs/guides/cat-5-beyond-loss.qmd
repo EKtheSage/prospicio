@@ -15,7 +15,7 @@ execute:
 
 A treaty moves more money than its claims: premium, reinstatement premium,
 commission, brokerage and interest on collateral. Some of these flows depend on
-the losses, so they change the shape of the result, not only its mean.
+the losses, so they change the distribution of the result as well as its mean.
 
 This page prices each flow on the same 2,000 simulated years of the Larkspur Re
 book.
@@ -318,7 +318,7 @@ margin                               0.2453         0.3043
 ```
 
 The expected loss ratio is 40%, but the profit commission is worth 8.4% of
-premium, not 20% of (65% - 40%) = 5%: the commission is large in a quiet year
+premium rather than 20% of (65% - 40%) = 5%: the commission is large in a quiet year
 and zero, never negative, in a bad one. The reinsurer gives away part of the
 good years and keeps all of the bad ones. Likewise the scale reads 25% at a
 loss ratio of 40%, yet its mean commission is 27.5%, because most years are
@@ -463,8 +463,8 @@ occurrence layers, read the flows from the tower's result, as in section 3.
 
 ## Collateral
 
-A collateralised reinsurer holds the limit in a trust. This changes the return
-on a deal, not its expected loss. The monthly cash-flow engine
+A collateralised reinsurer holds the limit in a trust. Collateral changes the
+investor's return while leaving expected loss unchanged. The monthly cash-flow engine
 (`cashflow_terms()`, `cashflow_run()`, and `deal_run()` with its `cashflows` and
 `terms` arguments) models it.
 
