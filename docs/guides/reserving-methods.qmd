@@ -40,17 +40,37 @@ Terms:
 - The **origin** (accident year) is the year in which the losses occurred.
 - The **development age** is the number of months from the start of the origin
   year. Age 12 on accident year 2021 is the valuation date December 2021.
-- A **triangle** holds one cumulative value for each origin and age. You observe
-  only the upper-left part.
-- The **reserve** is the **ultimate** (the final cost of the origin) minus the
-  amount paid to date.
+- A **triangle** holds one cumulative value for each origin and age (for
+  example `paid`, or `reported` / `incurred`, where reported equals paid plus
+  case outstanding). You observe only the upper-left part; its rightmost
+  observed value in each row is the **latest diagonal** of the fitted column.
+- The **reserve** (`fit@reserve`, `fit@total_reserve`) is always the
+  **ultimate** (the final cost of the origin) minus the latest diagonal of
+  the **fitted column**:
+  - On a **paid** column, `ultimate - paid` is **total unpaid claims** (case
+    outstanding plus IBNR).
+  - On a **reported** (incurred) column, `ultimate - reported` is **IBNR**
+    (including development on known claims, IBNER), not total unpaid.
+  - For a common ultimate, **case outstanding** (`reported - paid`) reconciles
+    the two: `total unpaid = ultimate - paid = case outstanding + IBNR`. For
+    example, if paid is 600, reported is 750 (case outstanding 150) and
+    ultimate is 1,000, a paid fit gives `reserve = 400` (total unpaid), a
+    reported fit gives `reserve = 250` (IBNR), and `150 + 250 = 400`. Section
+    2 of [`reserving-friedland.qmd`](reserving-friedland.qmd) shows this checked
+    on U.S. Industry Auto (reported 543,481,587, paid 498,050,368, case
+    outstanding 45,431,219; at reported-development ultimate 569,172,456, IBNR
+    is 25,690,869 and total unpaid is 71,122,088 = 45,431,219 + 25,690,869).
 - A **link ratio** is the growth of an origin from one age to the next. An
   **age-to-age factor** is an average of the link ratios across origins. A
   **tail factor** gives the development after the oldest age.
-- An **increment** is the amount paid in one cell.
-- **Bornhuetter-Ferguson (BF)**, **Benktander** and **Cape Cod** mix the data
-  with an **a priori**: an expected loss ratio that you set before you look at
-  the triangle.
+- An **increment** is the change in the fitted column in one cell (the amount
+  paid in a paid triangle, or incremental reported claims in a reported
+  triangle).
+- **Expected loss**, **Bornhuetter-Ferguson (BF)** and **Benktander** use a
+  user-selected **expected loss ratio (ELR)** (`apriori`), set outside the
+  triangle before fitting. **Cape Cod** uses the same BF remaining-development
+  formula, but **estimates** its ELR from the triangle's own observed claims,
+  exposure (premium) and development pattern ("used-up" exposure).
 - **Over-dispersed Poisson (ODP)**: the variance of each increment is a scale
   times its mean. **CV**: standard error over mean.
 - **Claims development result (CDR)**: the opening ultimate minus the ultimate
@@ -77,10 +97,10 @@ Terms:
 |---|---|---|---|
 | Mature book, stable pattern, you need a best estimate | Chain ladder | `chain_ladder()` | Uses only the triangle. Assumes that the pattern is stable |
 | You also need a standard error, with no distribution assumed | Mack | `mack()` | Chain ladder plus Mack's formula, split into process and parameter risk |
-| Young origins whose few payments give little information | Bornhuetter-Ferguson | `bornhuetter_ferguson(apriori =)` | Reserves only the share of a prior that is still to develop |
-| A plan loss ratio exists, but you want the data to have more weight | Benktander | `benktander(apriori =, n_iters = 2)` | Repeats Bornhuetter-Ferguson and moves toward the chain ladder |
-| No plan loss ratio that you trust, but you have premium | Cape Cod | `cape_cod(trend =, decay =)` | Estimates the loss ratio from the triangle |
-| An origin with no paid amount yet | Expected loss | `expected_loss(apriori =)` | The prior alone, ignores the data |
+| Young origins whose few payments give little information | Bornhuetter-Ferguson | `bornhuetter_ferguson(apriori =)` | Projects remaining development from a user-selected ELR prior |
+| A plan loss ratio exists, but you want the data to have more weight | Benktander | `benktander(apriori =, n_iters = 2)` | Repeats Bornhuetter-Ferguson from a user-selected ELR prior and moves toward the chain ladder |
+| No plan loss ratio that you trust, but you have premium | Cape Cod | `cape_cod(trend =, decay =)` | Estimates the ELR from the triangle's experience, exposure and development, then applies BF |
+| An origin with no paid or reported amount yet | Expected loss | `expected_loss(apriori =)` | Uses the user-selected ELR prior alone, ignores the triangle data |
 | Few ages, you need a smooth pattern to compare with the chain ladder | Clark growth curve | `clark_ldf(curve =, max_age =)`, `clark_cape_cod()` | One curve for all cells. Set `max_age` where development stops |
 | Development continues after the oldest age | Tail factor | `tail =` on `chain_ladder()`, `mack()`, the expected-loss methods and the two bootstraps | A constant, or a curve fitted to the factors |
 | You need the projected cells, not only the ultimate | Completed triangle | `completed(fit, tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
@@ -239,6 +259,15 @@ incurred chain ladder applies the old factors to the stronger cells, and the
 youngest ultimate rises from 1,068 to 1,245. The paid triangle does not show the
 change. When paid and incurred disagree like this, ask the claims department
 before you select either.
+
+Read `fit@reserve` according to the fitted column: on `"paid"` it is total
+unpaid (`ultimate - paid`, which already includes case reserves), while on
+`"incurred"` (reported) it is IBNR (`ultimate - reported`, including
+development on known claims). To get total unpaid from an incurred fit, add
+case outstanding (`reported - paid`) or subtract paid from `fit@ultimate`;
+never add case reserves to a paid fit's `reserve`. See section 2 of
+[`reserving-friedland.qmd`](reserving-friedland.qmd) for the worked
+reconciliation on U.S. Industry Auto.
 
 ## 2. Chain ladder: the default
 
@@ -493,17 +522,19 @@ Parameter risk exceeds process risk. A tail changes the standard error more
 error. By default, Mack extrapolates both from the factors; `tail_sigma =` and
 `tail_std_err =` replace them.
 
-## 4. Methods that use an a priori: BF, Benktander, Cape Cod, expected loss
+## 4. Prior and exposure-based methods: BF, Benktander, Cape Cod, expected loss
 
-The chain ladder gives full weight to the latest cell. These methods mix it with
-a **prior** ultimate: the expected loss ratio times the exposure.
+The chain ladder gives full weight to the latest cell. Expected loss,
+Bornhuetter-Ferguson and Benktander combine the triangle with a user-selected
+expected loss ratio (ELR) times the exposure. Cape Cod estimates that ELR from
+the triangle's own experience, exposure and development pattern.
 
-| Method | Ultimate | Prior | Trust the data |
+| Method | Ultimate | ELR source | Trust the data |
 |---|---|---|---|
-| `expected_loss(apriori =)` | prior | given | not at all |
-| `bornhuetter_ferguson(apriori =)` | latest + prior x (1 - 1 / cdf) | given | in what is already paid |
-| `benktander(apriori =, n_iters =)` | BF repeated `n_iters` times | given | grows with `n_iters` |
-| `cape_cod(trend =, decay =)` | BF with a prior estimated from the triangle | estimated | in what is already paid |
+| `expected_loss(apriori =)` | prior | user-selected ELR | not at all |
+| `bornhuetter_ferguson(apriori =)` | latest + prior x (1 - 1 / cdf) | user-selected ELR | in what is observed to date |
+| `benktander(apriori =, n_iters =)` | BF repeated `n_iters` times | user-selected ELR | grows with `n_iters` |
+| `cape_cod(trend =, decay =)` | BF with an estimated ELR | estimated from triangle, exposure and development | in what is observed to date |
 
 ```{r}
 #| label: methods
@@ -535,10 +566,12 @@ already paid). The real difference is the youngest origin, 2024: 730 for the
 chain ladder, 655 to 678 with a prior, 622 for expected loss. That is the
 actuarial judgment you must make.
 
-**Bornhuetter-Ferguson (BF).** The reserve is the prior ultimate times the
-share still to develop. The paid amount to date does not change the reserve
-(only the pattern does). This protects against an unusual first cell, but also
-ignores a good or bad one.
+**Bornhuetter-Ferguson (BF).** The projected remaining development (`reserve`)
+is the user-selected prior ultimate times the share still to develop
+(`1 - 1 / cdf`). The latest observed value (paid here, or reported on a
+reported triangle) does not change that remaining amount (only the pattern
+does). This protects against an unusual first cell, but also ignores a good or
+bad one.
 
 **Use BF when** the origin is young or the pattern is volatile, and the prior
 comes from outside the triangle (a plan, pricing, a benchmark). **Do not use BF
@@ -569,10 +602,11 @@ default is 1 (BF). Use `n_iters = 2`, Benktander's own choice, which is near the
 credibility-optimal mix of BF and the chain ladder (Mack 2000). If you want more
 steps, use the chain ladder.
 
-**Cape Cod** needs no plan loss ratio. It estimates the loss ratio from the
-triangle: the paid amount to date divided by the exposure that has developed.
-`trend` adjusts each year's ratio by an annual rate to the valuation date. A
-`decay` below 1 gives more weight to nearby years. Use `decay = 1` and
+**Cape Cod** needs no user-selected plan loss ratio. It estimates the ELR from
+the triangle's observed claims (paid or reported) divided by the used-up
+exposure (exposure times the developed share `1 / cdf`), then applies the BF
+formula. `trend` adjusts each year's ratio by an annual rate to the valuation
+date. A `decay` below 1 gives more weight to nearby years. Use `decay = 1` and
 `trend = 0` only if the years are exchangeable, which they rarely are in a
 changing market.
 

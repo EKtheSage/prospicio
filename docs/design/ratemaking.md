@@ -1,7 +1,10 @@
 # Design note: ratemaking
 
-Status: **Implemented** (premium at the current rate level, trend, the indication) ·
-v0.6 · Depends on: nothing · Lane: Aggregate
+Status: **Implemented** (aggregate on-level premium, trend and overall rate
+indications in `prospicio_pricing::ratemaking`; policy-level earned exposure
+and premium live in `prospicio_pricing::earned`, see
+[primary-rating.md](primary-rating.md)) · v0.6 · Depends on: nothing · Lane:
+Aggregate
 
 ## Goal
 
@@ -134,14 +137,59 @@ current rate level and trend (#179), then the indication itself.
     `inputs.json`) its four printed values (rows 1, 2, 3 and 14) are
     reproduced to `5e-13` in Rust, Python and R.
 
+## Scope: policy earning, on-level premium and extension of exposures
+
+Policy-level exposure and premium earning are implemented in
+`prospicio_pricing::earned` ([primary-rating.md](primary-rating.md); Python
+`prospicio.pricing.earned_exposure`, `calendar_windows`, `in_force`,
+`ShortRate`, `ShortRateTable`; R `earned_exposure()`, `calendar_windows()`,
+`in_force_amount()`, `short_rate_table()`). It earns caller-supplied policy
+amounts (exposure counts or premiums) over each policy's term by exact days
+(`Daily` / `"daily"`), Werner and Modlin's half-month grid
+(`HalfMonth` / `"half_month"`), or the twenty-fourths rule
+(`TwentyFourths` / `"twenty_fourths"`), by calendar or policy window, with
+mid-term endorsements, pro-rata and short-rate cancellations, and audit
+adjustments.
+
+Three ratemaking operations are distinct and should not be conflated:
+
+| Operation | Required inputs | Key assumption | Output | Where in prospicio |
+|---|---|---|---|---|
+| **Policy earning** | Policy effective/expiration dates, caller-supplied full-term exposure or premium amounts, windows (plus optional endorsements, cancellations, short rates, audits) | Even earning over each policy's term under exact-day, half-month or twenty-fourths timing; does not change rate levels | Written, earned, unearned and in-force amounts by window and label | `prospicio_pricing::earned` (`earned_exposure`, `in_force` / `in_force_amount()`) |
+| **Aggregate on-leveling (parallelogram)** | Historical aggregate premium totals by period, rate-change effective dates and percentage changes (or cumulative levels, written vs in-force), policy term | Uniform writing and earning over time within each period | Period average rate level and on-level factor (`RateLevel::on_level_factor()`, Python `RateHistory.rate_level(...).on_level_factor`, R `rate_level(...)$on_level_factor`) | `prospicio_pricing::ratemaking` |
+| **Extension of exposures** | Historical policy-level rating characteristics and the carrier's current rating plan / algorithm | None on historical writing pattern; relies on applying current manual rates to each exposure | Current-rate policy premiums, which can then be earned with `earned_exposure` and fed to `LossRatioExperience` / `loss_ratio_experience()` | Caller supplies the rating algorithm and inputs |
+
+**Boundary on rating-plan mechanics.** `prospicio-pricing` ships specific
+primary rating-plan building blocks: increased limit factors and loss
+elimination ratios (`ilf`, `loss_elimination_ratio`, `censored_las`),
+workers compensation split-plan and general liability experience-ratio
+modifications (`emod`), retrospective, large-deductible and participating
+dividend plans (`retro`), and bonus-malus scales (`bonus_malus`), while
+`prospicio-glm` and `prospicio-models` fit classification relativities.
+General extension-of-exposures rerating of a historical book still requires
+the applicable carrier rating algorithm and filed rating inputs.
+
+Worked Python and R examples of both policy earning and parallelogram
+on-leveling (using Python `RateHistory.rate_level(...).on_level_factor` and R
+`rate_level(...)$on_level_factor`) are in
+[ratemaking-werner-modlin.md](../guides/ratemaking-werner-modlin.md) and
+[ratemaking-werner-modlin.qmd](../guides/ratemaking-werner-modlin.qmd), with
+end-to-end indications in
+[ratemaking-werner-modlin-indications.md](../guides/ratemaking-werner-modlin-indications.md)
+and
+[ratemaking-werner-modlin-indications.qmd](../guides/ratemaking-werner-modlin-indications.qmd),
+calibrated against `validation/tests/pricing.rs`,
+`validation/tests/pricing_earned_exposure.rs`,
+`python/tests/test_pricing_earned.py` and
+`R/prospicio/tests/test-pricing-earned.R`.
+
 ## Out of scope
 
-Exposure aggregation from individual policies (the 24ths rule), the
-extension of exposures (it needs a rating algorithm), premium development,
-and loss development (the indication takes developed losses; development is
-in `prospicio-reserving`). Workers compensation's benefit-change chains and
-payroll trend (Appendix D) are arithmetic a caller does with
-`trend_factor`.
+General extension-of-exposures rerating (which requires a carrier's rating
+algorithm and filed rating inputs), premium development, and loss development
+(the indication takes developed losses; development lives in
+`prospicio-reserving`). Workers compensation's benefit-change chains and
+payroll trend (Appendix D) are arithmetic a caller does with `trend_factor`.
 
 ## Validation
 
