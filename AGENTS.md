@@ -23,17 +23,7 @@ A local session and one or more cloud sessions may be working on this repo at th
 
 ## Work lanes
 
-A lane owns the files listed for it; edit another lane's files only with the user's go-ahead.
-
-| Lane | Session | Owns | Status |
-|---|---|---|---|
-| Reserving | Local | `crates/prospicio-reserving/`, `validation/tests/reserving*.rs`, `docs/design/triangle.md`, `docs/design/reserving-v02.md`, `docs/design/reserving-bayes.md`, `docs/design/reserving-compartmental.md`, `docs/design/reserving-ifrs17.md`, `docs/design/reserving-ifrs17-measurement.md` | [docs/lanes/reserving.md](docs/lanes/reserving.md) |
-| Probability | Cloud | `crates/prospicio-prob/`, `crates/prospicio-math/`, `validation/tests/distributions.rs` | [docs/lanes/probability.md](docs/lanes/probability.md) |
-| Aggregate | Cloud (the Probability session) | `crates/prospicio-aggregate/`, `crates/prospicio-pricing/`, `validation/tests/aggregate.rs`, `validation/tests/pricing.rs`, `docs/design/aggregate.md`, `docs/design/pareto.md`, `docs/design/credibility.md`, `docs/design/ratemaking.md`, `docs/design/experience-rating.md`, `docs/design/time-value.md`, `docs/design/cat-inputs.md`, `docs/design/pnl.md`, `docs/design/casualty-exposure.md`, `docs/design/reinsurer-default.md`, `crates/prospicio-esg/`, `validation/tests/aggregate_esg.rs`, `docs/design/esg-dfa.md` | [docs/lanes/aggregate.md](docs/lanes/aggregate.md) |
-| Models | Cloud (the Probability session) | `crates/prospicio-models/`, `crates/prospicio-glm/`, `crates/prospicio-nn/`, `crates/prospicio-bayes/`, `validation/tests/models.rs`, `validation/tests/fremtpl2.rs`, `docs/design/models.md` | [docs/lanes/models.md](docs/lanes/models.md) |
-| Excel | Cloud (the Excel session) | `crates/prospicio-xll/`, `docs/design/xll.md`, the `xll` task in `xtask/src/main.rs`, `.github/workflows/xll.yml` | [docs/lanes/excel.md](docs/lanes/excel.md) |
-| JavaScript | Cloud (the JavaScript session) | `crates/prospicio-wasm/`, `docs/design/wasm.md`, the `wasm` task in `xtask/src/main.rs`, the `wasm` job in `.github/workflows/ci.yml` | [docs/lanes/javascript.md](docs/lanes/javascript.md) |
-| Guides | Local (the guides session) | `examples/`, `docs/guides/`, `python/tests/test_guides.py`, `R/prospicio/tests/test-guides.R`, `test_reinsurance_pricing` and future notebook tests in `python/tests/test_examples.py`, the `*.ipynb` lines in `.gitattributes` | [docs/lanes/guides.md](docs/lanes/guides.md) |
+A lane owns the files named on the `**Owns:**` line of its status file, `docs/lanes/<lane>.md`; edit another lane's files only with the user's go-ahead.
 
 ### Lane status files
 
@@ -42,7 +32,7 @@ What a lane will do next lives in its status file, `docs/lanes/<lane>.md` (the l
 - **Done is append-only.** A PR appends its Done bullets at the end of `## Done` in `docs/lanes/done/<lane>.md`.
 - **Every Next bullet carries an id** (`#N` or a `[slug]` at the start). An issue finished over several PRs keeps its remaining work in Next under a slug (as `[odp-glm-designs] #333...`), since the first PR's Done bullet already names the issue. A PR that finishes a Next item appends a Done bullet that repeats the same id (`#N` or `[slug]`) and leaves the Next bullet where it is: the fold deletes it (#853).
 - **Union merge.** `docs/lanes/*.md` and `docs/lanes/done/*.md` merge with git's union driver, which would keep lines that one side deleted when another PR changed or deleted an adjacent line. Finished Next bullets wait for the fold (`fold_changes.py`, one PR at a time, or `check_lanes.py --prune` in the same kind of PR of its own), and nothing deleted in parallel can come back (#853). Run `python3 validation/scripts/check_lanes.py` after merging `main` and **before you pick a Next item**: it lists the finished Next bullets, which you do not start.
-- **Every agent reads every status file before planning.** An agent that does not expand the `@` imports below (Codex, for one) reads `docs/lanes/*.md` at the start of a task. A new lane adds its import line here.
+- **Every agent reads every status file before planning.** An agent that does not expand the `@` imports below (Codex, for one) reads `docs/lanes/*.md` at the start of a task.
 
 @docs/lanes/reserving.md
 @docs/lanes/probability.md
@@ -60,7 +50,7 @@ What a lane will do next lives in its status file, `docs/lanes/<lane>.md` (the l
 - **Generated files**: `python/prospicio/prospicio_native.pyi`, `R/prospicio/R/extendr-wrappers.R`, `R/prospicio/man/` and `R/prospicio/NAMESPACE` are never merged by hand either. When one conflicts after merging `main`, take either side, regenerate with `cargo xtask generated` and commit what it writes (#853).
 - **Registration lists**: `R/prospicio/_pkgdown.yml` and `python/great-docs.yml` list every binding. Add a new name in sorted order within its group, not at the group's end, so that PRs adding names to the same group touch different lines (#853).
 - **New tests go in new files.** A new feature's tests go in a file of their own: `validation/tests/<lane>_<feature>.rs`, `python/tests/test_<lane>_<feature>.py` and `R/prospicio/tests/test-<lane>-<feature>.R`, never appended to a large shared file such as `validation/tests/aggregate.rs`, `distributions.rs`, `test_aggregate.py` or `test-aggregate.R`, whose ends every PR in the lane used to extend at the same line (#853). The existing files stay as they are.
-- **`AGENTS.md` and `docs/architecture.md`**: a lane updates its own status files (`docs/lanes/<lane>.md` and `docs/lanes/done/<lane>.md`), and the roadmap row its item finishes, in the item's own PR; any other change, including the lane table's Session and Owns columns, goes in a small PR of its own. Each lane edits only its own design notes under `docs/design/`.
+- **`AGENTS.md` and `docs/architecture.md`**: a lane updates its own status files (`docs/lanes/<lane>.md` and `docs/lanes/done/<lane>.md`), and the roadmap row its item finishes, in the item's own PR; any other change goes in a small PR of its own. Each lane edits only its own design notes under `docs/design/`.
 - **Releases**: `crates/prospicio` (the umbrella crate), `.github/workflows/release.yml` and `docs/release.md`. A new `prospicio-*` crate gets a `version` next to its path in `[workspace.dependencies]` and a re-export in `crates/prospicio/src/lib.rs`; check it with `cargo publish --workspace --dry-run`.
 - **Keep PRs small** (one type or method each) and merge `main` often. The longer a branch lives, the harder its conflicts get.
 

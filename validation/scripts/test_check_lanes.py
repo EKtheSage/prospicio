@@ -30,6 +30,19 @@ DONE = """# Test lane: done
 """
 
 
+def imports(agents_lines):
+    """What check_lanes reports about AGENTS.md's lane imports, for a
+    repository with the lanes a.md and b.md."""
+    with tempfile.TemporaryDirectory() as tmp:
+        lanes = pathlib.Path(tmp) / "docs" / "lanes"
+        lanes.mkdir(parents=True)
+        files = [lanes / "a.md", lanes / "b.md"]
+        for f in files:
+            f.write_text(LANE.format(next="- #1 open"), encoding="utf-8", newline="\n")
+        (pathlib.Path(tmp) / "AGENTS.md").write_text("\n".join(agents_lines) + "\n", encoding="utf-8", newline="\n")
+        return check_lanes.import_errors(lanes, files)
+
+
 def run(next_bullets, done_bullets, *, lane_extra="", done_file=True, what="errors"):
     """What check_lanes reports for one lane: its errors, its finished Next
     bullets, or its text after pruning them."""
@@ -102,6 +115,12 @@ def main():
         "Done section in the lane file",
     )
     failures += expect(run(["- #12 open"], [], done_file=False), "no ", "missing done file")
+    both = ["# Agents", "@docs/lanes/a.md", "@docs/lanes/b.md"]
+    if imports(both):
+        print(f"FAIL both lanes imported: {imports(both)}")
+        failures += 1
+    failures += expect(imports(both[:2]), "no import line for docs/lanes/b.md", "a lane that is not imported")
+    failures += expect(imports(both + ["@docs/lanes/gone.md"]), "not a lane file", "an import of no lane file")
     if failures:
         print(f"{failures} self-test case(s) failed")
         return 1
