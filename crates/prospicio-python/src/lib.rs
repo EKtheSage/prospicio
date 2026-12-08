@@ -57,6 +57,7 @@ mod reserving_inflation_draws;
 mod reserving_separation;
 mod retro;
 mod risk;
+mod target_fit;
 
 fn to_py(e: prospicio_core::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -307,4 +308,6 @@ mod prospicio_native {
         pseudo_observations, rearrange, risk_ratios, select_pair, select_vine, shapley, simulate,
         sobol, statistics, threshold_diagnostics, worst_var,
     };
+    #[pymodule_export]
+    use super::target_fit::{PyTargetFit, fit_targets};
 }

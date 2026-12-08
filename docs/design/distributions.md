@@ -583,6 +583,30 @@ are refused with the reason. Python `distributions.to_json(d)` /
 `from_json(text)` (the loaded object has its family's class), R
 `dist_to_json()` / `dist_from_json()`.
 
+Done: fits to target statistics (`prospicio_prob::target_fit`, #1315).
+`fit_targets(family, targets, start)` fits a body family to summary
+figures when there are no losses: a target is a statistic (the mean, the
+standard deviation, the coefficient of variation, the skewness, the
+excess kurtosis or a quantile at a probability), a value and a weight,
+and the fit minimises `sum of w ((fitted - target) / target)^2` with the
+Nelder-Mead helper of `fit_lev_distance`. The error is relative, so a
+zero target is refused, and so is a target set that leaves the scale open
+(a coefficient of variation, a skewness and a kurtosis alone) or has fewer
+targets with a positive weight than the family has parameters. The
+skewness and the excess kurtosis are closed forms private to the module,
+from the raw moments of the seven body families (the lognormal's from
+`w = exp(sdlog^2)`); the crate has no public fourth moment and the
+Pareto families, which need a threshold, are refused. A candidate at which
+a targeted moment does not exist (a Burr with `alpha * gamma <= 3` has no
+skewness) has no objective and the search moves away from it; the search
+starts from the caller's start and from starts built from the targets (a
+mean and a coefficient of variation guess, at the guess, half and twice
+it, with the shape parameters lifted so that the highest targeted moment
+exists). The wrapped families (truncated, shifted, capped), whose moments
+have no closed form, are out of scope. Python `distributions.fit_targets`
+returns a `TargetFit` with the fitted value and relative error of each
+target; the R binding is #1325.
+
 ## Sampling
 
 Inverse transform by default: draws are a pure, monotone function of the

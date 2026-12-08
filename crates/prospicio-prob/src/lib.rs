@@ -58,6 +58,7 @@ pub mod severity_fit;
 pub mod size_of_loss;
 pub mod stable;
 pub mod statistics;
+pub mod target_fit;
 pub mod truncated;
 pub mod tweedie;
 pub mod vine;

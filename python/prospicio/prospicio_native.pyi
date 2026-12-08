@@ -40891,6 +40891,62 @@ class TargetEncoding:
         """
 
 @final
+class TargetFit:
+    """
+    A severity fitted to target statistics, from ``fit_targets``: the
+    distribution, its parameters and, for each target, the fitted value
+    and its relative error.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def converged(self, /) -> bool:
+        """
+        Whether the simplex met its tolerance.
+        """
+    @property
+    def distribution(self, /) -> Any:
+        """
+        The fitted distribution.
+        """
+    @property
+    def family(self, /) -> str:
+        """
+        The family's name.
+        """
+    @property
+    def objective(self, /) -> float:
+        """
+        The minimized weighted sum of squared relative errors.
+        """
+    @property
+    def parameters(self, /) -> dict[str, float]:
+        """
+        The parameters by name.
+        """
+    @property
+    def rows(self, /) -> list:
+        """
+        One dict per target, in the order the targets went to the fit:
+        ``statistic``, ``probability`` (None unless a quantile), ``target``,
+        ``fitted``, ``relative_error`` and ``weight``.
+        """
+    def statistic(self, /, name: str, probability: float |None = None) -> float:
+        """
+        Any statistic of the fitted distribution, targeted or not; NaN where
+        it does not exist (a moment the family lacks at these parameters).
+        
+        Parameters
+        ----------
+        name : {"mean", "std_dev", "cv", "skewness", "excess_kurtosis", "quantile"}
+        probability : float, optional
+            The probability of a quantile.
+        
+        Returns
+        -------
+        float
+        """
+
+@final
 class TemperedStable:
     """
     The CGMY tempered stable law with a location ``mu`` for ``invert_chf``
@@ -47496,6 +47552,53 @@ def fit_severity(family: str, losses: Sequence[float], reporting_thresholds: Seq
     >>> fit = fit_severity("lognormal", y)
     >>> round(fit.parameters["meanlog"], 6) == round(sum(map(math.log, y)) / 7, 6)
     True
+    """
+
+def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None = None, cv: float |None = None, skewness: float |None = None, excess_kurtosis: float |None = None, quantiles: dict |None = None, weights: dict |None = None, start: Sequence[float] |None = None) -> TargetFit:
+    """
+    Fit of a lognormal, gamma, Weibull, Burr, Lomax, loglogistic or
+    exponential severity to target statistics, by minimizing
+    ``sum(w * ((fitted - target) / target) ** 2)``, for when there are
+    summary figures and no data. The error is relative, so a target of zero
+    is refused. At least as many targets with a positive weight as the
+    family has parameters are needed, and one of them a mean, a standard
+    deviation or a quantile, which fix the scale.
+    
+    The skewness and the excess kurtosis exist in closed form for these
+    families; a candidate at which a targeted moment does not exist (a
+    Burr whose ``alpha * gamma`` is at most 3 has no skewness) is not a fit.
+    
+    Parameters
+    ----------
+    family : {"lognormal", "gamma", "weibull", "burr", "lomax", "loglogistic", "exponential"}
+    mean, std_dev, cv : float, optional
+        Positive targets: the mean, the standard deviation and the
+        coefficient of variation.
+    skewness, excess_kurtosis : float, optional
+        Targets, not zero.
+    quantiles : dict of float to float, optional
+        Positive targets by probability, strictly between 0 and 1.
+    weights : dict, optional
+        A weight (not negative, 1 by default) by statistic name (``"mean"``,
+        ``"std_dev"``, ``"cv"``, ``"skewness"``, ``"excess_kurtosis"``) or,
+        for a quantile, by its probability. A key that names no target is an
+        error.
+    start : list of float, optional
+        Starting parameters in the family's order, tried before the starts
+        built from the targets.
+    
+    Returns
+    -------
+    TargetFit
+    
+    Examples
+    --------
+    A lognormal with mean 100 and coefficient of variation 1 has skewness 4:
+    
+    >>> from prospicio.distributions import fit_targets
+    >>> fit = fit_targets("lognormal", mean=100.0, cv=1.0)
+    >>> round(fit.statistic("skewness"), 6)
+    4.0
     """
 
 def fit_vine(data: Sequence[Sequence[float]], matrix: Sequence[Sequence[int]], families: Sequence[str] |None = None, criterion: str = "aic", independence_test: float |None = None, trunc_level: int |None = None) -> VineFit:
