@@ -204,8 +204,8 @@ fn the_incurred_cells_are_the_models_conditional_means() {
                 .map(|r| fit.posterior_mean[r] + (0..=r).map(|s| chol[r * dim + s] * z[s]).sum::<f64>())
                 .collect();
             let mut log_paid = fit.latest_paid[o].ln();
-            for m in k + 1..n {
-                log_paid += theta[m] + fit.sigma[m] * rng.normal();
+            for (mean, sigma) in theta[k + 1..n].iter().zip(&fit.sigma[k + 1..n]) {
+                log_paid += mean + sigma * rng.normal();
             }
             let incurred_mean: f64 = theta[n + k..].iter().sum();
             let gap = log_paid - fit.latest_paid[o].ln() - incurred_mean - y;
