@@ -56,7 +56,7 @@ def make_base(repo, base_branch="main", base=None):
     git(repo, "commit", "-q", "-m", "base")
 
 
-def run(edits, branch="feature/x", uncommitted=False, fork=False, base=None):
+def run(edits, branch="feature/x", uncommitted=False, fork=False, base=None, stacked=()):
     """The errors check_pr_diff reports for `edits` ({path: text, or None to
     delete}) made on top of BASE, committed or left in the working tree."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -69,7 +69,7 @@ def run(edits, branch="feature/x", uncommitted=False, fork=False, base=None):
             git(repo, "commit", "-q", "-m", "work")
         head = None if uncommitted else "work"
         base_side, head_side = check_pr_diff.read_diff(repo, "main", head)
-        return check_pr_diff.problems(base_side, head_side, branch, fork)
+        return check_pr_diff.problems(base_side, head_side, branch, fork, stacked)
 
 
 def expect(errors, fragment, case):
@@ -272,6 +272,23 @@ def main():
     )
     failures += expect_clean(
         run({"changes/changelog/other.md": "### Pricing\n\n- x.\n"}, fork=True), "a fragment from a fork"
+    )
+
+    # A stacked pull request carries its parent's fragments.
+    parents = {"changes/changelog/claude-parent.md": "### Pricing\n\n- x.\n"}
+    failures += expect_clean(run(parents, stacked={"claude-parent"}), "a stacked parent's fragment")
+    failures += expect(run(parents), "fragment names", "another branch's fragment, not merged in")
+
+    # A release with nothing pending moves the Unreleased section under its heading.
+    released = {k: v for k, v in BASE.items() if not k.startswith("changes/")}
+    moved = released["CHANGELOG.md"].replace(
+        "## Unreleased\n\n- old (#1).\n", "## Unreleased\n\n## 0.2.0 (2026-02-01)\n\n- old (#1).\n"
+    )
+    failures += expect_clean(run({"CHANGELOG.md": moved}, base=released), "a release with no pending fragment")
+    failures += expect(
+        run({"CHANGELOG.md": moved.replace("## Unreleased\n", "## Unreleased\n\n- new (#3).\n")}, base=released),
+        "shared logs",
+        "a release that also adds an Unreleased line",
     )
 
     # A stale origin/main.

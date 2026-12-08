@@ -11,11 +11,11 @@ there is nothing to check and the script passes. PR_FROM_FORK=true (set by
 ci.yml) skips the fragment-name rule, since a fork's branch name is the
 contributor's own.
 
-- Shared logs: knowledge/log.md changes only in a fold. CHANGELOG.md changes
-  only in a fold too, except below its first release heading (a correction to
-  released notes); its '## Unreleased' section stays as it is. A fold deletes
-  every fragment that exists at the base under changes/knowledge/ and
-  changes/changelog/ and adds none (changes/README.md).
+- Shared logs: knowledge/log.md changes only in a fold. The '## Unreleased'
+  section of CHANGELOG.md gains lines only in a fold; a release may move it
+  under its heading, and a correction below the first release heading is
+  allowed. A fold deletes every fragment that exists at the base under
+  changes/knowledge/ and changes/changelog/ and adds none (changes/README.md).
 - Lane files are append-only: the bullets of '## Next' in docs/lanes/*.md and
   of '## Done' in docs/lanes/done/*.md are never removed or edited. The one
   exception is a Next bullet that a Done bullet at the base already repeats
@@ -23,11 +23,14 @@ contributor's own.
   Header, title and prose lines may change.
 - Fragment names: a fragment the diff adds is named for its branch, with each
   "/" turned into "-": changes/knowledge/<YYYY-MM-DD>-<slug>.md and
-  changes/changelog/<slug>.md.
+  changes/changelog/<slug>.md. A stacked pull request carries its parent's
+  fragments: one named for another branch that is merged into HEAD passes.
 
-Known limits: a revert of a pull request that appended a Done bullet, a
-renamed lane file, a lane file with no final newline, and the position of a
-new Done bullet are not checked.
+Known limits: a fold is known by its shape, so what it writes to the logs is
+not compared with the fragments it deletes; a revert of a pull request that
+appended a Done bullet, a renamed or retired lane and a bullet moved between
+lanes fail and need the rule lifted by hand; the position of a new Done
+bullet is not checked.
 """
 
 import collections
@@ -128,13 +131,14 @@ def unreleased(text):
     return None
 
 
-def problems(base, head, branch, fork=False):
+def problems(base, head, branch, fork=False, stacked=()):
     errors = []
     bf, hf = base["files"], head["files"]
     fold = bool(base["fragments"]) and not head["fragments"]
     is_fold = (
         "a fold is a diff that deletes every fragment under changes/knowledge/ and "
-        "changes/changelog/ and adds none"
+        "changes/changelog/ and adds none (a fold that main has outrun merges main and "
+        "folds again)"
     )
     revert_says = (
         "Revert your edit and add a fragment instead (changes/README.md): "
@@ -147,13 +151,13 @@ def problems(base, head, branch, fork=False):
                 f"{KNOWLEDGE_LOG}: rule 'shared logs': this file changes only in a fold; "
                 f"{is_fold}. {revert_says}"
             )
-        if bf.get(CHANGELOG) != hf.get(CHANGELOG) and unreleased(bf.get(CHANGELOG)) != unreleased(
-            hf.get(CHANGELOG)
-        ):
+        was = set((unreleased(bf.get(CHANGELOG)) or "").splitlines())
+        now = (unreleased(hf.get(CHANGELOG)) or "").splitlines()
+        if any(line.strip() and line not in was for line in now):
             errors.append(
-                f"{CHANGELOG}: rule 'shared logs': its '## Unreleased' section changes only in a "
-                f"fold; {is_fold}; a correction below the first release heading is allowed. "
-                f"{revert_says}"
+                f"{CHANGELOG}: rule 'shared logs': its '## Unreleased' section gains lines only in "
+                f"a fold; {is_fold}. A release may move the section under its heading, and a "
+                f"correction below the first release heading is allowed. {revert_says}"
             )
 
     base_done = [
@@ -195,26 +199,40 @@ def problems(base, head, branch, fork=False):
 
     if branch and not fork:
         slug = branch.replace("/", "-")
+        slugs = {slug, *stacked}
         for path in sorted(head["fragments"] - base["fragments"]):
             name = path.rsplit("/", 1)[-1]
             if path.startswith("changes/knowledge/"):
                 m = fold_changes.KNOWLEDGE_NAME.match(name)
-                fits = m and m.group(2) == slug
+                fits = m and m.group(2) in slugs
                 want = f"changes/knowledge/<YYYY-MM-DD>-{slug}.md"
             else:
                 m = fold_changes.CHANGELOG_NAME.match(name)
-                fits = m and m.group(1) == slug
+                fits = m and m.group(1) in slugs
                 want = f"changes/changelog/{slug}.md"
             if not fits:
                 errors.append(
                     f"{path}: rule 'fragment names': a fragment is named for its branch '{branch}' "
-                    f"with each / turned into -. Rename it to {want}"
+                    f"with each / turned into -. Rename it to {want}. If it belongs to the "
+                    "branch this one is stacked on, fetch that branch, or target it with the "
+                    "pull request"
                 )
     return errors
 
 
 def current_branch(repo):
     return git(repo, "branch", "--show-current").strip()
+
+
+def merged_slugs(repo):
+    """The slugs of the other branches merged into HEAD, local and remote."""
+    refs = git(
+        repo, "for-each-ref", "--merged", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes"
+    ).split()
+    names = (
+        r.split("/", 3)[-1] if r.startswith("refs/remotes/") else r[len("refs/heads/"):] for r in refs
+    )
+    return {n.replace("/", "-") for n in names if n not in ("HEAD", "main")}
 
 
 def main(argv):
@@ -225,7 +243,9 @@ def main(argv):
     base = argv[1] if len(argv) > 1 else "origin/main"
     branch = os.environ.get("GITHUB_HEAD_REF") or current_branch(".")
     fork = os.environ.get("PR_FROM_FORK", "").lower() == "true"
-    errors = problems(*read_diff(".", base), branch, fork)
+    if not branch:
+        print("note: HEAD is detached and GITHUB_HEAD_REF is unset, so fragment names are not checked")
+    errors = problems(*read_diff(".", base), branch, fork, merged_slugs("."))
     for e in errors:
         print(e)
     if errors:
