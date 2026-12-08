@@ -939,7 +939,6 @@ mod tests {
         let (near_1, near_2) = (tweedie(1.000_001), tweedie(1.999_999));
         assert!((near_1 - odp.total_reserve()).abs() < 1e-4 * odp.total_reserve());
         assert!((near_2 - gamma.total_reserve()).abs() < 1e-4 * gamma.total_reserve());
-        // Draws from the gamma centre on its reserve.
         let draws = gamma.predict_distribution(4_000, 3).unwrap();
         let mean = draws.total().mean();
         assert!((mean - gamma.total_reserve()).abs() < 0.02 * gamma.total_reserve());

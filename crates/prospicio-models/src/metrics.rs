@@ -236,7 +236,6 @@ pub fn lift(
     ];
     let mut cum = 0.0;
     for &i in &order {
-        // Band by the exposure midpoint of the row.
         let mid = (cum + 0.5 * e(i)) / total;
         cum += e(i);
         let b = ((mid * bands as f64) as usize).min(bands - 1);

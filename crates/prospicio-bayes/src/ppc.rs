@@ -478,7 +478,6 @@ mod tests {
         assert!(loo_pit(&y, &y_rep, &ll, None, 0).is_err());
         let inf = [0.0, 2.0, f64::INFINITY, 4.0, 1.0, 3.0];
         assert!(check(&y, &inf, &[Statistic::Mean]).is_err());
-        // A non-finite observation is an error too.
         assert!(check(&[1.0, f64::NAN], &[0.0, 2.0], &[Statistic::Mean]).is_err());
         // A statistic that is not finite on finite data (the sd of one
         // value) is an error naming it, not a p-value of 0.

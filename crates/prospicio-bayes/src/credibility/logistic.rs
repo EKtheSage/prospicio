@@ -1296,7 +1296,6 @@ mod tests {
                 (d - (lp(&x1) - lp(&x0))).abs() < 1e-9 * (1.0 + d.abs()),
                 "{d}"
             );
-            // The pointwise terms sum to the log-likelihood.
             let theta = post.expand(&x0);
             let sum: f64 = post.pointwise_log_likelihood(&theta).unwrap().iter().sum();
             assert!((sum - post.log_likelihood(&theta).unwrap()).abs() < 1e-9 * (1.0 + sum.abs()));
