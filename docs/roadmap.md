@@ -2,7 +2,7 @@
 
 2026-10-09. Where the project stands against the release plan in
 [`architecture.md`](architecture.md#roadmap-and-releases), and what each
-crate should do next. Lanes and owners are in [`AGENTS.md`](../AGENTS.md);
+crate should do next. Lanes and owners are in the lane files, [`docs/lanes/`](lanes/);
 each lane's details are in its note under `docs/design/`. Update this file
 when a milestone closes or the plan changes.
 
