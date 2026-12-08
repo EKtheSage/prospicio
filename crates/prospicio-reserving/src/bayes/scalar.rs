@@ -231,7 +231,6 @@ mod tests {
                 assert_close(d, slope(x), 1e-14, &format!("{name}'({x})"));
             }
         }
-        // powi at 0 and 1, and negative powers.
         assert_eq!(derivative(|x| x.powi(0), 2.0), (1.0, 0.0));
         assert_eq!(derivative(|x| x.powi(1), 2.0), (2.0, 1.0));
         let (_, d) = derivative(|x| x.powi(-2), 1.5);

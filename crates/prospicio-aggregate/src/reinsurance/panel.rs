@@ -2330,7 +2330,6 @@ mod tests {
                 .is_err()
         );
         let ok = p.clone().line("X", "a", 1.0).unwrap();
-        // Applied twice.
         let once = ok.apply(&years, 1).unwrap();
         assert!(ok.apply(&once, 1).is_err());
         // Not a tower's result, or without net components.
@@ -2506,7 +2505,6 @@ mod tests {
                 assert_eq!(after_net[j], net[j] + (credit_x[j] + 0.0));
             }
         }
-        // The input's components are copied bit for bit.
         let m = term.n_components();
         assert_eq!(&after.components()[..m], term.components());
         assert_eq!(after.n_components(), m + n_years * (2 * 2 + 1));

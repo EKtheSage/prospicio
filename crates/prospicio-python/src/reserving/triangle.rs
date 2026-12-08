@@ -39,7 +39,6 @@ fn wrap(inner: Triangle) -> PyTriangle {
 
 /// The last day of `month` as a ``datetime.date``.
 fn month_end<'py>(py: Python<'py>, month: Month) -> PyResult<Bound<'py, PyDate>> {
-    // The first of the next month, minus one day.
     let next = month.add_months(1);
     let first_of_next = PyDate::new(py, next.year(), next.month(), 1)?;
     let one_day = PyDelta::new(py, 1, 0, 0, false)?;

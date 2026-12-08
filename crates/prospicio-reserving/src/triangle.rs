@@ -2488,7 +2488,6 @@ pub(crate) mod tests {
         assert!(cut.is_cumulative());
         // An age between two of the triangle's keeps the ones before it.
         assert_eq!(tri.max_age(71).unwrap(), cut);
-        // At or past the last age: unchanged.
         assert_eq!(tri.max_age(120).unwrap(), tri);
         assert_eq!(tri.max_age(1000).unwrap(), tri);
         assert_eq!(tri.max_age(12).unwrap().development(), &[12]);

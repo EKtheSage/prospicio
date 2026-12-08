@@ -97,7 +97,6 @@ pub fn isotonic(
     let w = |i: usize| weights.map_or(1.0, |w| w[i]);
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| x[a].total_cmp(&x[b]));
-    // Merge tied inputs.
     let (mut ux, mut uy, mut uw): (Vec<f64>, Vec<f64>, Vec<f64>) = (vec![], vec![], vec![]);
     for &i in &order {
         if ux.last() == Some(&x[i]) {
