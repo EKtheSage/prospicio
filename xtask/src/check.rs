@@ -46,6 +46,8 @@ fn docs_only(path: &str, rust_counts: bool) -> bool {
         "check_okf",
         "check_lanes",
         "test_check_lanes",
+        "check_pr_diff",
+        "test_check_pr_diff",
         "test_rerun_references",
         "check_bindings",
         "test_check_bindings",
@@ -258,6 +260,10 @@ const SCRIPTS: &[Script] = &[
     (
         "check_lanes.py",
         &[&["test_check_lanes.py"], &["check_lanes.py"]],
+    ),
+    (
+        "check_pr_diff.py",
+        &[&["test_check_pr_diff.py"], &["check_pr_diff.py"]],
     ),
     ("test_rerun_references.py", &[&["test_rerun_references.py"]]),
     (

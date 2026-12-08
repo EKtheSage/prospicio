@@ -45,7 +45,7 @@ env:
   # Paths a pull request can change without running the python and r jobs:
   # nothing in them is built or read by the bindings' tests (the guides in
   # docs/guides and the notebooks in examples/ are).
-  DOCS_ONLY: '^(knowledge/|changes/|docs/(lanes|design)/|docs/[^/]+\.md$|[^/]+\.md$|crates/prospicio-xll/|crates/prospicio-wasm/|xtask/|\.github/workflows/(xll|release|pages)\.yml$|validation/scripts/(check_okf|check_lanes|test_check_lanes|test_rerun_references|check_bindings|test_check_bindings|fold_changes|bayes_shards)\.py$|validation/bindings-allowlist\.toml$|deny\.toml$)'
+  DOCS_ONLY: '^(knowledge/|changes/|docs/(lanes|design)/|docs/[^/]+\.md$|[^/]+\.md$|crates/prospicio-xll/|crates/prospicio-wasm/|xtask/|\.github/workflows/(xll|release|pages)\.yml$|validation/scripts/(check_okf|check_lanes|test_check_lanes|check_pr_diff|test_check_pr_diff|test_rerun_references|check_bindings|test_check_bindings|fold_changes|bayes_shards)\.py$|validation/bindings-allowlist\.toml$|deny\.toml$)'
 
 jobs:
   # The checks every pull request needs, a few seconds in all (#827): the
@@ -55,6 +55,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -65,6 +67,13 @@ jobs:
       - run: python3 validation/scripts/fold_changes.py --self-test && python3 validation/scripts/fold_changes.py --check
       # Lane status files (docs/lanes/*.md) have ids and no resurrected bullets.
       - run: python3 validation/scripts/test_check_lanes.py && python3 validation/scripts/check_lanes.py
+      # The shared logs, the lane files and the fragment names, read from the
+      # diff: on a pull request the merge commit against its first parent (the
+      # depth 2 checkout); it passes on any other event.
+      - run: python3 validation/scripts/test_check_pr_diff.py && python3 validation/scripts/check_pr_diff.py HEAD^1
+        env:
+          # A fork's branch name is its author's own: the fragment-name rule skips it.
+          PR_FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
       # The weekly rerun's comparison rules (#935).
       - run: python3 validation/scripts/test_rerun_references.py
       # Public Rust items are bound in Python and R or on the allow-list
