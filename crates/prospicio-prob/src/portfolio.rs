@@ -418,7 +418,6 @@ impl PredictiveDistribution {
     ) -> Result<(Self, Vec<Vec<usize>>)> {
         let (n, m) = (self.n_sims(), self.n_components());
         let totals = self.group_totals(ranks.len(), group_of);
-        // Each group's rows sorted by the group's total.
         let order: Vec<Vec<usize>> = totals
             .iter()
             .map(|totals| {

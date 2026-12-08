@@ -121,7 +121,6 @@ fn a_later_addition_reconciles_and_averages_the_locked_in_curve() {
     let opening = period.component(ComponentLine::Opening).unwrap();
     close("opening csm", opening.csm, before.csm);
     close("opening pv", opening.present_value, before.present_value);
-    // The rows add up to the closing balances, column by column.
     let rows = &period.by_component;
     let (last, movements) = rows.split_last().unwrap();
     assert_eq!(last.line, ComponentLine::Closing);

@@ -3305,7 +3305,6 @@ mod tests {
         assert!((p.paid[t] - want).abs() < 1e-15);
         assert!(p.paid.windows(2).all(|w| w[1] >= w[0] - 1e-15));
         assert!((p.paid[n - 1] - 1.0).abs() < 1e-12);
-        // It runs in the engine.
         let req = Requirement::new(vec![Term::new(Base::Outstanding, 1.0)]);
         let terms = CashflowTerms::new(100.0, 48, p, req).unwrap();
         assert!(terms.run(&[0.7], &[0.0]).is_ok());

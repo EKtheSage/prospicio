@@ -164,7 +164,6 @@ fn logistic_credibility_profile_is_open_where_the_data_do_not_bound_the_paramete
         .unwrap();
     assert!(iv.lower_open && iv.upper_open, "{iv:?}");
     assert_eq!((iv.lower, iv.upper), (-1e9, 1e9));
-    // One side bounded, the other not.
     let mut half = gamma_model(n, Dispersion::ByExposure);
     half.bounds.log_shape_slope = (-1e9, f64::INFINITY);
     let iv = half

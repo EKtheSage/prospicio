@@ -759,7 +759,6 @@ mod tests {
         for (g, s) in a.allocated.iter().zip(&a.standalone) {
             assert!(close(*g, *s));
         }
-        // A cost that is not finite is refused.
         assert!(pd.shapley_with(|_| f64::NAN).is_err());
     }
 

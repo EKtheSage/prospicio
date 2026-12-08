@@ -845,7 +845,6 @@ mod tests {
         let v = five_dimensional();
         let data = draws(&v, 3_000, 4);
         let fit = fit_vine(v.matrix(), &data, &VineSelect::default()).unwrap();
-        // The log-likelihood is the vine's log-density summed.
         let ll: f64 = (0..3_000)
             .map(|i| {
                 let u: Vec<f64> = data.iter().map(|c| c[i]).collect();
