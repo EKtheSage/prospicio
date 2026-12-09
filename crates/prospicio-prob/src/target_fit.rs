@@ -551,10 +551,10 @@ pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) ->
 /// member's values, so a window that holds little of the probability on
 /// its side of the member's median keeps few digits. A candidate whose
 /// window keeps fewer than seven (it holds less than about `1e-8` of that
-/// probability) is not a fit, and the fit fails when every start is one,
-/// as a lognormal's are under a window of `1e-7` at 1000. The narrower the
-/// window, the more candidates the search spends on it: a window a
-/// thousandth as wide as its lower end takes seconds.
+/// probability) is not a fit, and the fit fails when every start is one
+/// (in the tests, a lognormal's under a window of `1e-7` at 1000). The
+/// narrower the window, the more candidates the search spends on it: a
+/// window a thousandth as wide as its lower end takes seconds.
 ///
 /// The built starts take the targets as the family's own, which is rough
 /// under a wrapper. Under a truncation or policy limits the mean guess is

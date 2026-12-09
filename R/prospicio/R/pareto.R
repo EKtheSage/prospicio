@@ -1653,7 +1653,10 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
 #' are [skewness()] and [excess_kurtosis()] of the wrapped loss, which
 #' integrate its survival function at every candidate. An invalid wrapper
 #' (a window that has no probability, weights that do not match the limits)
-#' is an error before any fitting.
+#' is an error before any fitting. A candidate under which a truncation's
+#' window holds less than about 1e-8 of the probability on its side of the
+#' candidate's median keeps too few digits and is not a fit; the fit fails
+#' if every start is one, and the narrower the window, the longer the fit.
 #'
 #' @param family `"lognormal"`, `"gamma"`, `"weibull"`, `"burr"`, `"lomax"`,
 #'   `"loglogistic"` or `"exponential"`.

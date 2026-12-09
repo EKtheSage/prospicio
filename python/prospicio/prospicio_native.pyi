@@ -197,7 +197,12 @@ class Affine:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -5042,7 +5047,12 @@ class Beta:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -6159,7 +6169,12 @@ class Burr:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -12393,7 +12408,12 @@ class Custom:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -18017,7 +18037,12 @@ class Exponential:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -18940,7 +18965,12 @@ class Gamma:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -19389,7 +19419,12 @@ class GeneralizedPareto:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -23133,7 +23168,12 @@ class InverseGamma:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -23408,7 +23448,12 @@ class InverseGaussian:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -26070,7 +26115,12 @@ class LogAffinePareto:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -26652,7 +26702,12 @@ class Loglogistic:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -30028,7 +30083,12 @@ class Mixture:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -34382,7 +34442,12 @@ class Pareto:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -35398,7 +35463,12 @@ class PiecewisePareto:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -35784,7 +35854,12 @@ class PolicyLimits:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -40253,7 +40328,12 @@ class SizeOfLoss:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -44246,7 +44326,12 @@ class Truncated:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -44655,7 +44740,12 @@ class Tweedie:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -45994,7 +46084,12 @@ class Weibull:
         of its support, the third and the fourth from a closed form or from a
         quadrature of the survival function: the value is ``nan`` where that
         may leave an error above 1e-6, which for the skewness is a coefficient
-        of variation of that loss below about 4%.
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        ends of a mixture's components and of a wrapped severity). A
+        ``Custom`` severity with such a point, and a ``Grid`` or a
+        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+        1e-6 does not cover.
         
         Returns
         -------
@@ -48597,7 +48692,11 @@ def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None =
     and a percentile of losses above a deductible and capped at a limit,
     say) and the fit estimates the family's parameters inside the wrappers.
     Under a truncation or policy limits the skewness and the excess
-    kurtosis integrate the survival function at every candidate.
+    kurtosis integrate the survival function at every candidate. A candidate
+    under which a truncation's window holds less than about 1e-8 of the
+    probability on its side of the candidate's median keeps too few digits
+    and is not a fit; the fit fails if every start is one, and the narrower
+    the window, the longer the fit.
     
     Parameters
     ----------

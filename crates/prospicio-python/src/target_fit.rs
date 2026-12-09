@@ -281,7 +281,11 @@ impl PyTargetFit {
 /// and a percentile of losses above a deductible and capped at a limit,
 /// say) and the fit estimates the family's parameters inside the wrappers.
 /// Under a truncation or policy limits the skewness and the excess
-/// kurtosis integrate the survival function at every candidate.
+/// kurtosis integrate the survival function at every candidate. A candidate
+/// under which a truncation's window holds less than about 1e-8 of the
+/// probability on its side of the candidate's median keeps too few digits
+/// and is not a fit; the fit fails if every start is one, and the narrower
+/// the window, the longer the fit.
 ///
 /// Parameters
 /// ----------

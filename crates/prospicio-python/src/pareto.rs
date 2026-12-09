@@ -57,7 +57,12 @@ macro_rules! severity_class {
             /// of its support, the third and the fourth from a closed form or from a
             /// quadrature of the survival function: the value is ``nan`` where that
             /// may leave an error above 1e-6, which for the skewness is a coefficient
-            /// of variation of that loss below about 4%.
+            /// of variation of that loss below about 4%. The quadrature is split
+            /// where the survival function jumps or bends (at policy limits, at the
+            /// ends of a mixture's components and of a wrapped severity). A
+            /// ``Custom`` severity with such a point, and a ``Grid`` or a
+            /// ``SizeOfLoss`` under a wrapper, are integrated across it, which the
+            /// 1e-6 does not cover.
             ///
             /// Returns
             /// -------

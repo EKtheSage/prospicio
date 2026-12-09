@@ -9,7 +9,9 @@
   and the wrappers. Python `fit_targets(..., wrappers=[...])` with
   `TargetFit.inner` and `TargetFit.wrappers`; R
   `target_fit(..., wrappers = list(...))` with `inner` and `wrappers` in
-  its result (#1339).
+  its result. A candidate under which a truncation's window holds less
+  than about 1e-8 of the probability on its side of the median is not a
+  fit, since the window then keeps too few digits (#1339).
 - Every severity reports a skewness and an excess kurtosis:
   `Dist::skewness()` and `Dist::excess_kurtosis()`, Python `skewness()` and
   `excess_kurtosis()` on the distribution classes, R `skewness()` and
@@ -21,3 +23,18 @@
   1e-6. `Severity::fourth_moment()` joins `third_moment()`, and `Truncated`
   and `PolicyLimits` now have both, so `compound_moments` takes a truncated
   or a capped severity (#1339).
+- `Severity::breaks()` lists the points inside a severity's support where
+  its survival function jumps or bends (policy limits, the ends of a
+  mixture's components, piecewise Pareto thresholds, an ogive's
+  boundaries, and a wrapped severity's own points), empty by default, and
+  the quadratures of a survival function are split there.
+  `layer_third_moment` was wrong where its range held such a point: by
+  2.6e-4 for a mixture of two Paretos from different thresholds, and by up
+  to 4e-3 for a steep Pareto taken from below its threshold (#1339).
+- `Affine::third_moment()` is infinite, not NaN, when the inner third
+  moment diverges and the shift is zero, and the third moment of a
+  truncated Pareto keeps its digits as `alpha` nears 3 (#1339).
+- The mean and the variance of a `Truncated` on a window that holds little
+  of the inner probability no longer spend their quadrature on the
+  rounding of the distribution function: one evaluation that took 50 to
+  90 ms takes about 0.1 ms, to the same digits (#1339).

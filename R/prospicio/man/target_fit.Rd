@@ -103,7 +103,10 @@ Under a truncation or policy limits the skewness and the excess kurtosis
 are \code{\link[=skewness]{skewness()}} and \code{\link[=excess_kurtosis]{excess_kurtosis()}} of the wrapped loss, which
 integrate its survival function at every candidate. An invalid wrapper
 (a window that has no probability, weights that do not match the limits)
-is an error before any fitting.
+is an error before any fitting. A candidate under which a truncation's
+window holds less than about 1e-8 of the probability on its side of the
+candidate's median keeps too few digits and is not a fit; the fit fails
+if every start is one, and the narrower the window, the longer the fit.
 }
 \examples{
 # A lognormal with mean 100 and coefficient of variation 1 has skewness 4.
