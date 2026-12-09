@@ -495,7 +495,7 @@ impl PyCount {
             .py()
             .import("prospicio.distributions")?
             .getattr("count_from_json")?;
-        Ok((from_json, (slf.get().inner.to_json(),)))
+        Ok((from_json, (slf.get().inner.to_json().map_err(to_py)?,)))
     }
 
     fn __repr__(&self) -> String {
@@ -531,6 +531,16 @@ impl PyCount {
 /// -------
 /// str
 ///
+/// Raises
+/// ------
+/// ValueError
+///     If the document would nest more than 127 levels of JSON, which
+///     ``count_from_json`` could not read back: a chain of more than 127
+///     zero-modified and compound Poisson counts, the outermost and the
+///     innermost included, or of more than 126 when the innermost is a
+///     mixed Poisson or empirical count. Such a count does not pickle
+///     either.
+///
 /// Examples
 /// --------
 /// >>> from prospicio.distributions import Count, Poisson, count_from_json, count_to_json
@@ -540,7 +550,7 @@ impl PyCount {
 /// True
 #[pyfunction]
 pub(crate) fn count_to_json(count: &Bound<'_, PyAny>) -> PyResult<String> {
-    Ok(count_dist(count)?.to_json())
+    count_dist(count)?.to_json().map_err(to_py)
 }
 
 /// A claim count from a document written by ``count_to_json``, as the

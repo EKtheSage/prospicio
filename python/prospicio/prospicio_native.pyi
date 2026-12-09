@@ -46399,6 +46399,16 @@ def count_to_json(count: Any) -> str:
     -------
     str
     
+    Raises
+    ------
+    ValueError
+        If the document would nest more than 127 levels of JSON, which
+        ``count_from_json`` could not read back: a chain of more than 127
+        zero-modified and compound Poisson counts, the outermost and the
+        innermost included, or of more than 126 when the innermost is a
+        mixed Poisson or empirical count. Such a count does not pickle
+        either.
+    
     Examples
     --------
     >>> from prospicio.distributions import Count, Poisson, count_from_json, count_to_json

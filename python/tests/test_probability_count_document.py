@@ -72,6 +72,37 @@ def test_a_count_pickles_through_the_document():
         assert count_to_json(back) == count_to_json(n)
 
 
+def chain(counts, innermost):
+    """`counts` counts on a chain: `innermost` under zero-modified counts."""
+    n = innermost
+    for _ in range(counts - 1):
+        n = Count.zero_modified(n, 0.3)
+    return n
+
+
+@pytest.mark.parametrize(
+    ("innermost", "longest"),
+    [
+        (Poisson(2.0), 127),
+        (Count.empirical([0.5, 0.25, 0.25]), 126),
+        (Count.mixed_poisson(10.0, 0.5), 126),
+    ],
+    ids=["poisson", "empirical", "mixed_poisson"],
+)
+def test_a_chain_deeper_than_the_reader_takes_is_not_written(innermost, longest):
+    n = chain(longest, innermost)
+    text = count_to_json(n)
+    back = count_from_json(text)
+    assert count_to_json(back) == text
+    assert back.pmf(2).hex() == n.pmf(2).hex()
+    assert count_to_json(pickle.loads(pickle.dumps(n))) == text
+    deep = chain(longest + 1, innermost)
+    with pytest.raises(ValueError, match="128 levels deep.*at most 127"):
+        count_to_json(deep)
+    with pytest.raises(ValueError, match="at most 127"):
+        pickle.dumps(deep)
+
+
 def test_refuses_what_it_cannot_read():
     good = json.loads(count_to_json(Poisson(2.0)))
     bad = [
