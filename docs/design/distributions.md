@@ -596,6 +596,15 @@ mixing's `family` from `MixingFamily::NAMES`, one of `gamma`,
 parameters `cv`, `max`, `shape` or `skewness`), `compound_poisson`
 (`lambda`, and the secondary count's body under `secondary`) and `empirical`
 (`probs`). Nested bodies carry no envelope, as `truncated` nests `inner`.
+A document nests at most 127 levels of JSON, where `serde_json` stops
+reading: each count on a chain of zero-modified and compound Poisson counts
+takes one level, the outermost included, and a mixed Poisson count's
+`mixing` or an empirical count's `probs` one more, so a chain of 127 counts
+is saved when the innermost is a Poisson, negative binomial, binomial or
+logarithmic count and one of 126 when it is a mixed Poisson or empirical
+count. `to_json` returns a `Result` and refuses a longer chain, which the
+constructors still build, rather than write a document `from_json` cannot
+read.
 `Mixing::sichel_gamma` and `Mixing::sichel_ig` build a `SichelSkewness`, so
 they are saved as `sichel_skewness` with the skewness they computed. Every
 object is rebuilt through its public validated constructor, so a document
@@ -620,7 +629,9 @@ Python `distributions.count_to_json(count)` and `count_from_json(text)`
 (the loaded object is a `Poisson`, `NegativeBinomial` or `Binomial` for
 those families and a `Count` for the rest; every family has a Python class,
 and a `Count.bernoulli` reloads as a `Binomial` with one trial); a `Count`
-pickles through the document. The R binding is #1325.
+pickles through the document, and one nested too deep to save raises
+`ValueError` from `count_to_json` and from `pickle.dumps`. The R binding is
+#1325.
 
 Done: fits to target statistics (`prospicio_prob::target_fit`, #1315).
 `fit_targets(family, targets, start)` fits a body family to summary

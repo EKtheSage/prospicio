@@ -13,6 +13,9 @@ sources:
   - id: note
     resource: ../docs/design/risk.md
     title: Design note, the copulas and their saved document
+  - id: count-test
+    resource: ../crates/prospicio-prob/src/count_serial.rs
+    title: Unit test a_chain_is_saved_to_the_depth_the_reader_takes, run in every cargo test
 ---
 
 # What was found
@@ -41,8 +44,15 @@ sampler and the cdf recurse over the tree as well.
 
 Any reader built on `serde_json::from_str` has the same limit. The count
 document (`risk_rs.count_distribution`) nests a count inside a
-zero-modified or compound Poisson count, so its writer can also exceed it;
-that was not measured here.
+zero-modified or compound Poisson count, one level of JSON for each count
+on the chain, the outermost included, and one more for a mixed Poisson
+count's `mixing` object or an empirical count's `probs` list. A chain of
+127 counts reloads when the innermost is a Poisson, negative binomial,
+binomial or logarithmic count and one of 128 does not; around a mixed
+Poisson or empirical count the figures are 126 and 127. `CountDist::to_json`
+returns an error for a document that would nest more than 127 levels
+(#1316).[^count-test]
 
 [^test]: `crates/prospicio-prob/src/copula_serial.rs`, the test `a_tree_is_saved_to_the_depth_the_reader_takes`.
 [^note]: `docs/design/risk.md`, "What exists", the copulas' saved document.
+[^count-test]: `crates/prospicio-prob/src/count_serial.rs`, the test `a_chain_is_saved_to_the_depth_the_reader_takes`.

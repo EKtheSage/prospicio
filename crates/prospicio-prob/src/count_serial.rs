@@ -11,6 +11,16 @@
 //! under `base` and a compound Poisson count its secondary under
 //! `secondary`, as a truncated severity nests `inner`.
 //!
+//! A document nests at most 127 levels of JSON, where the reader stops.
+//! Each count on a chain of zero-modified and compound Poisson counts takes
+//! one level, the outermost included, and the `mixing` of a mixed Poisson
+//! count or the `probs` of an empirical count one more. So a chain of 127
+//! counts is saved when the innermost is a Poisson, negative binomial,
+//! binomial or logarithmic count, and one of 126 when it is a mixed Poisson
+//! or empirical count. [`CountDist::to_json`] refuses a longer chain rather
+//! than write a document that [`CountDist::from_json`] cannot read, which
+//! is why it returns a `Result`.
+//!
 //! ```json
 //! {"format": "risk_rs.count_distribution", "format_version": 1,
 //!  "family": "negative_binomial", "r": 2.0, "beta": 3.0}
@@ -51,34 +61,46 @@ use crate::serial::json::{self, float, num, object, to_f64};
 const FORMAT: &str = "risk_rs.count_distribution";
 /// The format version this build writes and the newest it reads.
 const FORMAT_VERSION: u64 = 1;
+/// The deepest nesting a document holds, in levels of JSON: `serde_json`
+/// reads 127. The document is level 1, the body of the count `k` places
+/// down a chain of nested counts is level `k`, and a `mixing` object or a
+/// `probs` list sits one level below its count.
+const MAX_LEVELS: usize = 127;
 
 impl CountDist {
     /// The count as a JSON document; [`from_json`](Self::from_json) reads it
-    /// back to an equal count.
+    /// back to an equal count. Fails only for a chain of nested
+    /// zero-modified and compound Poisson counts whose document would nest
+    /// more than 127 levels of JSON, which `from_json` could not read back:
+    /// more than 127 counts, the outermost and the innermost included, or
+    /// more than 126 when the innermost is a mixed Poisson or empirical
+    /// count.
     ///
     /// ```
     /// use prospicio_prob::{Counting, NegativeBinomial};
     /// use prospicio_prob::count_families::CountDist;
     ///
     /// let n = CountDist::NegativeBinomial(NegativeBinomial::new(2.0, 3.0).unwrap());
-    /// let back = CountDist::from_json(&n.to_json()).unwrap();
+    /// let back = CountDist::from_json(&n.to_json().unwrap()).unwrap();
     /// assert_eq!(back, n);
     /// assert_eq!(back.pmf(4).to_bits(), n.pmf(4).to_bits());
     /// ```
-    pub fn to_json(&self) -> String {
-        let mut doc = Map::new();
-        doc.insert("format".into(), json!(FORMAT));
-        doc.insert("format_version".into(), json!(FORMAT_VERSION));
-        for (k, v) in body(self) {
-            doc.insert(k, v);
+    pub fn to_json(&self) -> Result<String> {
+        let levels = levels(self);
+        if levels > MAX_LEVELS {
+            return Err(Error::Data(format!(
+                "a count nested {levels} levels deep has no document: at most \
+                 {MAX_LEVELS} levels are saved, one for each count on the chain and \
+                 one more for a mixed Poisson or empirical count"
+            )));
         }
-        serde_json::to_string(&Value::Object(doc)).expect("a JSON value serializes")
+        Ok(document(self))
     }
 
     /// Reads a document written by [`to_json`](Self::to_json). Fails on
     /// malformed JSON, another format, a missing, zero or newer format
-    /// version, an unknown family, or parameters the family's constructor
-    /// refuses.
+    /// version, an unknown family, a document nested more than 127 levels
+    /// deep, or parameters the family's constructor refuses.
     pub fn from_json(text: &str) -> Result<Self> {
         let doc: Value = serde_json::from_str(text)
             .map_err(|e| Error::Data(format!("not a JSON document: {e}")))?;
@@ -93,6 +115,37 @@ impl CountDist {
         }
         json::format_version(top, FORMAT_VERSION)?;
         from_body(top)
+    }
+}
+
+/// The document of a count, whatever its depth.
+fn document(c: &CountDist) -> String {
+    let mut doc = Map::new();
+    doc.insert("format".into(), json!(FORMAT));
+    doc.insert("format_version".into(), json!(FORMAT_VERSION));
+    for (k, v) in body(c) {
+        doc.insert(k, v);
+    }
+    serde_json::to_string(&Value::Object(doc)).expect("a JSON value serializes")
+}
+
+/// The levels of JSON the document of `c` nests: one for each count on the
+/// chain from `c` to the innermost, and one more for the `mixing` object of
+/// a mixed Poisson count or the `probs` list of an empirical count.
+fn levels(c: &CountDist) -> usize {
+    let mut c = c;
+    let mut n = 1;
+    loop {
+        c = match c {
+            CountDist::ZeroModified(x) => x.base(),
+            CountDist::CompoundPoisson(x) => x.secondary(),
+            CountDist::MixedPoisson(_) | CountDist::Empirical(_) => return n + 1,
+            CountDist::Poisson(_)
+            | CountDist::NegativeBinomial(_)
+            | CountDist::Binomial(_)
+            | CountDist::Logarithmic(_) => return n,
+        };
+        n += 1;
     }
 }
 
@@ -312,10 +365,10 @@ mod tests {
     }
 
     fn assert_exact(d: &CountDist) {
-        let text = d.to_json();
+        let text = d.to_json().unwrap();
         let back = CountDist::from_json(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
         assert_eq!(&back, d, "{text}");
-        assert_eq!(back.to_json(), text);
+        assert_eq!(back.to_json().unwrap(), text);
         for k in [0, 1, 2, 10] {
             assert_eq!(back.pmf(k).to_bits(), d.pmf(k).to_bits(), "{text} at {k}");
         }
@@ -326,6 +379,61 @@ mod tests {
     fn every_variant_and_nesting_round_trips_exactly() {
         for d in every() {
             assert_exact(&d);
+        }
+    }
+
+    /// `counts` counts on a chain: `innermost` under `counts - 1`
+    /// zero-modified counts, the third from the outside a compound Poisson
+    /// count instead.
+    fn chain(counts: usize, innermost: CountDist) -> CountDist {
+        let mut d = innermost;
+        for k in (1..counts).rev() {
+            d = if k == 3 {
+                CountDist::CompoundPoisson(Box::new(CompoundPoisson::new(0.5, d).unwrap()))
+            } else {
+                CountDist::ZeroModified(Box::new(ZeroModified::new(d, 0.3).unwrap()))
+            };
+        }
+        d
+    }
+
+    #[test]
+    fn a_chain_is_saved_to_the_depth_the_reader_takes() {
+        let empirical = CountDist::Empirical(EmpiricalCount::new(vec![0.5, 0.25, 0.25]).unwrap());
+        let mixed = CountDist::MixedPoisson(
+            MixedPoisson::new(10.0, Mixing::Gamma { cv: 0.5 }, 0.0).unwrap(),
+        );
+        // The innermost count and the longest chain it is saved under: a
+        // mixing or a list of probabilities takes a level of its own.
+        for (innermost, longest) in [
+            (pois(2.0), MAX_LEVELS),
+            (
+                CountDist::Logarithmic(Logarithmic::new(0.4).unwrap()),
+                MAX_LEVELS,
+            ),
+            (empirical, MAX_LEVELS - 1),
+            (mixed, MAX_LEVELS - 1),
+        ] {
+            // The longest chain the reader takes round trips.
+            let d = chain(longest, innermost.clone());
+            assert_eq!(levels(&d), MAX_LEVELS);
+            let text = d.to_json().unwrap();
+            let back = CountDist::from_json(&text).unwrap_or_else(|e| panic!("{longest}: {e}"));
+            assert_eq!(back, d);
+            assert_eq!(back.to_json().unwrap(), text);
+            assert_eq!(back.pmf(2).to_bits(), d.pmf(2).to_bits());
+            // One count more: the constructors build it, the reader refuses
+            // its text, and so the writer refuses to write it.
+            for counts in [longest + 1, 300] {
+                let deep = chain(counts, innermost.clone());
+                let text = document(&deep);
+                let e = CountDist::from_json(&text).unwrap_err().to_string();
+                assert!(e.contains("recursion limit"), "{counts} counts: {e}");
+                let e = deep.to_json().unwrap_err().to_string();
+                let nests = counts + levels(&innermost) - 1;
+                assert!(e.contains(&format!("{nests} levels")), "{e}");
+                assert!(e.contains("at most 127 levels"), "{e}");
+            }
         }
     }
 
@@ -353,7 +461,7 @@ mod tests {
         let d = CountDist::MixedPoisson(
             MixedPoisson::new(10.0, Mixing::sichel_ig(0.4, 0.2), 0.0).unwrap(),
         );
-        assert!(d.to_json().contains("\"sichel_skewness\""));
+        assert!(d.to_json().unwrap().contains("\"sichel_skewness\""));
     }
 
     #[test]
@@ -369,7 +477,7 @@ mod tests {
         let by_count: Vec<f64> = [3.0, 3.0, 3.0, 1.0].iter().map(|c| c / 10.0).collect();
         let e = EmpiricalCount::new(by_count).unwrap();
         assert_exact(&CountDist::Empirical(e.clone()));
-        let text = CountDist::Empirical(e.clone()).to_json();
+        let text = CountDist::Empirical(e.clone()).to_json().unwrap();
         let back = CountDist::from_json(&text).unwrap();
         assert_eq!(back, CountDist::Empirical(e));
     }
@@ -415,7 +523,7 @@ mod tests {
                 let scaled: Vec<f64> = raw.iter().map(|w| w / total).collect();
                 let e = EmpiricalCount::new(scaled).unwrap();
                 let d = CountDist::Empirical(e);
-                let back = CountDist::from_json(&d.to_json()).unwrap();
+                let back = CountDist::from_json(&d.to_json().unwrap()).unwrap();
                 assert_eq!(back, d, "a table of {n}");
             }
         }
@@ -435,7 +543,7 @@ mod tests {
         );
         let back = CountDist::from_json(&text).unwrap();
         assert_eq!(back, plain);
-        assert_eq!(back.to_json(), plain.to_json());
+        assert_eq!(back.to_json().unwrap(), plain.to_json().unwrap());
         let mixed = CountDist::MixedPoisson(
             MixedPoisson::new(5.0, Mixing::Gamma { cv: 0.5 }, 0.0).unwrap(),
         );
@@ -444,7 +552,7 @@ mod tests {
         );
         let back = CountDist::from_json(&text).unwrap();
         assert_eq!(back, mixed);
-        assert_eq!(back.to_json(), mixed.to_json());
+        assert_eq!(back.to_json().unwrap(), mixed.to_json().unwrap());
         // The severity reader has the same rule.
         let severity = r#"{"format": "risk_rs.distribution", "format_version": 1, "family": "lognormal", "meanlog": 7, "sdlog": 0.5, "note": 1}"#;
         let plain = r#"{"format": "risk_rs.distribution", "format_version": 1, "family": "lognormal", "meanlog": 7, "sdlog": 0.5}"#;

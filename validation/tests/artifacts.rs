@@ -38,8 +38,7 @@ use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
 };
 use prospicio_prob::{
-    Counting, Dist, Distribution, Gamma, Lognormal, Mixture, NegativeBinomial, Pareto,
-    SeverityDist,
+    Counting, Dist, Distribution, Gamma, Lognormal, Mixture, NegativeBinomial, Pareto, SeverityDist,
 };
 use serde_json::Value;
 
@@ -564,7 +563,7 @@ fn every_frozen_count_loads_as_it_was_written() {
         for k in [0, 1, 2, 10] {
             assert_eq!(n.pmf(k).to_bits(), built.pmf(k).to_bits(), "{file} at {k}");
         }
-        same_document(&file, &text, &n.to_json());
+        same_document(&file, &text, &n.to_json().unwrap());
     }
 }
 
@@ -667,7 +666,7 @@ fn write_missing_artifacts() {
     for (name, n) in counts() {
         write(
             format!("count_distribution_v1_{name}.json"),
-            n.to_json(),
+            n.to_json().unwrap(),
             1,
         );
     }
