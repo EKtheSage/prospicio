@@ -12639,7 +12639,7 @@ class DealBook:
         ``upper``) finds it, so leaving those simulations out does not bias
         the IRR statistics downwards.
         """
-    def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
+    def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
         """
         The book's statistics of ``item`` and, for each deal, its
         contribution at the book's ranks and its marginal effect (the book
@@ -12647,7 +12647,17 @@ class DealBook:
         ``"contribution"`` and ``"marginal"`` (each deal's cells by name).
         ``tail="lower"`` reads low values as the risk, as for a margin.
         ``percentiles`` and the keywords set the grid as ``statistics``
-        does.
+        does. With ``var_excess_levels`` or ``tvar_excess_levels``, a deal's
+        ``"Percentile <q> - Mean"`` or ``"TVaR <q> - Mean"`` is its reading
+        at the book's rank less its own mean, so the deals add up to the
+        book read at the same ranks less its mean. That is the book's own
+        cell where the grid's method selects the same simulations (the
+        exact TVaR at a level ``p`` with ``(1 - p) n`` whole, a percentile
+        where the index nearest to ``p (n - 1)`` is the one the quantile
+        method reads), and in general not under ``"linear"``. Under
+        ``tail="lower"`` a cell is still the lower-tail reading less the
+        mean: at or below 0 for the book's exact TVaR, of either sign for a
+        percentile's cell or a deal's.
         
         >>> from prospicio.pricing import DealBook, DealRun
         >>> a = DealRun("a", [10.0] * 4, [1.0, 2.0, 3.0, 9.0])
@@ -12655,6 +12665,12 @@ class DealBook:
         >>> d = DealBook([a, b]).distribution("loss", [], tvar_levels=[50.0])
         >>> d["total"]["TVaR 50"], d["contribution"]["a"]["TVaR 50"]
         (8.5, 6.0)
+        >>> d = DealBook([a, b]).distribution("loss", [], tvar_levels=[],
+        ...                                   tvar_excess_levels=[50.0])
+        >>> d["total"]["Mean"], d["total"]["TVaR 50 - Mean"]
+        (6.25, 2.25)
+        >>> d["contribution"]["a"]["TVaR 50 - Mean"], d["contribution"]["b"]["TVaR 50 - Mean"]
+        (2.25, 0.0)
         """
     @staticmethod
     def from_json(text: str) -> DealBook:
@@ -37055,9 +37071,45 @@ class PredictiveDistribution:
         ValueError
             If ``p`` is outside ``[0, 1]``.
         """
+    def tvar_excess(self, /, p: float) -> float:
+        """
+        The excess of the total's tail value at risk at level ``p`` over
+        its mean, ``tvar(p) - mean()``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
     def var(self, /, p: float) -> float:
         """
         Value at risk of the total at level ``p``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
+    def var_excess(self, /, p: float) -> float:
+        """
+        The excess of the total's value at risk at level ``p`` over its
+        mean, ``var(p) - mean()``.
         
         Parameters
         ----------
@@ -39220,6 +39272,33 @@ class Sampled:
         >>> years.tvar(0.75, method="whole_years")
         9.5
         """
+    def tvar_excess(self, /, p: float, method: str = "exact") -> float:
+        """
+        The excess of the tail value at risk at level ``p`` over the mean,
+        ``tvar(p, method) - mean()``.
+        
+        Parameters
+        ----------
+        p : float
+        method : str, default "exact"
+            As ``tvar``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Sampled
+        >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+        >>> s.tvar(0.5), s.tvar_excess(0.5)
+        (6.5, 2.5)
+        """
     def var(self, /, p: float, method: str = "inverted_cdf") -> float:
         """
         Value at risk at level ``p``.
@@ -39242,6 +39321,37 @@ class Sampled:
         ------
         ValueError
             If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+        """
+    def var_excess(self, /, p: float, method: str = "inverted_cdf") -> float:
+        """
+        The excess of the value at risk at level ``p`` over the mean,
+        ``var(p, method) - mean()``: a capital measure such as the 99.5th
+        percentile less the expected loss. It is negative when the quantile
+        is below the mean.
+        
+        Parameters
+        ----------
+        p : float
+        method : str, default "inverted_cdf"
+            As ``var``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Sampled
+        >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+        >>> s.mean(), s.var(0.75), s.var_excess(0.75)
+        (4.0, 3.0, -1.0)
+        >>> s.var_excess(0.5, method="linear")
+        -1.5
         """
     def variance(self, /) -> float:
         """
@@ -46677,7 +46787,7 @@ def bootstrap_rows(n: int, seed: int, stream: int = 0) -> list[int]:
     [4, 0, 2, 6, 1, 1, 0, 5]
     """
 
-def bootstrap_se(dist: Any, percentiles: Sequence[float], *, replicates: int = 200, seed: int = 0, hold_fixed: Any |None = None, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
+def bootstrap_se(dist: Any, percentiles: Sequence[float], *, replicates: int = 200, seed: int = 0, hold_fixed: Any |None = None, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
     """
     Bootstrap standard errors of every statistic ``statistics`` reports.
     
@@ -46709,7 +46819,7 @@ def bootstrap_se(dist: Any, percentiles: Sequence[float], *, replicates: int = 2
         The fixed part of each column: a list for a list, a dict with the
         same keys for a dict, a predictive distribution with the same
         components for one.
-    tvar_levels, sd_multiples, quantile, tvar
+    tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar
         As for ``statistics``.
     
     Returns
@@ -47148,7 +47258,7 @@ def classical_premium(principle: str, dist: Any, loading: float, q: float = 2.0)
     6.0
     """
 
-def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, rule: str = "round_half_even") -> dict:
+def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, rule: str = "round_half_even") -> dict:
     """
     Each item read at a driver's mean, percentiles and TVaRs: the item's
     value on the simulation the driver's statistic selects, as a results
@@ -47160,7 +47270,10 @@ def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar
     ``"Mean"`` is the item on the first ``o[i]`` whose driver is at or above
     the driver's mean, ``"Percentile <q>"`` the item on ``o[i]`` with ``i``
     from ``h`` by ``rule``, and ``"TVaR <q>"`` the item's mean over
-    ``o[ceil(h):]`` whatever the rule.
+    ``o[ceil(h):]`` whatever the rule. ``"Percentile <q> - Mean"`` and
+    ``"TVaR <q> - Mean"`` (``var_excess_levels`` and ``tvar_excess_levels``)
+    are those readings less this table's ``"Mean"``, the item at the
+    driver's mean and not the item's own mean.
     
     Parameters
     ----------
@@ -47173,6 +47286,9 @@ def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar
         In percent, in ``[0, 100]``.
     tvar_levels : list of float, optional
         In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
+    var_excess_levels, tvar_excess_levels : list of float, optional
+        The levels, in percent, of the percentiles and of the TVaRs
+        reported less the table's mean; none by default.
     rule : str
         ``"round_half_even"`` (the default: halves to the even index, as
         Python's and numpy's ``round``), ``"floor"`` or ``"ceil"``.
@@ -47198,6 +47314,10 @@ def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar
     ...                    tvar_levels=[62.5])
     >>> co["margin"]["Percentile 62.5"], round(co["margin"]["TVaR 62.5"], 12)
     (0.2, 0.05)
+    >>> co = co_statistics({"margin": [0.3, 0.0, 0.4, 0.2, 0.1]}, ulr, [],
+    ...                    tvar_levels=[], var_excess_levels=[100])
+    >>> co["margin"]
+    {'Mean': 0.2, 'Percentile 100 - Mean': -0.2}
     """
 
 def compound_moments(frequency: Any, severity: Any) -> CompoundMoments:
@@ -52267,7 +52387,7 @@ def stacking_weights(lpd: Sequence[Sequence[float]]) -> list[float]:
     [0.5, 0.5]
     """
 
-def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
+def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
     """
     A results table's statistics in one call, under stated conventions.
     
@@ -52277,6 +52397,14 @@ def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence
     each percentile, ``"TVaR <q>"`` for each TVaR level and ``"Mean + <k>
     SD"``, ``"Mean - <k> SD"`` for each multiple, with levels in percent as
     given, so the names are stable keys to join on.
+    
+    The excess of a percentile or of a TVaR over the mean (the 99.5th
+    percentile less the expected loss, say) is a cell too:
+    ``"Percentile <q> - Mean"`` for each of ``var_excess_levels``, after the
+    percentiles, and ``"TVaR <q> - Mean"`` for each of
+    ``tvar_excess_levels``, after the TVaRs, read under ``quantile`` and
+    ``tvar`` as ``Sampled.var_excess`` and ``Sampled.tvar_excess`` read
+    them.
     
     Parameters
     ----------
@@ -52288,6 +52416,12 @@ def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence
         In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
     sd_multiples : list of float, optional
         By default 1, 2 and 3.
+    var_excess_levels : list of float, optional
+        The levels, in percent, of the percentiles reported less the mean;
+        none by default. They need not be among ``percentiles``.
+    tvar_excess_levels : list of float, optional
+        The levels, in percent, of the TVaRs reported less the mean; none
+        by default. They need not be among ``tvar_levels``.
     quantile : str
         ``"inverted_cdf"`` (the default, ``Sampled.var``'s), ``"linear"``
         (numpy's default, R ``type = 7``) or ``"kth_largest"`` (the ``k``-th
@@ -52318,6 +52452,10 @@ def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence
     ...                 quantile="linear", tvar="linear")
     >>> st["Percentile 50"], st["TVaR 50"]
     (2.5, 3.25)
+    >>> st = statistics([1.0, 2.0, 3.0, 10.0], [75], tvar_levels=[50],
+    ...                 var_excess_levels=[75], tvar_excess_levels=[50])
+    >>> st["Mean"], st["Percentile 75 - Mean"], st["TVaR 50 - Mean"]
+    (4.0, -1.0, 2.5)
     """
 
 def target_encode(values: Sequence[str], y: Sequence[float], expected: Sequence[float], splits: Sequence[tuple[Sequence[int], Sequence[int]]], k: float, exposure: Sequence[float] |None = None) -> tuple[list[float], TargetEncoding]:

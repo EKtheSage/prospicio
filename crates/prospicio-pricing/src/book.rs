@@ -339,7 +339,12 @@ pub enum Tail {
     /// Low values are the risk, as for a margin: the grid reads the item's
     /// negative and the values are turned back, so `"Percentile 99"` is the
     /// value the item falls below with probability 1% and `"TVaR 99"` the
-    /// mean of the lowest 1%.
+    /// mean of the lowest 1%. An excess over the mean
+    /// (`"Percentile 99 - Mean"`, `"TVaR 99 - Mean"`) is turned back with
+    /// them: it is still that cell less `"Mean"`. Under the exact TVaR the
+    /// book's `"TVaR 99 - Mean"` is the shortfall of the low tail below the
+    /// mean as a number at or below 0; a percentile's cell and a deal's
+    /// cell can have either sign.
     Lower,
 }
 
@@ -351,7 +356,14 @@ pub struct DealContribution {
     /// The deal's item at the book's ranks ([`StatisticsGrid::co_statistics`]):
     /// its own mean (not its value at the book's mean), its value in the simulation at each percentile of the
     /// book's total, and its mean over each TVaR's tail of the book. Over
-    /// the deals these add up to the book's total.
+    /// the deals these add up to the book's total. An excess over the mean
+    /// (`"Percentile <q> - Mean"`, `"TVaR <q> - Mean"`) is that reading
+    /// less the deal's own mean, so the excesses add up to the book read at
+    /// the same ranks less its mean. That is the book's own cell where the
+    /// grid's method selects the same simulations as the ranks do: the
+    /// exact TVaR at a level `p` with `(1 - p) n` whole, a percentile
+    /// where the index nearest to `p (n - 1)` is the one the quantile
+    /// method reads. Under a linear method it is not in general.
     pub contribution: Statistics,
     /// The book's statistic less the book's without this deal, for the same
     /// cells. They need not add up to the book's.
@@ -366,7 +378,8 @@ pub struct Distribution {
     /// The book's statistics of the item, every cell of the grid.
     pub total: Statistics,
     /// Each deal's contribution and marginal effect, on the cells `"Mean"`,
-    /// `"Percentile <q>"` and `"TVaR <q>"`.
+    /// `"Percentile <q>"`, `"Percentile <q> - Mean"`, `"TVaR <q>"` and
+    /// `"TVaR <q> - Mean"`.
     pub deals: Vec<DealContribution>,
 }
 
@@ -787,8 +800,17 @@ impl DealBook {
             .zip(co)
             .map(|((d, x), mut c)| {
                 // The deal's own mean, not its value at the book's mean, so
-                // that the means add up too.
-                c.values[0] = x.iter().sum::<f64>() / x.len() as f64;
+                // that the means add up too. An excess over the mean was
+                // read less the value at the book's mean: it moves by the
+                // same amount, to stay its cell less "Mean".
+                let own = x.iter().sum::<f64>() / x.len() as f64;
+                let shift = c.values[0] - own;
+                c.values[0] = own;
+                for (name, v) in c.names.iter().zip(&mut c.values) {
+                    if name.ends_with(" - Mean") {
+                        *v += shift;
+                    }
+                }
                 let without: Vec<f64> = total.iter().zip(x).map(|(t, v)| t - v).collect();
                 let rest = of(&without)?;
                 let marginal = Statistics {
@@ -1160,7 +1182,10 @@ fn flip_statistics(s: Statistics, sign: f64) -> Statistics {
     }
     // The grid read the item's negative: every value turns back but the
     // spreads, the negative's minimum is the item's maximum, and its
-    // mean + k SD the item's mean - k SD.
+    // mean + k SD the item's mean - k SD. An excess over the mean
+    // ("Percentile q - Mean", "TVaR q - Mean") turns back as the two cells
+    // it is the difference of do, and keeps its name: it is the negative of
+    // the excess read on the item's negative.
     let names = s
         .names
         .iter()
@@ -1203,6 +1228,9 @@ fn pd(
         Provenance::new("prospicio_pricing::book").param("table", what),
     )
 }
+
+#[cfg(test)]
+mod excess_tests;
 
 #[cfg(test)]
 mod tests {

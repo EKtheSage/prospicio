@@ -294,17 +294,22 @@ pub(crate) fn tvar_method(name: &str) -> Result<TvarMethod> {
 
 /// A statistics table of draws: `names` and `values`, levels in percent.
 #[extendr]
+#[allow(clippy::too_many_arguments)]
 fn statistics_rust(
     draws: &[f64],
     percentiles: &[f64],
     tvar_levels: &[f64],
     sd_multiples: &[f64],
+    var_excess_levels: &[f64],
+    tvar_excess_levels: &[f64],
     quantile: &str,
     tvar: &str,
 ) -> Result<List> {
     let grid = StatisticsGrid::new(percentiles.to_vec())
         .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
         .and_then(|g| g.sd_multiples(sd_multiples.to_vec()))
+        .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+        .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
         .map_err(to_r)?
         .quantile_method(quantile_method(quantile)?)
         .tvar_method(tvar_method(tvar)?);
@@ -326,6 +331,8 @@ fn bootstrap_se_rust(
     percentiles: &[f64],
     tvar_levels: &[f64],
     sd_multiples: &[f64],
+    var_excess_levels: &[f64],
+    tvar_excess_levels: &[f64],
     quantile: &str,
     tvar: &str,
     replicates: f64,
@@ -334,6 +341,8 @@ fn bootstrap_se_rust(
     let grid = StatisticsGrid::new(percentiles.to_vec())
         .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
         .and_then(|g| g.sd_multiples(sd_multiples.to_vec()))
+        .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+        .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
         .map_err(to_r)?
         .quantile_method(quantile_method(quantile)?)
         .tvar_method(tvar_method(tvar)?);
@@ -371,13 +380,16 @@ fn bootstrap_se_rust(
 }
 
 /// Items (an `n × k` matrix, column-major) read at the driver's mean,
-/// percentiles and TVaRs: `names` and `values`, item by item.
+/// percentiles and TVaRs, and their excesses over that mean: `names` and
+/// `values`, item by item.
 #[extendr]
 fn co_statistics_rust(
     driver: &[f64],
     items: &[f64],
     percentiles: &[f64],
     tvar_levels: &[f64],
+    var_excess_levels: &[f64],
+    tvar_excess_levels: &[f64],
     rule: &str,
 ) -> Result<List> {
     use prospicio_prob::statistics::IndexRule;
@@ -399,6 +411,8 @@ fn co_statistics_rust(
     }
     let grid = StatisticsGrid::new(percentiles.to_vec())
         .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
+        .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+        .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
         .map_err(to_r)?;
     let columns: Vec<&[f64]> = items.chunks(n).collect();
     let stats = grid.co_statistics(driver, &columns, rule).map_err(to_r)?;

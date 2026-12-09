@@ -446,7 +446,17 @@ impl PyDealBook {
     /// ``"contribution"`` and ``"marginal"`` (each deal's cells by name).
     /// ``tail="lower"`` reads low values as the risk, as for a margin.
     /// ``percentiles`` and the keywords set the grid as ``statistics``
-    /// does.
+    /// does. With ``var_excess_levels`` or ``tvar_excess_levels``, a deal's
+    /// ``"Percentile <q> - Mean"`` or ``"TVaR <q> - Mean"`` is its reading
+    /// at the book's rank less its own mean, so the deals add up to the
+    /// book read at the same ranks less its mean. That is the book's own
+    /// cell where the grid's method selects the same simulations (the
+    /// exact TVaR at a level ``p`` with ``(1 - p) n`` whole, a percentile
+    /// where the index nearest to ``p (n - 1)`` is the one the quantile
+    /// method reads), and in general not under ``"linear"``. Under
+    /// ``tail="lower"`` a cell is still the lower-tail reading less the
+    /// mean: at or below 0 for the book's exact TVaR, of either sign for a
+    /// percentile's cell or a deal's.
     ///
     /// >>> from prospicio.pricing import DealBook, DealRun
     /// >>> a = DealRun("a", [10.0] * 4, [1.0, 2.0, 3.0, 9.0])
@@ -454,7 +464,13 @@ impl PyDealBook {
     /// >>> d = DealBook([a, b]).distribution("loss", [], tvar_levels=[50.0])
     /// >>> d["total"]["TVaR 50"], d["contribution"]["a"]["TVaR 50"]
     /// (8.5, 6.0)
-    #[pyo3(signature = (item, percentiles, *, tvar_levels = None, sd_multiples = None, quantile = "inverted_cdf", tvar = "exact", tail = "upper"))]
+    /// >>> d = DealBook([a, b]).distribution("loss", [], tvar_levels=[],
+    /// ...                                   tvar_excess_levels=[50.0])
+    /// >>> d["total"]["Mean"], d["total"]["TVaR 50 - Mean"]
+    /// (6.25, 2.25)
+    /// >>> d["contribution"]["a"]["TVaR 50 - Mean"], d["contribution"]["b"]["TVaR 50 - Mean"]
+    /// (2.25, 0.0)
+    #[pyo3(signature = (item, percentiles, *, tvar_levels = None, sd_multiples = None, var_excess_levels = None, tvar_excess_levels = None, quantile = "inverted_cdf", tvar = "exact", tail = "upper"))]
     #[allow(clippy::too_many_arguments)]
     fn distribution<'py>(
         &self,
@@ -463,6 +479,8 @@ impl PyDealBook {
         percentiles: Vec<f64>,
         tvar_levels: Option<Vec<f64>>,
         sd_multiples: Option<Vec<f64>>,
+        var_excess_levels: Option<Vec<f64>>,
+        tvar_excess_levels: Option<Vec<f64>>,
         quantile: &str,
         tvar: &str,
         tail: &str,
@@ -477,6 +495,7 @@ impl PyDealBook {
         if let Some(k) = sd_multiples {
             grid = grid.sd_multiples(k).map_err(to_py)?;
         }
+        let grid = crate::risk::excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
         let tail = match tail {
             "upper" => Tail::Upper,
             "lower" => Tail::Lower,

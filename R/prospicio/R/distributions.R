@@ -553,6 +553,36 @@ VaR <- S7::new_generic("VaR", "dist", function(dist, p, ...) S7::S7_dispatch())
 #' @export
 TVaR <- S7::new_generic("TVaR", "dist", function(dist, p, ...) S7::S7_dispatch())
 
+#' Excess of a quantile or of a TVaR over the mean
+#'
+#' `var_excess(dist, p)` is `VaR(dist, p) - mean(dist)`, the capital measure
+#' "the 99.5th percentile less the expected loss", and `tvar_excess(dist, p)`
+#' is `TVaR(dist, p) - mean(dist)`. `var_excess()` is negative where the
+#' quantile is below the mean. For a [predictive_distribution] both describe
+#' the total over all components. [statistics()] reports the same measures
+#' as the cells `"Percentile <q> - Mean"` and `"TVaR <q> - Mean"`.
+#'
+#' @param dist A [sampled] or a [predictive_distribution].
+#' @param p Probabilities in `[0, 1]`.
+#' @param ... For a [sampled], `method`: `"inverted_cdf"`, `"linear"` or
+#'   `"kth_largest"` for `var_excess()`, `"exact"`, `"linear"` or
+#'   `"whole_years"` for `tvar_excess()`, as [VaR()] and [TVaR()]. Otherwise
+#'   unused.
+#' @returns Numeric vector the length of `p`.
+#' @seealso [VaR()], [TVaR()], [statistics()].
+#' @export
+#' @examples
+#' s <- sampled(c(1, 2, 3, 10))
+#' var_excess(s, 0.75) == VaR(s, 0.75) - mean(s)
+#' var_excess(s, c(0.5, 0.75, 1))
+#' tvar_excess(s, 0.5)
+#' var_excess(s, 0.5, method = "linear")
+var_excess <- S7::new_generic("var_excess", "dist", function(dist, p, ...) S7::S7_dispatch())
+
+#' @rdname var_excess
+#' @export
+tvar_excess <- S7::new_generic("tvar_excess", "dist", function(dist, p, ...) S7::S7_dispatch())
+
 #' Window TVaR, the mean between two probability levels
 #'
 #' The mean of a distribution between its levels `p_low` and `p_high`, a band
@@ -736,6 +766,12 @@ S7::method(VaR, sampled) <- function(dist, p, method = "inverted_cdf", ...) {
 S7::method(TVaR, sampled) <- function(dist, p, method = "exact", ...) {
   rust_result(dist@ptr$tvar(as.double(p), as.character(method)), S7::S7_generic_call())
 }
+S7::method(var_excess, sampled) <- function(dist, p, method = "inverted_cdf", ...) {
+  rust_result(dist@ptr$var_excess(as.double(p), as.character(method)), S7::S7_generic_call())
+}
+S7::method(tvar_excess, sampled) <- function(dist, p, method = "exact", ...) {
+  rust_result(dist@ptr$tvar_excess(as.double(p), as.character(method)), S7::S7_generic_call())
+}
 S7::method(window_tvar, sampled) <- function(dist, p_low, p_high, method = "exact", ...) {
   rust_result(dist@ptr$window_tvar(as.double(p_low), as.double(p_high), as.character(method)),
               S7::S7_generic_call())
@@ -874,6 +910,12 @@ S7::method(VaR, predictive_distribution) <- function(dist, p, ...) {
 }
 S7::method(TVaR, predictive_distribution) <- function(dist, p, ...) {
   rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
+}
+S7::method(var_excess, predictive_distribution) <- function(dist, p, ...) {
+  rust_result(dist@ptr$var_excess(as.double(p)), S7::S7_generic_call())
+}
+S7::method(tvar_excess, predictive_distribution) <- function(dist, p, ...) {
+  rust_result(dist@ptr$tvar_excess(as.double(p)), S7::S7_generic_call())
 }
 S7::method(print, predictive_distribution) <- function(x, ...) {
   cat(sprintf("<predictive_distribution> dims = %s, %d simulations x %d components\n",

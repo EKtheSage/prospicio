@@ -102,6 +102,7 @@ reference:
       - draws
       - severity
       - risk_measures
+      - var_excess
       - window_tvar
       - statistics
       - bootstrap_se
