@@ -2149,6 +2149,131 @@ pub(crate) fn nearest_correlation<'py>(
     Ok(out)
 }
 
+/// The correlation matrix between the members of classes, from a matrix
+/// between the classes and the correlation between two members of one
+/// class.
+///
+/// Entry ``(i, j)`` of the result is 1 on the diagonal, ``within[c]`` for
+/// two different members of the same class ``c``, and ``classes[c][d]`` for
+/// members of the different classes ``c`` and ``d``. A class may have no
+/// member; its row of ``classes`` and its value of ``within`` are then not
+/// used, and neither is the value of ``within`` for a class with one
+/// member.
+///
+/// Whether the result is positive definite is reported and is not an error,
+/// so a matrix that is not can be passed to ``nearest_correlation`` on
+/// purpose. Its eigenvalues are ``1 - within[c]``, ``n_c - 1`` times for
+/// each class of ``n_c`` members, and those of the reduced matrix ``B``
+/// over the classes that have members, with
+/// ``B[c][c] = 1 + (n_c - 1) * within[c]`` and
+/// ``B[c][d] = sqrt(n_c * n_d) * classes[c][d]``. So it is positive
+/// definite exactly when ``within[c] < 1`` for every class with two or more
+/// members and ``B`` is positive definite. The flag is decided from that
+/// rule, so within rounding of the boundary a copula's own factorisation of
+/// the matrix can decide the other way.
+///
+/// Parameters
+/// ----------
+/// classes : list of list of float
+///     The correlation matrix between the classes, as rows or a 2-d array:
+///     exactly symmetric, with a diagonal of exactly 1 and entries in
+///     ``[-1, 1]``. It need not be positive definite.
+/// class_of : list of int
+///     The class of each member, in member order: an index into ``classes``
+///     that counts from zero.
+/// within : float or list of float
+///     The correlation between two members of one class, in ``[-1, 1]``:
+///     one value for every class, or one value per class.
+///
+/// Returns
+/// -------
+/// dict
+///     ``matrix`` (a 2-d array with one row per member: exactly symmetric,
+///     a diagonal of exactly 1), ``is_positive_definite`` and ``defect``:
+///     ``None`` when the matrix is positive definite, else the first of
+///     three reasons that applies, in words. A class with two or more
+///     members has a within-class correlation of 1; a within-class
+///     correlation is at or below ``-1 / (n - 1)`` for its class of ``n``
+///     members; or the correlations between classes are too strong for
+///     those within them, or for one another (the reduced matrix is not
+///     positive definite).
+///
+/// Raises
+/// ------
+/// ValueError
+///     If ``classes`` is not square, is empty, has an entry that is not
+///     finite or not in ``[-1, 1]``, a diagonal that is not 1 or is not
+///     symmetric; if ``within`` is a sequence that does not hold one value
+///     per class, or a value of it is not finite or not in ``[-1, 1]``; if
+///     ``class_of`` is empty or holds an index below zero or at or above
+///     the number of classes.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import GaussianCopula, expand_correlation, nearest_correlation
+/// >>> classes = [[1.0, 0.3], [0.3, 1.0]]
+/// >>> expanded = expand_correlation(classes, [0, 0, 1], 0.5)
+/// >>> expanded["matrix"].tolist()
+/// [[1.0, 0.5, 0.3], [0.5, 1.0, 0.3], [0.3, 0.3, 1.0]]
+/// >>> expanded["is_positive_definite"], expanded["defect"]
+/// (True, None)
+/// >>> GaussianCopula(expanded["matrix"]).dim
+/// 3
+///
+/// Two classes of two members, with 0.1 within a class and 0.9 between the
+/// classes, is not a correlation matrix. It is returned all the same, and
+/// can be repaired:
+///
+/// >>> bad = expand_correlation([[1.0, 0.9], [0.9, 1.0]], [0, 0, 1, 1], [0.1, 0.1])
+/// >>> bad["is_positive_definite"], "reduced matrix" in bad["defect"]
+/// (False, True)
+/// >>> GaussianCopula(nearest_correlation(bad["matrix"])["matrix"]).dim
+/// 4
+#[pyfunction]
+#[pyo3(signature = (classes, class_of, within))]
+pub(crate) fn expand_correlation<'py>(
+    py: Python<'py>,
+    classes: Vec<Vec<f64>>,
+    class_of: Vec<i64>,
+    within: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let k = classes.len();
+    if classes.iter().any(|row| row.len() != k) {
+        return Err(PyValueError::new_err("classes must be square"));
+    }
+    let flat: Vec<f64> = classes.into_iter().flatten().collect();
+    // A sequence holds one value per class; a number is the value of every
+    // class. The sequence is tried first: a numpy array of one value still
+    // converts to a float.
+    let within: Vec<f64> = match within.extract::<Vec<f64>>() {
+        Ok(values) => values,
+        Err(_) => vec![within.extract::<f64>()?; k],
+    };
+    let class_of: Vec<usize> = class_of
+        .into_iter()
+        .map(|c| {
+            usize::try_from(c).map_err(|_| {
+                PyValueError::new_err(format!(
+                    "class_of must hold class indices that count from zero, got {c}"
+                ))
+            })
+        })
+        .collect::<PyResult<_>>()?;
+    let expanded = py
+        .detach(|| prospicio_prob::correlation::expand_correlation(&flat, k, &class_of, &within))
+        .map_err(to_py)?;
+    let n = expanded.dim();
+    let rows: Vec<Vec<f64>> = expanded.matrix().chunks(n).map(<[f64]>::to_vec).collect();
+    let out = PyDict::new(py);
+    out.set_item(
+        "matrix",
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?,
+    )?;
+    out.set_item("is_positive_definite", expanded.is_positive_definite())?;
+    out.set_item("defect", expanded.defect())?;
+    Ok(out)
+}
+
 /// ``n`` draws of uniforms; draw ``i`` uses stream ``i`` of ``seed``.
 fn sample_rows(c: &dyn Copula, n: usize, seed: u64) -> Vec<Vec<f64>> {
     (0..n)

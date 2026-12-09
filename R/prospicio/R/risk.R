@@ -826,6 +826,111 @@ nearest_correlation <- function(matrix, min_eigenvalue = 1e-8, tolerance = 1e-10
   near
 }
 
+#' Expand a correlation matrix between classes to their members
+#'
+#' The correlation matrix between the members of classes, from a matrix
+#' between the classes, the class of each member and the correlation between
+#' two members of one class. Entry `(i, j)` of the result is 1 on the
+#' diagonal, `within` of the class for two different members of one class,
+#' and the entry of `classes` for members of two different classes. A class
+#' may have no member; its row of `classes` and its value of `within` are
+#' then not used, and neither is the value of `within` for a class with one
+#' member.
+#'
+#' Whether the result is positive definite is reported and is not an error,
+#' so a matrix that is not can be passed to [nearest_correlation()] on
+#' purpose. With `n` members in a class and `w` its value of `within`, the
+#' eigenvalues of the result are `1 - w`, `n - 1` times for each class, and
+#' those of the reduced matrix `B` over the classes that have members, which
+#' has `1 + (n - 1) * w` on its diagonal and `sqrt(n_c * n_d) * classes[c, d]`
+#' off it. So the result is positive definite exactly when `w < 1` for every
+#' class with two or more members and `B` is positive definite. The flag is
+#' decided from that rule, so within rounding of the boundary a copula's own
+#' factorisation of the matrix can decide the other way.
+#'
+#' @param classes A square numeric matrix, the correlation matrix between
+#'   the classes: exactly symmetric, with a diagonal of exactly 1 and entries
+#'   in `[-1, 1]`. It need not be positive definite.
+#' @param class_of The class of each member, in member order. A numeric
+#'   vector holds indices into `classes` that count from one. A factor or a
+#'   character vector holds class names, which are matched against the
+#'   dimension names of `classes`: its row names, or its column names when it
+#'   has no row names, and the two must agree when it has both. A factor is
+#'   matched by its labels and never by its integer codes, since the order
+#'   of its levels need not be the order of the matrix. The names of
+#'   `class_of`, when it has them, become the dimension names of the result.
+#' @param within The correlation between two members of one class, in
+#'   `[-1, 1]`: one value for every class, or one value per class in the
+#'   order of `classes`.
+#' @returns A list with `matrix` (one row per member: exactly symmetric, a
+#'   diagonal of exactly 1), `is_positive_definite` and `defect`: `NA` when
+#'   the matrix is positive definite, else the first of three reasons that
+#'   applies, in words. A class with two or more members has a within-class
+#'   correlation of 1; a within-class correlation is at or below
+#'   `-1 / (n - 1)` for its class of `n` members; or the correlations between
+#'   classes are too strong for those within them, or for one another (the
+#'   reduced matrix is not positive definite).
+#' @export
+#' @examples
+#' classes <- matrix(c(1, 0.3,
+#'                     0.3, 1), 2, byrow = TRUE,
+#'                   dimnames = list(c("a", "b"), c("a", "b")))
+#' expanded <- expand_correlation(classes, c(1, 1, 2), 0.5)
+#' expanded$matrix
+#' expanded$is_positive_definite
+#' gaussian_copula(expanded$matrix)
+#' # The classes by name, and one value of within per class.
+#' expand_correlation(classes, c(x = "a", y = "b", z = "a"), c(0.5, 0.2))$matrix
+#' # 0.1 within a class cannot go with 0.9 between the classes: the matrix
+#' # is returned all the same, and can be repaired.
+#' bad <- expand_correlation(matrix(c(1, 0.9, 0.9, 1), 2), c(1, 1, 2, 2), 0.1)
+#' bad$defect
+#' gaussian_copula(nearest_correlation(bad$matrix)$matrix)
+expand_correlation <- function(classes, class_of, within) {
+  a <- as.matrix(classes)
+  if (nrow(a) != ncol(a)) stop("classes must be square", call. = FALSE)
+  k <- nrow(a)
+  if (is.factor(class_of) || is.character(class_of)) {
+    labels <- rownames(a)
+    if (is.null(labels)) {
+      labels <- colnames(a)
+    } else if (!is.null(colnames(a)) && !identical(labels, colnames(a))) {
+      stop("the row names and the column names of classes must agree", call. = FALSE)
+    }
+    if (is.null(labels)) {
+      stop("classes must have dimension names when class_of is a factor or a character vector",
+           call. = FALSE)
+    }
+    if (anyDuplicated(labels)) {
+      stop("the dimension names of classes must be unique", call. = FALSE)
+    }
+    # By label: the levels of a factor need not be in the matrix's order.
+    index <- match(as.character(class_of), labels)
+    if (anyNA(index)) {
+      stop(sprintf("class_of names a class that classes does not have: %s",
+                   as.character(class_of)[is.na(index)][1]), call. = FALSE)
+    }
+  } else if (is.numeric(class_of)) {
+    index <- as.double(class_of)
+    if (anyNA(index) || any(index != floor(index)) || any(index < 1) || any(index > k)) {
+      stop("class_of must hold whole class indices from 1 to the number of classes",
+           call. = FALSE)
+    }
+  } else {
+    stop("class_of must be a numeric vector, a factor or a character vector", call. = FALSE)
+  }
+  w <- as.double(within)
+  if (length(w) == 1L) w <- rep(w, k)
+  # Row by row, as the Rust function reads it; a matrix that is not
+  # symmetric is refused there.
+  expanded <- rust_result(expand_correlation_rust(as.double(t(a)), as.double(k), index - 1, w))
+  n <- length(index)
+  members <- names(class_of)
+  expanded$matrix <- array(expanded$matrix, c(n, n),
+                           if (!is.null(members)) list(members, members))
+  expanded
+}
+
 #' Vine copulas
 #'
 #' A C- or D-vine copula built from bivariate pair copulas (Aas et al.
