@@ -744,7 +744,13 @@ nac_node <- function(theta, leaves = numeric(), children = list()) {
 #' c3 <- archimedean_copula("clayton", 2, dim = 3)
 #' back <- copula_from_json(copula_to_json(c3))
 #' identical(copula_sample(back, 2, seed = 1), copula_sample(c3, 2, seed = 1))
-copula_to_json <- function(copula) rust_result(copula@ptr$to_json())
+copula_to_json <- function(copula) {
+  # The argument hides the class of its name, so the pointer is tested.
+  # Other classes of the package (a tower, a panel, a GLM) have a `to_json`
+  # of their own, which would write their document here.
+  if (!inherits(copula@ptr, "RiskCopula")) stop("expected a copula", call. = FALSE)
+  rust_result(copula@ptr$to_json())
+}
 
 #' @rdname copula_to_json
 #' @export

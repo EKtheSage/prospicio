@@ -70,6 +70,14 @@ expect_error_like(
   "vine copulas have no saved document yet"
 )
 
+# What the writer refuses: anything that is not a copula, also an object
+# with a document of its own (a tower) and a severity or a count.
+tower <- reinsurance_tower(list(xol_layer("5x5", 5e6, 5e6)))
+for (x in list(tower, lognormal(0, 1), poisson_count(2))) {
+  expect_error_like(copula_to_json(x), "expected a copula")
+}
+stopifnot(inherits(try(copula_to_json("not a copula"), silent = TRUE), "try-error"))
+
 # What the reader refuses: malformed JSON, another format, a zero or newer
 # version, an unknown family or generator and parameters out of range.
 good <- copula_to_json(archimedean_copula("clayton", 2, dim = 2))
