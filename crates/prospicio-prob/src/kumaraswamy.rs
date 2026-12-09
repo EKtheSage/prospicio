@@ -133,30 +133,51 @@ impl Kumaraswamy {
             return end(b);
         }
         let (z, y) = self.powers(x);
-        front + (a - 1.0) * self.ln_ratio(x) + (b - 1.0) * ln_complement(z, y)
+        // A factor whose shape is 1 is 1 whatever its base, and is left
+        // out: a base that rounds to zero would make it `0 * -inf`.
+        let power = |shape: f64, ln_base: f64| {
+            if shape == 1.0 {
+                0.0
+            } else {
+                (shape - 1.0) * ln_base
+            }
+        };
+        front + power(a, self.ln_ratio(x)) + power(b, ln_complement(z, y))
     }
 
     /// `ln(x / θ)` for `0 < x < θ`. In the upper half of the support it is
     /// `ln_1p` of the distance to the top over `θ`, a difference that is
     /// exact, where the logarithm of the rounded ratio would keep fewer
-    /// digits the nearer `x` is to `θ`.
+    /// digits the nearer `x` is to `θ`. A ratio below the smallest normal
+    /// number has lost digits or is zero, and the two logarithms are
+    /// taken apart.
     fn ln_ratio(&self, x: f64) -> f64 {
+        let ratio = x / self.scale;
         if x > 0.5 * self.scale {
             ((x - self.scale) / self.scale).ln_1p()
+        } else if ratio < f64::MIN_POSITIVE {
+            x.ln() - self.scale.ln()
         } else {
-            (x / self.scale).ln()
+            ratio.ln()
         }
     }
 
     /// `z = (x / θ)^a` and `1 - z` for `0 < x < θ`, each to its own digits:
     /// where `z` is above a half, `1 - z` is `-exp_m1(a ln(x / θ))`, which
-    /// the difference from 1 would round.
+    /// the difference from 1 would round. Below a half `z` is the power of
+    /// the ratio, or the exponential of its logarithm where the ratio is
+    /// below the smallest normal number ([`Kumaraswamy::ln_ratio`]).
     fn powers(&self, x: f64) -> (f64, f64) {
         let t = self.a * self.ln_ratio(x);
         if t > -std::f64::consts::LN_2 {
             (t.exp(), -t.exp_m1())
         } else {
-            let z = (x / self.scale).powf(self.a);
+            let ratio = x / self.scale;
+            let z = if ratio < f64::MIN_POSITIVE {
+                t.exp()
+            } else {
+                ratio.powf(self.a)
+            };
             (z, 1.0 - z)
         }
     }
@@ -269,7 +290,8 @@ impl Distribution for Kumaraswamy {
 
     /// `θ (1 - (1 - p)^(1/b))^(1/a)`, in logarithms: with
     /// `s = ln_1p(-p) / b`, the logarithm of `1 - z`, it is
-    /// `θ exp(ln(1 - e^s) / a)`.
+    /// `θ exp(ln(1 - e^s) / a)`, with `ln θ` inside the exponential where
+    /// the ratio to the scale is below the smallest normal number.
     fn quantile(&self, p: f64) -> Result<f64> {
         check_probability(p)?;
         if p == 0.0 {
@@ -279,7 +301,13 @@ impl Distribution for Kumaraswamy {
             return Ok(self.scale);
         }
         let s = (-p).ln_1p() / self.b;
-        Ok(self.scale * (ln_one_minus_exp(s) / self.a).exp())
+        let ln_ratio = ln_one_minus_exp(s) / self.a;
+        let ratio = ln_ratio.exp();
+        Ok(if ratio < f64::MIN_POSITIVE {
+            (self.scale.ln() + ln_ratio).exp()
+        } else {
+            self.scale * ratio
+        })
     }
 }
 
@@ -628,6 +656,29 @@ mod tests {
         assert!((d.ln_pdf(0.0) - 0.3f64.ln()).abs() < 1e-14);
         let d = Kumaraswamy::new(3.0, 1.0, 10.0).unwrap();
         assert!((d.ln_pdf(10.0) - 0.3f64.ln()).abs() < 1e-14);
+    }
+
+    #[test]
+    fn a_ratio_to_the_scale_below_the_smallest_number_keeps_its_logarithm() {
+        // `x / θ = 1e-330` rounds to zero. With `a = 1` the density is
+        // `(b / θ) (1 - x / θ)^(b - 1) = 2 / θ` there, and `0 * ln(0)` is
+        // not formed.
+        let (x, scale) = (1e-30f64, 1e300f64);
+        let d = Kumaraswamy::new(1.0, 2.0, scale).unwrap();
+        assert!((d.ln_pdf(x) - (2.0 / scale).ln()).abs() < 1e-12);
+        // With `a = 2`, `f = (2 b / θ) (x / θ)`, the second factor from
+        // the two logarithms.
+        let d = Kumaraswamy::new(2.0, 2.0, scale).unwrap();
+        let want = (4.0 / scale).ln() + x.ln() - scale.ln();
+        assert!((d.ln_pdf(x) / want - 1.0).abs() < 1e-14);
+        // With `a = 1e-3`, `z = (1e-330)^0.001 = 10^-0.33` is far from
+        // zero: `F = 1 - (1 - z)²`, and `Q(F)` returns to `x`.
+        let d = Kumaraswamy::new(1e-3, 2.0, scale).unwrap();
+        let z = 10f64.powf(-0.33);
+        assert!((d.cdf(x) / (z * (2.0 - z)) - 1.0).abs() < 1e-12);
+        assert!((d.survival(x) / (1.0 - z).powi(2) - 1.0).abs() < 1e-12);
+        let back = d.quantile(d.cdf(x)).unwrap();
+        assert!((back / x - 1.0).abs() < 1e-9, "{back}");
     }
 
     #[test]

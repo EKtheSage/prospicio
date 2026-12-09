@@ -22,3 +22,4 @@ Finished items are in [done/probability.md](done/probability.md), which agents r
 - #1343 the excess of a quantile over the mean as a risk measure
 - #1331 the predictive distribution reader refuses `format_version` 0 (the other readers are in the Aggregate and Reserving lanes)
 - #1333 `docs/design/predictive-distribution.md` line 186 describes `input_hash` as the code computes it (the other stale statements are in the JavaScript and Models lanes)
+- [kumaraswamy-fits] the Kumaraswamy as a family of the maximum likelihood fits and of `fit_targets`, its upper bound fixed or estimated (`docs/design/distributions.md`)

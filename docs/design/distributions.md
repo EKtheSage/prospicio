@@ -780,11 +780,12 @@ pub enum Dist {
 - `Custom` is the single "slow path" door the plan describes; code that
   sees it runs single-threaded and records that in diagnostics.
 
-Done: `prospicio_prob::Dist` with the seventeen severity families (`Lognormal`,
-`Pareto`, `PiecewisePareto`, `LogAffinePareto`, `GeneralizedPareto`,
-`Gamma`, `Tweedie`, `Weibull`, `Loglogistic`, `InverseGamma`,
-`InverseGaussian`, `Burr`, `Beta`, `Kumaraswamy`, `Truncated` and `Mixture` each in an
-`Arc`, `Grid`) and `Sampled`. It implements `Distribution` by `match` (no
+Done: `prospicio_prob::Dist` with the twenty-two severity variants
+(`Lognormal`, `Pareto`, `PiecewisePareto`, `LogAffinePareto`,
+`GeneralizedPareto`, `Exponential`, `Gamma`, `Tweedie`, `Weibull`,
+`Loglogistic`, `InverseGamma`, `InverseGaussian`, `Burr`, `Beta`,
+`Kumaraswamy`, `Grid`, `SizeOfLoss`, `Custom`, and `Truncated`, `Affine`,
+`PolicyLimits` and `Mixture` each in an `Arc`) and `Sampled`. It implements `Distribution` by `match` (no
 vtable), names its `family()`, and `as_severity()` gives the `Severity`
 of every variant but `Sampled`, which has no exact layer moments (the
 compile-time absence above becomes a `None` at the boundary). `From` each
