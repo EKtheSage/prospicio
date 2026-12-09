@@ -28,6 +28,16 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "072a48a948929f67730646f918f5bac83ad17248e4ef7b1718b6fb37c673a296"
 
 [[file]]
+path = "artifacts/count_distribution_v1_mixed_poisson.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "1db786b4b170650163720beff52e2a14b9e73f90d86e12c7e793e2456424636d"
+
+[[file]]
+path = "artifacts/count_distribution_v1_zero_modified_compound.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "74d1ad2376136e24ac16f45a584272f4290d992a6fdcb87e83a10fb70ad83e62"
+
+[[file]]
 path = "artifacts/distribution_v1_gamma.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "2823b5b5f1fa54528400408d5fcc3e09ee1751dbce759ac3c502ccb847bbe736"

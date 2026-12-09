@@ -11738,6 +11738,7 @@ class Count:
     >>> round(pig.variance(), 9)
     35.0
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @staticmethod
     def bernoulli(p: float) -> Count:
@@ -46347,11 +46348,64 @@ def confusion_matrix(y: Sequence[float], score: Sequence[float], threshold: floa
         ``false_negative``, ``sensitivity`` and ``specificity``.
     """
 
+def count_from_json(text: str) -> Any:
+    """
+    A claim count from a document written by ``count_to_json``, as the
+    class a user would have built: a ``Poisson``, ``NegativeBinomial`` or
+    ``Binomial`` for those families and a ``Count`` for every other.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    Poisson, NegativeBinomial, Binomial or Count
+    
+    Raises
+    ------
+    ValueError
+        If the document is malformed, of another format or a newer
+        version, or its parameters are out of range.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import NegativeBinomial, count_from_json, count_to_json
+    >>> n = NegativeBinomial(2.0, 3.0)
+    >>> type(count_from_json(count_to_json(n))).__name__
+    'NegativeBinomial'
+    """
+
 def count_log_likelihoods(y: Sequence[float], mu: Sequence[float], theta: float |None = None) -> list[float]:
     """
     Each row's log-likelihood under a plain Poisson (``theta`` ``None``) or
     negative binomial count model with means ``mu``: the input of ``vuong``
     for a GLM.
+    """
+
+def count_to_json(count: Any) -> str:
+    """
+    A claim count as a JSON document: the family and the parameters its
+    constructor takes, versioned, numbers bit for bit (#1316).
+    ``count_from_json`` reads it back to an equal count.
+    
+    Parameters
+    ----------
+    count : Poisson, NegativeBinomial, Binomial or Count
+        Any claim count, a zero-modified, mixed Poisson, compound Poisson
+        or empirical ``Count`` included.
+    
+    Returns
+    -------
+    str
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import Count, Poisson, count_from_json, count_to_json
+    >>> n = Count.zero_truncated(Poisson(2.0))
+    >>> back = count_from_json(count_to_json(n))
+    >>> back.pmf(3) == n.pmf(3)
+    True
     """
 
 def covar(pd: PredictiveDistribution, key: Sequence[int |str], p: float, q: float) -> float:

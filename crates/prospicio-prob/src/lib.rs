@@ -17,6 +17,7 @@ pub mod capital;
 pub mod chf;
 pub mod copula;
 pub mod count_families;
+pub mod count_serial;
 pub mod counting;
 pub mod custom;
 pub mod discrete;

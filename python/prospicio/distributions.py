@@ -50,6 +50,8 @@ from .prospicio_native import (
     fit_lev_distance,
     fit_severity,
     fit_targets,
+    count_from_json,
+    count_to_json,
     from_json,
     goodness_of_fit,
     invert_chf,
@@ -113,6 +115,8 @@ __all__ = [
     "VarianceGamma",
     "Sampled",
     "PredictiveDistribution",
+    "count_to_json",
+    "count_from_json",
     "to_json",
     "from_json",
 ]

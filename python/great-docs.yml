@@ -80,6 +80,8 @@ reference:
       - distributions.Custom
       - distributions.to_json
       - distributions.from_json
+      - distributions.count_to_json
+      - distributions.count_from_json
       - distributions.Grid
       - distributions.DiscretizationReport
       - distributions.Discrete

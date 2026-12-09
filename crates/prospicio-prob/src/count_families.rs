@@ -871,6 +871,14 @@ impl EmpiricalCount {
         })
     }
 
+    /// The probabilities of a saved count, kept as given after the checks of
+    /// [`new`](Self::new): the division by their sum would move the last bit
+    /// of values it had normalised itself (`count_serial`).
+    pub(crate) fn from_saved(probs: Vec<f64>) -> Result<Self> {
+        Self::new(probs.clone())?;
+        Ok(Self { probs })
+    }
+
     /// A fixed count, `N = n` with probability 1, `aggregate`'s `fixed`.
     ///
     /// ```

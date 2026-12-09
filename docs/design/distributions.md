@@ -583,6 +583,37 @@ are refused with the reason. Python `distributions.to_json(d)` /
 `from_json(text)` (the loaded object has its family's class), R
 `dist_to_json()` / `dist_from_json()`.
 
+Done: saving and loading a claim count (`prospicio_prob::count_serial`,
+#1316). `CountDist::to_json` writes `format: "risk_rs.count_distribution"`,
+`format_version: 1` (read with the same version check as the severity
+document: missing, 0 and newer are refused) and a `family` with the
+constructor's parameter names: `poisson` (`lambda`), `negative_binomial`
+(`r`, `beta`), `binomial` (`n`, a JSON integer, `p`), `logarithmic` (`p`),
+`zero_modified` (`p0`, and the base count's body under `base`),
+`mixed_poisson` (`lambda`, `shift`, and `mixing`, an object holding the
+mixing's `family` from `MixingFamily::NAMES`, one of `gamma`,
+`inverse_gaussian`, `beta`, `sichel`, `sichel_skewness`, and its own
+parameters `cv`, `max`, `shape` or `skewness`), `compound_poisson`
+(`lambda`, and the secondary count's body under `secondary`) and `empirical`
+(`probs`). Nested bodies carry no envelope, as `truncated` nests `inner`.
+`Mixing::sichel_gamma` and `Mixing::sichel_ig` build a `SichelSkewness`, so
+they are saved as `sichel_skewness` with the skewness they computed. Every
+object is rebuilt through its public validated constructor, so a document
+with out-of-range parameters fails with the constructor's error. The reload
+is exact: it is equal to the saved count, writes the same text again and
+gives `pmf` bit for bit. Every constructor but one rebuilds from its
+parameters alone; `EmpiricalCount::new` divides the probabilities by their
+sum, which moves the last bit of values it normalised itself
+(`[0.3, 0.3, 0.3, 0.1]` sum to `0.9999999999999999`), so the reader checks
+the saved probabilities as `new` does and keeps them as written
+(`EmpiricalCount::from_saved`, crate-private). A hand-written document whose
+probabilities sum to 1 only within `1e-9` therefore loads unnormalised.
+Python `distributions.count_to_json(count)` and `count_from_json(text)`
+(the loaded object is a `Poisson`, `NegativeBinomial` or `Binomial` for
+those families and a `Count` for the rest; every family has a Python class,
+and a `Count.bernoulli` reloads as a `Binomial` with one trial); a `Count`
+pickles through the document. The R binding is #1325.
+
 Done: fits to target statistics (`prospicio_prob::target_fit`, #1315).
 `fit_targets(family, targets, start)` fits a body family to summary
 figures when there are no losses: a target is a statistic (the mean, the
