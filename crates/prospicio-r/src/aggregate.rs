@@ -1018,6 +1018,53 @@ impl EventSet {
     }
 }
 
+/// Simulated attritional losses by class (#1344), `copula` `NULL` for
+/// independent classes; `R/aggregate.R`'s `attritional_losses()` documents
+/// the arguments.
+#[extendr]
+fn attritional_losses_rust(
+    names: Vec<String>,
+    premiums: &[f64],
+    loss_ratios: List,
+    n_sims: f64,
+    seed: f64,
+    copula: Robj,
+) -> Result<PredictiveDistribution> {
+    if premiums.len() != names.len() || loss_ratios.len() != names.len() {
+        return Err(Error::Other(format!(
+            "{} names, {} premiums and {} loss ratios; one of each per class",
+            names.len(),
+            premiums.len(),
+            loss_ratios.len()
+        )));
+    }
+    let classes = names
+        .into_iter()
+        .zip(premiums)
+        .zip(loss_ratios.values())
+        .map(|((name, &premium), ratio)| {
+            let ratio = severity_from_robj(&ratio)?;
+            prospicio_aggregate::AttritionalClass::new(name, premium, ratio).map_err(to_r)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let copula = if copula.is_null() {
+        None
+    } else {
+        Some(
+            <&crate::risk::RiskCopula>::try_from(&copula)
+                .map_err(|_| Error::Other("copula must be a copula".into()))?,
+        )
+    };
+    let inner = prospicio_aggregate::attritional_losses(
+        &classes,
+        copula.map(|c| c.inner.as_copula()),
+        whole(n_sims, "n_sims")? as usize,
+        whole(seed, "seed")?,
+    )
+    .map_err(to_r)?;
+    Ok(PredictiveDistribution { inner })
+}
+
 /// A hash of the file at `path`, as `ylt::hash_bytes` gives it.
 #[extendr]
 fn ylt_file_hash_rust(path: &str) -> Result<String> {
@@ -1787,6 +1834,7 @@ extendr_module! {
     fn round_bucket_rust;
     fn occurrence_exceedance_rust;
     fn occurrence_pml_rust;
+    fn attritional_losses_rust;
     fn ylt_file_hash_rust;
     fn year_correlation_for_ratio_rust;
     fn exposure_uniform_rust;

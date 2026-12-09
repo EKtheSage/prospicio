@@ -131,6 +131,7 @@ reference:
       - aggregate.GridAudit
       - aggregate.CompoundReport
       - aggregate.simulate_events
+      - aggregate.attritional_losses
       - aggregate.EventSet
       - aggregate.EventLossTable
       - aggregate.read_ylt
@@ -366,6 +367,7 @@ reference:
     desc: Payment patterns, the expected loss discounted to inception, and capital held over the payout so the cost of capital accrues over years.
     contents:
       - pricing.PaymentPattern
+      - pricing.paid_patterns_by_class
       - pricing.price_over_payout
       - pricing.PayoutPrice
   - title: Experience rating

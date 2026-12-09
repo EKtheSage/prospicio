@@ -37,6 +37,15 @@ pub trait Copula: Sync {
             "this copula has no closed-form distribution function".into(),
         ))
     }
+
+    /// The copula as text that names its family and its parameters, for a
+    /// record of what was simulated ([`Provenance`]): the JSON document of
+    /// [`copula_serial`](crate::copula_serial) for the copulas that have
+    /// one. `None`, the default, for a copula without a document: a vine,
+    /// a nested tree too deep to save, or a caller's own type.
+    fn document(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Checks `u` for [`Copula::cdf`]: its length, values in `[0, 1]`. Returns
@@ -230,6 +239,10 @@ impl Copula for GaussianCopula {
         self.dim
     }
 
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
+    }
+
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
         correlated_normals(&self.chol, rng, u);
         for x in u.iter_mut() {
@@ -313,6 +326,10 @@ impl StudentTCopula {
 impl Copula for StudentTCopula {
     fn dim(&self) -> usize {
         self.dim
+    }
+
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
     }
 
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
@@ -484,6 +501,10 @@ impl ArchimedeanCopula {
 impl Copula for ArchimedeanCopula {
     fn dim(&self) -> usize {
         self.dim
+    }
+
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
     }
 
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
@@ -699,6 +720,10 @@ fn inner_frailty(family: Archimedean, alpha: f64, v: f64, rng: &mut StreamRng) -
 impl Copula for NestedArchimedeanCopula {
     fn dim(&self) -> usize {
         self.dim
+    }
+
+    fn document(&self) -> Option<String> {
+        self.to_json().ok()
     }
 
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
