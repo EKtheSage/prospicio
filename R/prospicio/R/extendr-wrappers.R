@@ -45,6 +45,8 @@ approximation_parameters_rust <- function(moments, kind) rust_native_result(.Cal
 
 attention_cann_fit_design <- function(x, names, y, offset, weights, family_name, link_name, power, shape, epochs, batch_size, learning_rate, seed, validation_share, patience) rust_native_result(.Call(wrap__attention_cann_fit_design, x, names, y, offset, weights, family_name, link_name, power, shape, epochs, batch_size, learning_rate, seed, validation_share, patience))
 
+attritional_losses_rust <- function(names, premiums, loss_ratios, n_sims, seed, copula) rust_native_result(.Call(wrap__attritional_losses_rust, names, premiums, loss_ratios, n_sims, seed, copula))
+
 audit_grid_rust <- function(frequency, severity, step, log2, settings) rust_native_result(.Call(wrap__audit_grid_rust, frequency, severity, step, log2, settings))
 
 audit_portfolio_grid_rust <- function(frequencies, severities, step, log2, settings) rust_native_result(.Call(wrap__audit_portfolio_grid_rust, frequencies, severities, step, log2, settings))
@@ -94,6 +96,8 @@ case_development_factor_rust <- function(reported_cdf, paid_cdf) rust_native_res
 case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_on_case, paid_to_ultimate) rust_native_result(.Call(wrap__case_outstanding_rust, triangle, paid, incurred, paid_on_case, case_on_case, paid_to_ultimate))
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
+
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights))
 
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 

@@ -517,6 +517,63 @@ condition_on_paid <- function(u, premium, paid, share_paid,
   r
 }
 
+#' Paid patterns from patterns by class of business
+#'
+#' The paid pattern of each simulation when each class pays its losses by
+#' its own pattern (#1344): the average of the class patterns weighted by
+#' each class's share of the simulation's loss. If class `c` has loss `L_c`
+#' in a simulation and has paid the share `p_c(t)` by the end of month `t`,
+#' the simulation has paid `sum(L_c * p_c(t))`, so its pattern is
+#' `sum(L_c * p_c(t)) / sum(L_c)`. That is exact, since payments are linear
+#' in the losses.
+#'
+#' The result is the `paid_patterns` of [cashflow_run()], whose `u` must then
+#' be each simulation's total loss over the classes divided by the terms'
+#' premium.
+#'
+#' @param losses A [predictive_distribution] with a simulation a row, as
+#'   [attritional_losses()] gives them. The columns that share a label on
+#'   `dim` are one class and are added.
+#' @param patterns Each class's monthly cumulative paid pattern: a matrix
+#'   with a row a class, named by the class's label (`rownames`), and a
+#'   column a month, or a named list of numeric vectors of one length. Each
+#'   pattern is non-decreasing and all end at the same share.
+#' @param fallback_weights One weight per class in the order of `patterns`,
+#'   for a simulation whose total loss is zero, which has no pattern by the
+#'   formula: the premiums, say. Finite, not negative and not all zero.
+#' @param dim The dimension of `losses` that holds the class.
+#' @returns A matrix with a row a simulation, in the simulations' order, and
+#'   a column a month.
+#' @seealso [cashflow_run()].
+#' @export
+#' @examples
+#' losses <- predictive_distribution(rbind(c(100, 0), c(100, 100), c(0, 0)),
+#'                                   data.frame(class = c("motor", "liability")))
+#' patterns <- rbind(motor = c(0.5, 1), liability = c(0.2, 1))
+#' paid_patterns_by_class(losses, patterns, fallback_weights = c(3, 1))
+paid_patterns_by_class <- function(losses, patterns, fallback_weights, dim = "class") {
+  if (!inherits(losses, "prospicio::predictive_distribution")) {
+    stop("losses must be a predictive_distribution", call. = FALSE)
+  }
+  if (is.list(patterns) && !is.data.frame(patterns)) {
+    if (!all(vapply(patterns, is.numeric, logical(1))) || length(unique(lengths(patterns))) != 1) {
+      stop("patterns must be numeric vectors of one length", call. = FALSE)
+    }
+    patterns <- do.call(rbind, patterns)
+  }
+  if (!is.matrix(patterns) || !is.numeric(patterns)) {
+    stop("patterns must be a numeric matrix with a row a class, or a named list", call. = FALSE)
+  }
+  classes <- rownames(patterns)
+  if (is.null(classes) || anyNA(classes) || !all(nzchar(classes))) {
+    stop("patterns needs the name of each class", call. = FALSE)
+  }
+  if (!is.numeric(fallback_weights)) stop("fallback_weights must be numeric", call. = FALSE)
+  rust_result(cashflow_paid_patterns_by_class(
+    losses@ptr, as.character(dim), classes, as.double(t(patterns)), as.double(fallback_weights)
+  ))
+}
+
 #' Actual against expected paid loss of a bound deal
 #'
 #' The actual cumulative paid `actual[t]` at the end of each month

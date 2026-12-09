@@ -130,6 +130,7 @@ reference:
       - aggregate.GridAudit
       - aggregate.CompoundReport
       - aggregate.simulate_events
+      - aggregate.attritional_losses
       - aggregate.EventSet
       - aggregate.EventLossTable
       - aggregate.read_ylt
@@ -367,6 +368,7 @@ reference:
       - pricing.PaymentPattern
       - pricing.price_over_payout
       - pricing.PayoutPrice
+      - pricing.paid_patterns_by_class
   - title: Experience rating
     desc: Experience rating from individual large losses, trended to the prospective period, the as-if loss to each layer by accident year, and the burning cost (Clark's study note).
     contents:

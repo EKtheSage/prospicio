@@ -1,0 +1,384 @@
+//! Attritional losses by class of business (#1344): each class's loss is
+//! its premium times a loss ratio with a given distribution, and the
+//! classes are simulated together into one labelled column each.
+//!
+//! [`attritional_losses`] adds the labels and the provenance to what the
+//! library already does: a class's loss is the loss ratio scaled by the
+//! premium ([`Affine`]), and the classes are drawn by [`copula::simulate`],
+//! so the draws are those of that function on the same marginals. The
+//! result is what
+//! [`EventSet::with_aggregate_part`](crate::EventSet::with_aggregate_part)
+//! takes, one column per class, and what
+//! `prospicio_pricing::cashflow::PatternDraws::from_classes` turns into the
+//! paid pattern of each simulation when the classes pay at different
+//! speeds. See `docs/design/aggregate.md`, "Attritional losses by class".
+
+use prospicio_core::{Error, Result, StreamRng};
+use prospicio_prob::copula::{self, Copula};
+use prospicio_prob::provenance::InputHasher;
+use prospicio_prob::{
+    Affine, ComponentKey, Distribution, KeyValue, PredictiveDistribution, Provenance, SeverityDist,
+};
+
+/// The label dimension of [`attritional_losses`]' result.
+const CLASS_DIM: &str = "class";
+
+/// One class of attritional business: its premium and the distribution of
+/// its loss ratio, so that its loss is `premium × loss ratio`.
+///
+/// ```
+/// use prospicio_aggregate::AttritionalClass;
+/// use prospicio_prob::{Dist, Distribution, Lognormal, SeverityDist};
+///
+/// let ratio = Lognormal::from_mean_cv(0.6, 0.1).unwrap();
+/// let ratio = SeverityDist::try_from(Dist::from(ratio)).unwrap();
+/// let motor = AttritionalClass::new("motor", 500.0, ratio).unwrap();
+/// assert!((motor.loss().mean() - 300.0).abs() < 1e-9);
+/// ```
+#[derive(Debug, Clone)]
+pub struct AttritionalClass {
+    name: String,
+    premium: f64,
+    loss_ratio: SeverityDist,
+}
+
+impl AttritionalClass {
+    /// A class named `name` with premium `premium`, finite and positive,
+    /// and loss ratio distributed as `loss_ratio`. The name is the class's
+    /// label in the simulated losses and must not be empty.
+    pub fn new(name: impl Into<String>, premium: f64, loss_ratio: SeverityDist) -> Result<Self> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(Error::Data("a class needs a name".into()));
+        }
+        if !(premium.is_finite() && premium > 0.0) {
+            return Err(Error::InvalidParameter {
+                name: "premium",
+                value: premium,
+                reason: "must be finite and positive",
+            });
+        }
+        Ok(Self {
+            name,
+            premium,
+            loss_ratio,
+        })
+    }
+
+    /// The class's name, its label in the simulated losses.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The premium.
+    pub fn premium(&self) -> f64 {
+        self.premium
+    }
+
+    /// The distribution of the loss ratio.
+    pub fn loss_ratio(&self) -> &SeverityDist {
+        &self.loss_ratio
+    }
+
+    /// The distribution of the class's loss, `premium × loss ratio`: the
+    /// loss ratio scaled by the premium, with no shift.
+    pub fn loss(&self) -> Affine {
+        Affine::new(self.loss_ratio.clone(), self.premium, 0.0)
+            .expect("the premium was checked finite and positive")
+    }
+
+    /// The loss ratio as text: its JSON document, or its family's name
+    /// when it has none (a `Custom`, a function in the caller's language).
+    fn loss_ratio_text(&self) -> String {
+        let dist = self.loss_ratio.dist();
+        dist.to_json().unwrap_or_else(|_| dist.family().to_string())
+    }
+}
+
+/// Independent uniforms, one per class in order: what
+/// [`attritional_losses`] passes to `copula::simulate` when no copula is
+/// given.
+struct Independent(usize);
+
+impl Copula for Independent {
+    fn dim(&self) -> usize {
+        self.0
+    }
+
+    fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
+        for x in u {
+            *x = rng.next_open01();
+        }
+    }
+}
+
+/// Simulated attritional losses, one column per class in the order of
+/// `classes`, labelled by the class names on the dimension `"class"`.
+///
+/// Simulation `i` draws its uniforms from `copula` with
+/// `StreamRng::new(seed, i)` and sets each class's loss to the quantile of
+/// its scaled loss ratio ([`AttritionalClass::loss`]) at its uniform: the
+/// result's draws are those of [`copula::simulate`] on the same marginals,
+/// bit for bit. With `copula` `None` the classes are independent:
+/// simulation `i` takes one uniform per class, in order, from its stream
+/// (`rng.next_open01()`), so a single class is the scaled loss ratio
+/// sampled by inverse transform.
+///
+/// The provenance has the model `"attritional_losses"`, a parameter
+/// `class:<name>` for each class (its premium and its loss ratio's JSON
+/// document, or the family's name for a `Custom`), the parameter `copula`
+/// (`"independent"` or the copula's dimension), the random number seed and
+/// a hash of the same inputs. The copula enters the record and the hash by
+/// its dimension only, since a [`Copula`] does not describe itself: two
+/// runs that differ only in the copula's parameters have the same hash.
+///
+/// Fails if there is no class, two classes share a name, or `copula` does
+/// not have one dimension per class.
+///
+/// ```
+/// use prospicio_aggregate::{AttritionalClass, attritional_losses};
+/// use prospicio_prob::copula::GaussianCopula;
+/// use prospicio_prob::{Dist, Distribution, KeyValue, Lognormal, SeverityDist};
+///
+/// let ratio = |mean, cv| {
+///     SeverityDist::try_from(Dist::from(Lognormal::from_mean_cv(mean, cv).unwrap())).unwrap()
+/// };
+/// let classes = [
+///     AttritionalClass::new("motor", 500.0, ratio(0.6, 0.1)).unwrap(),
+///     AttritionalClass::new("property", 200.0, ratio(0.5, 0.3)).unwrap(),
+/// ];
+/// let copula = GaussianCopula::new(&[1.0, 0.4, 0.4, 1.0], 2).unwrap();
+/// let losses = attritional_losses(&classes, Some(&copula), 10_000, 42).unwrap();
+/// assert_eq!(losses.dims(), ["class"]);
+/// assert_eq!(losses.components()[1], [KeyValue::from("property")]);
+/// assert!((losses.mean() - 400.0).abs() < 4.0);
+/// ```
+pub fn attritional_losses(
+    classes: &[AttritionalClass],
+    copula: Option<&dyn Copula>,
+    n_sims: usize,
+    seed: u64,
+) -> Result<PredictiveDistribution> {
+    if classes.is_empty() {
+        return Err(Error::Data("at least one class is needed".into()));
+    }
+    for (k, class) in classes.iter().enumerate() {
+        if classes[..k].iter().any(|c| c.name == class.name) {
+            return Err(Error::Data(format!(
+                "two classes are named {:?}; a class's name is its label",
+                class.name
+            )));
+        }
+    }
+    if let Some(c) = copula
+        && c.dim() != classes.len()
+    {
+        return Err(Error::Data(format!(
+            "a copula of dimension {} for {} classes; it needs one dimension per class",
+            c.dim(),
+            classes.len()
+        )));
+    }
+
+    let copula_text = match copula {
+        None => "independent".to_string(),
+        Some(c) => format!("dimension {}", c.dim()),
+    };
+    let mut hasher = InputHasher::new();
+    hasher
+        .str("attritional_losses")
+        .u64(classes.len() as u64)
+        .str(&copula_text);
+    let mut provenance = Provenance::new("attritional_losses")
+        .version("prospicio-aggregate", env!("CARGO_PKG_VERSION"));
+    for class in classes {
+        let ratio = class.loss_ratio_text();
+        hasher.str(&class.name).f64s(&[class.premium]).str(&ratio);
+        provenance = provenance.param(
+            format!("class:{}", class.name),
+            format!("premium {}, loss ratio {ratio}", class.premium),
+        );
+    }
+    let provenance = provenance
+        .param("copula", copula_text)
+        .input_hash(hasher.finish());
+
+    let losses: Vec<Affine> = classes.iter().map(AttritionalClass::loss).collect();
+    let marginals: Vec<&(dyn Distribution + Sync)> = losses
+        .iter()
+        .map(|l| l as &(dyn Distribution + Sync))
+        .collect();
+    let components: Vec<ComponentKey> = classes
+        .iter()
+        .map(|c| vec![KeyValue::from(c.name.as_str())])
+        .collect();
+    let independent = Independent(classes.len());
+    copula::simulate(
+        copula.unwrap_or(&independent),
+        &marginals,
+        vec![CLASS_DIM.into()],
+        components,
+        n_sims,
+        seed,
+        provenance,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prospicio_prob::copula::GaussianCopula;
+    use prospicio_prob::{Dist, Empirical, Gamma, Lognormal};
+
+    fn ratio(mean: f64, cv: f64) -> SeverityDist {
+        SeverityDist::try_from(Dist::from(Lognormal::from_mean_cv(mean, cv).unwrap())).unwrap()
+    }
+
+    fn three() -> Vec<AttritionalClass> {
+        let gamma = SeverityDist::try_from(Dist::from(Gamma::new(25.0, 0.02).unwrap())).unwrap();
+        vec![
+            AttritionalClass::new("motor", 500.0, ratio(0.6, 0.1)).unwrap(),
+            AttritionalClass::new("property", 200.0, ratio(0.5, 0.3)).unwrap(),
+            AttritionalClass::new("liability", 300.0, gamma).unwrap(),
+        ]
+    }
+
+    fn column(pd: &PredictiveDistribution, name: &str) -> Vec<f64> {
+        pd.marginal(&vec![KeyValue::from(name)])
+            .unwrap()
+            .draws()
+            .to_vec()
+    }
+
+    #[test]
+    fn one_class_is_the_scaled_loss_ratio_by_inverse_transform() {
+        let class = AttritionalClass::new("motor", 500.0, ratio(0.6, 0.1)).unwrap();
+        let pd = attritional_losses(std::slice::from_ref(&class), None, 20_000, 7).unwrap();
+        // The same uniforms through the scaled distribution's quantile.
+        let scaled = Affine::new(ratio(0.6, 0.1), 500.0, 0.0).unwrap();
+        let direct = PredictiveDistribution::simulate(
+            vec!["class".into()],
+            vec![vec!["motor".into()]],
+            20_000,
+            7,
+            Provenance::new("direct"),
+            |rng, row| row[0] = scaled.quantile(rng.next_open01()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pd.draw_matrix(), direct.draw_matrix());
+        // The mean is premium × E[ratio] = 300, with a standard error of
+        // 300 × 0.1 / sqrt(20,000) = 0.21: within five of them.
+        assert!((pd.mean() - 300.0).abs() < 5.0 * 0.21, "{}", pd.mean());
+    }
+
+    #[test]
+    fn classes_under_a_copula_are_copula_simulate_on_the_scaled_marginals() {
+        let classes = three();
+        let copula =
+            GaussianCopula::new(&[1.0, 0.5, 0.2, 0.5, 1.0, 0.3, 0.2, 0.3, 1.0], 3).unwrap();
+        let pd = attritional_losses(&classes, Some(&copula), 5_000, 11).unwrap();
+        let scaled: Vec<Affine> = classes.iter().map(AttritionalClass::loss).collect();
+        let marginals: Vec<&(dyn Distribution + Sync)> = scaled
+            .iter()
+            .map(|a| a as &(dyn Distribution + Sync))
+            .collect();
+        let direct = copula::simulate(
+            &copula,
+            &marginals,
+            vec!["class".into()],
+            vec![
+                vec!["motor".into()],
+                vec!["property".into()],
+                vec!["liability".into()],
+            ],
+            5_000,
+            11,
+            Provenance::new("direct"),
+        )
+        .unwrap();
+        assert_eq!(pd.draw_matrix(), direct.draw_matrix());
+        assert_eq!(pd.dims(), ["class"]);
+        assert_eq!(pd.components(), direct.components());
+        // A loss is its premium times a ratio: the Gamma class has mean
+        // 300 × 25 × 0.02 = 150.
+        let liability = column(&pd, "liability");
+        let mean = liability.iter().sum::<f64>() / liability.len() as f64;
+        assert!((mean - 150.0).abs() < 2.0, "{mean}");
+    }
+
+    #[test]
+    fn the_provenance_records_the_classes_the_copula_and_the_seed() {
+        let classes = three();
+        let pd = attritional_losses(&classes, None, 100, 3).unwrap();
+        let p = pd.provenance();
+        assert_eq!(p.model, "attritional_losses");
+        assert_eq!(p.seed, Some(3));
+        let param = |name: &str| {
+            p.parameters
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        assert!(param("class:motor").starts_with("premium 500, loss ratio {"));
+        assert!(param("class:motor").contains("\"family\":\"lognormal\""));
+        assert!(param("class:liability").starts_with("premium 300, "));
+        assert_eq!(param("copula"), "independent");
+        assert!(p.input_hash.as_deref().unwrap().starts_with("blake3:"));
+
+        // The same inputs hash equal on any random number seed; another premium,
+        // another loss ratio or a copula do not.
+        let hash = |classes: &[AttritionalClass], copula: Option<&dyn Copula>| {
+            attritional_losses(classes, copula, 10, 9)
+                .unwrap()
+                .provenance()
+                .input_hash
+                .clone()
+        };
+        assert_eq!(hash(&classes, None), p.input_hash);
+        let mut dearer = classes.clone();
+        dearer[0] = AttritionalClass::new("motor", 501.0, ratio(0.6, 0.1)).unwrap();
+        assert_ne!(hash(&dearer, None), p.input_hash);
+        let mut worse = classes.clone();
+        worse[0] = AttritionalClass::new("motor", 500.0, ratio(0.61, 0.1)).unwrap();
+        assert_ne!(hash(&worse, None), p.input_hash);
+        let identity =
+            GaussianCopula::new(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], 3).unwrap();
+        assert_ne!(hash(&classes, Some(&identity)), p.input_hash);
+        let with = attritional_losses(&classes, Some(&identity), 10, 9).unwrap();
+        assert_eq!(
+            with.provenance().parameters.last().unwrap(),
+            &("copula".to_string(), "dimension 3".to_string())
+        );
+    }
+
+    #[test]
+    fn bad_inputs_are_refused() {
+        let classes = three();
+        assert!(attritional_losses(&[], None, 10, 1).is_err());
+        let twice = [classes[0].clone(), classes[0].clone()];
+        let err = attritional_losses(&twice, None, 10, 1).unwrap_err();
+        assert!(err.to_string().contains("\"motor\""), "{err}");
+        for premium in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(AttritionalClass::new("a", premium, ratio(0.6, 0.1)).is_err());
+        }
+        assert!(AttritionalClass::new("", 1.0, ratio(0.6, 0.1)).is_err());
+        let two = GaussianCopula::new(&[1.0, 0.4, 0.4, 1.0], 2).unwrap();
+        let err = attritional_losses(&classes, Some(&two), 10, 1).unwrap_err();
+        assert!(
+            err.to_string().contains("dimension 2 for 3 classes"),
+            "{err}"
+        );
+        assert!(attritional_losses(&classes, None, 0, 1).is_err());
+    }
+
+    #[test]
+    fn the_getters_return_what_was_given() {
+        let class = AttritionalClass::new("motor", 500.0, ratio(0.6, 0.1)).unwrap();
+        assert_eq!(class.name(), "motor");
+        assert_eq!(class.premium(), 500.0);
+        assert!((class.loss_ratio().mean() - 0.6).abs() < 1e-12);
+        assert_eq!(class.loss().scale(), 500.0);
+        assert_eq!(class.loss().shift(), 0.0);
+    }
+}

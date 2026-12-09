@@ -71,7 +71,8 @@ accounts per simulation:
   with `npv(rate)` and `irr(options)` through `npv_rows` and `irr_rows`.
   `run_with_requirement` takes each simulation's requirement path in
   place of the terms, and `run_with_patterns` each simulation's paid
-  pattern (`PatternDraws`, decision 33).
+  pattern (`PatternDraws`, decision 33; `PatternDraws::from_classes`
+  builds them from patterns by class of business, decision 39).
 - `trace(u, commission)` gives every account line of one simulation
   month by month (`Trace`), with `conservation_error()`;
   `trace_with_pattern` the same under a paid pattern of its own.
@@ -526,6 +527,59 @@ frame).
     `Interpolation::LogLinear` is renamed `LogLinearUnpaid` (`ln(1 − F)`
     linear in time), apart from the reserving crate's log-linear reading
     of the factors.
+39. **A paid pattern by class of business** (#1344): a deal's losses
+    often come from classes that pay at different speeds, and the engine
+    has one paid pattern for the whole deal. `PatternDraws::from_classes(
+    losses, dim, patterns, fallback_weights)` gives each simulation the
+    pattern its classes pay by together. If class `c` has loss `L_c` in a
+    simulation and has paid the share `p_c(t)` by the end of month `t`,
+    the simulation has paid `Σ_c L_c p_c(t)`, so its pattern is
+    `Σ_c L_c p_c(t) / Σ_c L_c`. That is exact, not an approximation,
+    because payments are linear in the losses: the deal run by
+    `run_with_patterns` on its total loss pays in every month what the
+    classes pay by their own patterns, and with collateral at the
+    outstanding loss its investor flows are the classes' flows added
+    (both checked to 1e-12). The engine itself is unchanged.
+    - *Only the paid pattern varies by class.* `PatternDraws` (decision
+      33) is the one pattern of the terms that can differ by simulation;
+      written and earned stay the terms' single patterns. Written and
+      earned premium by class would need a second pattern slot in the
+      engine, and are not random in the way the mix of losses is: a
+      caller with premium by class adds the class patterns weighted by
+      premium once, before building the terms.
+    - *The losses are a `PredictiveDistribution`*, one simulation a row,
+      as `prospicio_aggregate::attritional_losses` gives them
+      (`aggregate.md`, "Attritional losses by class"). The columns that
+      share a label on `dim` are one class and are added, so losses by
+      class and peril need no step before. A label is matched by its
+      text.
+    - *The patterns are given by class label* and matched by name, not by
+      column order. Every class of the losses needs a pattern, and a
+      pattern for a class the losses do not have is an error, as is a
+      repeated name: a misspelt class is refused, not dropped. The class
+      patterns pass the checks of any `PatternDraws` (finite,
+      non-decreasing, one length, one ultimate share), so the blend passes
+      them too, and patterns ending at 1 blend to one ending at exactly 1
+      (the total is summed in the order of the numerator).
+    - *A simulation with no loss* has no pattern by the formula and pays
+      nothing whatever its pattern, but the engine needs one: it takes the
+      class patterns weighted by `fallback_weights`, one per pattern in
+      the patterns' order (the premiums, say), which must be finite, not
+      negative and not all zero.
+    - *A negative class loss is an error*: with a negative weight the
+      blend could fall, which no paid pattern does. A negative column is
+      allowed while its class's total is not negative.
+    - *The caller's `u[j]`* is simulation `j`'s total loss over the
+      classes divided by the terms' premium, in the losses' simulation
+      order. The result holds one pattern a simulation
+      (`PatternDraws::new`), `n_sims × months` numbers.
+    - *Bindings*: `PatternDraws` is not a class in Python or R, where
+      patterns travel as the rows of `paid_patterns`, so the constructor is
+      a function returning those rows: Python
+      `pricing.paid_patterns_by_class(losses, patterns, fallback_weights,
+      dim="class")` (`patterns` a dict by class) and R
+      `paid_patterns_by_class()` (`patterns` a matrix with a row a class
+      named by `rownames`, or a named list).
 
 ## Conventions left as settings (cash-flow engine)
 
@@ -614,3 +668,15 @@ Positive rescaling preserves IRR. The scan, range extension and bisection compar
   the earned pattern is the accident-date route's; the sample
   submission's chain ladder pays 15.0% and 58.6% by months 12 and 24, the
   issue's figures for the fit's draws converted one by one.
+- A paid pattern by class (#1344, decision 39; unit tests in
+  `cashflow/class_patterns.rs` and
+  `validation/tests/aggregate_attritional_classes.rs`): two classes with
+  patterns `[0.5, 1]` and `[0.2, 1]` and losses `(100, 0)`, `(0, 50)`,
+  `(100, 100)` and `(0, 0)` give `[0.5, 1]`, `[0.2, 1]`, `[0.35, 1]` and,
+  under fallback weights 3 and 1, `[0.425, 1]`, by hand; a deal of two
+  classes run by `run_with_patterns` on the blend pays in every month what
+  the two classes pay run apart on their own patterns, and its investor
+  flows under collateral at the outstanding loss are theirs added, to
+  1e-12; a blend never falls and patterns ending at 1 blend to exactly 1;
+  the patterns are matched by name; the errors. Python and R repeat the
+  hand calculation and the deal.

@@ -1044,6 +1044,87 @@ pub(crate) fn condition_on_paid<'py>(
     Ok(d)
 }
 
+/// The paid pattern of each simulation when each class of business pays
+/// its losses by its own pattern (#1344): the average of the class
+/// patterns weighted by each class's share of the simulation's loss.
+///
+/// If class ``c`` has loss ``L_c`` in a simulation and has paid the share
+/// ``p_c(t)`` by the end of month ``t``, the simulation has paid
+/// ``sum(L_c p_c(t))``, so its pattern is ``sum(L_c p_c(t)) / sum(L_c)``.
+/// That is exact, since payments are linear in the losses. The result is
+/// the ``paid_patterns`` of ``CashflowTerms.run``, one row a simulation,
+/// whose ``u`` must then be each simulation's total loss over the classes
+/// divided by the terms' premium.
+///
+/// Parameters
+/// ----------
+/// losses : PredictiveDistribution
+///     One simulation a row, as ``prospicio.aggregate.attritional_losses``
+///     gives them. The columns that share a label on ``dim`` are one class
+///     and are added.
+/// patterns : dict
+///     Each class's monthly cumulative paid pattern by the class's label,
+///     all of one length, non-decreasing and ending at the same share.
+/// fallback_weights : list of float
+///     One per class in the order of ``patterns``, for a simulation whose
+///     total loss is zero, which has no pattern by the formula: the
+///     premiums, say. Finite, not negative and not all zero.
+/// dim : str, default "class"
+///     The dimension of ``losses`` that holds the class.
+///
+/// Returns
+/// -------
+/// list of list of float
+///     One paid pattern a simulation, in the simulations' order.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If ``losses`` has no dimension ``dim``, a class of the losses has no
+///     pattern, a pattern names no class of the losses, a class's loss is
+///     negative in a simulation, or the patterns or the weights are not as
+///     described.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import PredictiveDistribution
+/// >>> from prospicio.pricing import paid_patterns_by_class
+/// >>> losses = PredictiveDistribution(["class"], [("motor",), ("liability",)],
+/// ...                                 [[100.0, 0.0], [100.0, 100.0], [0.0, 0.0]])
+/// >>> patterns = {"motor": [0.5, 1.0], "liability": [0.2, 1.0]}
+/// >>> paid_patterns_by_class(losses, patterns, [3.0, 1.0])
+/// [[0.5, 1.0], [0.35, 1.0], [0.425, 1.0]]
+#[pyfunction]
+#[pyo3(signature = (losses, patterns, fallback_weights, *, dim = "class"))]
+pub(crate) fn paid_patterns_by_class(
+    py: Python<'_>,
+    losses: PyRef<'_, crate::distributions::PyPredictiveDistribution>,
+    patterns: &Bound<'_, PyDict>,
+    fallback_weights: Vec<f64>,
+    dim: &str,
+) -> PyResult<Vec<Vec<f64>>> {
+    let mut names = Vec::with_capacity(patterns.len());
+    let mut rows: Vec<Vec<f64>> = Vec::with_capacity(patterns.len());
+    for (name, pattern) in patterns.iter() {
+        names.push(name.str()?.to_string());
+        rows.push(pattern.extract()?);
+    }
+    let losses = &losses.inner;
+    let draws = py
+        .detach(|| {
+            let classes: Vec<(&str, &[f64])> = names
+                .iter()
+                .zip(&rows)
+                .map(|(name, row)| (name.as_str(), row.as_slice()))
+                .collect();
+            PatternDraws::from_classes(losses, dim, &classes, &fallback_weights)
+        })
+        .map_err(to_py)?;
+    Ok((0..draws.len())
+        .map(|j| draws.pattern(j).to_vec())
+        .collect())
+}
+
 /// The actual cumulative paid at the end of each month ``0, 1, ...``
 /// against what the priced simulations expected (#603): each simulation's
 /// ``u P S(t)`` with ``S`` the terms' paid pattern, or the simulation's own

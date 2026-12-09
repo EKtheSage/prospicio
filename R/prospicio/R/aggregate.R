@@ -257,6 +257,60 @@ simulate_events <- function(frequency, severity, n_sims, seed) {
   event_set(ptr = ptr)
 }
 
+#' Attritional losses by class of business
+#'
+#' Simulated attritional losses, one column per class: each class's loss is
+#' its premium times a loss ratio with the given distribution (#1344). The
+#' columns are labelled by the class names on the dimension `class`.
+#'
+#' Simulation `i` draws its uniforms from `copula` with stream `i - 1` of
+#' `seed` and sets each class's loss to the quantile of its loss ratio
+#' scaled by its premium, `affine_distribution(loss_ratio, scale = premium)`:
+#' the draws are those of [copula_simulate()] on those marginals, bit for
+#' bit. Without a copula the classes are independent, one uniform per class
+#' in order from the simulation's stream.
+#'
+#' The result is what [with_aggregate_part()] takes, and what
+#' [paid_patterns_by_class()] turns into each simulation's paid pattern. Its
+#' [provenance()] records each class's premium and loss ratio
+#' (`class:<name>`), the copula (`"independent"` or its dimension), the
+#' random number seed and a hash of the classes; the copula's parameters are
+#' not in the record or the hash.
+#'
+#' @param names The class names, not empty and all different.
+#' @param premiums One premium per class, finite and positive.
+#' @param loss_ratios A list with the distribution of each class's loss
+#'   ratio: any severity but a [sampled] distribution. One distribution alone
+#'   is one class.
+#' @param n_sims Number of simulations.
+#' @param seed The random number seed: a non-negative whole number below 2^53.
+#' @param copula `NULL` for independent classes, or a [copula] with one
+#'   dimension per class.
+#' @returns A [predictive_distribution] with one component per class.
+#' @export
+#' @examples
+#' losses <- attritional_losses(
+#'   c("motor", "property"), c(500, 200),
+#'   list(lognormal_from_mean_cv(0.6, 0.1), lognormal_from_mean_cv(0.5, 0.3)),
+#'   n_sims = 10000, seed = 42,
+#'   copula = gaussian_copula(matrix(c(1, 0.4, 0.4, 1), 2))
+#' )
+#' losses@keys
+#' mean(losses)
+attritional_losses <- function(names, premiums, loss_ratios, n_sims, seed, copula = NULL) {
+  if (!is.list(loss_ratios)) loss_ratios <- list(loss_ratios)
+  if (!is.character(names)) stop("names must be the class names, as character", call. = FALSE)
+  if (!is.numeric(premiums)) stop("premiums must be numeric", call. = FALSE)
+  if (!is.null(copula) && !inherits(copula, "prospicio::copula")) {
+    stop("copula must be NULL or a copula", call. = FALSE)
+  }
+  ptrs <- lapply(loss_ratios, function(d) d@ptr)
+  predictive_distribution(ptr = rust_result(attritional_losses_rust(
+    names, as.double(premiums), ptrs, as.double(n_sims), as.double(seed),
+    if (is.null(copula)) NULL else copula@ptr
+  )))
+}
+
 #' Simulated years for importance sampling
 #'
 #' Years drawn from a proposal, with each year's likelihood ratio, so that

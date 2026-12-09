@@ -23,6 +23,7 @@
 //! for a rank correlation or a copula between units' simulated totals.
 //! Monte Carlo on an [`EventSet`] keeps whatever dependence its events carry.
 
+pub mod attritional;
 pub mod bivariate;
 pub mod cat;
 pub mod collective;
@@ -52,6 +53,7 @@ pub mod timeline;
 pub mod trials;
 pub mod ylt;
 
+pub use attritional::{AttritionalClass, attritional_losses};
 pub use bivariate::{BivariateReport, Clash, JointGrid, fft_bivariate};
 pub use cat::{EltBucketing, EltGridReport, EventLossTable, UnitEventLossTables};
 pub use collective::CollectiveModel;

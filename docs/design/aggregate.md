@@ -1883,6 +1883,75 @@ Decisions:
   Rayon as a plain dependency, as `prospicio-aggregate` does (decision
   (c)).
 
+### Attritional losses by class (#1344)
+
+Status: built.
+
+Attritional losses are often modelled as a loss ratio distribution times
+a premium, one per class of business. Every piece existed: a loss ratio
+scaled by a premium is `Affine::new(ratio, premium, 0)`, dependent
+marginals are `copula::simulate`, and an event set takes one column per
+class as its aggregate part (`EventSet::with_aggregate_part`). A caller
+assembled them class by class and kept the columns and labels in step by
+hand. `attritional_losses(classes, copula, n_sims, seed)`
+(`prospicio_aggregate::attritional`) does the assembly: each
+`AttritionalClass` is a name, a premium and the distribution of the loss
+ratio, and the result is a `PredictiveDistribution` with one column per
+class in the given order, labelled by the class names on the dimension
+`class`. The paid pattern of each simulation, when the classes pay at
+different speeds, is `PatternDraws::from_classes` in `prospicio-pricing`
+(`time-value.md`, decision 39).
+
+Decisions:
+
+- (a) *No new numbers.* The helper calls `copula::simulate` on the scaled
+  loss ratios, so its draws are that function's on the same marginals, bit
+  for bit, with its stream scheme and samplers; it adds labels and
+  provenance only. There is no second simulation loop.
+- (b) *Without a copula the classes are independent*: a private copula
+  that takes one uniform per class, in order, from the simulation's stream
+  goes through the same `copula::simulate`, so one class alone is the
+  scaled loss ratio sampled by inverse transform on stream `i` of the
+  random number seed. No independence copula is added to `prospicio-prob`:
+  a Gaussian copula with the identity matrix is independent too, and gives
+  other draws (`Φ(Φ⁻¹(u))` is not `u` in floating point).
+- (c) *A premium is finite and positive, a name not empty and not
+  repeated*, since the name is the class's label; the copula needs one
+  dimension per class. A class with no premium is left out by the caller.
+- (d) *The provenance* has the model `attritional_losses`, a parameter
+  `class:<name>` for each class (its premium and the loss ratio's JSON
+  document, `Dist::to_json`, or the family's name for a `Custom`, which has
+  no document), the parameter `copula`, the random number seed and an
+  input hash of the names, premiums, loss ratio documents and the copula
+  entry. The hash does not take the random number seed or the number of
+  simulations, so the same classes hash equal across runs.
+- (e) *The copula is recorded by its dimension only* (`independent`, or
+  `dimension d`): the `Copula` trait has `dim`, `sample` and `cdf` and
+  nothing that names or describes a copula, and the helper takes any
+  `&dyn Copula`. Two runs that differ only in the copula's family or
+  parameters therefore share an input hash. Recording more needs a
+  describing method on the trait, which is a change to `prospicio-prob`
+  for its own item.
+- (f) *The bindings take plain lists* (names, premiums, loss ratio
+  distributions and an optional copula): Python
+  `aggregate.attritional_losses` and R `attritional_losses()`, each
+  building the `AttritionalClass` values itself, so the type has no class
+  of its own in either language.
+
+Not built: a whole-deal assembly (classes, large losses and a tower in
+one call), inuring between classes, and switching classes on and off; the
+written and earned patterns by class (`time-value.md`, decision 39).
+
+Tests: unit tests in the module, and
+`validation/tests/aggregate_attritional_classes.rs`: three classes under
+a Gaussian copula equal `copula::simulate` on the three `Affine` marginals
+bit for bit, with the labels, the provenance and the input hash; one class
+without a copula equals the inverse transform of the scaled loss ratio on
+the simulation's stream, with its mean within five standard errors of
+`premium × E[ratio]`; the result is taken as an event set's aggregate
+part. Python and R repeat the copula comparison against their own
+`simulate` and `copula_simulate()`.
+
 ## Validation
 
 `validation/tests/aggregate.rs` checks Panjer and FFT against a brute-force
