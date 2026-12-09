@@ -638,7 +638,8 @@ class's constructor since these three classes take parameters and not a
 pointer, and a `claim_count_dist` for the rest. A `bernoulli_count()`
 reloads as a `binomial_count` and a `geometric_count()` as a
 `negative_binomial_count`. A binomial document whose `n` is 2^53 or more,
-which R's doubles cannot hold exactly, is refused by `binomial_count()`.
+beyond the whole numbers the R binding takes as doubles, is refused by
+`binomial_count()`.
 
 Done: fits to target statistics (`prospicio_prob::target_fit`, #1315).
 `fit_targets(family, targets, start)` fits a body family to summary
