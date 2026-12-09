@@ -39,9 +39,13 @@ v2 keeps the v1 layering, principle and target scope; it changes priorities, bui
 
 ## Layered architecture
 
-Five layers, each depending only on the layers below it; the three-way split from v1 (math primitives, modeling engines, actuarial applications) is unchanged.
+Five layers, each depending only on the layers below it; the three-way split from v1 (math primitives, modeling engines, actuarial applications) is unchanged. Applications that an organisation builds for its own users sit above the front ends and outside this repository.
 
 ```text
+Applications        Outside this repository: screens, stored runs, sign-off, user accounts, databases
+                    Call a front end and keep their own records
+        │
+        ▼
 Front ends          Python (PyO3 + maturin) · R (extendr) · Excel XLL (C API) · WASM (browser, Excel add-in)
                     Thin wrappers only: no algorithms live here
         │
@@ -370,6 +374,8 @@ Reserving and risk ship before pricing, with four gates on the way to v1.0.
 
 Each release is a vertical slice exposed in Python the same day it lands in Rust. A gate is passed only when its criterion is demonstrated in the parity suite or an end-to-end example, not by inspection.
 
+**What stays outside this repository (decided 2026-12-08):** the software an organisation builds around the library for its own users: screens for entering assumptions, stored runs and their history, sign-off, user accounts, databases and schedulers. Such an application calls the library through a front end, the Python package most often, and keeps its own records. This repository holds the modelling and the thin front ends, and takes no feature whose only purpose is one application's screen or workflow; a calculation an application needs goes to the lane that owns it, as for the Excel and JavaScript lanes. The library owes an application two things. Every model input saves and reloads as a versioned document (the `risk_rs.*` formats), so that an application can store what it ran and run it again: severity and counting distributions, copulas, towers and panels do today, and the inputs that do not yet are issues #1318 to #1320. Every simulated result carries its provenance, so that an application can tell two results apart (#1321, #1322). The provenance identifies a result; it does not hold enough to run the model again, which is what the saved inputs are for.
+
 **Why this order:** v0.1 proves the language bridge, RNG streams, parallelism and the joint PredictiveDistribution at once, and is visibly faster than existing tools. v0.3–v0.4 cover the simulation-heavy work where Rust wins most and where casualty ILS portfolio work needs support first.
 
 ## Failure modes to avoid
@@ -384,6 +390,7 @@ Each release is a vertical slice exposed in Python the same day it lands in Rust
 - **Separate Python and R implementations.** Rust owns every algorithm.
 - **Over-splitting crates early.** Five crates until the pain of one crate is real.
 - **Namespace drift.** Every object has exactly one user-facing home.
+- **Application features in the library.** A screen, a run database or a sign-off workflow belongs to the application that calls the library; the library gives it saved documents and provenance (Layered architecture).
 
 ## Open decisions
 

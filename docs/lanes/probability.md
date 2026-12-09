@@ -7,3 +7,18 @@
 Finished items are in [done/probability.md](done/probability.md), which agents read when they need the lane's history; it is not imported into every session (#846).
 
 ## Next
+- [vine-copula-document] #1318 a saved document for vine copulas (`VineCopula`, `RVineCopula`), after the copula document
+- #1321 a public JSON export of the provenance record (`Provenance::to_json` and `from_json`), with exact values in R
+- #1323 `prospicio.__version__` in Python and a build identity finer than the release number in recorded versions (shared: `prospicio-core` and the Python package)
+- #1324 random number sub-streams (`StreamRng::substream`, proposed in `rng.md`), so that a change in one part of a simulation leaves the other parts' draws as they were
+- [r-bindings-target-fit-documents] #1325 R bindings for the target fit and for the count and copula documents
+- #1326 a capped distribution (`PolicyLimits`) reloads bit for bit: its weights are not normalised again by the reader
+- #1337 the Kumaraswamy distribution
+- #1338 the kappa distribution (the note chooses between Hosking's four-parameter and Mielke's three-parameter form)
+- #1339 target fits for truncated, shifted and capped severities, with a fourth moment, skewness and excess kurtosis for any severity
+- #1340 a negative shift in `Affine` (the note decides what it means for a severity)
+- #1341 the nearest correlation matrix for one that is not positive definite (Higham 2002), never applied silently
+- #1342 expand a correlation matrix between classes to one between the members of each class
+- #1343 the excess of a quantile over the mean as a risk measure
+- #1331 the predictive distribution reader refuses `format_version` 0 (the other readers are in the Aggregate and Reserving lanes)
+- #1333 `docs/design/predictive-distribution.md` line 186 describes `input_hash` as the code computes it (the other stale statements are in the JavaScript and Models lanes)
