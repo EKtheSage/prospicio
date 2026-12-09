@@ -305,7 +305,7 @@ impl Dist {
     /// the family's closed form when it has one and the support starts at
     /// zero, and from a quadrature of the survival function otherwise,
     /// split at the points where that function jumps or bends
-    /// ([`Severity::breaks`](crate::Severity::breaks): policy limits, the
+    /// ([`Severity::breaks`]: policy limits, the
     /// ends of a mixture's components and of a wrapped severity). The
     /// moments are taken to be right to `1e-11`, and the value is NaN where
     /// that may leave an error above `1e-6`: for a skewness, when the
