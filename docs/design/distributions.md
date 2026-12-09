@@ -77,8 +77,8 @@ conversion reports the error it introduces.
     support, where the difference is exact and the ratio rounds, and the
     quantile is `θ exp(ln(1 - e^s) / a)` with `s = ln_1p(-p) / b`. The unit
     tests hold `F` and `S` to `1e-12` at shapes of `1e-3` and `1e3`, where
-    `1 - (1 - z)^b` from the powers returns zero (`z = 0.9^1000`) or keeps
-    twelve digits.
+    `1 - (1 - z)^b` from the powers returns zero (`z = 0.9^1000`, below
+    the rounding of 1) or keeps twelve digits (`1 - 2^-b` at `b = 1e-3`).
   - **Moments.** `E[X^k] = θ^k b B(1 + k/a, b)`, evaluated as
     `Γ(1 + k/a) Γ(b + 1) / Γ(1 + k/a + b)`. The third and the fourth are
     closed too, so `Dist::skewness()` and `excess_kurtosis()` take the
@@ -835,11 +835,12 @@ A new family is a new `family` string and not a new format version
 `exponential` joined at version 1 the same way). A build from before the
 family existed refuses its document with "unknown family", which is the
 right failure: it cannot build the distribution, and every document an
-older build wrote still reads. The version moves only when a document
-that an older build would accept must be read differently: a key of an
-existing family renamed, dropped or given another meaning. The frozen
-file `validation/reference/artifacts/distribution_v1_kumaraswamy.json`
-holds the family at version 1 (`validation/tests/artifacts.rs`).
+older build wrote still reads. A format version is for a change that an
+older build would not refuse: the reader ignores a key it does not know,
+so a key added to an existing family would be dropped in silence, where
+a new family is refused by name. The frozen file
+`validation/reference/artifacts/distribution_v1_kumaraswamy.json` holds
+the family at version 1 (`validation/tests/artifacts.rs`).
 
 Done: saving and loading a claim count (`prospicio_prob::count_serial`,
 #1316). `CountDist::to_json` writes `format: "risk_rs.count_distribution"`,

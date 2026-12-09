@@ -291,9 +291,9 @@ mod tests {
     use crate::{Beta, Dist, Severity};
 
     /// `∫_lo^hi f` on panels that halve towards both ends, 60 times each,
-    /// so that an end where `f` has an unbounded derivative (a power below
-    /// 1) is resolved; what is left beyond the last panel is `2^-61` of
-    /// the range.
+    /// so that an end where `f` has an unbounded derivative (a power
+    /// below 1) is resolved; what is left beyond the last panel is `2^-61`
+    /// of the range.
     fn integral(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64) -> f64 {
         let panel = |from: f64, to: f64| {
             (0..8)
