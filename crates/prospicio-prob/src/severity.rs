@@ -155,6 +155,37 @@ pub trait Severity: Distribution {
         Vec::new()
     }
 
+    /// A bound on the rounding error of the survival function, as a
+    /// probability, where it is more than the last digits of a value
+    /// computed directly: zero, the default, for a severity whose survival
+    /// function is. A [`crate::Truncated`] forms its own as a difference of
+    /// two of the inner severity's values over the probability of the
+    /// window, which keeps fewer digits the less of the probability above
+    /// its lower end the window holds; a wrapper passes on its inner
+    /// severity's, and a mixture the largest of its components'.
+    ///
+    /// The quadratures of the survival function do not halve their panels
+    /// to resolve what is below this error
+    /// ([`Severity::layer_third_moment`]): without it a window with a
+    /// millionth of that probability takes every panel to its depth limit,
+    /// hundreds of times the work, for digits that are not there. The
+    /// shape statistics count it in the error of their moments
+    /// ([`crate::Dist::skewness`]).
+    ///
+    /// ```
+    /// use prospicio_prob::{Dist, Lognormal, Severity, SeverityDist, Truncated};
+    ///
+    /// let x = SeverityDist::try_from(Dist::from(Lognormal::new(7.0, 1.2).unwrap())).unwrap();
+    /// assert_eq!(x.survival_rounding(), 0.0);
+    /// // A window 0.01 wide at 1000 holds 6e-6 of the probability above 1000.
+    /// let window = Truncated::new(x, 1000.0, 1000.01).unwrap();
+    /// let rounding = window.survival_rounding();
+    /// assert!(rounding > 1e-11 && rounding < 1e-9);
+    /// ```
+    fn survival_rounding(&self) -> f64 {
+        0.0
+    }
+
     /// Tail value at risk at level `p` in `[0, 1)`, the mean of the worst
     /// `1 − p` of outcomes: `VaR(p) + E[(X − VaR(p))+] / (1 − p)`, with
     /// `VaR(p)` the lower quantile. The formula holds with atoms as well,
@@ -219,6 +250,10 @@ impl<T: Severity + ?Sized> Severity for Box<T> {
 
     fn breaks(&self) -> Vec<f64> {
         (**self).breaks()
+    }
+
+    fn survival_rounding(&self) -> f64 {
+        (**self).survival_rounding()
     }
 
     fn tvar(&self, p: f64) -> prospicio_core::Result<f64> {
@@ -292,7 +327,9 @@ pub(crate) fn breaks_and_ends<D: Severity + ?Sized>(d: &D) -> Vec<f64> {
 /// ([`survival_piece`]): a panel with such a point inside it can pass the
 /// test of its two halves against the whole while it is wrong (an atom just
 /// inside the end of a panel lies beyond its outermost nodes). A range
-/// without such a point is one piece.
+/// without such a point is one piece. The panels are not halved to resolve
+/// the rounding error the severity states for its survival function
+/// ([`Severity::survival_rounding`]).
 pub(crate) fn survival_moment<D: Severity + ?Sized>(
     d: &D,
     j: i32,
@@ -313,8 +350,9 @@ pub(crate) fn survival_moment<D: Severity + ?Sized>(
         .map(|x| x - a)
         .filter(|&u| u > 0.0 && u < w)
         .collect();
+    let noise = d.survival_rounding();
     if points.is_empty() {
-        return survival_piece(d, j, a, 0.0, w, excess);
+        return survival_piece(d, j, a, 0.0, w, excess, noise);
     }
     points.sort_by(f64::total_cmp);
     points.dedup();
@@ -324,7 +362,7 @@ pub(crate) fn survival_moment<D: Severity + ?Sized>(
         // The mean excess is known at `a` alone; a later piece takes its
         // scale from the quantiles above its start.
         let excess = if from == 0.0 { excess } else { None };
-        let part = survival_piece(d, j, a, from, to - from, excess);
+        let part = survival_piece(d, j, a, from, to - from, excess, noise);
         if !part.is_finite() {
             return part;
         }
@@ -342,7 +380,8 @@ pub(crate) fn survival_moment<D: Severity + ?Sized>(
 /// fraction of the mean excess over the start of the piece (`excess` over
 /// `S` there, when finite) and of the distance to the quantiles at which
 /// `S` has fallen to `2^-k` of its value at the start, and double from
-/// there ([`decaying`]).
+/// there ([`decaying`]). `noise` is the rounding error of `S`
+/// ([`decaying_noisy`]).
 fn survival_piece<D: Distribution + ?Sized>(
     d: &D,
     j: i32,
@@ -350,6 +389,7 @@ fn survival_piece<D: Distribution + ?Sized>(
     from: f64,
     w: f64,
     excess: Option<f64>,
+    noise: f64,
 ) -> f64 {
     let start = a + from;
     let s_a = d.survival(start);
@@ -400,7 +440,7 @@ fn survival_piece<D: Distribution + ?Sized>(
         // Faded rather than cut off: `S` was already near the floor half
         // way back, as it is not where the support ends from a moderate `S`.
         let faded = |u: f64| d.survival(start + 0.5 * u) <= floor * 1e50;
-        return decaying_faded(&g, w, step / 4.0, &cuts, &faded);
+        return decaying_faded(&g, w, step / 4.0, &cuts, &faded, noise);
     }
     let g = |u: f64| {
         let s = d.survival(start + u);
@@ -410,7 +450,7 @@ fn survival_piece<D: Distribution + ?Sized>(
             jf * (from + u).powi(j - 1) * s
         }
     };
-    decaying(&g, w, step / 4.0, &cuts)
+    decaying_noisy(&g, w, step / 4.0, &cuts, noise)
 }
 
 /// The limited fourth moment `E[min(X, limit)^4]`, as
@@ -477,19 +517,22 @@ pub(crate) fn decaying_noisy(
 /// `faded` to zero at `u` (rather than ended there) is carried on as a
 /// power law: on `S(u) ~ c u^-α` whole octaves fall by `r = 2^(j - α)`, so
 /// the octave in which `g` faded is replaced by the geometric series from
-/// the octave before it, `o r / (1 - r)`, and `r >= 1` diverges.
+/// the octave before it, `o r / (1 - r)`, and `r >= 1` diverges. `noise` is
+/// the integrand's relative rounding error ([`decaying_noisy`]; zero for
+/// an integrand right to its last digits).
 pub(crate) fn decaying_faded(
     g: &dyn Fn(f64) -> f64,
     extent: f64,
     step: f64,
     cuts: &[f64],
     faded: &dyn Fn(f64) -> bool,
+    noise: f64,
 ) -> f64 {
-    decaying_with(g, extent, step, cuts, faded, 0.0)
+    decaying_with(g, extent, step, cuts, faded, noise)
 }
 
-/// [`decaying_faded`] with the integrand's relative rounding error `noise`
-/// ([`decaying_noisy`]; zero for an integrand right to its last digits).
+/// The panels behind [`decaying`], [`decaying_noisy`] and
+/// [`decaying_faded`].
 fn decaying_with(
     g: &dyn Fn(f64) -> f64,
     extent: f64,
@@ -805,5 +848,88 @@ mod tests {
         assert_eq!(boxed.breaks().len(), 3);
         let again = super::survival_moment(&boxed, 3, 0.0, 300.0, Some(boxed.mean()));
         assert_eq!(again.to_bits(), whole.to_bits());
+    }
+
+    /// A uniform loss on `(0, 10]` whose survival function carries an error
+    /// of `1e-7` that changes from point to point, as that of a window with
+    /// little of the probability does, and which states `stated` as its
+    /// rounding error.
+    struct Rough {
+        calls: std::cell::Cell<u64>,
+        stated: f64,
+    }
+
+    impl crate::Distribution for Rough {
+        fn mean(&self) -> f64 {
+            5.0
+        }
+
+        fn variance(&self) -> f64 {
+            100.0 / 12.0
+        }
+
+        fn cdf(&self, x: f64) -> f64 {
+            1.0 - self.survival(x)
+        }
+
+        fn survival(&self, x: f64) -> f64 {
+            self.calls.set(self.calls.get() + 1);
+            if x <= 0.0 {
+                1.0
+            } else if x >= 10.0 {
+                0.0
+            } else {
+                (1.0 - 0.1 * x + 1e-7 * (x * 1e9).sin()).clamp(0.0, 1.0)
+            }
+        }
+
+        fn quantile(&self, p: f64) -> prospicio_core::Result<f64> {
+            Ok(10.0 * p)
+        }
+    }
+
+    impl crate::Severity for Rough {
+        fn lev(&self, limit: f64) -> f64 {
+            let u = limit.clamp(0.0, 10.0);
+            u - 0.05 * u * u
+        }
+
+        fn layer_second_moment(&self, _limit: f64, _attachment: f64) -> f64 {
+            f64::NAN
+        }
+
+        fn survival_rounding(&self) -> f64 {
+            self.stated
+        }
+    }
+
+    #[test]
+    fn a_stated_rounding_of_the_survival_function_bounds_the_work_of_a_moment() {
+        use crate::Severity;
+        // E[X³] = 10³ / 4 for the uniform loss on (0, 10]. With an error
+        // of 1e-7 in the survival function that the severity does not
+        // state, the panels are halved to their limits; with four times
+        // that stated, as a window states four units in the last place for
+        // values right to about one, the third moment takes a small part
+        // of the work, also through a box, and is as near.
+        let want = 250.0_f64;
+        let moment = |stated: f64| {
+            let rough = Rough {
+                calls: std::cell::Cell::new(0),
+                stated,
+            };
+            let direct = super::survival_moment(&rough, 3, 0.0, 10.0, Some(5.0));
+            let calls = rough.calls.replace(0);
+            let boxed: Box<dyn Severity> = Box::new(rough);
+            assert_eq!(boxed.survival_rounding(), stated);
+            let third = boxed.layer_third_moment(10.0, 0.0);
+            assert_eq!(third.to_bits(), direct.to_bits());
+            (third, calls)
+        };
+        let (plain, untold) = moment(0.0);
+        let (noisy, told) = moment(4e-7);
+        assert!((plain / want - 1.0).abs() < 4e-7, "{plain}");
+        assert!((noisy / want - 1.0).abs() < 4e-7, "{noisy}");
+        assert!(told < 5000 && untold > 50 * told, "{told} against {untold}");
     }
 }

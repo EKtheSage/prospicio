@@ -199,6 +199,10 @@ impl Severity for Affine {
             .collect()
     }
 
+    fn survival_rounding(&self) -> f64 {
+        self.inner.survival_rounding()
+    }
+
     /// `E[(sX + b)³] = s³ m₃ + 3 s² b m₂ + 3 s b² m₁ + b³`, infinite when
     /// the inner third moment is (a zero shift would multiply an infinite
     /// lower moment into a NaN).

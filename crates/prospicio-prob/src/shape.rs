@@ -115,22 +115,18 @@ pub(crate) fn shape_statistics(dist: &Dist) -> (f64, f64) {
             discrete(d.draws().iter().map(|&x| (x, weight)), d.mean())
         }
         Dist::Truncated(d) => {
-            // On the window the survival function is a difference of two of
-            // the inner severity's values, which keeps fewer digits the
-            // smaller the window's probability is against them.
-            let lost = 4.0 * f64::EPSILON * d.inner().survival(d.lower()) / d.probability();
             // The window may open below the inner severity's lower end.
             let start = d
                 .inner()
                 .quantile(0.0)
                 .map_or(d.lower(), |q| q.max(d.lower()));
-            numerical(d.as_ref(), start, QUADRATURE_NOISE + lost)
+            numerical(d.as_ref(), start)
         }
         other => other
             .as_severity()
             .map_or((f64::NAN, f64::NAN), |severity| {
                 let start = severity.quantile(0.0).unwrap_or(0.0);
-                numerical(severity, start, QUADRATURE_NOISE)
+                numerical(severity, start)
             }),
     }
 }
@@ -241,35 +237,48 @@ fn lower_end(severity: &(dyn Severity + Send + Sync), start: f64, mean: f64) -> 
 /// severity has them, and `k ∫ u^(k-1) S(a + u) du` by quadrature otherwise
 /// ([`Severity::layer_third_moment`] and [`survival_moment`]). A moment that
 /// is infinite, by the family's own condition or because the integral keeps
-/// growing, leaves its statistic NaN. The statistics then come from
-/// [`central`] with `noise` as the moments' relative error
-/// ([`QUADRATURE_NOISE`] or more), so one in which that error may exceed
-/// [`TOLERANCE`] is NaN.
-fn numerical(severity: &(dyn Severity + Send + Sync), start: f64, noise: f64) -> (f64, f64) {
+/// growing, leaves its statistic NaN. A loss that is bounded above has
+/// every moment, so above a positive lower end its closed raw moments,
+/// which serve about zero alone, are not read: a truncation's are
+/// quadratures themselves.
+///
+/// The statistics then come from [`central`] with the moments' relative
+/// error taken as [`QUADRATURE_NOISE`] and twice the rounding error the
+/// severity states for its survival function
+/// ([`Severity::survival_rounding`], a window's under any wrapper and in a
+/// mixture): once for the values and once for the quadrature, which stops
+/// at that error. A statistic in which the whole may exceed [`TOLERANCE`]
+/// is NaN.
+fn numerical(severity: &(dyn Severity + Send + Sync), start: f64) -> (f64, f64) {
     let nan = (f64::NAN, f64::NAN);
+    let noise = QUADRATURE_NOISE + 2.0 * severity.survival_rounding();
     let (mean, variance) = (severity.mean(), severity.variance());
     if !(mean.is_finite() && variance.is_finite() && variance > 0.0) {
         return nan;
     }
-    let (third, fourth) = (severity.third_moment(), severity.fourth_moment());
+    let (lower, y1) = lower_end(severity, start, mean);
+    let upper = severity.quantile(1.0).unwrap_or(f64::INFINITY);
+    let (third, fourth) = if lower == 0.0 || upper == f64::INFINITY {
+        (severity.third_moment(), severity.fourth_moment())
+    } else {
+        (None, None)
+    };
     if third == Some(f64::INFINITY) {
         return nan;
     }
-    let (lower, y1) = lower_end(severity, start, mean);
     let y2 = severity.layer_second_moment(f64::INFINITY, lower);
+    // The width and not an infinite limit, under which the layer moment
+    // would read the closed raw moment to see whether it is infinite.
     let y3 = match third {
         Some(closed) if lower == 0.0 => closed,
-        _ => severity.layer_third_moment(f64::INFINITY, lower),
+        _ => severity.layer_third_moment(upper - lower, lower),
     };
     if !(y2.is_finite() && y3.is_finite()) {
         return nan;
     }
     let y4 = match fourth {
         Some(closed) if lower == 0.0 || closed == f64::INFINITY => closed,
-        _ => {
-            let upper = severity.quantile(1.0).unwrap_or(f64::INFINITY);
-            survival_moment(severity, 4, lower, upper - lower, Some(y1))
-        }
+        _ => survival_moment(severity, 4, lower, upper - lower, Some(y1)),
     };
     if y4.is_finite() {
         central(&[y1, y2, y3, y4], noise)
@@ -1115,6 +1124,103 @@ mod tests {
                 close(got4, kurtosis, tolerance),
                 "{alpha}: {got4} against {kurtosis}"
             );
+        }
+    }
+
+    #[test]
+    fn a_window_in_a_mixture_or_under_limits_is_nan_as_the_window_alone() {
+        // The rounding of a window's survival function reaches the moments
+        // through whatever stands over it. A lognormal(7, 1.2) on a window
+        // 1e-6 wide at 1000 has no skewness (the test above); as the one
+        // component of a mixture it came back with -6.7e-6 for 3e-10 and
+        // with an excess kurtosis 2.3e-5 off.
+        let inner = sev(Lognormal::new(7.0, 1.2).unwrap());
+        let window = |lower: f64, width: f64| {
+            sev(Truncated::new(inner.clone(), lower, lower + width).unwrap())
+        };
+        let nan = |d: Dist| d.skewness().is_nan() && d.excess_kurtosis().is_nan();
+        let narrow = window(1000.0, 1e-6);
+        assert!(narrow.survival_rounding() > 1e-7);
+        assert!(nan(narrow.dist().clone()));
+        let one = Mixture::from_dists(vec![(1.0, narrow.clone())]).unwrap();
+        assert_eq!(one.survival_rounding(), narrow.survival_rounding());
+        assert!(nan(one.into()));
+        // Two adjacent windows by halves, as boxed components.
+        let parts: Vec<(f64, Box<dyn Severity + Send + Sync>)> = vec![
+            (0.5, Box::new(narrow.clone())),
+            (0.5, Box::new(window(1000.000001, 1e-6))),
+        ];
+        assert!(nan(Mixture::new(parts).unwrap().into()));
+        let open = PolicyLimits::new(narrow.clone(), vec![f64::INFINITY], vec![1.0]).unwrap();
+        assert_eq!(open.survival_rounding(), narrow.survival_rounding());
+        assert!(nan(open.into()));
+        // Scaled and shifted, the loss keeps the probabilities and their
+        // error with them.
+        let scaled = Affine::new(narrow.clone(), 2.0, 100.0).unwrap();
+        assert_eq!(scaled.survival_rounding(), narrow.survival_rounding());
+        // A window in that window divides its error by its own probability.
+        let half = Truncated::new(narrow.clone(), 1000.0, 1000.0000005).unwrap();
+        assert!(half.survival_rounding() > 2.0 * narrow.survival_rounding());
+        // A window 0.01 wide is given, alone and in a mixture: nearly
+        // uniform, with a skewness near 0 and an excess kurtosis near -6/5.
+        let wider = Dist::from(Mixture::from_dists(vec![(1.0, window(1000.0, 0.01))]).unwrap());
+        assert!(wider.skewness().abs() < 1e-4, "{}", wider.skewness());
+        assert!((wider.excess_kurtosis() + 1.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_higher_moments_of_a_window_with_little_of_the_probability_stop_at_its_rounding() {
+        // A lognormal with a very large sdlog has a density proportional to
+        // 1 / x on a window far narrower than its spread (the exponent
+        // changes by 1e-8 or less across these), so the loss in (a, b] has
+        // E[X^k] = (b^k - a^k) / (k ln(b / a)). The window holds 8e-6 to
+        // 8e-9 of the probability above its lower end, and its survival
+        // function keeps that many digits fewer. The third and the fourth
+        // moment are right to that, and the statistics are within 1e-6 or
+        // NaN. Their quadratures stop at that rounding: halving the panels
+        // to resolve it took 150 ms and more for each of these (measured
+        // by hand in a release build), against a third of a millisecond.
+        let narrow = (1000.0_f64, 1100.0_f64, [1e4, 1e5, 1e6, 1e7]);
+        let wide = (200.0, 5000.0, [1e6, 1e7, 1e8, 3e8]);
+        for (a, b, spreads) in [narrow, wide] {
+            let log = (b / a).ln();
+            let raw = [1, 2, 3, 4].map(|k| (b.powi(k) - a.powi(k)) / (f64::from(k) * log));
+            // About zero the closed central moments keep 1e-9 on the
+            // narrower window (2e-16 over the fourth power of 2.7%).
+            let (skewness, kurtosis) = from_raw(raw);
+            for sdlog in spreads {
+                let inner = sev(Lognormal::new(-2.485, sdlog).unwrap());
+                let t = Truncated::new(inner, a, b).unwrap();
+                let rounding = t.survival_rounding();
+                assert!(rounding > 1e-12 && rounding < 1e-6, "{sdlog}: {rounding}");
+                let third = t.third_moment().unwrap();
+                let fourth = t.fourth_moment().unwrap();
+                let allowed = 1e-9 + 2.0 * rounding;
+                assert!(
+                    (third / raw[2] - 1.0).abs() < allowed,
+                    "{a} {sdlog}: {third}"
+                );
+                assert!(
+                    (fourth / raw[3] - 1.0).abs() < allowed,
+                    "{a} {sdlog}: {fourth}"
+                );
+                let d = Dist::from(t);
+                let (got, got4) = (d.skewness(), d.excess_kurtosis());
+                assert!(
+                    got.is_nan() || close(got, skewness, TOLERANCE),
+                    "{a} {sdlog}: {got} against {skewness}"
+                );
+                assert!(
+                    got4.is_nan() || close(got4, kurtosis, TOLERANCE),
+                    "{a} {sdlog}: {got4} against {kurtosis}"
+                );
+                if sdlog == spreads[0] {
+                    assert!(got.is_finite() && got4.is_finite(), "{a} {sdlog}");
+                }
+                if rounding > 1e-7 {
+                    assert!(got4.is_nan(), "{a} {sdlog}: {got4}");
+                }
+            }
         }
     }
 }

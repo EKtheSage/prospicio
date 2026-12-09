@@ -350,6 +350,16 @@ impl Severity for Truncated {
         points
     }
 
+    /// Four units in the last place of `S(lower)` over the probability of
+    /// the window: the survival function is `(S(x) - S(upper)) / p`, a
+    /// difference of two values that are at most `S(lower)`, each right to
+    /// about a unit in its last place and to the inner severity's own
+    /// error.
+    fn survival_rounding(&self) -> f64 {
+        let own = 4.0 * f64::EPSILON * self.s_lower;
+        (own + 2.0 * self.inner.survival_rounding()) / self.p
+    }
+
     /// `E[X³]` of the loss in the window: the inner severity's on the
     /// window `(0, ∞)`, and otherwise from the moments of `X - lower`, the
     /// third by quadrature of this distribution's survival function.

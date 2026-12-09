@@ -235,6 +235,10 @@ impl Severity for PolicyLimits {
         points
     }
 
+    fn survival_rounding(&self) -> f64 {
+        self.base.survival_rounding()
+    }
+
     /// The weighted sum of the base severity's layer third moments, as the
     /// first two: no quadrature runs across the atoms at the limits.
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {

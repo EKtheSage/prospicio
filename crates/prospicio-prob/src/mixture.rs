@@ -191,6 +191,14 @@ impl Severity for Mixture {
             .collect()
     }
 
+    /// The largest of the components', which bounds their weighted sum.
+    fn survival_rounding(&self) -> f64 {
+        self.components
+            .iter()
+            .map(|c| c.survival_rounding())
+            .fold(0.0, f64::max)
+    }
+
     /// `Σ w_i E[X_i^3]`; `None` if a component has no closed form.
     fn third_moment(&self) -> Option<f64> {
         self.weights
