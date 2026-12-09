@@ -54,6 +54,29 @@ def test_a_valid_matrix_comes_back_as_it_was():
     assert (again["matrix"] == near["matrix"]).all()
 
 
+def test_the_result_is_at_any_floor_and_is_not_moved_again():
+    # The iterate ends below its floor by about the floor times the
+    # tolerance, which is more than rounding under a large floor, and is
+    # brought to it: left there, a result under a floor of 0.5 was moved
+    # again when it was given back.
+    for floor in (1e-3, 0.5, 0.9):
+        near = nearest_correlation(INDEFINITE, min_eigenvalue=floor)
+        assert near["converged"]
+        assert near["min_eigenvalue_after"] == pytest.approx(floor, abs=1e-14)
+        again = nearest_correlation(near["matrix"], min_eigenvalue=floor)
+        assert not again["changed"] and again["iterations"] == 0
+
+
+def test_entries_far_outside_the_unit_interval_still_give_a_valid_matrix():
+    # The answer has 1 - floor beside the diagonal. The iteration rounds the
+    # floor away beside entries of 1e8, and the result is at it all the same.
+    near = nearest_correlation([[1.0, 1e8], [1e8, 1.0]])
+    assert near["converged"]
+    assert near["matrix"][0, 1] == pytest.approx(1.0 - 1e-8, abs=1e-14)
+    assert near["min_eigenvalue_after"] == pytest.approx(1e-8, abs=1e-14)
+    assert GaussianCopula(near["matrix"]).dim == 2
+
+
 def test_an_array_that_is_not_symmetric_is_measured_as_it_was_given():
     a = np.array([[1.0, 0.5, 0.2], [0.3, 1.0, 0.1], [0.4, 0.3, 1.0]])
     near = nearest_correlation(a)
@@ -64,13 +87,14 @@ def test_an_array_that_is_not_symmetric_is_measured_as_it_was_given():
 
 def test_a_diagonal_that_is_not_one_is_set_to_one():
     # Setting the diagonal to 1 already gives a positive definite matrix, so
-    # the entry beside it stays. With -2 on the diagonal both eigenvalues
-    # are below the floor for two sweeps, which must not end the iteration.
-    for diagonal in (1.3, -2.0):
+    # the entry beside it stays, whatever the diagonal was: the iteration
+    # starts from a unit diagonal, and one sweep finds nothing to change.
+    for diagonal in (1.3, -2.0, -1500.0):
         near = nearest_correlation([[diagonal, 0.5], [0.5, diagonal]])
-        assert near["converged"]
-        assert np.abs(near["matrix"] - np.array([[1.0, 0.5], [0.5, 1.0]])).max() < 1e-9
-        assert near["max_change"] == pytest.approx(abs(diagonal - 1.0), abs=1e-9)
+        assert near["converged"] and near["iterations"] == 1
+        assert (near["matrix"] == np.array([[1.0, 0.5], [0.5, 1.0]])).all()
+        assert near["max_change"] == abs(diagonal - 1.0)
+        assert near["min_eigenvalue_before"] == pytest.approx(diagonal - 0.5, rel=1e-14)
 
 
 def test_the_sweep_limit_is_reported_and_is_not_an_error():
@@ -90,8 +114,9 @@ def test_invalid_arguments_are_value_errors():
     for floor in (-1e-12, 1.0):
         with pytest.raises(ValueError, match="min_eigenvalue"):
             nearest_correlation(good, min_eigenvalue=floor)
-    with pytest.raises(ValueError, match="tolerance"):
-        nearest_correlation(good, tolerance=0.0)
+    for tolerance in (0.0, 1.0):
+        with pytest.raises(ValueError, match="tolerance"):
+            nearest_correlation(good, tolerance=tolerance)
     with pytest.raises(ValueError, match="max_iterations"):
         nearest_correlation(good, max_iterations=0)
     with pytest.raises(TypeError):

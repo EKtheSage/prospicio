@@ -2055,30 +2055,38 @@ pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>
 /// silently: the copulas keep refusing an invalid one.
 ///
 /// With ``min_eigenvalue=0`` the result is Higham's, which is singular
-/// whenever the matrix given was not positive semi-definite, so the copulas
-/// still refuse it; the small positive default makes it positive definite.
+/// whenever the matrix given, made symmetric and with its diagonal set to
+/// 1, is not positive semi-definite, so the copulas refuse it or accept it
+/// only by rounding; the small positive default makes it positive definite.
+/// The eigenvalues of the result are at or above ``min_eigenvalue`` to
+/// rounding, also when ``max_iterations`` was reached. Its entries are
+/// right to about ``tolerance``, or to about ``1e-15`` times the largest
+/// absolute entry of the matrix given where that is more.
+///
 /// A matrix that passes already (symmetric, a diagonal of exactly 1,
 /// entries in ``[-1, 1]``, the smallest eigenvalue at or above
 /// ``min_eigenvalue``) comes back bit for bit, with ``changed`` false and
-/// no iterations. That test is against ``min_eigenvalue``, not against the
-/// copulas' own: a positive definite matrix whose smallest eigenvalue is
-/// ``1e-9`` is moved under the default.
+/// no iterations, and so does a result given back with the same
+/// ``min_eigenvalue``. That test is against ``min_eigenvalue``, not against
+/// the copulas' own: a positive definite matrix whose smallest eigenvalue
+/// is ``1e-9`` is moved under the default.
 ///
 /// Parameters
 /// ----------
 /// matrix : list of list of float
 ///     Square, as rows or a 2-d array. It need not be symmetric or have a
-///     unit diagonal: the iteration starts from ``(A + A.T) / 2``.
+///     unit diagonal: the iteration starts from ``(A + A.T) / 2`` with its
+///     diagonal set to 1, which has the same nearest matrix.
 /// min_eigenvalue : float, default 1e-8
 ///     The floor on the eigenvalues of the result, in ``[0, 1)``.
 /// tolerance : float, default 1e-10
-///     The iteration stops when the change of its unit-diagonal iterate
-///     over a sweep and that iterate's distance from the one with the
-///     eigenvalues raised are each at most this share of the iterate's
-///     Frobenius norm.
+///     In ``(0, 1)``. The iteration stops when the change of its
+///     unit-diagonal iterate over a sweep and that iterate's distance from
+///     the one with the eigenvalues raised are each at most this share of
+///     the iterate's Frobenius norm.
 /// max_iterations : int, default 1000
 ///     The most sweeps. Reaching it is not an error: ``converged`` is
-///     false and the last iterate is returned.
+///     false and the last iterate is returned, brought to the floor.
 ///
 /// Returns
 /// -------
@@ -2095,7 +2103,7 @@ pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>
 /// ValueError
 ///     If the matrix is not square, is empty or has an entry that is not
 ///     finite, ``min_eigenvalue`` is not in ``[0, 1)``, ``tolerance`` is not
-///     positive and finite, or ``max_iterations`` is zero.
+///     in ``(0, 1)``, or ``max_iterations`` is zero.
 ///
 /// Examples
 /// --------

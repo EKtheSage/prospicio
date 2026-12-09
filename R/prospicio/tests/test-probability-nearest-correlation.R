@@ -61,15 +61,36 @@ stopifnot(identical(mirrored$matrix, res$matrix))
 near_abs(mirrored$distance, res$distance, 1e-15)
 
 # A diagonal that is not 1 is set to 1. Setting it already gives a positive
-# definite matrix here, so the entry beside it stays. With -2 on the
-# diagonal both eigenvalues are below the floor for two sweeps, which must
-# not end the iteration.
-for (d in c(1.3, -2)) {
+# definite matrix here, so the entry beside it stays, whatever the diagonal
+# was: the iteration starts from a unit diagonal, and one sweep finds
+# nothing to change.
+for (d in c(1.3, -2, -1500)) {
   res <- nearest_correlation(matrix(c(d, 0.5, 0.5, d), 2))
-  stopifnot(res$converged)
-  near_abs(res$matrix, matrix(c(1, 0.5, 0.5, 1), 2), 1e-9)
-  near_abs(res$max_change, abs(d - 1), 1e-9)
+  stopifnot(res$converged, res$iterations == 1,
+            identical(res$matrix, matrix(c(1, 0.5, 0.5, 1), 2)),
+            res$max_change == abs(d - 1))
+  near(res$min_eigenvalue_before, d - 0.5, 1e-14, 0)
 }
+
+# The iterate ends below its floor by about the floor times the tolerance,
+# which is more than rounding under a large floor, and is brought to it:
+# left there, a result under a floor of 0.5 was moved again when it was
+# given back.
+for (floor in c(1e-3, 0.5, 0.9)) {
+  res <- nearest_correlation(indefinite, min_eigenvalue = floor)
+  stopifnot(res$converged)
+  near_abs(res$min_eigenvalue_after, floor, 1e-14)
+  again <- nearest_correlation(res$matrix, min_eigenvalue = floor)
+  stopifnot(!again$changed, again$iterations == 0)
+}
+
+# Entries far outside [-1, 1]: the answer has 1 - floor beside the diagonal.
+# The iteration rounds the floor away beside entries of 1e8, and the result
+# is at it all the same.
+res <- nearest_correlation(matrix(c(1, 1e8, 1e8, 1), 2))
+stopifnot(res$converged, gaussian_copula(res$matrix)@dimension == 2)
+near_abs(res$matrix[1, 2], 1 - 1e-8, 1e-14)
+near_abs(res$min_eigenvalue_after, 1e-8, 1e-14)
 
 # The sweep limit is reported and is not an error.
 res <- nearest_correlation(indefinite, max_iterations = 2)
@@ -83,5 +104,6 @@ expect_error_like(nearest_correlation(matrix(c(1, NA, 0.5, 1), 2)), "finite")
 expect_error_like(nearest_correlation(good, min_eigenvalue = -1e-12), "min_eigenvalue")
 expect_error_like(nearest_correlation(good, min_eigenvalue = 1), "min_eigenvalue")
 expect_error_like(nearest_correlation(good, tolerance = 0), "tolerance")
+expect_error_like(nearest_correlation(good, tolerance = 1), "tolerance")
 expect_error_like(nearest_correlation(good, max_iterations = 0), "max_iterations")
 expect_error_like(nearest_correlation(good, max_iterations = 2.5), "max_iterations")

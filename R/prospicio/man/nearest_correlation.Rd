@@ -13,18 +13,20 @@ nearest_correlation(
 }
 \arguments{
 \item{matrix}{A square numeric matrix. It need not be symmetric or have a
-unit diagonal: the iteration starts from \code{(A + t(A)) / 2}.}
+unit diagonal: the iteration starts from \code{(A + t(A)) / 2} with its
+diagonal set to 1, which has the same nearest matrix.}
 
 \item{min_eigenvalue}{The floor on the eigenvalues of the result, in
 \verb{[0, 1)}.}
 
-\item{tolerance}{The iteration stops when the change of its
+\item{tolerance}{In \verb{(0, 1)}. The iteration stops when the change of its
 unit-diagonal iterate over a sweep and that iterate's distance from the
 one with the eigenvalues raised are each at most this share of the
 iterate's Frobenius norm.}
 
 \item{max_iterations}{The most sweeps. Reaching it is not an error:
-\code{converged} is \code{FALSE} and the last iterate is returned.}
+\code{converged} is \code{FALSE} and the last iterate is returned, brought to the
+floor.}
 }
 \value{
 A list with \code{matrix} (symmetric, a diagonal of exactly 1, with
@@ -48,15 +50,20 @@ The method is Higham's alternating projections with Dykstra's correction
 (Higham 2002, "Computing the nearest correlation matrix: a problem from
 finance", IMA Journal of Numerical Analysis 22), without weights. With
 \code{min_eigenvalue = 0} the result is Higham's, which is singular whenever
-the matrix given was not positive semi-definite, so the copulas still
-refuse it; the small positive default makes it positive definite.
+the matrix given, made symmetric and with its diagonal set to 1, is not
+positive semi-definite, so the copulas refuse it or accept it only by
+rounding; the small positive default makes it positive definite. The
+eigenvalues of the result are at or above \code{min_eigenvalue} to rounding,
+also when \code{max_iterations} was reached. Its entries are right to about
+\code{tolerance}, or to about \code{1e-15} times the largest absolute entry of the
+matrix given where that is more.
 
 A matrix that passes already (symmetric, a diagonal of exactly 1, entries
 in \verb{[-1, 1]}, the smallest eigenvalue at or above \code{min_eigenvalue}) comes
-back bit for bit, with \code{changed} \code{FALSE} and no iterations. That test is
-against \code{min_eigenvalue}, not against the copulas' own: a positive
-definite matrix whose smallest eigenvalue is \code{1e-9} is moved under the
-default.
+back bit for bit, with \code{changed} \code{FALSE} and no iterations, and so does a
+result given back with the same \code{min_eigenvalue}. That test is against
+\code{min_eigenvalue}, not against the copulas' own: a positive definite
+matrix whose smallest eigenvalue is \code{1e-9} is moved under the default.
 }
 \examples{
 a <- matrix(c(1, 0.9, 0.9,

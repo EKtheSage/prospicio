@@ -117,43 +117,59 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   to 1; the other raises the eigenvalues below `min_eigenvalue` to it,
   through `linalg::symmetric_eigen`. With a floor of zero that is Higham's
   projection onto the positive semi-definite matrices, whose result is
-  singular whenever the matrix given was not positive semi-definite, so
-  the constructors' Cholesky factorisation still refuses it. The matrices
+  singular whenever the matrix given, made symmetric and with its diagonal
+  set to 1, is not positive semi-definite, so the constructors' Cholesky
+  factorisation refuses it or accepts it only by rounding. The matrices
   with eigenvalues at or above a positive floor are a convex set too, so
   the same iteration converges to the nearest of them, which is positive
   definite: the default floor is `1e-8` (with a tolerance of `1e-10` and at
   most 1000 sweeps), and a floor must be below 1, where only the identity
   is left. The iteration stops when two Frobenius norms are each at most
   the tolerance times the norm of the unit-diagonal iterate: its change
-  over a sweep, and its distance from the clipped iterate. The change
-  alone, the rule first written, returned the identity as converged for a
-  2 by 2 matrix with -2 on the diagonal and 0.5 beside it, where both
-  eigenvalues are below the floor for two sweeps and the unit-diagonal
-  iterate repeats itself; Higham's test has the distance too. Reaching the
-  sweep limit is reported by
-  `converged()` and is not an error. The result is the last clipped
-  iterate scaled to a unit diagonal, `x_ij / sqrt(x_ii x_jj)`, and not the
-  unit-diagonal iterate: the scaling is a congruence, so the eigenvalues
-  stay at the floor, where the unit-diagonal iterate ended 0.5% to 28%
-  below a floor of `1e-8` on the matrices tried
-  (`knowledge/findings/nearest-correlation-floor.md`). It is then made
-  exactly symmetric with a diagonal of exactly 1 and entries in
-  `[-1, 1]`, which the constructors test exactly, and the smallest
-  eigenvalue reported is computed from the matrix returned. The matrix
+  over a sweep, and its distance from the clipped iterate, as in Higham's
+  test. The change alone is not enough: where the iteration is slow, as
+  with entries far outside `[-1, 1]`, it is small long before the two
+  iterates meet (on a 4 by 4 matrix with entries of about 20, at a
+  tolerance of `1e-6`, it stops after 51 sweeps `2.5e-5` from the answer,
+  where both stop after 205, `1.4e-7` away). The tolerance is relative, so
+  it must be below 1: at 1 or more it asks for no digit of the result
+  (the 0.9, 0.9, -0.9 matrix stopped on its first sweep). Reaching the
+  sweep limit is reported by `converged()` and is not an error. The matrix
   given need not be symmetric or have a unit diagonal: the iteration starts
-  from `(A + Aᵀ) / 2`, the eigenvalue before is that matrix's, and the
-  distance and the largest change are from the matrix as given. A matrix
+  from `(A + Aᵀ) / 2` with its diagonal set to 1. The diagonal given cannot
+  change the answer, since it adds the same constant to the squared
+  distance of every matrix with a unit diagonal, and started from it the
+  iteration took about as many sweeps as the diagonal was below zero. The
+  eigenvalue before is that of `(A + Aᵀ) / 2`, and the distance and the
+  largest change are from the matrix as given. The result is the last
+  clipped iterate scaled to a unit diagonal, `x_ij / sqrt(x_ii x_jj)`, and
+  not the unit-diagonal iterate: the scaling is a congruence, which leaves
+  the smallest eigenvalue below the floor by a share of the floor of at
+  most the tolerance times the norm, where the unit-diagonal iterate ended
+  0.5% to 28% below a floor of `1e-8` on the matrices tried
+  (`knowledge/findings/nearest-correlation-floor.md`). What is left
+  (`4e-11` under a floor of 0.5 on Higham's matrix, and the whole floor
+  where entries of `1e8` round it away) is closed by mixing in the
+  identity: `(1 − t) C + t I` keeps the unit diagonal and has the
+  eigenvalues `(1 − t) λ + t`, and `t` is the smallest that takes them to
+  the floor. So the result is at the floor to rounding under any floor and
+  tolerance, also at the sweep limit. It is exactly symmetric with a
+  diagonal of exactly 1 and entries in `[-1, 1]`, which the constructors
+  test exactly, and the smallest eigenvalue reported is computed from the
+  matrix returned. Its entries are right to about the tolerance, or to
+  about `1e-15` times the largest absolute entry given where that is more,
+  since Dykstra's correction grows to the size of the entries. A matrix
   that passes already (symmetric, a diagonal of exactly 1, entries in
   `[-1, 1]`, the smallest eigenvalue at or above the floor) is returned bit
   for bit with no sweep and `changed()` false. That test is against the
   floor and not against the constructors: a positive definite matrix
   whose smallest eigenvalue is `1e-9` is moved under the default. It is
   made to the accuracy of the eigenvalue routine (64 ulps times the
-  dimension), so a result given back is not moved again, and a valid
-  singular matrix passes under a floor of zero. Refused: a `dim` of zero,
-  a length other than `dim × dim`, an entry that is not finite or entries
-  whose squares overflow, a floor outside `[0, 1)`, a tolerance that is not
-  positive and finite, and a sweep limit of zero. Weights and fixed
+  dimension), so a result given back with its floor is not moved again,
+  and a valid singular matrix passes under a floor of zero. Refused: a
+  `dim` of zero, a length other than `dim × dim`, an entry that is not
+  finite or entries whose squares overflow, a floor outside `[0, 1)`, a
+  tolerance outside `(0, 1)`, and a sweep limit of zero. Weights and fixed
   entries (Higham's weighted norm) are out of scope. Python
   `risk.nearest_correlation(matrix, *, min_eigenvalue, tolerance,
   max_iterations)` returns a dict with `matrix` as a 2-d array; R

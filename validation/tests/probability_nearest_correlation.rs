@@ -84,8 +84,8 @@ fn an_indefinite_matrix_is_repaired_to_one_the_gaussian_copula_accepts() {
     assert!((near.distance() - frobenius(x, &a)).abs() < 1e-15);
     assert!((near.distance() - 6.0_f64.sqrt() * (0.9 - c)).abs() < 1e-10);
     assert!((near.max_change() - (0.9 - c)).abs() < 1e-10);
-    // With a floor of zero the result is the singular matrix of ±0.5,
-    // which the copula refuses.
+    // With a floor of zero the result is the singular matrix of ±0.5. The
+    // copula refuses it or accepts it by rounding, so neither is asserted.
     let singular = nearest_correlation_with(&a, 3, 0.0, 1e-10, 1000).unwrap();
     for (got, given) in singular.matrix().iter().zip(&a) {
         let want = if *given == 1.0 {
