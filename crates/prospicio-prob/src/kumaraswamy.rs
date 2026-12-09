@@ -373,7 +373,7 @@ impl Distribution for Kumaraswamy {
     }
 
     /// `θ² b B(1 + 2/a, b)` less the square of the mean, or the square of
-    /// the mean times `exp_m1` of [`ln_second_ratio`] where that
+    /// the mean times `exp_m1` of `ln E[X²] - 2 ln E[X]` where that
     /// difference cancels (`a` above 4 or `b` below a quarter).
     fn variance(&self) -> f64 {
         let m = self.mean();

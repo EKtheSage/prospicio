@@ -14,3 +14,8 @@
   `distributions.Kumaraswamy(a, b, scale=1.0)`, R
   `kumaraswamy_distribution(a, b, scale = 1)`. The maximum likelihood fits
   and `fit_targets` do not fit it yet (#1337).
+- `prospicio_math::special::beta_fraction(a, b, x, y)`, the continued
+  fraction of the incomplete beta function without its front factor
+  (DiDonato and Morris 1992), for a product in which the beta function
+  cancels: built from `x` and `y = 1 - x`, it keeps its digits at a shape
+  of `1e13` (#1337).

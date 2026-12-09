@@ -79,28 +79,85 @@ conversion reports the error it introduces.
     tests hold `F` and `S` to `1e-12` at shapes of `1e-3` and `1e3`, where
     `1 - (1 - z)^b` from the powers returns zero (`z = 0.9^1000`, below
     the rounding of 1) or keeps twelve digits (`1 - 2^-b` at `b = 1e-3`).
-  - **Moments.** `E[X^k] = θ^k b B(1 + k/a, b)`, evaluated as
-    `Γ(1 + k/a) Γ(b + 1) / Γ(1 + k/a + b)`. The third and the fourth are
-    closed too, so `Dist::skewness()` and `excess_kurtosis()` take the
-    general route of `prospicio_prob::shape` with closed moments about
-    zero, under that route's allowance for a quadrature (NaN below a
-    coefficient of variation of about 4% and 11%).
-  - **Limited moments in one term.** Substituting `w = (x/θ)^a` in
-    `j ∫ x^(j-1) S(x) dx` gives an incomplete beta integral with shapes
-    `j/a` and `b + 1` whose whole is `E[X^j]`, so
-    `E[min(X, u)^j] = E[X^j] I_z(j/a, b + 1)` and the tail moment
-    `E[X^j; X > u] - u^j S(u) = E[X^j] I_{1-z}(b + 1, j/a)`, with `z` and
-    `1 - z` each passed to its own digits. This is the same quantity as
+    Where `x/θ` itself is below the smallest normal number, its logarithm
+    is `ln x - ln θ`, `z` the exponential of `a` times it and the quantile
+    takes `ln θ` inside its exponential: with `a = 1e-3` on `[0, 1e300]`,
+    `z` at `1e-30` is 0.47 and not zero.
+  - **Moments.** `E[X^k] = θ^k b B(1 + k/a, b)`
+    `= θ^k Γ(1 + r) Γ(1 + b) / Γ(1 + r + b)` with `r = k/a`, symmetric in
+    `r` and `b`. With `x` one more than the larger of the two and `s` the
+    smaller, the logarithm is `ln Γ(1 + s) + ln Γ(x) - ln Γ(x + s)`: the two
+    log-gammas at `x` are of size `x ln x`, and from `libm` their
+    difference left the mean `5e-9` off at `b = 1e7`, `4e-3` at `1e13` and
+    three quarters at `1e15` (a large `b` is the family's Weibull limit;
+    a small `a` does the same through `r`). From `x = 20` the difference
+    is written out from Stirling's series,
+    `-(x - 1/2) ln_1p(s/x) - s ln(x + s) + s` and the difference of the two
+    tails `1/(12x) - ...`, in which no term is larger than `s ln(x + s)`.
+    The unit tests hold the four moments to `1e-13` against
+    `k! / ((b + 1) ... (b + k))` at `a = 1` for `b` up to `1e15` and against
+    `a / (a + k)` at `b = 1` for `a` down to `1e-15`. The third and the
+    fourth are closed too, so `Dist::skewness()` and `excess_kurtosis()`
+    take the general route of `prospicio_prob::shape` with closed moments
+    about zero, under that route's allowance of `1e-11` for a moment (NaN
+    below a coefficient of variation of about 4% and 11%); with the
+    moments right to `1e-13` it needs no allowance of the family's own,
+    and at `a = 1` both statistics agree with the beta's closed forms to
+    `1e-9` for `b` from `1e7` to `1e15`.
+  - **Variance.** `E[X²] - E[X]²` cancels where the coefficient of
+    variation is small, which is at a large `a` (of order `1/a`: `1e-6`
+    off at `a = 1e5`, a tenth at `1e8`) and at a small `b` (of order
+    `sqrt(b)`). It is formed as `E[X]² exp_m1(D)` with
+    `D = ln E[X²] - 2 ln E[X]`, a second difference with step `r = 1/a` of a
+    first difference with step `b` of `ln Γ`, so
+    `D = -∫_0^b ∫_0^r ∫_0^r ψ''(1 + v + s + t) ds dt dv`, whose integrand has
+    one sign. A step below a quarter is integrated (the 8-point
+    Gauss-Legendre rule, exact to rounding that far from the pole) and a
+    longer one differenced, with `ψ'` across `b`, `ψ` across `r`, and a
+    private `ψ''`; with both steps long the direct difference stays. The
+    unit tests hold it to `1e-13` against `a / ((a + 1)² (a + 2))` at `b = 1`
+    for `a` up to `1e12` and against `b / ((b + 1)² (b + 2))` at `a = 1` for
+    `b` down to `1e-12`.
+  - **Limited moments without a beta function.** Substituting `w = (x/θ)^a`
+    in `j ∫ x^(j-1) S(x) dx` gives an incomplete beta integral with shapes
+    `p = j/a` and `q = b + 1` whose whole is `E[X^j] = θ^j p B(p, q)`, so
+    `E[min(X, u)^j] = E[X^j] I_z(p, q)` and the tail moment
+    `E[X^j; X > u] - u^j S(u) = E[X^j] I_{1-z}(q, p)`. The incomplete beta
+    ratio's front factor divides by `B(p, q)`, which cancels:
+    `E[X^j] I_z(p, q) = u^j (1 - z)^q C(p, q; z)` and
+    `E[X^j] I_{1-z}(q, p) = u^j (1 - z)^q (p/q) C(q, p; 1 - z)`, with `C` the
+    continued fraction alone, new in `prospicio-math` as
+    `special::beta_fraction(a, b, x, y)` (DiDonato and Morris 1992,
+    Algorithm 708, built from `x`, `y = 1 - x` and `a - (a + b) x`, where
+    the fraction `beta_inc` sums starts with the rounded difference
+    `1 - (a + b) x / (a + 1)`). `z` and `1 - z` each go in with their own
+    digits. Below the centre `(p + 1) / (p + q + 2)` the first is the term
+    and the tail moment is `E[X^j]` less it, above it the other way. Formed
+    as `E[X^j]` times the ratio, both were wrong in two places: where `z`
+    underflows the ratio was zero (a limited expected value of 0 for 0.4
+    at `a = 1e3`, where it is now `u^j`), and at a large `b` the ratio took
+    its own difference of log-gammas (`1e-8` off at `b = 1e7`). The unit
+    tests hold the limited expected value and the expected excess to
+    `1e-13` at `a = 1` for `b` up to `1e13`, on both sides of the centre.
+    This is the same quantity as
     the partial moment `E[X^j; X <= u] = θ^j b B(z; 1 + j/a, b)` plus
     `u^j S(u)` (a unit test holds the two to `1e-12`), without the
     difference that the beta's tail moment takes: at shapes 1 and 40 the
     expected excess over 99% of the scale agrees with its closed form
     `θ (1 - u/θ)^(b+1) / (b + 1)` to `1e-12`, where `Beta` keeps ten
-    digits. With `j/a` far below 1 and `z` small the one term is formed as
-    one less an incomplete beta near 1 and loses digits as the difference
-    does: at `b = 1`, the expected excess 0.1% below the top is right to
-    `8e-13` at `a = 1e4`, and that 0.001% below it to `4e-11` at
-    `a = 1e6`.
+    digits. The limit that remains: with `j/a` far below 1 the limited
+    moment below the centre is most of `E[X^j]`, and the tail moment, the
+    difference, keeps about `2^-52 E[X^j]` in absolute terms. Measured at
+    `b = 1`, the expected excess 0.1% below the top is right to `2e-13` at
+    `a = 1e4` and that 0.001% below it to `4e-12` at `a = 1e6`; at
+    `a = 1e5` and `b = 9` the expected excess over the median, `4e-6` of
+    the mean, is right to `2e-9`.
+  - **The layer split.** `Moments::pivot`, where a layer integral changes
+    from limited to tail moments, is the `u` at which `z` is that centre,
+    for each order, so each side uses its one term. It was the mean, which
+    with a small `a` lies far below: at `a = 0.001`, `b = 7`, a limit
+    between the two had `E[min(X, u)²]` as the whole less a tail moment
+    that is the whole to rounding, 27% off.
   - **A log density in Rust only**, `Kumaraswamy::ln_pdf`, as `Gamma` has
     one; the bindings have none for the beta either.
   - **Open: the fits.** It is not a `severity_fit::Family`, so neither the
@@ -114,7 +171,8 @@ conversion reports the error it introduces.
     distribution function and the quantile as inverses over shapes from
     0.2 to 50, each direction where it is well conditioned; the beta at
     `a = 1` and at `b = 1`; limited expected values against the survival
-    function integrated
+    function integrated, and against closed forms at shapes of `1e-3` and
+    `1e3`
     (`knowledge/findings/kumaraswamy-one-term-limited-moments.md`).
 - `prospicio_prob::Truncated` conditions any severity on
   `lower < X <= upper` (`aggregate`'s `sev_lb`, `sev_ub`), with layer
