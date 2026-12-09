@@ -1380,11 +1380,12 @@ mod expand_tests {
         // Both answers occur among the 6125 cases. Those at the boundary
         // are singular in exact arithmetic (384 with a within-class
         // correlation of 1 and nothing else wrong, 9 with a singular
-        // reduced matrix), and the others are far from it, so the counts
-        // do not depend on rounding.
+        // reduced matrix), and the others are far from it (the nearest
+        // has a smallest eigenvalue of 0.0026 in absolute value), so the
+        // counts do not depend on rounding.
         assert_eq!((definite, indefinite, at_the_boundary), (461, 5271, 393));
         assert_eq!(boundary_ones, 384);
-        assert!(closest > 2e-3, "{closest}");
+        assert!((closest - 0.0026).abs() < 5e-5, "{closest}");
         // Each reason occurs: 13 of the 49 pairs of within-class values
         // hold a 1, and 6 of the others hold -0.4 for the class of four,
         // each with 125 class matrices. The reduced matrix is the reason
@@ -1458,6 +1459,14 @@ mod expand_tests {
         assert!(all.defect().unwrap().contains("is 1"));
         let two = expand_correlation(&strong, 2, &[0, 0, 0, 1, 1], &[-0.6, 0.1]).unwrap();
         assert!(two.defect().unwrap().contains("too low"));
+        // And each reason is given for the first class it applies to, with
+        // that class's size and value: both classes have a correlation of
+        // 1, then both have one too low (-0.4 is below -1 / 3).
+        let ones = expand_correlation(&strong, 2, &[0, 0, 1, 1, 1], &[1.0, 1.0]).unwrap();
+        assert!(ones.defect().unwrap().contains("a class of 2 members is 1"));
+        let lows = expand_correlation(&strong, 2, &[0, 0, 0, 1, 1, 1, 1], &[-0.6, -0.4]).unwrap();
+        let reason = lows.defect().unwrap();
+        assert!(reason.contains("-0.6 is too low for a class of 3 members"));
     }
 
     #[test]

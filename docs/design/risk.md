@@ -227,7 +227,11 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   labels, never by its codes, since the order of its levels need not be the
   matrix's), and returns a list with `matrix` under the names of `class_of`
   when it has them, `is_positive_definite` and `defect` (`NA` when there is
-  none).
+  none). A `within` of one value per class that has names is matched by
+  them against the same dimension names, and refused when `classes` has
+  none or a class has no name among them: read by position, values named
+  in another order than the matrix would go to the wrong classes and give
+  a plausible matrix.
 - `prospicio_prob::vine` (decided 2026-10-14): `PairCopula` (independence,
   Gaussian, Student t (#568), Clayton, Gumbel, Frank, Joe; Clayton, Gumbel
   and Joe rotated by 90, 180 or 270 degrees) with its cdf, density, `h₂(u | v) = ∂C/∂v`,

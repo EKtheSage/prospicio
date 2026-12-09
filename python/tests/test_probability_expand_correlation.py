@@ -105,5 +105,8 @@ def test_invalid_arguments():
     for bad in (1.5, float("nan"), [0.5, -1.5]):
         with pytest.raises(ValueError, match="within"):
             expand_correlation(CLASSES, [0, 1], bad)
-    with pytest.raises(TypeError):
-        expand_correlation(CLASSES, [0, 1], "0.5")
+    # Neither a number nor a sequence of numbers: the error names within,
+    # also when it is a sequence that holds something that is not a number.
+    for bad in ("0.5", [0.5, None], ["a", "b"], {"a": 0.5}, None):
+        with pytest.raises(TypeError, match="within must be a number or a sequence of numbers"):
+            expand_correlation(CLASSES, [0, 1], bad)

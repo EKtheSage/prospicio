@@ -22,7 +22,11 @@ of its levels need not be the order of the matrix. The names of
 
 \item{within}{The correlation between two members of one class, in
 \verb{[-1, 1]}: one value for every class, or one value per class in the
-order of \code{classes}.}
+order of \code{classes}. When a vector of one value per class has names,
+they are class names, and each value goes to the class of its name
+whatever the order: \code{classes} must then have dimension names (as for a
+\code{class_of} of names), and every class its name. The name of a single
+value is not used.}
 }
 \value{
 A list with \code{matrix} (one row per member: exactly symmetric, a

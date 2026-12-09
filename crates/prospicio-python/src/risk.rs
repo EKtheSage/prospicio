@@ -2207,6 +2207,8 @@ pub(crate) fn nearest_correlation<'py>(
 ///     per class, or a value of it is not finite or not in ``[-1, 1]``; if
 ///     ``class_of`` is empty or holds an index below zero or at or above
 ///     the number of classes.
+/// TypeError
+///     If ``within`` is neither a number nor a sequence of numbers.
 ///
 /// Examples
 /// --------
@@ -2247,7 +2249,16 @@ pub(crate) fn expand_correlation<'py>(
     // converts to a float.
     let within: Vec<f64> = match within.extract::<Vec<f64>>() {
         Ok(values) => values,
-        Err(_) => vec![within.extract::<f64>()?; k],
+        // The error of the scalar conversion would blame a sequence for
+        // not being a number when one of its values is not.
+        Err(_) => {
+            let value = within.extract::<f64>().map_err(|_| {
+                PyTypeError::new_err(
+                    "within must be a number or a sequence of numbers, one per class",
+                )
+            })?;
+            vec![value; k]
+        }
     };
     let class_of: Vec<usize> = class_of
         .into_iter()

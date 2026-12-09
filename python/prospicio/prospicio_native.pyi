@@ -47286,6 +47286,8 @@ def expand_correlation(classes: Sequence[Sequence[float]], class_of: Sequence[in
         per class, or a value of it is not finite or not in ``[-1, 1]``; if
         ``class_of`` is empty or holds an index below zero or at or above
         the number of classes.
+    TypeError
+        If ``within`` is neither a number nor a sequence of numbers.
     
     Examples
     --------

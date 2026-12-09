@@ -44,6 +44,22 @@ cols_only <- matrix(c(1, 0.3, 0.3, 1), 2, dimnames = list(NULL, c("b", "a")))
 stopifnot(identical(expand_correlation(rows_only, members, 0.5)$matrix, want),
           identical(expand_correlation(cols_only, members, 0.5)$matrix, want))
 
+# The values of within by class name, in another order than the matrix's
+# (b, then a): 0.5 goes to class a and 0.2 to class b, as c(0.2, 0.5) does
+# by position, whether the members are given by name or by index.
+by_class <- expand_correlation(named, c("a", "a", "b", "b"), c(a = 0.5, b = 0.2))$matrix
+stopifnot(identical(by_class, matrix(c(1, 0.5, 0.3, 0.3,
+                                       0.5, 1, 0.3, 0.3,
+                                       0.3, 0.3, 1, 0.2,
+                                       0.3, 0.3, 0.2, 1), 4, byrow = TRUE)),
+          identical(by_class, expand_correlation(named, c("a", "a", "b", "b"), c(0.2, 0.5))$matrix),
+          identical(by_class, expand_correlation(named, c(2, 2, 1, 1), c(a = 0.5, b = 0.2))$matrix),
+          identical(by_class, expand_correlation(named, c(2, 2, 1, 1), c(b = 0.2, a = 0.5))$matrix),
+          identical(by_class,
+                    expand_correlation(cols_only, c(2, 2, 1, 1), c(a = 0.5, b = 0.2))$matrix))
+# The name of a single value is not used: it is the value of every class.
+stopifnot(identical(expand_correlation(classes, c(1, 1, 2), c(a = 0.5))$matrix, want))
+
 # One member per class returns the class matrix, whatever within is.
 three <- matrix(c(1, 0.45, -0.2,
                   0.45, 1, 0.35,
@@ -100,3 +116,16 @@ expect_error_like(expand_correlation(repeated, c("a", "a"), 0.5), "must be uniqu
 expect_error_like(expand_correlation(classes, c(1, 2), c(0.5, 0.5, 0.5)), "one value per class")
 expect_error_like(expand_correlation(classes, c(1, 2), 1.5), "within")
 expect_error_like(expand_correlation(classes, c(1, 2), c(0.5, NA)), "within")
+# The names of within are class names: every class needs one of them, and
+# classes its dimension names.
+for (bad_names in list(c(a = 0.5, c = 0.2), c(a = 0.5, a = 0.2), c(a = 0.5, 0.2))) {
+  expect_error_like(expand_correlation(named, c(1, 2), bad_names),
+                    "within has names, and none of them is the class: b")
+}
+expect_error_like(expand_correlation(classes, c(1, 2), c(a = 0.5, b = 0.2)),
+                  "classes must have dimension names when within has names")
+expect_error_like(expand_correlation(mismatched, c(1, 2), c(a = 0.5, b = 0.2)), "must agree")
+expect_error_like(expand_correlation(named, c(1, 2), c(a = 0.5, b = 0.2, c = 0.1)),
+                  "one value per class")
+# Dimension names that disagree are refused only where names are matched.
+stopifnot(identical(expand_correlation(mismatched, c(1, 1, 2), c(0.5, 0.2))$matrix, want))

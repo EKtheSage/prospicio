@@ -861,7 +861,11 @@ nearest_correlation <- function(matrix, min_eigenvalue = 1e-8, tolerance = 1e-10
 #'   `class_of`, when it has them, become the dimension names of the result.
 #' @param within The correlation between two members of one class, in
 #'   `[-1, 1]`: one value for every class, or one value per class in the
-#'   order of `classes`.
+#'   order of `classes`. When a vector of one value per class has names,
+#'   they are class names, and each value goes to the class of its name
+#'   whatever the order: `classes` must then have dimension names (as for a
+#'   `class_of` of names), and every class its name. The name of a single
+#'   value is not used.
 #' @returns A list with `matrix` (one row per member: exactly symmetric, a
 #'   diagonal of exactly 1), `is_positive_definite` and `defect`: `NA` when
 #'   the matrix is positive definite, else the first of three reasons that
@@ -890,7 +894,10 @@ expand_correlation <- function(classes, class_of, within) {
   a <- as.matrix(classes)
   if (nrow(a) != ncol(a)) stop("classes must be square", call. = FALSE)
   k <- nrow(a)
-  if (is.factor(class_of) || is.character(class_of)) {
+  # The names of the classes, asked for only where names are matched
+  # against them: a matrix without them, or with names that disagree, is
+  # accepted when the classes are given by index and position.
+  class_names <- function(when) {
     labels <- rownames(a)
     if (is.null(labels)) {
       labels <- colnames(a)
@@ -898,12 +905,15 @@ expand_correlation <- function(classes, class_of, within) {
       stop("the row names and the column names of classes must agree", call. = FALSE)
     }
     if (is.null(labels)) {
-      stop("classes must have dimension names when class_of is a factor or a character vector",
-           call. = FALSE)
+      stop(sprintf("classes must have dimension names when %s", when), call. = FALSE)
     }
     if (anyDuplicated(labels)) {
       stop("the dimension names of classes must be unique", call. = FALSE)
     }
+    labels
+  }
+  if (is.factor(class_of) || is.character(class_of)) {
+    labels <- class_names("class_of is a factor or a character vector")
     # By label: the levels of a factor need not be in the matrix's order.
     index <- match(as.character(class_of), labels)
     if (anyNA(index)) {
@@ -920,7 +930,20 @@ expand_correlation <- function(classes, class_of, within) {
     stop("class_of must be a numeric vector, a factor or a character vector", call. = FALSE)
   }
   w <- as.double(within)
-  if (length(w) == 1L) w <- rep(w, k)
+  if (length(w) == 1L) {
+    w <- rep(w, k)
+  } else if (!is.null(names(within)) && length(w) == k) {
+    # By name, as class_of: the names of within need not be in the matrix's
+    # order, and dropping them would put the values on the wrong classes.
+    # Unique class names, each found among as many names, are all of them.
+    labels <- class_names("within has names")
+    position <- match(labels, names(within))
+    if (anyNA(position)) {
+      stop(sprintf("within has names, and none of them is the class: %s",
+                   labels[is.na(position)][1]), call. = FALSE)
+    }
+    w <- w[position]
+  }
   # Row by row, as the Rust function reads it; a matrix that is not
   # symmetric is refused there.
   expanded <- rust_result(expand_correlation_rust(as.double(t(a)), as.double(k), index - 1, w))
