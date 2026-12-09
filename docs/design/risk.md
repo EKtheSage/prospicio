@@ -73,7 +73,11 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   and count documents are) and a `family`: `gaussian` (`dim`, `factor`),
   `student_t` (`dim`, `factor`, `nu`), `archimedean` (`generator`, `theta`,
   `dim`) and `nested_archimedean` (`generator` and a `root` node of `theta`,
-  `leaves` and `children`, nested to any depth). The elliptical copulas
+  `leaves` and `children`, nested to at most 63 levels, the nodes on the
+  path from the root to the deepest node: `serde_json` reads 127 levels of
+  nesting and each level of the tree takes two, so `to_json` refuses a
+  deeper tree, which `NestedArchimedeanCopula::new` still builds, rather
+  than write a document `from_json` cannot read). The elliptical copulas
   save the Cholesky factor, row-major, and not the correlation matrix: only
   the factor is stored, and `L Lᵀ` followed by a new factorisation gave a
   different factor in 288 of 600 random matrices tried
@@ -81,10 +85,14 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   reloads bit for bit, through `from_factor`. A document with `correlation`
   (row-major) and no `factor`, for one written by hand or by another
   program, is read through `new` with its validation; both keys, or
-  neither, is an error. A reader does not know the family in advance, so
+  neither, is an error, and either key counts as given when it is
+  present, whatever it holds; any other key a family does not use is
+  ignored. A reader does not know the family in advance, so
   the module adds `AnyCopula`, a `#[non_exhaustive]` enum over the four
   types with `From` for each, the `Copula` trait by dispatch, `to_json` and
-  `from_json`; each type also has its own `to_json`. Every object is
+  `from_json`; each type also has its own `to_json`, which returns a
+  `Result` for the enum and the nested type (the depth) and a `String` for
+  the other three. Every object is
   rebuilt through its validated constructor. Python `to_json()` on each
   class and `risk.copula_from_json(text)`, which returns the class of the
   document's family; the R binding is #1325. Vine copulas have no document

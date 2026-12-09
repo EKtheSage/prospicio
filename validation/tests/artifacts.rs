@@ -30,7 +30,9 @@ use prospicio_models::{Design, Family, Fitted, Link, Model};
 use prospicio_nn::{
     AttentionCann, AttentionCannFit, Cann, CannFit, Head, TabularNet, TabularNetFit, Target,
 };
-use prospicio_prob::copula::{Archimedean, Copula, GaussianCopula, NestedArchimedeanCopula, NestedNode, StudentTCopula};
+use prospicio_prob::copula::{
+    Archimedean, Copula, GaussianCopula, NestedArchimedeanCopula, NestedNode, StudentTCopula,
+};
 use prospicio_prob::copula_serial::AnyCopula;
 use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
@@ -580,7 +582,7 @@ fn every_frozen_copula_loads_as_it_was_written() {
             u.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
         };
         assert_eq!(draw(&c), draw(&built), "{file}");
-        same_document(&file, &text, &c.to_json());
+        same_document(&file, &text, &c.to_json().unwrap());
     }
 }
 
@@ -670,7 +672,7 @@ fn write_missing_artifacts() {
         );
     }
     for (name, c) in copulas() {
-        write(format!("copula_v1_{name}.json"), c.to_json(), 1);
+        write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
     for fit in fits() {
         write(

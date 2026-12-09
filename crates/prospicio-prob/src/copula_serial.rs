@@ -7,6 +7,14 @@
 //! document is read into [`AnyCopula`], an enum over the four types. Each
 //! type also writes the same document with its own `to_json`.
 //!
+//! A nested tree is saved up to 63 levels deep, counting the nodes on the
+//! path from the root to the deepest node, the root included: the JSON
+//! reader stops at 127 levels of nesting and each level of the tree takes
+//! two. `to_json` refuses a deeper tree rather than write a document that
+//! `from_json` cannot read, which is why it returns a `Result` for
+//! [`AnyCopula`] and [`NestedArchimedeanCopula`] and a plain `String` for
+//! the three types without a tree.
+//!
 //! ```json
 //! {"format": "risk_rs.copula", "format_version": 1,
 //!  "family": "archimedean", "generator": "clayton", "theta": 2.0, "dim": 3}
@@ -21,7 +29,7 @@
 //!   [`Archimedean::name`]), `theta` and `dim`.
 //! - `nested_archimedean`: `generator` (`clayton` or `gumbel`) and `root`,
 //!   a node `{"theta", "leaves", "children"}` whose `children` are nodes
-//!   in the same form.
+//!   in the same form, to at most 63 levels.
 //!
 //! The elliptical copulas save the factor and not the correlation matrix:
 //! only the factor is stored, and `L Lᵀ` followed by a new factorisation
@@ -34,8 +42,11 @@
 //!
 //! Numbers round-trip bit for bit; every object is rebuilt through its
 //! validated constructor, so an invalid document fails with that
-//! constructor's error. A key the family does not use is ignored. Vine
-//! copulas have no document yet (#1318).
+//! constructor's error. A key the family does not use is ignored, with one
+//! exception: in a `gaussian` or `student_t` document, `factor` and
+//! `correlation` count as given when the key is present, whatever its
+//! value, so `"correlation": null` beside a `factor` is refused as both.
+//! Vine copulas have no document yet (#1318).
 
 use prospicio_core::{Error, Result, StreamRng};
 use serde_json::{Map, Value, json};
@@ -50,6 +61,12 @@ use crate::serial::json::{self, float, num, object, to_f64};
 const FORMAT: &str = "risk_rs.copula";
 /// The format version this build writes and the newest it reads.
 const FORMAT_VERSION: u64 = 1;
+/// The deepest nested tree a document holds, in nodes on the path from the
+/// root to the deepest node. `serde_json` reads 127 levels of nesting: the
+/// document is level 1, the object of the node at tree level `k` is level
+/// `2k` and its `leaves` and `children` lists are level `2k + 1`, so
+/// `2k + 1 <= 127`.
+const MAX_TREE_LEVELS: usize = 63;
 
 /// One of the four copulas with a saved document. It is a [`Copula`] that
 /// dispatches to the wrapped type.
@@ -59,7 +76,7 @@ const FORMAT_VERSION: u64 = 1;
 /// use prospicio_prob::copula::{Archimedean, ArchimedeanCopula};
 ///
 /// let c = ArchimedeanCopula::new(Archimedean::Clayton, 2.0, 3).unwrap();
-/// let text = AnyCopula::from(c.clone()).to_json();
+/// let text = AnyCopula::from(c.clone()).to_json().unwrap();
 /// assert_eq!(AnyCopula::from_json(&text).unwrap(), AnyCopula::Archimedean(c));
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -126,22 +143,28 @@ impl Copula for AnyCopula {
 
 impl AnyCopula {
     /// The copula as a JSON document; [`from_json`](Self::from_json) reads
-    /// it back to an equal copula that draws the same numbers.
-    pub fn to_json(&self) -> String {
-        let mut doc = Map::new();
-        doc.insert("format".into(), json!(FORMAT));
-        doc.insert("format_version".into(), json!(FORMAT_VERSION));
-        for (k, v) in body(self) {
-            doc.insert(k, v);
+    /// it back to an equal copula that draws the same numbers. Fails only
+    /// for a nested Archimedean copula whose tree is more than 63 levels
+    /// deep (the nodes on the path from the root to the deepest node),
+    /// which `from_json` could not read back.
+    pub fn to_json(&self) -> Result<String> {
+        if let Self::NestedArchimedean(c) = self {
+            let levels = tree_levels(c.root());
+            if levels > MAX_TREE_LEVELS {
+                return Err(Error::Data(format!(
+                    "a nested copula {levels} levels deep has no document: \
+                     at most {MAX_TREE_LEVELS} levels are saved"
+                )));
+            }
         }
-        serde_json::to_string(&Value::Object(doc)).expect("a JSON value serializes")
+        Ok(document(self))
     }
 
     /// Reads a document written by [`to_json`](Self::to_json). Fails on
     /// malformed JSON, another format, a missing, zero or newer format
     /// version, an unknown family or generator, both or neither of
-    /// `factor` and `correlation`, or parameters the copula's constructor
-    /// refuses.
+    /// `factor` and `correlation`, a nested tree more than 63 levels deep,
+    /// or parameters the copula's constructor refuses.
     ///
     /// ```
     /// use prospicio_prob::copula_serial::AnyCopula;
@@ -176,18 +199,40 @@ macro_rules! own_to_json {
             /// [`AnyCopula::to_json`] writes it; read it back with
             /// [`AnyCopula::from_json`].
             pub fn to_json(&self) -> String {
-                AnyCopula::from(self.clone()).to_json()
+                document(&AnyCopula::from(self.clone()))
             }
         }
     )*};
 }
 
-own_to_json!(
-    GaussianCopula,
-    StudentTCopula,
-    ArchimedeanCopula,
-    NestedArchimedeanCopula
-);
+own_to_json!(GaussianCopula, StudentTCopula, ArchimedeanCopula);
+
+impl NestedArchimedeanCopula {
+    /// The copula as a JSON document, as [`AnyCopula::to_json`] writes it;
+    /// read it back with [`AnyCopula::from_json`]. Fails for a tree more
+    /// than 63 levels deep (the nodes on the path from the root to the
+    /// deepest node), which `from_json` could not read back.
+    pub fn to_json(&self) -> Result<String> {
+        AnyCopula::from(self.clone()).to_json()
+    }
+}
+
+/// The document of a copula whose tree, if it has one, is at most
+/// [`MAX_TREE_LEVELS`] deep.
+fn document(c: &AnyCopula) -> String {
+    let mut doc = Map::new();
+    doc.insert("format".into(), json!(FORMAT));
+    doc.insert("format_version".into(), json!(FORMAT_VERSION));
+    for (k, v) in body(c) {
+        doc.insert(k, v);
+    }
+    serde_json::to_string(&Value::Object(doc)).expect("a JSON value serializes")
+}
+
+/// The nodes on the path from `n` to the deepest node below it, `n` counted.
+fn tree_levels(n: &NestedNode) -> usize {
+    1 + n.children.iter().map(tree_levels).max().unwrap_or(0)
+}
 
 fn numbers(xs: &[f64]) -> Value {
     Value::Array(xs.iter().map(|&x| num(x)).collect())
@@ -432,10 +477,10 @@ mod tests {
     #[test]
     fn every_copula_round_trips_exactly() {
         for c in every() {
-            let text = c.to_json();
+            let text = c.to_json().unwrap();
             let back = AnyCopula::from_json(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
             assert_eq!(back, c, "{text}");
-            assert_eq!(back.to_json(), text);
+            assert_eq!(back.to_json().unwrap(), text);
             assert_eq!(draws(&back), draws(&c), "{text}");
             match (&back, &c) {
                 (AnyCopula::Gaussian(a), AnyCopula::Gaussian(b)) => {
@@ -453,13 +498,59 @@ mod tests {
     #[test]
     fn each_type_writes_the_document_of_its_wrapper() {
         let g = GaussianCopula::new(&corr(3), 3).unwrap();
-        assert_eq!(g.to_json(), AnyCopula::from(g.clone()).to_json());
+        assert_eq!(g.to_json(), AnyCopula::from(g.clone()).to_json().unwrap());
         let t = StudentTCopula::new(&corr(3), 3, 5.0).unwrap();
-        assert_eq!(t.to_json(), AnyCopula::from(t).to_json());
+        assert_eq!(t.to_json(), AnyCopula::from(t).to_json().unwrap());
         let a = ArchimedeanCopula::new(Archimedean::Joe, 2.0, 2).unwrap();
-        assert_eq!(a.to_json(), AnyCopula::from(a).to_json());
+        assert_eq!(a.to_json(), AnyCopula::from(a).to_json().unwrap());
         let n = tree();
-        assert_eq!(n.to_json(), AnyCopula::from(n).to_json());
+        assert_eq!(n.to_json().unwrap(), AnyCopula::from(n).to_json().unwrap());
+    }
+
+    /// A Gumbel tree `levels` nodes deep: each node holds one leaf and one
+    /// child, the deepest two leaves.
+    fn chain(levels: usize) -> NestedNode {
+        let mut node = NestedNode::new(levels as f64, vec![levels - 1, levels], vec![]);
+        for k in (1..levels).rev() {
+            node = NestedNode::new(k as f64, vec![k - 1], vec![node]);
+        }
+        node
+    }
+
+    #[test]
+    fn a_tree_is_saved_to_the_depth_the_reader_takes() {
+        // The deepest tree the reader takes round trips.
+        let c = NestedArchimedeanCopula::new(Archimedean::Gumbel, chain(MAX_TREE_LEVELS)).unwrap();
+        let text = c.to_json().unwrap();
+        let back = AnyCopula::from_json(&text).unwrap();
+        assert_eq!(back, c.clone().into());
+        assert_eq!(back.to_json().unwrap(), text);
+        assert_eq!(draws(&back), draws(&c));
+        // One level more: the constructor builds it, the reader refuses its
+        // text, and so the writer refuses to write it.
+        for levels in [MAX_TREE_LEVELS + 1, 200] {
+            let deep = NestedArchimedeanCopula::new(Archimedean::Gumbel, chain(levels)).unwrap();
+            let text = document(&deep.clone().into());
+            assert!(AnyCopula::from_json(&text).is_err(), "{levels} levels");
+            let e = deep.to_json().unwrap_err().to_string();
+            assert!(e.contains(&format!("{levels} levels")), "{e}");
+            assert!(AnyCopula::from(deep).to_json().is_err());
+        }
+        // The depth is the longest path, not the number of nodes: a wide
+        // tree of many shallow nodes is saved.
+        let wide = NestedArchimedeanCopula::new(
+            Archimedean::Clayton,
+            NestedNode::new(
+                0.5,
+                vec![],
+                (0..100)
+                    .map(|k| NestedNode::new(1.0 + k as f64, vec![2 * k, 2 * k + 1], vec![]))
+                    .collect(),
+            ),
+        )
+        .unwrap();
+        let text = wide.to_json().unwrap();
+        assert_eq!(AnyCopula::from_json(&text).unwrap(), wide.into());
     }
 
     #[test]
@@ -557,6 +648,51 @@ mod tests {
         assert!(AnyCopula::from_json(&both).is_err());
         let neither = doc(r#""family": "gaussian", "dim": 1"#);
         assert!(AnyCopula::from_json(&neither).is_err());
+    }
+
+    #[test]
+    fn unused_keys_are_ignored_except_the_other_matrix() {
+        // A key no family uses, at the top level and in a node; and keys of
+        // other families.
+        let plain = tree();
+        let text = doc(
+            r#""note": "kept by hand", "family": "nested_archimedean", "generator": "gumbel", "dim": 9, "nu": "x", "factor": null, "root": {"theta": 1.5, "label": "all", "leaves": [0], "children": [{"theta": 2.5, "leaves": [1], "extra": 5, "children": [{"theta": 4.0, "leaves": [2, 3], "children": [], "dim": 2}]}, {"theta": 3.0, "leaves": [4, 5], "children": []}]}"#,
+        );
+        let back = AnyCopula::from_json(&text).unwrap();
+        assert_eq!(back, plain.clone().into());
+        assert_eq!(back.to_json().unwrap(), plain.to_json().unwrap());
+        let plain = ArchimedeanCopula::new(Archimedean::Clayton, 2.0, 2).unwrap();
+        let text = doc(
+            r#""family": "archimedean", "generator": "clayton", "theta": 2, "dim": 2, "factor": [1], "correlation": 3, "nu": "x", "root": {}"#,
+        );
+        let back = AnyCopula::from_json(&text).unwrap();
+        assert_eq!(back, plain.clone().into());
+        assert_eq!(back.to_json().unwrap(), plain.to_json());
+        let plain = GaussianCopula::new(&corr(2), 2).unwrap();
+        let factor = serde_json::to_string(plain.factor()).unwrap();
+        let text = doc(&format!(
+            r#""family": "gaussian", "dim": 2, "factor": {factor}, "nu": 4, "theta": 2, "generator": "joe", "source": [1, 2]"#
+        ));
+        let back = AnyCopula::from_json(&text).unwrap();
+        assert_eq!(back, plain.clone().into());
+        assert_eq!(back.to_json().unwrap(), plain.to_json());
+        // The exception: for the elliptical families the other matrix key
+        // counts as given whatever it holds.
+        for (family, extra) in [("gaussian", ""), ("student_t", r#", "nu": 4"#)] {
+            let one =
+                |keys: &str| doc(&format!(r#""family": "{family}", "dim": 2{extra}, {keys}"#));
+            let r = "[1.0, 0.5, 0.5, 1.0]";
+            assert!(AnyCopula::from_json(&one(&format!(r#""factor": {factor}"#))).is_ok());
+            assert!(AnyCopula::from_json(&one(&format!(r#""correlation": {r}"#))).is_ok());
+            for both in [
+                format!(r#""factor": {factor}, "correlation": null"#),
+                format!(r#""factor": null, "correlation": {r}"#),
+                format!(r#""factor": {factor}, "correlation": []"#),
+            ] {
+                let e = AnyCopula::from_json(&one(&both)).unwrap_err().to_string();
+                assert!(e.contains("not both"), "{both}: {e}");
+            }
+        }
     }
 
     #[test]

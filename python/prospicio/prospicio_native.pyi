@@ -30788,6 +30788,13 @@ class NestedArchimedeanCopula:
         -------
         str
         
+        Raises
+        ------
+        ValueError
+            If the tree is more than 63 levels deep, counting the nodes on
+            the path from the root to the deepest node: ``copula_from_json``
+            could not read such a document back.
+        
         Examples
         --------
         >>> from prospicio.risk import NestedArchimedeanCopula, copula_from_json

@@ -69,6 +69,23 @@ def test_a_correlation_document_is_read_through_the_constructor():
     assert back.sample(10, seed=1) == StudentTCopula(R, 5.5).sample(10, seed=1)
 
 
+def chain(levels):
+    """A Gumbel tree `levels` nodes deep, one leaf a node, the deepest two."""
+    node = (float(levels), [levels - 1, levels])
+    for k in range(levels - 1, 0, -1):
+        node = (float(k), [k - 1, node])
+    return NestedArchimedeanCopula("gumbel", node)
+
+
+def test_a_tree_deeper_than_the_reader_takes_is_not_written():
+    c = chain(63)
+    back = copula_from_json(c.to_json())
+    assert back.to_json() == c.to_json()
+    assert back.sample(5, seed=2) == c.sample(5, seed=2)
+    with pytest.raises(ValueError, match="64 levels"):
+        chain(64).to_json()
+
+
 def test_a_bad_document_is_a_value_error():
     good = json.loads(ArchimedeanCopula("clayton", 2.0, 2).to_json())
     for change in (

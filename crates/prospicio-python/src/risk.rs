@@ -2729,14 +2729,21 @@ impl PyNestedArchimedeanCopula {
     /// -------
     /// str
     ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the tree is more than 63 levels deep, counting the nodes on
+    ///     the path from the root to the deepest node: ``copula_from_json``
+    ///     could not read such a document back.
+    ///
     /// Examples
     /// --------
     /// >>> from prospicio.risk import NestedArchimedeanCopula, copula_from_json
     /// >>> c = NestedArchimedeanCopula("gumbel", (1.5, [0, (3.0, [1, 2])]))
     /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
     /// True
-    fn to_json(&self) -> String {
-        self.inner.to_json()
+    fn to_json(&self) -> PyResult<String> {
+        self.inner.to_json().map_err(to_py)
     }
 
     #[new]
