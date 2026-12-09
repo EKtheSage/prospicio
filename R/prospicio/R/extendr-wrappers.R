@@ -177,7 +177,11 @@ copula_severity_rust <- function(a, b, copula, trigger_a, trigger_b) rust_native
 
 correlation_from_pairs_rust <- function(pd, dim, first, second, values) rust_native_result(.Call(wrap__correlation_from_pairs_rust, pd, dim, first, second, values))
 
+count_from_json_rust <- function(text) rust_native_result(.Call(wrap__count_from_json_rust, text))
+
 count_log_likelihoods_rust <- function(y, mu, theta) rust_native_result(.Call(wrap__count_log_likelihoods_rust, y, mu, theta))
+
+count_to_json_rust <- function(count) rust_native_result(.Call(wrap__count_to_json_rust, count))
 
 covar_rust <- function(pd, key, p, q) rust_native_result(.Call(wrap__covar_rust, pd, key, p, q))
 
@@ -652,6 +656,8 @@ statistics_rust <- function(draws, percentiles, tvar_levels, sd_multiples, quant
 tabular_net_fit_design <- function(x, names, offset, weights, embed_factors, embed_dims, embed_references, head_names, head_families, head_links, head_powers, head_loss_weights, ys, head_weights, head_offsets, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience) rust_native_result(.Call(wrap__tabular_net_fit_design, x, names, offset, weights, embed_factors, embed_dims, embed_references, head_names, head_families, head_links, head_powers, head_loss_weights, ys, head_weights, head_offsets, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience))
 
 target_encode_rust <- function(values, y, expected, exposure, trains, tests, k) rust_native_result(.Call(wrap__target_encode_rust, values, y, expected, exposure, trains, tests, k))
+
+target_fit_rust <- function(family, statistic, probability, target, weight, start) rust_native_result(.Call(wrap__target_fit_rust, family, statistic, probability, target, weight, start))
 
 threshold_diagnostics_rust <- function(draws, thresholds) .Call(wrap__threshold_diagnostics_rust, draws, thresholds)
 
@@ -4763,6 +4769,8 @@ RiskCopula$description <- function() .Call(wrap__RiskCopula__description, self)
 
 RiskCopula$dim <- function() .Call(wrap__RiskCopula__dim, self)
 
+RiskCopula$from_json <- function(text) rust_native_result(.Call(wrap__RiskCopula__from_json, text))
+
 RiskCopula$gaussian <- function(correlation, dim) rust_native_result(.Call(wrap__RiskCopula__gaussian, correlation, dim))
 
 RiskCopula$log_density <- function(u, n) rust_native_result(.Call(wrap__RiskCopula__log_density, self, u, n))
@@ -4780,6 +4788,8 @@ RiskCopula$sample_qmc <- function(n, seed) rust_native_result(.Call(wrap__RiskCo
 RiskCopula$simulate <- function(marginals, n_sims, seed, dims, keys) rust_native_result(.Call(wrap__RiskCopula__simulate, self, marginals, n_sims, seed, dims, keys))
 
 RiskCopula$student_t <- function(correlation, dim, nu) rust_native_result(.Call(wrap__RiskCopula__student_t, correlation, dim, nu))
+
+RiskCopula$to_json <- function() rust_native_result(.Call(wrap__RiskCopula__to_json, self))
 
 RiskCopula$vine <- function(kind, order, pairs) rust_native_result(.Call(wrap__RiskCopula__vine, kind, order, pairs))
 

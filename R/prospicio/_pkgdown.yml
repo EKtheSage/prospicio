@@ -78,6 +78,7 @@ reference:
       - fit_curves
       - ks_bootstrap
       - grouped_fit
+      - target_fit
       - product_limit
       - local_pareto_to_piecewise
       - pareto_severity
@@ -90,6 +91,7 @@ reference:
       - binomial_count
       - claim_count
       - claim_count_dist
+      - count_to_json
       - pmf
   - title: Distribution functions
     contents:
@@ -439,6 +441,7 @@ reference:
   - title: Dependence
     contents:
       - copula
+      - copula_to_json
       - copula_sample
       - copula_cdf
       - copula_cdf_estimate

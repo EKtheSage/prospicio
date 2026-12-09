@@ -717,6 +717,47 @@ nac_node <- function(theta, leaves = numeric(), children = list()) {
   list(as.double(theta), as.double(leaves), children)
 }
 
+#' Save and load copulas as JSON
+#'
+#' `copula_to_json()` writes a Gaussian, Student t, Archimedean or nested
+#' Archimedean copula as a versioned JSON document: its family and
+#' parameters, numbers bit for bit. `copula_from_json()` reads it back as an
+#' equal copula, which draws the same numbers from the same random number
+#' seed.
+#'
+#' The Gaussian and Student t copulas save the Cholesky factor of their
+#' correlation matrix, `factor`, so the reload does not factor it again. A
+#' document written by hand or by another program may give the matrix
+#' itself, `correlation`, in place of the factor. A nested Archimedean tree
+#' is saved to 63 levels (the nodes from the root to the deepest node), the
+#' depth the reader takes: `copula_to_json()` stops with an error for a
+#' deeper one. Vine copulas have no document yet, and `copula_to_json()`
+#' stops with an error for one.
+#'
+#' @param copula A [copula] from [gaussian_copula()], [t_copula()],
+#'   [archimedean_copula()] or [nested_archimedean_copula()].
+#' @param text A document written by `copula_to_json()`.
+#' @returns `copula_to_json()`: a single string. `copula_from_json()`: the
+#'   [copula].
+#' @export
+#' @examples
+#' c3 <- archimedean_copula("clayton", 2, dim = 3)
+#' back <- copula_from_json(copula_to_json(c3))
+#' identical(copula_sample(back, 2, seed = 1), copula_sample(c3, 2, seed = 1))
+copula_to_json <- function(copula) {
+  # The argument hides the class of its name, so the pointer is tested.
+  # Other classes of the package (a tower, a panel, a GLM) have a `to_json`
+  # of their own, which would write their document here.
+  if (!inherits(copula@ptr, "RiskCopula")) stop("expected a copula", call. = FALSE)
+  rust_result(copula@ptr$to_json())
+}
+
+#' @rdname copula_to_json
+#' @export
+copula_from_json <- function(text) {
+  copula(rust_result(RiskCopula$from_json(as.character(text))))
+}
+
 #' Vine copulas
 #'
 #' A C- or D-vine copula built from bivariate pair copulas (Aas et al.

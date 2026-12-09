@@ -952,6 +952,93 @@ fn lev_distance_fit_rust(
     ))
 }
 
+/// A severity fitted to target statistics (`fit_targets`): `list(family,
+/// dist_family, ptr, parameters, objective, converged, statistic,
+/// probability, target, fitted, relative_error, weight, statistics)`. The
+/// targets come as four parallel vectors, in the order they go to the fit:
+/// `statistic` is `"mean"`, `"std_dev"`, `"cv"`, `"skewness"`,
+/// `"excess_kurtosis"` or `"quantile"`, the last with its `probability`
+/// (unread for the others). The six vectors from `statistic` to `weight`
+/// have one value per target, `probability` NaN unless a quantile;
+/// `statistics` is the fitted distribution's mean, standard deviation,
+/// coefficient of variation, skewness and excess kurtosis, NaN where
+/// `TargetFit::statistic` is. Empty `start` means none.
+#[extendr]
+fn target_fit_rust(
+    family: &str,
+    statistic: Vec<String>,
+    probability: &[f64],
+    target: &[f64],
+    weight: &[f64],
+    start: &[f64],
+) -> Result<List> {
+    use prospicio_prob::severity_fit::Family;
+    use prospicio_prob::target_fit::{Statistic, Target, TargetFit, fit_targets};
+    const MOMENTS: [Statistic; 5] = [
+        Statistic::Mean,
+        Statistic::StdDev,
+        Statistic::Cv,
+        Statistic::Skewness,
+        Statistic::ExcessKurtosis,
+    ];
+    let family = Family::from_name(family).map_err(to_r)?;
+    let n = statistic.len();
+    if probability.len() != n || target.len() != n || weight.len() != n {
+        return Err(Error::Other(
+            "statistic, probability, target and weight must have one value per target".into(),
+        ));
+    }
+    let targets = (0..n)
+        .map(|i| {
+            let name = statistic[i].as_str();
+            let s = if name == "quantile" {
+                Statistic::Quantile(probability[i])
+            } else {
+                *MOMENTS.iter().find(|s| s.name() == name).ok_or_else(|| {
+                    Error::Other(format!(
+                        "statistic must be \"mean\", \"std_dev\", \"cv\", \"skewness\", \
+                         \"excess_kurtosis\" or \"quantile\", got {name:?}"
+                    ))
+                })?
+            };
+            Ok(Target::new(s, target[i]).weight(weight[i]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let start = (!start.is_empty()).then_some(start);
+    let fit: TargetFit = fit_targets(family, &targets, start).map_err(to_r)?;
+    let mut parameters: Robj = fit.parameters().to_vec().into();
+    parameters.set_names(family.parameter_names().iter().copied())?;
+    let mut statistics: Robj = MOMENTS
+        .iter()
+        .map(|&s| fit.statistic(s))
+        .collect::<Vec<_>>()
+        .into();
+    statistics.set_names(MOMENTS.iter().map(|s| s.name()))?;
+    let column = |f: &dyn Fn(&Target) -> f64| fit.targets().iter().map(f).collect::<Vec<_>>();
+    Ok(list!(
+        family = family.name(),
+        dist_family = fit.dist().family(),
+        ptr = crate::distributions::dist_to_robj(fit.dist().clone())?,
+        parameters = parameters,
+        objective = fit.objective(),
+        converged = fit.converged(),
+        statistic = fit
+            .targets()
+            .iter()
+            .map(|t| t.statistic().name())
+            .collect::<Vec<_>>(),
+        probability = column(&|t| match t.statistic() {
+            Statistic::Quantile(p) => p,
+            _ => f64::NAN,
+        }),
+        target = column(&|t| t.value()),
+        fitted = fit.fitted().to_vec(),
+        relative_error = fit.relative_errors(),
+        weight = column(&|t| t.weight_of()),
+        statistics = statistics
+    ))
+}
+
 /// The product-limit estimator: `list(x, at_risk, events, survival)`.
 #[extendr]
 fn product_limit_rust(
@@ -1214,6 +1301,7 @@ extendr_module! {
     fn grouped_fit_rust;
     fn grouped_goodness_of_fit_rust;
     fn lev_distance_fit_rust;
+    fn target_fit_rust;
     fn piecewise_pareto_fit_standard_errors_rust;
     impl MixtureDist;
     impl Binomial;
