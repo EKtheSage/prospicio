@@ -215,6 +215,8 @@ impl Book {
         percentiles: &[f64],
         tvar_levels: &[f64],
         sd_multiples: &[f64],
+        var_excess_levels: &[f64],
+        tvar_excess_levels: &[f64],
         quantile: &str,
         tvar: &str,
         tail: &str,
@@ -222,6 +224,8 @@ impl Book {
         let grid = StatisticsGrid::new(percentiles.to_vec())
             .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
             .and_then(|g| g.sd_multiples(sd_multiples.to_vec()))
+            .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+            .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
             .map_err(to_r)?
             .quantile_method(quantile_method(quantile)?)
             .tvar_method(tvar_method(tvar)?);

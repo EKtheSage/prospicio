@@ -335,11 +335,23 @@ S7::method(allocate, predictive_distribution) <- function(x, distortion, ...) {
 #' for each multiple, with levels in percent as given, so the names are
 #' stable keys to join on.
 #'
+#' The excess of a percentile or of a TVaR over the mean (the 99.5th
+#' percentile less the expected loss, say) is a cell too:
+#' `"Percentile <q> - Mean"` for each of `var_excess_levels`, after the
+#' percentiles, and `"TVaR <q> - Mean"` for each of `tvar_excess_levels`,
+#' after the TVaRs, read under `quantile` and `tvar` as [var_excess()] and
+#' [tvar_excess()] read them.
+#'
 #' @param x A numeric vector of draws, a [sampled] or a
 #'   [predictive_distribution] (one row per component).
 #' @param percentiles Percentiles, in percent, in `[0, 100]`.
 #' @param tvar_levels TVaR levels in percent.
 #' @param sd_multiples Multiples of the standard deviation.
+#' @param var_excess_levels The levels, in percent, of the percentiles
+#'   reported less the mean; none by default. They need not be among
+#'   `percentiles`.
+#' @param tvar_excess_levels The levels, in percent, of the TVaRs reported
+#'   less the mean; none by default. They need not be among `tvar_levels`.
 #' @param quantile `"inverted_cdf"` (the default, [VaR()]'s, R `type = 1`),
 #'   `"linear"` (`quantile(type = 7)`, numpy's default) or `"kth_largest"`
 #'   (the `k`-th largest draw, `k = max(1, floor((1 - p) n))`).
@@ -354,12 +366,17 @@ S7::method(allocate, predictive_distribution) <- function(x, distortion, ...) {
 #' st <- statistics(c(1, 2, 3, 4), 50, tvar_levels = 50,
 #'                  quantile = "linear", tvar = "linear")
 #' st[c("Percentile 50", "TVaR 50")]
+#' st <- statistics(c(1, 2, 3, 10), 75, tvar_levels = 50,
+#'                  var_excess_levels = 75, tvar_excess_levels = 50)
+#' st[c("Mean", "Percentile 75 - Mean", "TVaR 50 - Mean")]
 statistics <- function(x, percentiles, tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-                       sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact") {
+                       sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact",
+                       var_excess_levels = double(), tvar_excess_levels = double()) {
   one <- function(draws) {
     st <- rust_result(statistics_rust(
       as.double(draws), as.double(percentiles), as.double(tvar_levels),
-      as.double(sd_multiples), as.character(quantile), as.character(tvar)
+      as.double(sd_multiples), as.double(var_excess_levels), as.double(tvar_excess_levels),
+      as.character(quantile), as.character(tvar)
     ))
     stats::setNames(st$values, st$names)
   }
@@ -393,7 +410,8 @@ statistics <- function(x, percentiles, tvar_levels = c(99, 99.5, 99.6, 99.8, 99.
 #' @param hold_fixed `NULL`, or the fixed part of each column, of the same
 #'   kind as `x`: a vector for a vector, a list with the same names for a
 #'   list, a [predictive_distribution] with the same components for one.
-#' @param tvar_levels,sd_multiples,quantile,tvar As for [statistics()].
+#' @param tvar_levels,sd_multiples,quantile,tvar,var_excess_levels,tvar_excess_levels
+#'   As for [statistics()].
 #' @returns For draws or a [sampled], a named numeric vector of standard
 #'   errors. For a list, a data frame with an `item` column and one column
 #'   per statistic. For a [predictive_distribution], its `keys` data frame
@@ -405,7 +423,8 @@ statistics <- function(x, percentiles, tvar_levels = c(99, 99.5, 99.6, 99.8, 99.
 #' se["Mean"]
 bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed = NULL,
                          tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-                         sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact") {
+                         sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact",
+                         var_excess_levels = double(), tvar_excess_levels = double()) {
   columns_of <- function(y, keys) {
     lapply(seq_len(nrow(keys)), function(i) marginal(y, as.list(keys[i, , drop = FALSE]))@draws)
   }
@@ -426,6 +445,7 @@ bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed 
   st <- rust_result(bootstrap_se_rust(
     unlist(columns), length(columns), if (is.null(fixed)) NULL else unlist(fixed),
     as.double(percentiles), as.double(tvar_levels), as.double(sd_multiples),
+    as.double(var_excess_levels), as.double(tvar_excess_levels),
     as.character(quantile), as.character(tvar), as.double(replicates), as.double(seed)
   ))
   rows <- do.call(rbind, lapply(st$values, function(v) stats::setNames(v, st$names)))
@@ -459,6 +479,10 @@ bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed 
 #' @param tvar_levels TVaR levels in percent.
 #' @param rule `"round_half_even"` (the default: halves to the even index, as
 #'   R's `round()` and Python's do), `"floor"` or `"ceil"`.
+#' @param var_excess_levels,tvar_excess_levels The levels, in percent, of
+#'   the cells `"Percentile <q> - Mean"` and `"TVaR <q> - Mean"`: the
+#'   reading at that percentile or TVaR less this table's `"Mean"`, the item
+#'   at the driver's mean and not the item's own mean. None by default.
 #' @returns A data frame: for a [predictive_distribution] its `keys` with one
 #'   column per statistic, otherwise an `item` column and one column per
 #'   statistic.
@@ -468,7 +492,8 @@ bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed 
 #' co_statistics(list(margin = c(0.3, 0, 0.4, 0.2, 0.1)), ulr, 62.5, tvar_levels = 62.5)
 co_statistics <- function(items, driver, percentiles,
                           tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-                          rule = "round_half_even") {
+                          rule = "round_half_even", var_excess_levels = double(),
+                          tvar_excess_levels = double()) {
   pd <- S7::S7_inherits(items, predictive_distribution)
   if (pd) {
     m <- draw_matrix(items)
@@ -484,7 +509,8 @@ co_statistics <- function(items, driver, percentiles,
   }
   st <- rust_result(co_statistics_rust(
     as.double(driver), as.double(unlist(columns, use.names = FALSE)),
-    as.double(percentiles), as.double(tvar_levels), as.character(rule)
+    as.double(percentiles), as.double(tvar_levels), as.double(var_excess_levels),
+    as.double(tvar_excess_levels), as.character(rule)
   ))
   values <- st$values
   colnames(values) <- st$names

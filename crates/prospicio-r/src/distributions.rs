@@ -569,6 +569,22 @@ impl Sampled {
             .collect()
     }
 
+    /// The VaR less the mean, under `method` as `var`.
+    fn var_excess(&self, p: &[f64], method: &str) -> Result<Vec<f64>> {
+        let method = crate::risk::quantile_method(method)?;
+        p.iter()
+            .map(|&p| self.inner.var_excess_with(p, method).map_err(to_r))
+            .collect()
+    }
+
+    /// The TVaR less the mean, under `method` as `tvar`.
+    fn tvar_excess(&self, p: &[f64], method: &str) -> Result<Vec<f64>> {
+        let method = crate::risk::tvar_method(method)?;
+        p.iter()
+            .map(|&p| self.inner.tvar_excess_with(p, method).map_err(to_r))
+            .collect()
+    }
+
     /// The window TVaR between `p_low` and `p_high`, under `method` as
     /// `tvar`.
     fn window_tvar(&self, p_low: f64, p_high: f64, method: &str) -> Result<f64> {
@@ -782,6 +798,20 @@ impl PredictiveDistribution {
     fn tvar(&self, p: &[f64]) -> Result<Vec<f64>> {
         p.iter()
             .map(|&p| self.inner.tvar(p).map_err(to_r))
+            .collect()
+    }
+
+    /// The total's VaR less its mean.
+    fn var_excess(&self, p: &[f64]) -> Result<Vec<f64>> {
+        p.iter()
+            .map(|&p| self.inner.var_excess(p).map_err(to_r))
+            .collect()
+    }
+
+    /// The total's TVaR less its mean.
+    fn tvar_excess(&self, p: &[f64]) -> Result<Vec<f64>> {
+        p.iter()
+            .map(|&p| self.inner.tvar_excess(p).map_err(to_r))
             .collect()
     }
 

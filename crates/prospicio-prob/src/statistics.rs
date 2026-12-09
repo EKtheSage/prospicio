@@ -162,8 +162,9 @@ impl TvarMethod {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Statistics {
     /// Stable names: `"Mean"`, `"SD"`, `"CoV"`, `"Min"`, `"Max"`,
-    /// `"Variance"`, `"Percentile <q>"`, `"TVaR <q>"`, `"Mean + <k> SD"`
-    /// and `"Mean - <k> SD"`, with `q` in percent as given.
+    /// `"Variance"`, `"Percentile <q>"`, `"Percentile <q> - Mean"`,
+    /// `"TVaR <q>"`, `"TVaR <q> - Mean"`, `"Mean + <k> SD"` and
+    /// `"Mean - <k> SD"`, with `q` in percent as given.
     pub names: Vec<String>,
     /// The values, one per name.
     pub values: Vec<f64>,
@@ -187,6 +188,15 @@ impl Statistics {
 /// then the percentiles, the TVaRs and mean ± k SD it was given. Levels are
 /// in percent, so `99.5` is the 99.5th percentile and names it.
 ///
+/// A grid can also report the excess of a percentile or of a TVaR over the
+/// mean (#1343), the capital measure "the 99.5th percentile less the
+/// expected loss": [`var_excess_levels`](Self::var_excess_levels) gives the
+/// cells `"Percentile <q> - Mean"`, placed after the percentiles, and
+/// [`tvar_excess_levels`](Self::tvar_excess_levels) the cells
+/// `"TVaR <q> - Mean"`, placed after the TVaRs. Both are empty by default,
+/// and in every table a cell `"X - Mean"` is that table's reading of `X`
+/// less its `"Mean"`.
+///
 /// ```
 /// use prospicio_prob::statistics::{QuantileMethod, StatisticsGrid, TvarMethod};
 /// use prospicio_prob::Sampled;
@@ -202,11 +212,23 @@ impl Statistics {
 /// assert_eq!(stats.get("Percentile 50"), Some(2.5));
 /// assert_eq!(stats.get("TVaR 50"), Some(3.25));
 /// assert_eq!(stats.get("Mean + 1 SD"), Some(2.5 + 1.25f64.sqrt()));
+///
+/// // The excesses over the mean, 2.5, under the same two conventions.
+/// let grid = grid
+///     .var_excess_levels(vec![50.0])
+///     .unwrap()
+///     .tvar_excess_levels(vec![50.0])
+///     .unwrap();
+/// let stats = grid.of(&s);
+/// assert_eq!(stats.get("Percentile 50 - Mean"), Some(0.0));
+/// assert_eq!(stats.get("TVaR 50 - Mean"), Some(0.75));
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatisticsGrid {
     percentiles: Vec<f64>,
+    var_excess_levels: Vec<f64>,
     tvar_levels: Vec<f64>,
+    tvar_excess_levels: Vec<f64>,
     sd_multiples: Vec<f64>,
     quantile: QuantileMethod,
     tvar: TvarMethod,
@@ -232,14 +254,17 @@ fn check_levels(levels: &[f64], name: &'static str) -> Result<()> {
 impl StatisticsGrid {
     /// A grid with these percentiles (in percent), the default TVaR levels
     /// ([`DEFAULT_TVAR_LEVELS`]) and SD multiples ([`DEFAULT_SD_MULTIPLES`]),
-    /// and `Sampled`'s conventions (inverted cdf, exact TVaR).
+    /// no excess over the mean, and `Sampled`'s conventions (inverted cdf,
+    /// exact TVaR).
     ///
     /// Fails if a percentile is outside `[0, 100]`.
     pub fn new(percentiles: Vec<f64>) -> Result<Self> {
         check_levels(&percentiles, "percentiles")?;
         Ok(Self {
             percentiles,
+            var_excess_levels: Vec::new(),
             tvar_levels: DEFAULT_TVAR_LEVELS.to_vec(),
+            tvar_excess_levels: Vec::new(),
             sd_multiples: DEFAULT_SD_MULTIPLES.to_vec(),
             quantile: QuantileMethod::default(),
             tvar: TvarMethod::default(),
@@ -250,6 +275,42 @@ impl StatisticsGrid {
     pub fn tvar_levels(mut self, levels: Vec<f64>) -> Result<Self> {
         check_levels(&levels, "tvar_levels")?;
         self.tvar_levels = levels;
+        Ok(self)
+    }
+
+    /// The levels, in percent, of the cells `"Percentile <q> - Mean"`: the
+    /// excess of each percentile over the mean (#1343), read under the
+    /// grid's quantile method as [`Empirical::var_excess_with`] reads it.
+    /// They are placed after the percentiles, need not be among them, and
+    /// are empty by default. Fails if one is outside `[0, 100]`.
+    ///
+    /// ```
+    /// use prospicio_prob::statistics::StatisticsGrid;
+    /// use prospicio_prob::{Empirical, Sampled};
+    ///
+    /// let s = Sampled::new(vec![1.0, 2.0, 3.0, 10.0]).unwrap();
+    /// let grid = StatisticsGrid::new(vec![50.0])
+    ///     .unwrap()
+    ///     .var_excess_levels(vec![75.0])
+    ///     .unwrap();
+    /// let stats = grid.of(&s);
+    /// assert_eq!(stats.names[6..8], ["Percentile 50", "Percentile 75 - Mean"]);
+    /// assert_eq!(stats.get("Percentile 75 - Mean"), s.var_excess(0.75).ok());
+    /// ```
+    pub fn var_excess_levels(mut self, levels: Vec<f64>) -> Result<Self> {
+        check_levels(&levels, "var_excess_levels")?;
+        self.var_excess_levels = levels;
+        Ok(self)
+    }
+
+    /// The levels, in percent, of the cells `"TVaR <q> - Mean"`: the excess
+    /// of each TVaR over the mean (#1343), read under the grid's TVaR
+    /// method as [`Empirical::tvar_excess_with`] reads it. They are placed
+    /// after the TVaRs, need not be among them, and are empty by default.
+    /// Fails if one is outside `[0, 100]`.
+    pub fn tvar_excess_levels(mut self, levels: Vec<f64>) -> Result<Self> {
+        check_levels(&levels, "tvar_excess_levels")?;
+        self.tvar_excess_levels = levels;
         Ok(self)
     }
 
@@ -284,13 +345,30 @@ impl StatisticsGrid {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        names.extend(self.percentiles.iter().map(|q| format!("Percentile {q}")));
-        names.extend(self.tvar_levels.iter().map(|q| format!("TVaR {q}")));
+        self.push_level_names(&mut names);
         for k in &self.sd_multiples {
             names.push(format!("Mean + {k} SD"));
             names.push(format!("Mean - {k} SD"));
         }
         names
+    }
+
+    /// The names of the cells read at a level, in the order every table
+    /// reports them: the percentiles, their excesses over the mean, the
+    /// TVaRs and their excesses over the mean.
+    fn push_level_names(&self, names: &mut Vec<String>) {
+        names.extend(self.percentiles.iter().map(|q| format!("Percentile {q}")));
+        names.extend(
+            self.var_excess_levels
+                .iter()
+                .map(|q| format!("Percentile {q} - Mean")),
+        );
+        names.extend(self.tvar_levels.iter().map(|q| format!("TVaR {q}")));
+        names.extend(
+            self.tvar_excess_levels
+                .iter()
+                .map(|q| format!("TVaR {q} - Mean")),
+        );
     }
 
     /// The grid's statistics of `draws`.
@@ -306,16 +384,16 @@ impl StatisticsGrid {
         };
         let mut values = vec![mean, sd, cov, sorted[0], sorted[sorted.len() - 1], variance];
         // Levels were checked in [0, 100], so the estimators cannot fail.
-        values.extend(self.percentiles.iter().map(|q| {
+        let quantile = |q: &f64| {
             self.quantile
                 .quantile(sorted, q / 100.0)
                 .unwrap_or(f64::NAN)
-        }));
-        values.extend(
-            self.tvar_levels
-                .iter()
-                .map(|q| self.tvar.tvar(sorted, q / 100.0).unwrap_or(f64::NAN)),
-        );
+        };
+        let tvar = |q: &f64| self.tvar.tvar(sorted, q / 100.0).unwrap_or(f64::NAN);
+        values.extend(self.percentiles.iter().map(quantile));
+        values.extend(self.var_excess_levels.iter().map(|q| quantile(q) - mean));
+        values.extend(self.tvar_levels.iter().map(tvar));
+        values.extend(self.tvar_excess_levels.iter().map(|q| tvar(q) - mean));
         for k in &self.sd_multiples {
             values.push(mean + k * sd);
             values.push(mean - k * sd);
@@ -369,12 +447,12 @@ impl IndexRule {
 
 impl StatisticsGrid {
     /// The names of [`co_statistics`](Self::co_statistics)' cells: `"Mean"`,
-    /// then the grid's `"Percentile <q>"` and `"TVaR <q>"`. Moments and
-    /// mean ± k SD have no reading at another variable's rank.
+    /// then the grid's `"Percentile <q>"`, `"Percentile <q> - Mean"`,
+    /// `"TVaR <q>"` and `"TVaR <q> - Mean"`. Moments and mean ± k SD have
+    /// no reading at another variable's rank.
     pub fn co_names(&self) -> Vec<String> {
         let mut names = vec!["Mean".to_string()];
-        names.extend(self.percentiles.iter().map(|q| format!("Percentile {q}")));
-        names.extend(self.tvar_levels.iter().map(|q| format!("TVaR {q}")));
+        self.push_level_names(&mut names);
         names
     }
 
@@ -388,7 +466,13 @@ impl StatisticsGrid {
     /// - `"Mean"`: the item on the first `o[i]` whose driver is at or above
     ///   the driver's mean;
     /// - `"Percentile <q>"`: the item on `o[i]`, `i` from `h` by `rule`;
-    /// - `"TVaR <q>"`: the item's mean over `o[ceil(h)..]`, whatever `rule`.
+    /// - `"TVaR <q>"`: the item's mean over `o[ceil(h)..]`, whatever `rule`;
+    /// - `"Percentile <q> - Mean"` and `"TVaR <q> - Mean"`
+    ///   ([`var_excess_levels`](Self::var_excess_levels) and
+    ///   [`tvar_excess_levels`](Self::tvar_excess_levels)): the reading
+    ///   `"Percentile <q>"` or `"TVaR <q>"` above less this table's
+    ///   `"Mean"`, the item at the driver's mean and not the item's own
+    ///   mean.
     ///
     /// These are selections by rank, not the grid's quantile and TVaR
     /// methods, which do not apply to a variable read at another's rank.
@@ -452,26 +536,26 @@ impl StatisticsGrid {
             .position(|&i| driver[i] >= mean)
             .expect("the mean is at most the largest value");
         let last = (n - 1) as f64;
-        let picks: Vec<usize> = self
-            .percentiles
-            .iter()
-            .map(|q| rule.index(q / 100.0 * last))
-            .collect();
-        let tails: Vec<usize> = self
-            .tvar_levels
-            .iter()
-            .map(|q| (q / 100.0 * last).ceil() as usize)
-            .collect();
+        let pick = |q: &f64| rule.index(q / 100.0 * last);
+        let tail = |q: &f64| (q / 100.0 * last).ceil() as usize;
+        let picks: Vec<usize> = self.percentiles.iter().map(pick).collect();
+        let excess_picks: Vec<usize> = self.var_excess_levels.iter().map(pick).collect();
+        let tails: Vec<usize> = self.tvar_levels.iter().map(tail).collect();
+        let excess_tails: Vec<usize> = self.tvar_excess_levels.iter().map(tail).collect();
         let names = self.co_names();
         Ok(items
             .iter()
             .map(|item| {
-                let mut values = vec![item[order[at_mean]]];
-                values.extend(picks.iter().map(|&i| item[order[i]]));
-                values.extend(tails.iter().map(|&start| {
+                let mean = item[order[at_mean]];
+                let tail_mean = |start: usize| {
                     let tail = &order[start..];
                     tail.iter().map(|&i| item[i]).sum::<f64>() / tail.len() as f64
-                }));
+                };
+                let mut values = vec![mean];
+                values.extend(picks.iter().map(|&i| item[order[i]]));
+                values.extend(excess_picks.iter().map(|&i| item[order[i]] - mean));
+                values.extend(tails.iter().map(|&start| tail_mean(start)));
+                values.extend(excess_tails.iter().map(|&start| tail_mean(start) - mean));
                 Statistics {
                     names: names.clone(),
                     values,
@@ -857,16 +941,12 @@ impl StatisticsGrid {
             sd / mean
         };
         let mut values = vec![mean, sd, cov, r.order(0), r.order(r.n - 1), variance];
-        values.extend(
-            self.percentiles
-                .iter()
-                .map(|q| r.quantile(self.quantile, q / 100.0)),
-        );
-        values.extend(
-            self.tvar_levels
-                .iter()
-                .map(|q| r.tvar(self.tvar, q / 100.0)),
-        );
+        let quantile = |q: &f64| r.quantile(self.quantile, q / 100.0);
+        let tvar = |q: &f64| r.tvar(self.tvar, q / 100.0);
+        values.extend(self.percentiles.iter().map(quantile));
+        values.extend(self.var_excess_levels.iter().map(|q| quantile(q) - mean));
+        values.extend(self.tvar_levels.iter().map(tvar));
+        values.extend(self.tvar_excess_levels.iter().map(|q| tvar(q) - mean));
         for k in &self.sd_multiples {
             values.push(mean + k * sd);
             values.push(mean - k * sd);
@@ -1141,6 +1221,9 @@ pub fn pearson(x: &[f64], y: &[f64]) -> f64 {
     }
     sxy / (sxx * syy).sqrt()
 }
+
+#[cfg(test)]
+mod excess_tests;
 
 #[cfg(test)]
 mod tests {

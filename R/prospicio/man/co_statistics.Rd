@@ -9,7 +9,9 @@ co_statistics(
   driver,
   percentiles,
   tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-  rule = "round_half_even"
+  rule = "round_half_even",
+  var_excess_levels = double(),
+  tvar_excess_levels = double()
 )
 }
 \arguments{
@@ -26,6 +28,11 @@ for its total.}
 
 \item{rule}{\code{"round_half_even"} (the default: halves to the even index, as
 R's \code{round()} and Python's do), \code{"floor"} or \code{"ceil"}.}
+
+\item{var_excess_levels, tvar_excess_levels}{The levels, in percent, of
+the cells \code{"Percentile <q> - Mean"} and \code{"TVaR <q> - Mean"}: the
+reading at that percentile or TVaR less this table's \code{"Mean"}, the item
+at the driver's mean and not the item's own mean. None by default.}
 }
 \value{
 A data frame: for a \link{predictive_distribution} its \code{keys} with one
