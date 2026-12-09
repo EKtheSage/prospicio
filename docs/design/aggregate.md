@@ -1959,8 +1959,9 @@ on the scaled marginals; the provenance and what moves the input hash
 document for the four families and the enum, two correlations hashing
 apart, the dimension for a vine and for a type without a document); a
 `Custom` loss ratio that must stay on its thread has every call of its
-functions on the calling thread, draws what the same functions draw on
-any thread and is recorded by its family; the errors.
+functions on the calling thread (the same functions allowed on any
+thread are called off it), draws what those draw and is recorded by its
+family; the errors.
 `validation/tests/aggregate_attritional_classes.rs`: three classes under
 a Gaussian copula equal `copula::simulate` on the three `Affine` marginals
 bit for bit, with the labels, each class's mean within five standard

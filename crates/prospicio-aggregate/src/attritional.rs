@@ -459,10 +459,13 @@ mod tests {
             let threads = threads.lock().unwrap().clone();
             (pd, threads)
         };
-        let ((serial, threads), (parallel, _)) = (run(false), run(true));
-        // One call a simulation at least, every one on this thread.
+        let ((serial, threads), (parallel, elsewhere)) = (run(false), run(true));
+        // One call a simulation at least, every one on this thread. The
+        // functions allowed on any thread are called on the pool's, so the
+        // first run is kept here and does not merely happen to be.
         assert!(threads.len() >= 2_000, "{}", threads.len());
         assert!(threads.iter().all(|&t| t == thread::current().id()));
+        assert!(elsewhere.iter().any(|&t| t != thread::current().id()));
         assert_eq!(serial.draw_matrix(), parallel.draw_matrix());
         // Mean 500 × 0.6 = 300 and the same standard deviation: within
         // five standard errors, 5 × 300 / sqrt(2,000) = 33.5.
