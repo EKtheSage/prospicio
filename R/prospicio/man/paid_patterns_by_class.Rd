@@ -9,7 +9,13 @@ paid_patterns_by_class(losses, patterns, fallback_weights, dim = "class")
 \arguments{
 \item{losses}{A \link{predictive_distribution} with a simulation a row, as
 \code{\link[=attritional_losses]{attritional_losses()}} gives them. The columns that share a label on
-\code{dim} are one class and are added.}
+\code{dim} are one class and are added. A class's loss must not be negative
+in a simulation. A class whose columns cancel has no loss there: one
+with several columns whose total is within \code{n * eps} times the sum of
+the columns' sizes of zero, on either side (\code{n} its number of columns,
+\code{eps} 2.2e-16). Columns of 0.3, -0.1 and -0.2 add to -2.8e-17 in
+floating point and are no loss, not a negative one; a true net loss of
+that size is taken as no loss too.}
 
 \item{patterns}{Each class's monthly cumulative paid pattern: a matrix
 with a row a class, named by the class's label (\code{rownames}), and a

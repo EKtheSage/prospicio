@@ -50798,7 +50798,13 @@ def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallb
     losses : PredictiveDistribution
         One simulation a row, as ``prospicio.aggregate.attritional_losses``
         gives them. The columns that share a label on ``dim`` are one class
-        and are added.
+        and are added. A class whose columns cancel has no loss in the
+        simulation: one with several columns whose total is within
+        ``n * eps`` times the sum of the columns' sizes of zero, on either
+        side (``n`` its number of columns, ``eps`` 2.2e-16). Columns of
+        0.3, -0.1 and -0.2 add to -2.8e-17 in floating point and are no
+        loss, not a negative one; a true net loss of that size is taken
+        as no loss too.
     patterns : dict
         Each class's monthly cumulative paid pattern by the class's label,
         all of one length, non-decreasing and ending at the same share.
@@ -50819,8 +50825,8 @@ def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallb
     ValueError
         If ``losses`` has no dimension ``dim``, a class of the losses has no
         pattern, a pattern names no class of the losses, a class's loss is
-        negative in a simulation, or the patterns or the weights are not as
-        described.
+        negative in a simulation by more than the bound for columns that
+        cancel, or the patterns or the weights are not as described.
     
     Examples
     --------

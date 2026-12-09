@@ -533,7 +533,13 @@ condition_on_paid <- function(u, premium, paid, share_paid,
 #'
 #' @param losses A [predictive_distribution] with a simulation a row, as
 #'   [attritional_losses()] gives them. The columns that share a label on
-#'   `dim` are one class and are added.
+#'   `dim` are one class and are added. A class's loss must not be negative
+#'   in a simulation. A class whose columns cancel has no loss there: one
+#'   with several columns whose total is within `n * eps` times the sum of
+#'   the columns' sizes of zero, on either side (`n` its number of columns,
+#'   `eps` 2.2e-16). Columns of 0.3, -0.1 and -0.2 add to -2.8e-17 in
+#'   floating point and are no loss, not a negative one; a true net loss of
+#'   that size is taken as no loss too.
 #' @param patterns Each class's monthly cumulative paid pattern: a matrix
 #'   with a row a class, named by the class's label (`rownames`), and a
 #'   column a month, or a named list of numeric vectors of one length. Each

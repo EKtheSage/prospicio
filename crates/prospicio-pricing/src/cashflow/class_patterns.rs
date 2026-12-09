@@ -33,9 +33,16 @@ impl PatternDraws {
     /// two before they are added, so a large total does not overflow. Each
     /// month of a blend lies between the smallest and the largest of the
     /// class patterns it averages, so a simulation with one class's loss
-    /// has that class's pattern to the bit. A class whose columns add to
-    /// zero within the rounding of that sum (a positive and a negative
-    /// column that cancel) has no loss in the simulation.
+    /// has that class's pattern to the bit.
+    ///
+    /// A class whose columns cancel has no loss in the simulation: one
+    /// with several columns whose total is within `n ε` times the sum of
+    /// the columns' sizes of zero, on either side (`n` its number of
+    /// columns, `ε` 2.2e-16). Columns of 0.3, -0.1 and -0.2 add to
+    /// -2.8e-17 in floating point and are no loss, not a negative one. A
+    /// true net loss as small as that is taken as no loss too, and the
+    /// simulation is then paid by the patterns of its other classes. A
+    /// class with one column is never changed.
     ///
     /// The result has one pattern a simulation, in the simulations' order,
     /// for [`CashflowTerms::run_with_patterns`](super::CashflowTerms::run_with_patterns),
@@ -44,11 +51,14 @@ impl PatternDraws {
     ///
     /// Fails if `losses` has no dimension `dim`, a class of the losses has
     /// no pattern, a pattern names no class of the losses or names one
-    /// twice, a class's loss is negative in a simulation or its columns
-    /// are too large to add, the weights are not one per pattern, finite,
-    /// non-negative and not all zero, or the class patterns are not what
+    /// twice, a class's loss is negative in a simulation by more than that
+    /// bound or the sizes of its columns add to more than the largest
+    /// number, the weights are not one per pattern, finite, non-negative
+    /// and not all zero, or the class patterns are not what
     /// [`PatternDraws::new`] takes (finite, non-decreasing, of one length
-    /// and ending at one share) or two of them end more than 1e-9 apart.
+    /// and ending at one share), two of them end more than 1e-9 apart, or
+    /// they are too large to average in a simulation (shares beyond about
+    /// 9e307, where a product with a weight is past the largest number).
     ///
     /// ```
     /// use prospicio_pricing::cashflow::PatternDraws;
@@ -183,7 +193,13 @@ impl PatternDraws {
         // their classes do. So each month is held between the smallest and
         // the largest of the patterns with a weight, which keeps the blend
         // non-decreasing (both bounds are) and its end among the classes'.
-        let blend = |weights: &[f64]| -> Vec<f64> {
+        //
+        // Nothing bounds a class pattern but being finite, so a product
+        // with a weight, or their sum, can pass the largest number. The
+        // average is then infinite or not a number, and the bounds would
+        // turn an infinite one into the largest class pattern, which is
+        // not the average: such a month has no blend (`None`).
+        let blend = |weights: &[f64]| -> Option<Vec<f64>> {
             let largest = weights.iter().copied().fold(0.0, f64::max);
             let power = f64::from_bits(largest.to_bits() & (0x7FF << 52));
             let unit = if power > 0.0 { power } else { largest };
@@ -198,10 +214,11 @@ impl PatternDraws {
                         .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), (_, p)| {
                             (low.min(p[t]), high.max(p[t]))
                         });
-                    average.clamp(low, high)
+                    average.is_finite().then(|| average.clamp(low, high))
                 })
                 .collect()
         };
+        // Refused only in a simulation that needs it.
         let fallback = blend(fallback_weights);
         // The number of columns of each class, for the rounding of its sum.
         let mut columns = vec![0.0; n_classes];
@@ -226,13 +243,20 @@ impl PatternDraws {
             for c in 0..n_classes {
                 if !size[c].is_finite() {
                     return Err(Error::Data(format!(
-                        "the losses of class {:?} in simulation {j} are too large to add",
+                        "the losses of class {:?} in simulation {j} are too large to add: \
+                         their sizes add to more than the largest number",
                         patterns[c].0
                     )));
                 }
                 // A sum of `n` columns is rounded by at most `n ε / 2`
-                // times the sum of their sizes: a class within that of
-                // zero has columns that cancel, and no loss.
+                // times the sum of their sizes: a class within twice that
+                // of zero has columns that cancel, and no loss. The bound
+                // is on the size of the total, not on the rounding of this
+                // sum alone, because the columns are rounded before they
+                // come here: 0.3, -0.1 and -0.2 as stored add to -2.8e-17
+                // without any rounding, so a sum free of error would still
+                // refuse them as a negative loss. A true net within the
+                // bound is therefore no loss either (decision 39).
                 if by_class[c].abs() <= columns[c] * f64::EPSILON * size[c] {
                     by_class[c] = 0.0;
                 }
@@ -244,11 +268,18 @@ impl PatternDraws {
                     patterns[c].0, by_class[c]
                 )));
             }
-            rows.push(if by_class.iter().any(|&l| l > 0.0) {
+            let row = if by_class.iter().any(|&l| l > 0.0) {
                 blend(&by_class)
             } else {
                 fallback.clone()
-            });
+            };
+            let Some(row) = row else {
+                return Err(Error::Data(format!(
+                    "the paid pattern of simulation {j} is not finite: the class patterns are \
+                     too large to average"
+                )));
+            };
+            rows.push(row);
         }
         // The blends' ends lie between the class patterns' ends, which are
         // within the tolerance of each other.
@@ -427,13 +458,103 @@ mod tests {
             err.to_string().contains("class \"1\" has a loss of -"),
             "{err}"
         );
-        // Columns too large to add are refused by class and simulation.
-        let err = run([1e308, 1e308, 0.0, 10.0]).unwrap_err();
+        // Columns too large to add are refused by class and simulation,
+        // and so are columns whose sizes are (1.5e308 and -1e308 add to
+        // 5e307, but the bound on their rounding is past the largest
+        // number): the message says which.
+        for row in [[1e308, 1e308, 0.0, 10.0], [1.5e308, -1e308, 0.0, 10.0]] {
+            let err = run(row).unwrap_err();
+            assert!(
+                err.to_string().contains(
+                    "class \"1\" in simulation 0 are too large to add: their sizes add to more \
+                     than the largest number"
+                ),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bound_on_cancelling_columns_is_n_epsilon_of_their_sizes() {
+        // Class 1 has two columns near 1e9, where a unit in the last place
+        // is 2^-23 and the difference of the two is exact. The bound is
+        // 2 ε times the sizes' sum of 2e9, which is 8.9e-7 or 7.45 units:
+        // a net of 7 units is no loss on either side, and a net of 8 units
+        // is a loss, refused when it is negative.
+        let pd = |row: [f64; 3]| {
+            let key = |peril: &str, class: i64| vec![peril.into(), KeyValue::from(class)];
+            PredictiveDistribution::from_draws(
+                vec!["peril".into(), "class".into()],
+                vec![key("wind", 1), key("flood", 1), key("wind", 2)],
+                row.to_vec(),
+                Provenance::new("test"),
+            )
+            .unwrap()
+        };
+        let by_number: [(&str, &[f64]); 2] = [("1", &FAST), ("2", &SLOW)];
+        let run = |row: [f64; 3]| {
+            PatternDraws::from_classes(&pd(row), "class", &by_number, &[3.0, 1.0])
+                .map(|draws| draws.pattern(0).to_vec())
+        };
+        let gross = 1e9_f64;
+        let less = |units: u64| f64::from_bits(gross.to_bits() - units);
+        let unit = gross - less(1);
+        assert_eq!(unit, 2.0_f64.powi(-23));
+        assert_eq!(gross - less(7), 7.0 * unit);
+        assert_eq!(gross - less(8), 8.0 * unit);
+        let bound = 2.0 * f64::EPSILON * 2e9 / unit;
+        assert!(7.0 < bound && bound < 8.0);
+        // Seven units, with class 2 at the same loss: class 1 has none, so
+        // the simulation pays by class 2's pattern, and by the fallback
+        // (3 × 0.5 + 1 × 0.2) / 4 when class 2 has no loss either. The
+        // mirror, seven units below zero, is not refused.
+        assert_eq!(run([gross, -less(7), 7.0 * unit]).unwrap(), SLOW);
+        assert_eq!(run([less(7), -gross, 7.0 * unit]).unwrap(), SLOW);
+        let fallback = run([gross, -less(7), 0.0]).unwrap();
+        assert!((fallback[0] - 0.425).abs() < 1e-15);
+        // Eight units are a loss: equal to class 2's, (0.5 + 0.2) / 2,
+        // and class 1's pattern when it is the only one.
+        assert_eq!(run([gross, -less(8), 8.0 * unit]).unwrap(), [0.35, 1.0]);
+        assert_eq!(run([gross, -less(8), 0.0]).unwrap(), FAST);
+        let err = run([less(8), -gross, 10.0]).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("class \"1\" in simulation 0 are too large to add"),
+            err.to_string().contains("class \"1\" has a loss of -"),
             "{err}"
         );
+        // A class with one column is never changed: the smallest loss
+        // there is pays by its class's pattern.
+        assert_eq!(run([0.0, 0.0, 5e-324]).unwrap(), SLOW);
+    }
+
+    #[test]
+    fn class_patterns_too_large_to_average_are_refused() {
+        // Nothing bounds a class pattern but being finite. With shares
+        // near the largest number the sum of the weighted patterns is
+        // infinite (1e308 + 1.7e308), and holding it between the class
+        // patterns would give 1.7e308 for an average of 1.35e308: refused
+        // by simulation, as is a sum that is not a number (shares of
+        // -1.7e308 and 1.7e308 with weights of 1.5 each).
+        let pd = losses(&[[1.0, 0.0], [1.0, 1.0]]);
+        let fails = |motor: [f64; 2], pd: &PredictiveDistribution, j: usize| {
+            let liability = [1.7e308, 1.7e308];
+            let classes: [(&str, &[f64]); 2] = [("motor", &motor), ("liability", &liability)];
+            let err = PatternDraws::from_classes(pd, "class", &classes, &[1.0, 1.0]).unwrap_err();
+            let want = format!(
+                "the paid pattern of simulation {j} is not finite: the class patterns are too \
+                 large to average"
+            );
+            assert!(err.to_string().contains(&want), "{err}");
+        };
+        fails([1e308, 1.7e308], &pd, 1);
+        fails([-1.7e308, 1.7e308], &losses(&[[1.5, 1.5]]), 0);
+        // The fallback blend is refused where a simulation needs it, and
+        // only there: (1e308 + 1.7e308) / 2 with the weights 1 and 1.
+        fails([1e308, 1.7e308], &losses(&[[1.0, 0.0], [0.0, 0.0]]), 1);
+        let (motor, liability) = ([1e308, 1.7e308], [1.7e308, 1.7e308]);
+        let classes: [(&str, &[f64]); 2] = [("motor", &motor), ("liability", &liability)];
+        let draws =
+            PatternDraws::from_classes(&losses(&[[1.0, 0.0]]), "class", &classes, &[1.0; 2]);
+        assert_eq!(draws.unwrap().pattern(0), motor);
     }
 
     #[test]

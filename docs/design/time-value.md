@@ -599,9 +599,30 @@ frame).
       is not zero (0.3, -0.1 and -0.2 add to -2.8e-17): a class total
       within `n ε` times the sum of its columns' sizes, `n` its number
       of columns, is zero, on either side, so it is neither refused as
-      negative nor paid by that class's pattern alone. Columns of one
-      class whose sizes add to more than the largest number are refused
-      by class and simulation.
+      negative nor paid by that class's pattern alone. The bound is on
+      the size of the total, not on the rounding of the sum alone: the
+      columns are rounded before they arrive (0.3, -0.1 and -0.2 as
+      stored add to -2.8e-17 without any rounding), so a sum free of
+      error would still refuse them. The price is that a true net within
+      the bound is no loss either, on either side: with two columns of
+      1e9, a net of up to 8.3e-7 (7 units in the last place) loses its
+      weight, or is accepted when negative, and 9.5e-7 (8 units) does
+      not. That is `n ε` of the columns' sizes, nothing in the cash
+      flows, though the simulation's pattern is then that of its other
+      classes; a class with one column, all `attritional_losses` gives,
+      is never changed. The rustdoc, the Python docstring and the R help
+      state the bound. Columns of one class whose sizes add to more than
+      the largest number are refused by class and simulation, in those
+      words: their sum can still be finite (1.5e308 and -1e308), but the
+      bound cannot be formed.
+    - *Class patterns too large to average are refused*: nothing bounds
+      a paid share but being finite, and with shares beyond about 9e307
+      a product with a scaled weight, or the sum, passes the largest
+      number. The bounds on a blend would turn an infinite average into
+      the largest class pattern (shares of 1e308 and 1.7e308 with equal
+      losses gave 1.7e308 for 1.35e308), so a month whose average is not
+      finite is refused by simulation before it is bounded; the fallback
+      blend is refused only in a simulation that needs it.
     - *The caller's `u[j]`* is simulation `j`'s total loss over the
       classes divided by the terms' premium, in the losses' simulation
       order. The result holds one pattern a simulation
@@ -719,5 +740,9 @@ Positive rescaling preserves IRR. The scan, range extension and bisection compar
   ends 1.8e-9 apart are refused by the classes' names and ends 0.8e-9
   apart blend; with ends at the tolerance a simulation paid by one class
   has that class's pattern to the bit; a class whose columns cancel to
-  rounding has no loss, and one below that is refused; the errors.
+  rounding has no loss, and one below that is refused; the bound's size
+  (with two columns of 1e9, a net of 7 units in the last place is no
+  loss on either side, and 8 units are a loss, or refused when
+  negative); class patterns near the largest number are refused by
+  simulation, not averaged to a wrong number; the errors.
   Python and R repeat the hand calculation and the deal.
