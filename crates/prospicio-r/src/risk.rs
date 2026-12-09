@@ -6,6 +6,7 @@ use prospicio_core::StreamRng;
 use prospicio_prob::capital::{AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
 use prospicio_prob::copula_serial::AnyCopula as SavedCopula;
+use prospicio_prob::correlation::{expand_correlation, nearest_correlation_with};
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -1342,6 +1343,69 @@ fn column_major(rows: &[f64], n: usize, d: usize) -> Vec<f64> {
     out
 }
 
+/// The nearest correlation matrix to a row-major `dim × dim` matrix:
+/// `list(matrix, distance, max_change, min_eigenvalue_before,
+/// min_eigenvalue_after, iterations, converged, changed)`. The result is
+/// symmetric, so its row-major order is R's order too.
+#[extendr]
+fn nearest_correlation_rust(
+    matrix: &[f64],
+    dim: f64,
+    min_eigenvalue: f64,
+    tolerance: f64,
+    max_iterations: f64,
+) -> Result<List> {
+    let near = nearest_correlation_with(
+        matrix,
+        whole(dim, "dim")? as usize,
+        min_eigenvalue,
+        tolerance,
+        whole(max_iterations, "max_iterations")? as usize,
+    )
+    .map_err(to_r)?;
+    Ok(list!(
+        matrix = near.matrix().to_vec(),
+        distance = near.distance(),
+        max_change = near.max_change(),
+        min_eigenvalue_before = near.min_eigenvalue_before(),
+        min_eigenvalue_after = near.min_eigenvalue_after(),
+        iterations = near.iterations() as f64,
+        converged = near.converged(),
+        changed = near.changed()
+    ))
+}
+
+/// The correlation matrix between the members of classes, from the
+/// row-major `n_classes × n_classes` matrix between the classes, the class
+/// index of each member (counting from zero) and one within-class
+/// correlation per class: `list(matrix, is_positive_definite, defect)`,
+/// with `defect` `NA` when the matrix is positive definite. The result is
+/// symmetric, so its row-major order is R's order too.
+#[extendr]
+fn expand_correlation_rust(
+    classes: &[f64],
+    n_classes: f64,
+    class_of: &[f64],
+    within: &[f64],
+) -> Result<List> {
+    let class_of: Vec<usize> = class_of
+        .iter()
+        .map(|&c| whole(c, "class_of").map(|c| c as usize))
+        .collect::<Result<_>>()?;
+    let expanded = expand_correlation(
+        classes,
+        whole(n_classes, "n_classes")? as usize,
+        &class_of,
+        within,
+    )
+    .map_err(to_r)?;
+    Ok(list!(
+        matrix = expanded.matrix().to_vec(),
+        is_positive_definite = expanded.is_positive_definite(),
+        defect = expanded.defect()
+    ))
+}
+
 /// `P(lower < X < upper)` for `X ~ N(0, R)`: `c(value, error, points,
 /// converged)`. `correlation` is symmetric, so R's order is row-major too.
 #[extendr]
@@ -1422,6 +1486,8 @@ extendr_module! {
     fn pseudo_observations_rust;
     fn weighted_tail_rust;
     fn mvn_cdf_rust;
+    fn expand_correlation_rust;
+    fn nearest_correlation_rust;
     fn sobol_rust;
     fn statistics_rust;
     fn bootstrap_se_rust;

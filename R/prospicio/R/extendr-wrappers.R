@@ -263,6 +263,8 @@ excess_layer_share_rust <- function(severity, attachment, limit) rust_native_res
 
 excess_pattern_rust <- function(triangle, column, attachment, limit, kind, ultimate, ground_up_cap, threshold, alpha_ages, alphas, ultimate_alpha, base_attachment, base_limit, counts, tail) rust_native_result(.Call(wrap__excess_pattern_rust, triangle, column, attachment, limit, kind, ultimate, ground_up_cap, threshold, alpha_ages, alphas, ultimate_alpha, base_attachment, base_limit, counts, tail))
 
+expand_correlation_rust <- function(classes, n_classes, class_of, within) rust_native_result(.Call(wrap__expand_correlation_rust, classes, n_classes, class_of, within))
+
 expectreg_fit_design <- function(x, names, y, offset, weights, tau, lambda, penalty) rust_native_result(.Call(wrap__expectreg_fit_design, x, names, y, offset, weights, tau, lambda, penalty))
 
 experience_panel_rust <- function(accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands, period_mean_periods, period_mean_values) rust_native_result(.Call(wrap__experience_panel_rust, accounts, periods, exposure, values, is_train, input, max_lags, calendar_normalization, exposure_bands, period_mean_periods, period_mean_values))
@@ -418,6 +420,8 @@ munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, proces
 murphy_rust <- function(y, pred, family_name, weights, theta, power) rust_native_result(.Call(wrap__murphy_rust, y, pred, family_name, weights, theta, power))
 
 mvn_cdf_rust <- function(lower, upper, correlation, abs_tol, max_points, scrambles, seed) rust_native_result(.Call(wrap__mvn_cdf_rust, lower, upper, correlation, abs_tol, max_points, scrambles, seed))
+
+nearest_correlation_rust <- function(matrix, dim, min_eigenvalue, tolerance, max_iterations) rust_native_result(.Call(wrap__nearest_correlation_rust, matrix, dim, min_eigenvalue, tolerance, max_iterations))
 
 normalized_gini_rust <- function(y, pred, exposure) rust_native_result(.Call(wrap__normalized_gini_rust, y, pred, exposure))
 

@@ -1,9 +1,11 @@
 //! `prospicio.risk`: distortion risk measures, allocation, copulas and
 //! Iman-Conover, over `prospicio_prob`.
 
+use numpy::PyArray2;
 use prospicio_core::StreamRng;
 use prospicio_prob::capital::{Allocation, AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
+use prospicio_prob::correlation::nearest_correlation_with;
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -2037,6 +2039,250 @@ pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>
         }
         _ => return Err(PyValueError::new_err("an unsupported copula family")),
     })
+}
+
+/// The nearest correlation matrix to ``matrix`` that a copula accepts, and
+/// how far it is from the matrix given.
+///
+/// A correlation matrix set by judgement, entry by entry, or put together
+/// from blocks is often not positive definite, and ``GaussianCopula`` and
+/// ``StudentTCopula`` refuse it. This returns the nearest matrix in the
+/// Frobenius norm that is symmetric, has a unit diagonal and has every
+/// eigenvalue at or above ``min_eigenvalue``, by Higham's alternating
+/// projections with Dykstra's correction (Higham 2002, "Computing the
+/// nearest correlation matrix: a problem from finance", IMA Journal of
+/// Numerical Analysis 22), without weights. Nothing repairs a matrix
+/// silently: the copulas keep refusing an invalid one.
+///
+/// With ``min_eigenvalue=0`` the result is Higham's, which is singular
+/// whenever the matrix given, made symmetric and with its diagonal set to
+/// 1, is not positive semi-definite, so the copulas refuse it or accept it
+/// only by rounding; the small positive default makes it positive definite.
+/// The eigenvalues of the result are at or above ``min_eigenvalue`` to
+/// rounding, also when ``max_iterations`` was reached. Its entries are
+/// right to about ``tolerance``, or to about ``1e-15`` times the largest
+/// absolute entry of the matrix given where that is more.
+///
+/// A matrix that passes already (symmetric, a diagonal of exactly 1,
+/// entries in ``[-1, 1]``, the smallest eigenvalue at or above
+/// ``min_eigenvalue``) comes back bit for bit, with ``changed`` false and
+/// no iterations, and so does a result given back with the same
+/// ``min_eigenvalue``. That test is against ``min_eigenvalue``, not against
+/// the copulas' own: a positive definite matrix whose smallest eigenvalue
+/// is ``1e-9`` is moved under the default.
+///
+/// Parameters
+/// ----------
+/// matrix : list of list of float
+///     Square, as rows or a 2-d array. It need not be symmetric or have a
+///     unit diagonal: the iteration starts from ``(A + A.T) / 2`` with its
+///     diagonal set to 1, which has the same nearest matrix.
+/// min_eigenvalue : float, default 1e-8
+///     The floor on the eigenvalues of the result, in ``[0, 1)``.
+/// tolerance : float, default 1e-10
+///     In ``(0, 1)``. The iteration stops when the change of its
+///     unit-diagonal iterate over a sweep and that iterate's distance from
+///     the one with the eigenvalues raised are each at most this share of
+///     the iterate's Frobenius norm.
+/// max_iterations : int, default 1000
+///     The most sweeps. Reaching it is not an error: ``converged`` is
+///     false and the last iterate is returned, brought to the floor.
+///
+/// Returns
+/// -------
+/// dict
+///     ``matrix`` (a 2-d array: symmetric, a diagonal of exactly 1),
+///     ``distance`` (the Frobenius norm of the change from the matrix as
+///     given), ``max_change`` (the largest absolute change of an entry),
+///     ``min_eigenvalue_before`` (of ``(A + A.T) / 2``),
+///     ``min_eigenvalue_after`` (of the result), ``iterations``,
+///     ``converged`` and ``changed``.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the matrix is not square, is empty or has an entry that is not
+///     finite, ``min_eigenvalue`` is not in ``[0, 1)``, ``tolerance`` is not
+///     in ``(0, 1)``, or ``max_iterations`` is zero.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import GaussianCopula, nearest_correlation
+/// >>> a = [[1.0, 0.9, 0.9], [0.9, 1.0, -0.9], [0.9, -0.9, 1.0]]
+/// >>> near = nearest_correlation(a)
+/// >>> near["matrix"].round(6).tolist()
+/// [[1.0, 0.5, 0.5], [0.5, 1.0, -0.5], [0.5, -0.5, 1.0]]
+/// >>> round(near["distance"], 6), round(near["min_eigenvalue_before"], 6)
+/// (0.979796, -0.8)
+/// >>> near["converged"], near["changed"], GaussianCopula(near["matrix"]).dim
+/// (True, True, 3)
+#[pyfunction]
+#[pyo3(signature = (matrix, *, min_eigenvalue = 1e-8, tolerance = 1e-10, max_iterations = 1000))]
+pub(crate) fn nearest_correlation<'py>(
+    py: Python<'py>,
+    matrix: Vec<Vec<f64>>,
+    min_eigenvalue: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = matrix.len();
+    if matrix.iter().any(|row| row.len() != d) {
+        return Err(PyValueError::new_err("matrix must be square"));
+    }
+    let flat: Vec<f64> = matrix.into_iter().flatten().collect();
+    let near = py
+        .detach(|| nearest_correlation_with(&flat, d, min_eigenvalue, tolerance, max_iterations))
+        .map_err(to_py)?;
+    let rows: Vec<Vec<f64>> = near.matrix().chunks(d).map(<[f64]>::to_vec).collect();
+    let out = PyDict::new(py);
+    out.set_item(
+        "matrix",
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?,
+    )?;
+    out.set_item("distance", near.distance())?;
+    out.set_item("max_change", near.max_change())?;
+    out.set_item("min_eigenvalue_before", near.min_eigenvalue_before())?;
+    out.set_item("min_eigenvalue_after", near.min_eigenvalue_after())?;
+    out.set_item("iterations", near.iterations())?;
+    out.set_item("converged", near.converged())?;
+    out.set_item("changed", near.changed())?;
+    Ok(out)
+}
+
+/// The correlation matrix between the members of classes, from a matrix
+/// between the classes and the correlation between two members of one
+/// class.
+///
+/// Entry ``(i, j)`` of the result is 1 on the diagonal, ``within[c]`` for
+/// two different members of the same class ``c``, and ``classes[c][d]`` for
+/// members of the different classes ``c`` and ``d``. A class may have no
+/// member; its row of ``classes`` and its value of ``within`` are then not
+/// used, and neither is the value of ``within`` for a class with one
+/// member.
+///
+/// Whether the result is positive definite is reported and is not an error,
+/// so a matrix that is not can be passed to ``nearest_correlation`` on
+/// purpose. Its eigenvalues are ``1 - within[c]``, ``n_c - 1`` times for
+/// each class of ``n_c`` members, and those of the reduced matrix ``B``
+/// over the classes that have members, with
+/// ``B[c][c] = 1 + (n_c - 1) * within[c]`` and
+/// ``B[c][d] = sqrt(n_c * n_d) * classes[c][d]``. So it is positive
+/// definite exactly when ``within[c] < 1`` for every class with two or more
+/// members and ``B`` is positive definite. The flag is decided from that
+/// rule, so within rounding of the boundary a copula's own factorisation of
+/// the matrix can decide the other way.
+///
+/// Parameters
+/// ----------
+/// classes : list of list of float
+///     The correlation matrix between the classes, as rows or a 2-d array:
+///     exactly symmetric, with a diagonal of exactly 1 and entries in
+///     ``[-1, 1]``. It need not be positive definite.
+/// class_of : list of int
+///     The class of each member, in member order: an index into ``classes``
+///     that counts from zero.
+/// within : float or list of float
+///     The correlation between two members of one class, in ``[-1, 1]``:
+///     one value for every class, or one value per class.
+///
+/// Returns
+/// -------
+/// dict
+///     ``matrix`` (a 2-d array with one row per member: exactly symmetric,
+///     a diagonal of exactly 1), ``is_positive_definite`` and ``defect``:
+///     ``None`` when the matrix is positive definite, else the first of
+///     three reasons that applies, in words. A class with two or more
+///     members has a within-class correlation of 1; a within-class
+///     correlation is at or below ``-1 / (n - 1)`` for its class of ``n``
+///     members; or the correlations between classes are too strong for
+///     those within them, or for one another (the reduced matrix is not
+///     positive definite).
+///
+/// Raises
+/// ------
+/// ValueError
+///     If ``classes`` is not square, is empty, has an entry that is not
+///     finite or not in ``[-1, 1]``, a diagonal that is not 1 or is not
+///     symmetric; if ``within`` is a sequence that does not hold one value
+///     per class, or a value of it is not finite or not in ``[-1, 1]``; if
+///     ``class_of`` is empty or holds an index below zero or at or above
+///     the number of classes.
+/// TypeError
+///     If ``within`` is neither a number nor a sequence of numbers.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import GaussianCopula, expand_correlation, nearest_correlation
+/// >>> classes = [[1.0, 0.3], [0.3, 1.0]]
+/// >>> expanded = expand_correlation(classes, [0, 0, 1], 0.5)
+/// >>> expanded["matrix"].tolist()
+/// [[1.0, 0.5, 0.3], [0.5, 1.0, 0.3], [0.3, 0.3, 1.0]]
+/// >>> expanded["is_positive_definite"], expanded["defect"]
+/// (True, None)
+/// >>> GaussianCopula(expanded["matrix"]).dim
+/// 3
+///
+/// Two classes of two members, with 0.1 within a class and 0.9 between the
+/// classes, is not a correlation matrix. It is returned all the same, and
+/// can be repaired:
+///
+/// >>> bad = expand_correlation([[1.0, 0.9], [0.9, 1.0]], [0, 0, 1, 1], [0.1, 0.1])
+/// >>> bad["is_positive_definite"], "reduced matrix" in bad["defect"]
+/// (False, True)
+/// >>> GaussianCopula(nearest_correlation(bad["matrix"])["matrix"]).dim
+/// 4
+#[pyfunction]
+#[pyo3(signature = (classes, class_of, within))]
+pub(crate) fn expand_correlation<'py>(
+    py: Python<'py>,
+    classes: Vec<Vec<f64>>,
+    class_of: Vec<i64>,
+    within: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let k = classes.len();
+    if classes.iter().any(|row| row.len() != k) {
+        return Err(PyValueError::new_err("classes must be square"));
+    }
+    let flat: Vec<f64> = classes.into_iter().flatten().collect();
+    // A sequence holds one value per class; a number is the value of every
+    // class. The sequence is tried first: a numpy array of one value still
+    // converts to a float.
+    let within: Vec<f64> = match within.extract::<Vec<f64>>() {
+        Ok(values) => values,
+        // The error of the scalar conversion would blame a sequence for
+        // not being a number when one of its values is not.
+        Err(_) => {
+            let value = within.extract::<f64>().map_err(|_| {
+                PyTypeError::new_err(
+                    "within must be a number or a sequence of numbers, one per class",
+                )
+            })?;
+            vec![value; k]
+        }
+    };
+    let class_of: Vec<usize> = class_of
+        .into_iter()
+        .map(|c| {
+            usize::try_from(c).map_err(|_| {
+                PyValueError::new_err(format!(
+                    "class_of must hold class indices that count from zero, got {c}"
+                ))
+            })
+        })
+        .collect::<PyResult<_>>()?;
+    let expanded = py
+        .detach(|| prospicio_prob::correlation::expand_correlation(&flat, k, &class_of, &within))
+        .map_err(to_py)?;
+    let n = expanded.dim();
+    let rows: Vec<Vec<f64>> = expanded.matrix().chunks(n).map(<[f64]>::to_vec).collect();
+    let out = PyDict::new(py);
+    out.set_item(
+        "matrix",
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?,
+    )?;
+    out.set_item("is_positive_definite", expanded.is_positive_definite())?;
+    out.set_item("defect", expanded.defect())?;
+    Ok(out)
 }
 
 /// ``n`` draws of uniforms; draw ``i`` uses stream ``i`` of ``seed``.
