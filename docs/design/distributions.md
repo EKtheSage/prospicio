@@ -630,8 +630,15 @@ Python `distributions.count_to_json(count)` and `count_from_json(text)`
 those families and a `Count` for the rest; every family has a Python class,
 and a `Count.bernoulli` reloads as a `Binomial` with one trial); a `Count`
 pickles through the document, and one nested too deep to save raises
-`ValueError` from `count_to_json` and from `pickle.dumps`. The R binding is
-#1325.
+`ValueError` from `count_to_json` and from `pickle.dumps`. R
+`count_to_json(count)` and `count_from_json(text)` (#1325) return the same
+classes: a `poisson_count`, `negative_binomial_count` or `binomial_count`
+for those families, rebuilt from the loaded count's parameters through the
+class's constructor since these three classes take parameters and not a
+pointer, and a `claim_count_dist` for the rest. A `bernoulli_count()`
+reloads as a `binomial_count` and a `geometric_count()` as a
+`negative_binomial_count`. A binomial document whose `n` is 2^53 or more,
+which R's doubles cannot hold exactly, is refused by `binomial_count()`.
 
 Done: fits to target statistics (`prospicio_prob::target_fit`, #1315).
 `fit_targets(family, targets, start)` fits a body family to summary
@@ -672,7 +679,17 @@ a NaN fitted value where its statistic does not exist. The wrapped
 families (truncated, shifted, capped), whose moments
 have no closed form, are out of scope. Python `distributions.fit_targets`
 returns a `TargetFit` with the fitted value and relative error of each
-target; the R binding is #1325.
+target. R `target_fit()` (#1325) takes the same targets, the quantiles as
+two parallel vectors `probs` and `quantiles` (R has no dictionary keyed by
+a number) with their weights in `quantile_weights` and the other weights in
+a named vector, and returns a plain list as the other R fits do, with no
+class and no print method: the distribution, the parameters, the objective,
+`table` (a data frame with one row per target, Python's `rows`) and
+`statistics` (the mean, standard deviation, coefficient of variation,
+skewness and excess kurtosis of the fitted distribution, in place of
+Python's `TargetFit.statistic`; a quantile of the fit is `quantile()` of
+the distribution). A statistic that does not exist is `NA` in R, in
+`statistics` and in the table.
 
 ## Sampling
 

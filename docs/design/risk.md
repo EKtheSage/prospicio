@@ -95,8 +95,11 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   the other three. Every object is
   rebuilt through its validated constructor. Python `to_json()` on each
   class and `risk.copula_from_json(text)`, which returns the class of the
-  document's family; the R binding is #1325. Vine copulas have no document
-  yet (#1318).
+  document's family. R `copula_to_json(copula)` and
+  `copula_from_json(text)` (#1325), which returns the package's one
+  `copula` class; the R crate's own enum over its copulas also holds the
+  vines, so it converts to and from `AnyCopula` and `copula_to_json()`
+  refuses a vine with an error. Vine copulas have no document yet (#1318).
 - `prospicio_prob::vine` (decided 2026-10-14): `PairCopula` (independence,
   Gaussian, Student t (#568), Clayton, Gumbel, Frank, Joe; Clayton, Gumbel
   and Joe rotated by 90, 180 or 270 degrees) with its cdf, density, `h₂(u | v) = ∂C/∂v`,

@@ -549,7 +549,6 @@
 "tower::layer_losses_from_unlimited" = "unbound on 2026-10-28 (seed); review"
 
 [r.prospicio_prob]
-"copula_serial::AnyCopula" = "bound in Python; the R binding is #1325"
 "statistics::SampleMoments" = "a scalar helper that the Excel add-in uses (#976); R has it natively (mean, sd and moments in base R)"
 "statistics::sample_moments" = "a scalar helper that the Excel add-in uses (#976); R has it natively (mean, sd and moments in base R)"
 "chf::TiltSide" = "the side tilted is read in Python and R from the report's tilt pair, (0, tau) for a right power tail and (tau, 0) for a left one"
@@ -564,10 +563,6 @@
 "severity_fit::TailMoments" = "goodness_of_fit returns its mean and CV as tail_mean and tail_cv (#805)"
 "statistics::average_ranks" = "internal: the one rank rule of the Rust crates (#843); R has rank()"
 "statistics::pearson" = "internal: the one Pearson correlation of the Rust crates (#843); R has cor()"
-"target_fit::Statistic" = "bound in Python; the R binding is #1325"
-"target_fit::Target" = "bound in Python; the R binding is #1325"
-"target_fit::TargetFit" = "bound in Python; the R binding is #1325"
-"target_fit::fit_targets" = "bound in Python; the R binding is #1325"
 "InputHasher" = "unbound on 2026-10-28 (seed); review"
 "LocalParetoApproximation" = "unbound on 2026-10-28 (seed); review"
 "capital::Allocation" = "unbound on 2026-10-28 (seed); review"

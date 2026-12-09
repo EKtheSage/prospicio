@@ -1283,6 +1283,49 @@ dist_from_json <- function(text) {
   wrap_dist(r$family, r$ptr)
 }
 
+#' Save and load claim counts as JSON
+#'
+#' `count_to_json()` writes a claim count as a versioned JSON document: its
+#' family and the parameters its constructor takes, numbers bit for bit. A
+#' zero-modified or compound Poisson count holds the document of its inner
+#' count. `count_from_json()` reads it back as an equal count.
+#'
+#' A document nests at most 127 levels of JSON, the depth the reader takes.
+#' `count_to_json()` stops with an error for a longer chain: more than 127
+#' zero-modified and compound Poisson counts, the outermost and the
+#' innermost included, or more than 126 when the innermost is a mixed
+#' Poisson or empirical count.
+#'
+#' @param count Any claim count: a [poisson_count], a
+#'   [negative_binomial_count], a [binomial_count] or a [claim_count_dist].
+#' @param text A document written by `count_to_json()`.
+#' @returns `count_to_json()`: a single string. `count_from_json()`: the
+#'   count, in the class a user would have built: a [poisson_count], a
+#'   [negative_binomial_count] or a [binomial_count] for those three
+#'   families (a `bernoulli_count()` reloads as a `binomial_count` with one
+#'   trial and a `geometric_count()` as a `negative_binomial_count` with
+#'   shape 1) and a [claim_count_dist] for every other.
+#' @seealso [dist_to_json()] for a severity.
+#' @export
+#' @examples
+#' n <- zero_truncated_count(poisson_count(2))
+#' back <- count_from_json(count_to_json(n))
+#' pmf(back, 3) == pmf(n, 3)
+#' count_from_json(count_to_json(negative_binomial_count(2, 3)))
+count_to_json <- function(count) rust_result(count_to_json_rust(count@ptr))
+
+#' @rdname count_to_json
+#' @export
+count_from_json <- function(text) {
+  r <- rust_result(count_from_json_rust(as.character(text)))
+  switch(r$kind,
+    poisson = poisson_count(r$ptr$lambda()),
+    negative_binomial = negative_binomial_count(r$ptr$r(), r$ptr$beta()),
+    binomial = binomial_count(r$ptr$n(), r$ptr$p()),
+    claim_count_dist(r$ptr)
+  )
+}
+
 # A Rust distribution pointer in the R class of its family.
 wrap_dist <- function(family, ptr) {
   cls <- switch(family,
@@ -1574,6 +1617,133 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
   list(
     distribution = wrap_dist(r$family, r$ptr), parameters = r$parameters,
     distance = r$distance, fitted = r$fitted, converged = r$converged
+  )
+}
+
+#' Fit a severity to target statistics
+#'
+#' `target_fit()` fits a lognormal, gamma, Weibull, Burr, Lomax, loglogistic
+#' or exponential severity to summary figures, for when there are target
+#' statistics and no data: a mean, a standard deviation, a coefficient of
+#' variation, a skewness, an excess kurtosis and quantiles, each with a
+#' weight. It minimizes `sum(w * ((fitted - target) / target)^2)`. The error
+#' is relative, so a target of zero is refused. At least as many targets
+#' with a positive weight as the family has parameters are needed, and one
+#' of them a mean, a standard deviation or a quantile, which fix the scale.
+#'
+#' The skewness and the excess kurtosis exist in closed form for these
+#' families. A candidate at which a targeted moment does not exist (a Burr
+#' whose `alpha * gamma` is at most 3 has no skewness) is not a fit, and
+#' neither is one at which rounding may leave an error above 1e-6 in a
+#' targeted statistic. The fit that is returned need not meet the targets:
+#' read `objective` and `table`. `converged` says that the search stopped,
+#' not that the targets are met: targets that no member of the family meets
+#' (a Lomax has a coefficient of variation above 1) end with a large
+#' objective, converged or not.
+#'
+#' @param family `"lognormal"`, `"gamma"`, `"weibull"`, `"burr"`, `"lomax"`,
+#'   `"loglogistic"` or `"exponential"`.
+#' @param mean,std_dev,cv Optional positive targets: the mean, the standard
+#'   deviation and the coefficient of variation.
+#' @param skewness,excess_kurtosis Optional targets, not zero.
+#' @param probs,quantiles Optional quantile targets, two vectors of one
+#'   length: the probabilities, strictly between 0 and 1, and the positive
+#'   value at each.
+#' @param weights Optional weights (not negative, 1 by default) of the
+#'   targets that are not quantiles: a named numeric vector whose names are
+#'   among `"mean"`, `"std_dev"`, `"cv"`, `"skewness"` and
+#'   `"excess_kurtosis"`. A name whose target is not given is an error.
+#' @param quantile_weights Optional weights of the quantile targets, one for
+#'   each of `probs`.
+#' @param start Optional starting parameters in the family's order, tried
+#'   before the starts built from the targets.
+#' @returns A list with `family`, `distribution`, named `parameters`,
+#'   `objective` (the minimized sum), `converged`, `table` and `statistics`.
+#'   `table` is a data frame with one row per target, in the order of the
+#'   arguments and the quantiles by increasing probability: `statistic`,
+#'   `probability` (`NA` unless a quantile), `target`, `fitted`,
+#'   `relative_error` and `weight`. `statistics` is the fitted
+#'   distribution's `mean`, `std_dev`, `cv`, `skewness` and
+#'   `excess_kurtosis`, targeted or not. A statistic is `NA` where it does
+#'   not exist (a moment the family lacks at these parameters) or where
+#'   rounding may leave an error above 1e-6 in it: for a Weibull, Burr, Lomax
+#'   or loglogistic, an excess kurtosis below a coefficient of variation of
+#'   about 0.8%, a skewness below about 0.1%, and any moment of a Burr or
+#'   Lomax whose `alpha` is above about 1e8. In `table`, only a target with
+#'   a weight of zero can have an `NA` fitted value.
+#' @seealso [grouped_fit()] and [severity_fit()], which fit to data.
+#' @export
+#' @examples
+#' # A lognormal with mean 100 and coefficient of variation 1 has skewness 4.
+#' fit <- target_fit("lognormal", mean = 100, cv = 1)
+#' fit$statistics[["skewness"]]
+#' target_fit("weibull", probs = c(0.5, 0.99), quantiles = c(1000, 9000))$table
+target_fit <- function(family, mean = NULL, std_dev = NULL, cv = NULL, skewness = NULL,
+                       excess_kurtosis = NULL, probs = NULL, quantiles = NULL, weights = NULL,
+                       quantile_weights = NULL, start = NULL) {
+  moments <- list(mean = mean, std_dev = std_dev, cv = cv, skewness = skewness,
+                  excess_kurtosis = excess_kurtosis)
+  statistics <- names(moments)
+  moments <- moments[!vapply(moments, is.null, logical(1))]
+  target <- vapply(names(moments), function(name) {
+    value <- as.double(moments[[name]])
+    if (length(value) != 1L) stop(sprintf("%s must be one number", name), call. = FALSE)
+    value
+  }, 0)
+  weight <- rep(1, length(moments))
+  if (!is.null(weights)) {
+    keys <- names(weights)
+    if (is.null(keys)) keys <- rep("", length(weights))
+    unknown <- keys[!keys %in% statistics]
+    if (length(unknown) > 0) {
+      stop(sprintf(paste0("the names of weights must be \"mean\", \"std_dev\", \"cv\", ",
+                          "\"skewness\" or \"excess_kurtosis\", got \"%s\""), unknown[[1]]),
+           call. = FALSE)
+    }
+    absent <- keys[!keys %in% names(moments)]
+    if (length(absent) > 0) {
+      stop(sprintf("weights names %s, which is no target", absent[[1]]), call. = FALSE)
+    }
+    if (anyDuplicated(keys) > 0) {
+      stop(sprintf("weights names %s twice", keys[[anyDuplicated(keys)]]), call. = FALSE)
+    }
+    weight[match(keys, names(moments))] <- as.double(weights)
+  }
+  if (is.null(probs) != is.null(quantiles)) {
+    stop("give both probs and quantiles, or neither", call. = FALSE)
+  }
+  if (is.null(probs) && !is.null(quantile_weights)) {
+    stop("quantile_weights needs probs and quantiles", call. = FALSE)
+  }
+  probs <- as.double(probs)
+  quantiles <- as.double(quantiles)
+  if (length(probs) != length(quantiles)) {
+    stop("probs and quantiles must have the same length", call. = FALSE)
+  }
+  quantile_weights <- if (is.null(quantile_weights)) rep(1, length(probs)) else as.double(quantile_weights)
+  if (length(quantile_weights) != length(probs)) {
+    stop("quantile_weights must have one weight for each of probs", call. = FALSE)
+  }
+  # The quantiles by increasing probability, each with its value and weight.
+  rising <- order(probs)
+  r <- rust_result(target_fit_rust(
+    as.character(family),
+    c(names(moments), rep("quantile", length(probs))),
+    c(rep(NaN, length(moments)), probs[rising]),
+    c(unname(target), quantiles[rising]),
+    c(weight, quantile_weights[rising]),
+    optional_arg(start)
+  ))
+  missing_as_na <- function(x) replace(x, is.nan(x), NA_real_)
+  list(
+    family = r$family, distribution = wrap_dist(r$dist_family, r$ptr),
+    parameters = r$parameters, objective = r$objective, converged = r$converged,
+    table = data.frame(
+      statistic = r$statistic, probability = missing_as_na(r$probability), target = r$target,
+      fitted = missing_as_na(r$fitted), relative_error = missing_as_na(r$relative_error),
+      weight = r$weight
+    ),
+    statistics = missing_as_na(r$statistics)
   )
 }
 

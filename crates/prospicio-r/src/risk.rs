@@ -5,6 +5,7 @@ use extendr_api::{Error, Result};
 use prospicio_core::StreamRng;
 use prospicio_prob::capital::{AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
+use prospicio_prob::copula_serial::AnyCopula as SavedCopula;
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -994,6 +995,36 @@ impl RiskCopula {
         Ok(Self {
             inner: AnyCopula::RVine(c),
         })
+    }
+
+    /// The copula as a JSON document (`copula_serial::AnyCopula::to_json`).
+    /// A vine has no document yet; a nested tree deeper than `from_json`
+    /// reads is refused by the core.
+    fn to_json(&self) -> Result<String> {
+        let saved: SavedCopula = match &self.inner {
+            AnyCopula::Gaussian(c) => c.clone().into(),
+            AnyCopula::StudentT(c) => c.clone().into(),
+            AnyCopula::Archimedean(c) => c.clone().into(),
+            AnyCopula::Nested(c) => c.clone().into(),
+            AnyCopula::Vine(_) | AnyCopula::RVine(_) => {
+                return Err(Error::Other(
+                    "vine copulas have no saved document yet".into(),
+                ));
+            }
+        };
+        saved.to_json().map_err(to_r)
+    }
+
+    /// A copula from a JSON document (`copula_serial::AnyCopula::from_json`).
+    fn from_json(text: &str) -> Result<Self> {
+        let inner = match SavedCopula::from_json(text).map_err(to_r)? {
+            SavedCopula::Gaussian(c) => AnyCopula::Gaussian(c),
+            SavedCopula::StudentT(c) => AnyCopula::StudentT(c),
+            SavedCopula::Archimedean(c) => AnyCopula::Archimedean(c),
+            SavedCopula::NestedArchimedean(c) => AnyCopula::Nested(c),
+            _ => return Err(Error::Other("an unsupported copula family".into())),
+        };
+        Ok(Self { inner })
     }
 
     /// A vine's R-vine matrix and pair copulas, `list(matrix, pairs)`.
