@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A quadrature of a survival function must be split where it jumps or bends, and the shape statistics take their moments about the lower end of the support
-description: "Dist::skewness and Dist::excess_kurtosis of a severity without closed forms use the moments of Y = X - a, a the lower end of the support, with E[Y^3] and E[Y^4] from a quadrature of the survival function. The integral is taken piece by piece between the points of Severity::breaks (policy limits, the ends of a mixture's components, a wrapped severity's own points), since an adaptive Gauss-Legendre rule cannot see an atom that lies beyond a panel's outermost nodes. The unit tests hold the third and fourth raw moments of 120 sampled profiles with such points to 1e-11 and the two statistics to 1e-7, and to 1e-9 on fixed cases with closed forms (lognormal losses above 1000 under three limits have an excess kurtosis of 21.1818). A statistic in which a moment error of 1e-11 may leave more than 1e-6 is NaN."
+description: "Dist::skewness and Dist::excess_kurtosis of a severity without closed forms use the moments of Y = X - a, a the lower end of the support, with E[Y^3] and E[Y^4] from a quadrature of the survival function. The integral is taken piece by piece between the points of Severity::breaks (policy limits, the ends of a mixture's components, a wrapped severity's own points). The unit tests hold the third and fourth raw moments of 120 sampled profiles with such points to 1e-11 and the two statistics to 1e-7, and to 1e-9 on fixed cases with closed forms (lognormal losses above 1000 under three limits have an excess kurtosis of 21.1818). A statistic in which a moment error of 1e-11 may leave more than 1e-6 is NaN."
 tags: [prospicio-prob, severity, moments, skewness, kurtosis, quadrature, truncated, policy-limits, mixture]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-09T12:00:00Z }
@@ -20,28 +20,27 @@ sources:
 
 # Facts
 
-Each number here is asserted by a unit test of `prospicio-prob` that CI
+Every fact here is asserted by a unit test of `prospicio-prob` that CI
 runs (`shape::tests`, `severity::tests`, `truncated::tests`,
-`target_fit::wrapped_tests`); the two remarks on the adaptive rule and on
-`decaying` are read from the code.
+`target_fit::wrapped_tests`). Why the split is needed (what the adaptive
+rule does with a jump inside a panel) is in
+`docs/design/distributions.md`.
 
 * The third moment of a Pareto(100, 2) under limits of 150 and 300 by
   halves is `4.75e6` exactly (`E[min(X, L)^3] = 3 t² L - 2 t³` for alpha
   2). The integral from zero passes the threshold, where the survival
   function leaves 1, and the atom at 150; split at both it is right to
-  `1e-13` (`the_moments_are_split_at_the_breaks`). The reason for the
-  split, which no test states: an adaptive rule that accepts a panel when
-  the 8-point Gauss-Legendre estimate on the whole agrees with the sum on
-  its two halves does so on a panel with a jump beyond its outermost
-  nodes.
+  `1e-13` (`the_moments_are_split_at_the_breaks`).
 * `Severity::breaks()` lists the points: the finite limits of
   `PolicyLimits`, the ends of a `Mixture`'s components, the thresholds of a
   `PiecewisePareto`, the boundaries of an `Ogive`, and a wrapped
   severity's own points and ends through `Truncated`, `Affine` and
   `PolicyLimits`. `survival_moment` integrates piece by piece between
-  them and the ends of the support. (`decaying` drops a cut within a
-  sixteenth of a panel's span from its edge, so passing the points as
-  `cuts` would not keep them out of the panels.)
+  them and the ends of the support, and so do the first two moments of a
+  `Truncated` on a window narrower than its lower end, which are
+  integrated from the median: an exponential with mean 40 under two
+  limits in the window `(1000, 1100]` keeps its closed mean and variance
+  to `1e-12` over 126 pairs of limits and weights.
 * Closed references with such points, each agreeing to `1e-9` in the
   skewness and the excess kurtosis: lognormal losses above `a` under limits
   `L > a`, from `E[X^k; a < X <= L] = exp(k mu + k² sigma² / 2) (Phi(z(L) - k sigma) - Phi(z(a) - k sigma))`

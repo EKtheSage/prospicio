@@ -547,7 +547,12 @@ statistics use too.
   Pareto's threshold and limits over a steep Pareto were wrong in the same
   way, by `1e-7` to `1e-2` in most cases. Passing the points as `cuts` to the panels was
   not enough, since a cut within a sixteenth of a panel's span from its
-  edge is dropped there. A range without such a point is one piece and is
+  edge is dropped there. The first two moments of a `Truncated` on a
+  window narrower than its lower end, which are integrated from the median
+  of the window, are split in the same way: an exponential with mean 40 in
+  the window from 1000 to 1100, capped at 1061 for 30% of the policies,
+  had a mean above 1000 that was off by `2.5e-4` and a variance off by
+  `7.9e-4`. A range without such a point is one piece and is
   integrated as before, to the last bit. Not listed, and so integrated
   across: the steps of a `Grid` or a `SizeOfLoss` under another wrapper
   (thousands of pieces), and whatever a `Custom` severity's survival

@@ -30,7 +30,10 @@
   the quadratures of a survival function are split there.
   `layer_third_moment` was wrong where its range held such a point: by
   2.6e-4 for a mixture of two Paretos from different thresholds, and by up
-  to 4e-3 for a steep Pareto taken from below its threshold (#1339).
+  to 4e-3 for a steep Pareto taken from below its threshold. So were the
+  mean and the variance of a `Truncated` on a window narrower than its
+  lower end over policy limits with a limit inside the window, by up to
+  8e-4 (#1339).
 - `Affine::third_moment()` is infinite, not NaN, when the inner third
   moment diverges and the shift is zero, and the third moment of a
   truncated Pareto keeps its digits as `alpha` nears 3 (#1339).

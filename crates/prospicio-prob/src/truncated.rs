@@ -432,11 +432,17 @@ impl Truncated {
     /// of the clamped loss, the squared mean displacement is at most the
     /// variance, so `E[(Y - m)²] - (E[Y] - m)²` is well-conditioned; the
     /// two tails are integrated in distance from `m`, on panels at the
-    /// distances to quantiles of the window that double from there.
+    /// distances to quantiles of the window that double from there, piece
+    /// by piece between the points where the inner severity's survival
+    /// function jumps or bends ([`Severity::breaks`]): a panel with a
+    /// policy limit's atom inside it is wrong by an amount its rule does
+    /// not see.
     fn censored(&self, lo: f64, hi: f64) -> (f64, f64) {
         let quantile = |p: f64| self.quantile(p).expect("a valid probability").clamp(lo, hi);
         let center = quantile(0.5);
-        let side = |extent: f64, levels: &[f64], tail: &dyn Fn(f64) -> f64| {
+        let (breaks, noise) = (self.breaks(), self.rounding());
+        // `toward` is the side's direction: -1 below the median, 1 above.
+        let side = |extent: f64, levels: &[f64], toward: f64, tail: &dyn Fn(f64) -> f64| {
             let cuts: Vec<f64> = levels
                 .iter()
                 .map(|&p| (quantile(p) - center).abs())
@@ -446,10 +452,25 @@ impl Truncated {
                 .copied()
                 .filter(|&d| d > 0.0)
                 .fold(extent, f64::min);
-            let (step, noise) = (step / 4.0, self.rounding());
-            let first = crate::severity::decaying_noisy(tail, extent, step, &cuts, noise);
-            let second =
-                crate::severity::decaying_noisy(&|d| 2.0 * d * tail(d), extent, step, &cuts, noise);
+            let mut ends: Vec<f64> = breaks
+                .iter()
+                .map(|&x| toward * (x - center))
+                .filter(|&d| d > 0.0 && d < extent)
+                .collect();
+            ends.sort_by(f64::total_cmp);
+            ends.dedup();
+            ends.push(extent);
+            let (mut first, mut second, mut from) = (0.0, 0.0, 0.0);
+            for to in ends {
+                let width = to - from;
+                let step = (step / 4.0).min(width);
+                let cuts: Vec<f64> = cuts.iter().map(|c| c - from).collect();
+                let moved = |v: f64| tail(from + v);
+                first += crate::severity::decaying_noisy(&moved, width, step, &cuts, noise);
+                let weighted = |v: f64| 2.0 * (from + v) * tail(from + v);
+                second += crate::severity::decaying_noisy(&weighted, width, step, &cuts, noise);
+                from = to;
+            }
             (first, second)
         };
         let lows: Vec<f64> = [2, 4, 8, 12, 16, 24, 32]
@@ -457,8 +478,8 @@ impl Truncated {
             .map(|&k| 0.5f64.powi(k))
             .collect();
         let highs: Vec<f64> = lows.iter().map(|p| 1.0 - p).collect();
-        let (left, left2) = side(center - lo, &lows, &|d| self.cdf(center - d));
-        let (right, right2) = side(hi - center, &highs, &|d| {
+        let (left, left2) = side(center - lo, &lows, -1.0, &|d| self.cdf(center - d));
+        let (right, right2) = side(hi - center, &highs, 1.0, &|d| {
             if self.s_upper >= 0.5 {
                 1.0 - self.cdf(center + d)
             } else {
@@ -541,6 +562,75 @@ mod tests {
         assert!(Truncated::new(g.clone(), -1.0, 10.0).is_err());
         let p = sev(Pareto::new(100.0, 2.0).unwrap());
         assert!(Truncated::new(p, 0.0, 50.0).is_err());
+    }
+
+    #[test]
+    fn a_narrow_window_over_a_jump_or_a_bend_keeps_its_first_two_moments() {
+        use crate::{Exponential, PolicyLimits};
+        // A window narrower than its lower end integrates its first two
+        // moments from the median, in both directions.
+        //
+        // A Pareto from 100 with index 10.5 in the window (60, 110], which
+        // opens below the threshold: the loss is the Pareto cut at 110, with
+        // E[X^k] = alpha t^k ((T / t)^(k - alpha) - 1) / ((k - alpha) (1 - (t / T)^alpha)).
+        // The variance of the closed form keeps 1e-12 (it is 1e-3 of the
+        // second moment).
+        let (t, top, alpha) = (100.0_f64, 110.0_f64, 10.5_f64);
+        let raw = [1, 2].map(|k| {
+            let kf = f64::from(k);
+            alpha * t.powi(k) * ((top / t).powf(kf - alpha) - 1.0)
+                / ((kf - alpha) * (1.0 - (t / top).powf(alpha)))
+        });
+        let window = Truncated::new(sev(Pareto::new(t, alpha).unwrap()), 60.0, top).unwrap();
+        assert!((window.mean() / raw[0] - 1.0).abs() < 1e-14);
+        let variance = raw[1] - raw[0] * raw[0];
+        assert!((window.variance() / variance - 1.0).abs() < 1e-11);
+
+        // An exponential with mean θ = 40 under two limits, in the window
+        // (1000, 1100]. With no memory, Y = X - 1000 given X > 1000 is the
+        // exponential again. A band with a limit L <= 1100 is in the window
+        // whenever X > 1000, and its loss above 1000 is Y capped at
+        // c = L - 1000: with u = c / θ, E = θ (1 - e^-u) and
+        // E² = 2 θ² (1 - e^-u (1 + u)). A band with a higher limit is in
+        // the window when Y <= 100, with probability 1 - e^-u for u = 100 / θ,
+        // and there ∫_0^100 y^k e^(-y / θ) / θ dy is θ (1 - e^-u (1 + u)) and
+        // θ² (2 - e^-u (u² + 2 u + 2)). The bands mix by their weights and
+        // the whole is divided by the probability of the window. The atom
+        // of a limit lies inside the range of an integral wherever no
+        // quantile of the levels the panels are cut at falls in it: with a
+        // limit of 1061 for 30% of the policies and none for the rest, the
+        // mean above 1000 was off by 2.5e-4 and the variance by 7.9e-4.
+        let theta = 40.0_f64;
+        let band = |limit: f64| -> ([f64; 2], f64) {
+            if limit <= 1100.0 {
+                let u = (limit - 1000.0) / theta;
+                let first = theta * -(-u).exp_m1();
+                let second = 2.0 * theta * theta * (1.0 - (-u).exp() * (1.0 + u));
+                ([first, second], 1.0)
+            } else {
+                let u = 100.0 / theta;
+                let first = theta * (1.0 - (-u).exp() * (1.0 + u));
+                let second = theta * theta * (2.0 - (-u).exp() * (u * u + 2.0 * u + 2.0));
+                ([first, second], -(-u).exp_m1())
+            }
+        };
+        for low in [1003.0, 1005.0, 1013.0, 1020.0, 1037.0, 1061.0, 1088.0] {
+            for w in [0.003, 0.01, 0.05, 0.1, 0.3, 0.7] {
+                for high in [1050.0, 1095.0, f64::INFINITY] {
+                    let ((a, pa), (b, pb)) = (band(low), band(high));
+                    let inside = w * pa + (1.0 - w) * pb;
+                    let first = (w * a[0] + (1.0 - w) * b[0]) / inside;
+                    let second = (w * a[1] + (1.0 - w) * b[1]) / inside;
+                    let base = sev(Exponential::new(theta).unwrap());
+                    let capped = PolicyLimits::new(base, vec![low, high], vec![w, 1.0 - w]);
+                    let window = Truncated::new(sev(capped.unwrap()), 1000.0, 1100.0).unwrap();
+                    let mean = window.mean() - 1000.0;
+                    assert!((mean / first - 1.0).abs() < 1e-12, "{low} {w} {high}");
+                    let variance = window.variance() / (second - first * first);
+                    assert!((variance - 1.0).abs() < 1e-12, "{low} {w} {high}");
+                }
+            }
+        }
     }
 
     #[test]
