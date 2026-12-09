@@ -58,6 +58,7 @@ reference:
       - inverse_gaussian_distribution
       - burr_distribution
       - beta_distribution
+      - kumaraswamy_distribution
       - truncated_distribution
       - affine_distribution
       - size_of_loss

@@ -24,9 +24,9 @@ use crate::dist::{Dist, SeverityDist};
 use crate::evt::Gpd;
 use crate::sampled::Empirical;
 use crate::{
-    Affine, Beta, Burr, Exponential, Gamma, Grid, InverseGamma, InverseGaussian, LogAffinePareto,
-    Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto, PolicyLimits, Sampled, SizeOfLoss,
-    Truncated, Truncation, Tweedie, Weibull,
+    Affine, Beta, Burr, Exponential, Gamma, Grid, InverseGamma, InverseGaussian, Kumaraswamy,
+    LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto, PolicyLimits,
+    Sampled, SizeOfLoss, Truncated, Truncation, Tweedie, Weibull,
 };
 
 /// Value of the `format` field.
@@ -154,6 +154,11 @@ fn body(d: &Dist) -> Result<Map<String, Value>> {
             put("b", num(x.b()));
             put("scale", num(x.scale()));
         }
+        Dist::Kumaraswamy(x) => {
+            put("a", num(x.a()));
+            put("b", num(x.b()));
+            put("scale", num(x.scale()));
+        }
         Dist::Truncated(x) => {
             put("lower", num(x.lower()));
             put("upper", num(x.upper()));
@@ -255,6 +260,7 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
         "inverse_gaussian" => InverseGaussian::new(f("mean")?, f("shape")?)?.into(),
         "burr" => Burr::new(f("alpha")?, f("gamma")?, f("scale")?)?.into(),
         "beta" => Beta::new(f("a")?, f("b")?, f("scale")?)?.into(),
+        "kumaraswamy" => Kumaraswamy::new(f("a")?, f("b")?, f("scale")?)?.into(),
         "truncated" => {
             let inner = m
                 .get("inner")
@@ -448,6 +454,7 @@ mod tests {
             InverseGaussian::new(1000.0, 2000.0).unwrap().into(),
             Burr::new(2.0, 1.5, 900.0).unwrap().into(),
             Beta::new(2.0, 3.0, 5000.0).unwrap().into(),
+            Kumaraswamy::new(0.1 + 0.2, 3.5, 5000.0).unwrap().into(),
             Truncated::new(
                 SeverityDist::try_from(Dist::from(Gamma::new(2.0, 500.0).unwrap())).unwrap(),
                 100.0,

@@ -3361,6 +3361,44 @@ InverseGaussianDist$variance <- function() .Call(wrap__InverseGaussianDist__vari
 #' @export
 `[[.InverseGaussianDist` <- `$.InverseGaussianDist`
 
+KumaraswamyDist <- new.env(parent = emptyenv())
+
+KumaraswamyDist$a <- function() .Call(wrap__KumaraswamyDist__a, self)
+
+KumaraswamyDist$b <- function() .Call(wrap__KumaraswamyDist__b, self)
+
+KumaraswamyDist$cdf <- function(x) .Call(wrap__KumaraswamyDist__cdf, self, x)
+
+KumaraswamyDist$layer <- function(limit, attachment) .Call(wrap__KumaraswamyDist__layer, self, limit, attachment)
+
+KumaraswamyDist$layer_second_moment <- function(limit, attachment) .Call(wrap__KumaraswamyDist__layer_second_moment, self, limit, attachment)
+
+KumaraswamyDist$layer_variance <- function(limit, attachment) .Call(wrap__KumaraswamyDist__layer_variance, self, limit, attachment)
+
+KumaraswamyDist$lev <- function(limit) .Call(wrap__KumaraswamyDist__lev, self, limit)
+
+KumaraswamyDist$mean <- function() .Call(wrap__KumaraswamyDist__mean, self)
+
+KumaraswamyDist$new <- function(a, b, scale) .Call(wrap__KumaraswamyDist__new, a, b, scale)
+
+KumaraswamyDist$quantile <- function(p) .Call(wrap__KumaraswamyDist__quantile, self, p)
+
+KumaraswamyDist$sample <- function(n, seed, stream) .Call(wrap__KumaraswamyDist__sample, self, n, seed, stream)
+
+KumaraswamyDist$scale <- function() .Call(wrap__KumaraswamyDist__scale, self)
+
+KumaraswamyDist$stop_loss <- function(retention) .Call(wrap__KumaraswamyDist__stop_loss, self, retention)
+
+KumaraswamyDist$survival <- function(x) .Call(wrap__KumaraswamyDist__survival, self, x)
+
+KumaraswamyDist$variance <- function() .Call(wrap__KumaraswamyDist__variance, self)
+
+#' @export
+`$.KumaraswamyDist` <- function (self, name) { func <- KumaraswamyDist[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.KumaraswamyDist` <- `$.KumaraswamyDist`
+
 LatestDiagonals <- new.env(parent = emptyenv())
 
 LatestDiagonals$ages <- function() .Call(wrap__LatestDiagonals__ages, self)

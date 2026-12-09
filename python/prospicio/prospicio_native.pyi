@@ -23770,6 +23770,289 @@ class JointGrid:
         """
 
 @final
+class Kumaraswamy:
+    """
+    Kumaraswamy distribution with shapes ``a`` and ``b`` on ``[0, scale]``:
+    with ``z = (x / scale) ** a``, ``P(X <= x) = 1 - (1 - z) ** b``. A
+    bounded severity beside the ``Beta``, such as a damage ratio times a
+    sum insured, whose distribution function and quantile are closed, so
+    it is sampled by inverse transform. With ``a = 1`` it is the ``Beta``
+    with shapes 1 and ``b``; with ``b = 1``, the power distribution
+    ``P(X <= x) = (x / scale) ** a``, the ``Beta`` with shapes ``a`` and 1.
+    
+    Parameters
+    ----------
+    a : float
+    b : float
+    scale : float, default 1.0
+    
+    Raises
+    ------
+    ValueError
+        If a parameter is not finite and positive.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import Kumaraswamy
+    >>> d = Kumaraswamy(2.0, 3.0, 10.0)
+    >>> round(d.cdf(5.0), 12)
+    0.578125
+    >>> round(d.quantile(0.578125), 12)
+    5.0
+    """
+    def __getnewargs__(self, /) -> tuple[float, float, float]: ...
+    def __new__(cls, /, a: float, b: float, scale: float = 1.0) -> Kumaraswamy: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def a(self, /) -> float:
+        """
+        First shape ``a``, the power of ``x / scale``.
+        """
+    @property
+    def b(self, /) -> float:
+        """
+        Second shape ``b``, the power of ``1 - (x / scale) ** a``.
+        """
+    def cdf(self, /, x: float) -> float:
+        """
+        Distribution function ``P(X <= x)``.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
+    def layer(self, /, limit: float, attachment: float) -> float:
+        """
+        Expected loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+            ``inf`` for an unlimited layer.
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_second_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Second moment of the loss to the layer ``limit`` xs
+        ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_third_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Third moment of the loss to the layer ``limit`` xs ``attachment``,
+        ``E[min(max(X - a, 0), l)^3]``, by quadrature of the survival
+        function (relative accuracy about 1e-10); ``limit = inf`` for the
+        unlimited layer, ``attachment = 0`` for the limited third moment.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_variance(self, /, limit: float, attachment: float) -> float:
+        """
+        Variance of the loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def lev(self, /, limit: float) -> float:
+        """
+        Limited expected value ``E[min(X, limit)]``.
+        
+        Parameters
+        ----------
+        limit : float
+        
+        Returns
+        -------
+        float
+        """
+    def mean(self, /) -> float:
+        """
+        Mean of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+    def quantile(self, /, p: float) -> float:
+        """
+        Quantile: the smallest ``x`` with ``P(X <= x) >= p``.
+        
+        Parameters
+        ----------
+        p : float
+            Probability in ``[0, 1]``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
+    def sample(self, /, n: int, seed: int, stream: int = 0) -> list[float]:
+        """
+        ``n`` draws from stream ``stream`` of the generator keyed by
+        ``seed``.
+        
+        Parameters
+        ----------
+        n : int
+        seed : int
+        stream : int, default 0
+        
+        Returns
+        -------
+        list of float
+        """
+    @property
+    def scale(self, /) -> float:
+        """
+        Scale, the top of the support.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
+    def std(self, /) -> float:
+        """
+        Standard deviation of the distribution.
+        
+        Returns
+        -------
+        float
+        """
+    def stop_loss(self, /, retention: float) -> float:
+        """
+        Expected excess over a retention, ``E[max(X - retention, 0)]``.
+        
+        Parameters
+        ----------
+        retention : float
+        
+        Returns
+        -------
+        float
+        """
+    def survival(self, /, x: float) -> float:
+        """
+        Survival function ``P(X > x)``, accurate far into the tail.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def tvar(self, /, p: float) -> float:
+        """
+        Tail value at risk at ``p`` in ``[0, 1)``, the mean of the worst
+        ``1 - p``: ``VaR(p) + E[(X - VaR(p))+] / (1 - p)``; ``inf`` where the
+        mean is.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    def var(self, /, p: float) -> float:
+        """
+        Value at risk, the lower quantile at ``p``: the same as ``quantile``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    def variance(self, /) -> float:
+        """
+        Variance of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+
+@final
 class LargeLossExperience:
     """
     A record of individual large losses, for experience rating.

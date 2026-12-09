@@ -670,6 +670,31 @@ severity_class!(BetaDist {
     }
 });
 
+/// Kumaraswamy distribution on `[0, scale]`.
+#[extendr]
+pub(crate) struct KumaraswamyDist {
+    pub(crate) inner: prospicio_prob::Kumaraswamy,
+}
+
+severity_class!(KumaraswamyDist {
+    fn new(a: f64, b: f64, scale: f64) -> Result<Self> {
+        let inner = prospicio_prob::Kumaraswamy::new(a, b, scale).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn a(&self) -> f64 {
+        self.inner.a()
+    }
+
+    fn b(&self) -> f64 {
+        self.inner.b()
+    }
+
+    fn scale(&self) -> f64 {
+        self.inner.scale()
+    }
+});
+
 /// A severity conditioned on a window `(lower, upper]`.
 #[extendr]
 pub(crate) struct TruncatedDist {
@@ -1357,6 +1382,7 @@ extendr_module! {
     impl InverseGaussianDist;
     impl BurrDist;
     impl BetaDist;
+    impl KumaraswamyDist;
     impl TruncatedDist;
     impl AffineDist;
     impl SizeOfLossDist;

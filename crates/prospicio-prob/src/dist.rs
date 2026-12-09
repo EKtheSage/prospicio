@@ -15,8 +15,8 @@ use crate::evt::Gpd;
 use crate::severity::Severity;
 use crate::{
     Affine, Beta, Burr, Custom, Exponential, Gamma, Grid, InverseGamma, InverseGaussian,
-    LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto, PolicyLimits,
-    Sampled, SizeOfLoss, Truncated, Tweedie, Weibull,
+    Kumaraswamy, LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto,
+    PolicyLimits, Sampled, SizeOfLoss, Truncated, Tweedie, Weibull,
 };
 
 /// Any native univariate distribution.
@@ -56,6 +56,7 @@ pub enum Dist {
     InverseGaussian(InverseGaussian),
     Burr(Burr),
     Beta(Beta),
+    Kumaraswamy(Kumaraswamy),
     /// A severity conditioned on a window; held in an [`Arc`], like a
     /// mixture, since it holds a distribution itself.
     Truncated(Arc<Truncated>),
@@ -90,6 +91,7 @@ macro_rules! each {
             Dist::InverseGaussian($d) => $call,
             Dist::Burr($d) => $call,
             Dist::Beta($d) => $call,
+            Dist::Kumaraswamy($d) => $call,
             Dist::Truncated($d) => $call,
             Dist::Affine($d) => $call,
             Dist::PolicyLimits($d) => $call,
@@ -107,8 +109,8 @@ impl Dist {
     /// `"piecewise_pareto"`, `"log_affine_pareto"`, `"generalized_pareto"`,
     /// `"exponential"`, `"gamma"`, `"tweedie"`, `"weibull"`, `"loglogistic"`,
     /// `"inverse_gamma"`, `"inverse_gaussian"`, `"burr"`, `"beta"`,
-    /// `"truncated"`, `"affine"`, `"mixture"`, `"grid"`, `"size_of_loss"`, `"sampled"` or
-    /// `"custom"`.
+    /// `"kumaraswamy"`, `"truncated"`, `"affine"`, `"policy_limits"`,
+    /// `"mixture"`, `"grid"`, `"size_of_loss"`, `"sampled"` or `"custom"`.
     pub fn family(&self) -> &'static str {
         match self {
             Self::Lognormal(_) => "lognormal",
@@ -125,6 +127,7 @@ impl Dist {
             Self::InverseGaussian(_) => "inverse_gaussian",
             Self::Burr(_) => "burr",
             Self::Beta(_) => "beta",
+            Self::Kumaraswamy(_) => "kumaraswamy",
             Self::Truncated(_) => "truncated",
             Self::Affine(_) => "affine",
             Self::PolicyLimits(_) => "policy_limits",
@@ -155,6 +158,7 @@ impl Dist {
             Self::InverseGaussian(d) => d,
             Self::Burr(d) => d,
             Self::Beta(d) => d,
+            Self::Kumaraswamy(d) => d,
             Self::Truncated(d) => d.as_ref(),
             Self::Affine(d) => d.as_ref(),
             Self::PolicyLimits(d) => d.as_ref(),
@@ -228,6 +232,7 @@ from_family!(
     InverseGaussian(InverseGaussian),
     Burr(Burr),
     Beta(Beta),
+    Kumaraswamy(Kumaraswamy),
     Grid(Grid),
     SizeOfLoss(SizeOfLoss),
     Sampled(Sampled),
@@ -302,6 +307,7 @@ macro_rules! each_severity {
             Dist::InverseGaussian($d) => $call,
             Dist::Burr($d) => $call,
             Dist::Beta($d) => $call,
+            Dist::Kumaraswamy($d) => $call,
             Dist::Truncated($d) => $call,
             Dist::Affine($d) => $call,
             Dist::PolicyLimits($d) => $call,
@@ -447,6 +453,7 @@ mod tests {
             InverseGaussian::from_mean_cv(1000.0, 0.7).unwrap().into(),
             Burr::new(2.0, 1.5, 900.0).unwrap().into(),
             Beta::new(2.0, 3.0, 5000.0).unwrap().into(),
+            Kumaraswamy::new(2.0, 3.0, 5000.0).unwrap().into(),
             Truncated::new(
                 SeverityDist::try_from(Dist::from(ln)).unwrap(),
                 100.0,

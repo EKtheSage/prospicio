@@ -62,6 +62,60 @@ conversion reports the error it introduces.
   and gamma at a non-positive argument). The inverse Gaussian is written
   with the Mills ratio, so `e^(2λ/μ)` never forms
   (`knowledge/findings/inverse-gaussian-mills-ratio.md`).
+- `prospicio_prob::Kumaraswamy` (#1337; shapes `a`, `b` on `[0, θ]`, built
+  as `Kumaraswamy::new(a, b, scale)`, the arguments of `Beta::new`), a
+  second family on a bounded interval. With `z = (x/θ)^a`,
+  `F(x) = 1 - (1 - z)^b` and `Q(p) = θ (1 - (1 - p)^(1/b))^(1/a)` are both
+  closed, where the beta's quantile is a bisection on the incomplete beta
+  function, so it samples by the trait's inverse transform with no
+  override. `z` is a beta variable with shapes 1 and `b`: `a = 1` is the
+  beta with shapes 1 and `b`, and `b = 1` the power distribution, the beta
+  with shapes `a` and 1. Decisions:
+  - **In logarithms.** `F`, `S` and `Q` go through `ln(1 - z)`: `1 - z` is
+    `-exp_m1(a ln(x/θ))` where `z` is above a half and `ln_1p(-z)` is used
+    below, `ln(x/θ)` is `ln_1p((x - θ)/θ)` in the upper half of the
+    support, where the difference is exact and the ratio rounds, and the
+    quantile is `θ exp(ln(1 - e^s) / a)` with `s = ln_1p(-p) / b`. The unit
+    tests hold `F` and `S` to `1e-12` at shapes of `1e-3` and `1e3`, where
+    `1 - (1 - z)^b` from the powers returns zero (`z = 0.9^1000`) or keeps
+    twelve digits.
+  - **Moments.** `E[X^k] = θ^k b B(1 + k/a, b)`, evaluated as
+    `Γ(1 + k/a) Γ(b + 1) / Γ(1 + k/a + b)`. The third and the fourth are
+    closed too, so `Dist::skewness()` and `excess_kurtosis()` take the
+    general route of `prospicio_prob::shape` with closed moments about
+    zero, under that route's allowance for a quadrature (NaN below a
+    coefficient of variation of about 4% and 11%).
+  - **Limited moments in one term.** Substituting `w = (x/θ)^a` in
+    `j ∫ x^(j-1) S(x) dx` gives an incomplete beta integral with shapes
+    `j/a` and `b + 1` whose whole is `E[X^j]`, so
+    `E[min(X, u)^j] = E[X^j] I_z(j/a, b + 1)` and the tail moment
+    `E[X^j; X > u] - u^j S(u) = E[X^j] I_{1-z}(b + 1, j/a)`, with `z` and
+    `1 - z` each passed to its own digits. This is the same quantity as
+    the partial moment `E[X^j; X <= u] = θ^j b B(z; 1 + j/a, b)` plus
+    `u^j S(u)` (a unit test holds the two to `1e-12`), without the
+    difference that the beta's tail moment takes: at shapes 1 and 40 the
+    expected excess over 99% of the scale agrees with its closed form
+    `θ (1 - u/θ)^(b+1) / (b + 1)` to `1e-12`, where `Beta` keeps ten
+    digits. With `j/a` far below 1 and `z` small the one term is formed as
+    one less an incomplete beta near 1 and loses digits as the difference
+    does: at `b = 1`, the expected excess 0.1% below the top is right to
+    `8e-13` at `a = 1e4`, and that 0.001% below it to `4e-11` at
+    `a = 1e6`.
+  - **A log density in Rust only**, `Kumaraswamy::ln_pdf`, as `Gamma` has
+    one; the bindings have none for the beta either.
+  - **Open: the fits.** It is not a `severity_fit::Family`, so neither the
+    maximum likelihood fits nor `fit_targets` fit it: a family on a
+    bounded interval needs its upper bound fixed or estimated there, which
+    is a decision of its own.
+  - **Bindings and tests.** Python
+    `distributions.Kumaraswamy(a, b, scale=1.0)`, R
+    `kumaraswamy_distribution(a, b, scale = 1)`. The unit tests of the
+    module and `validation/tests/probability_kumaraswamy.rs`: the
+    distribution function and the quantile as inverses over shapes from
+    0.2 to 50, each direction where it is well conditioned; the beta at
+    `a = 1` and at `b = 1`; limited expected values against the survival
+    function integrated
+    (`knowledge/findings/kumaraswamy-one-term-limited-moments.md`).
 - `prospicio_prob::Truncated` conditions any severity on
   `lower < X <= upper` (`aggregate`'s `sev_lb`, `sev_ub`), with layer
   moments from the inner severity's. For narrow bands, variance integrates
@@ -465,7 +519,7 @@ Decided 2026-10-12:
   `ξ ≥ 1/3`). No numerical default: on a heavy tail an integral returns a
   finite wrong number, where `None` makes the caller fail clearly.
 - **Families:** gamma, lognormal, Weibull, loglogistic, inverse gamma,
-  Burr, scaled beta, inverse Gaussian, Pareto (truncated or not), GPD,
+  Burr, scaled beta, Kumaraswamy, inverse Gaussian, Pareto (truncated or not), GPD,
   Tweedie (from its cumulants), `Grid` (`Σ x³ p`) and `Mixture` (the
   weighted sum, `None` if a component has none). `Custom`,
   `PiecewisePareto` and `LogAffinePareto` give `None` for now; `Truncated`
@@ -495,7 +549,7 @@ statistics use too.
   `Severity::fourth_moment() -> Option<f64>` follows `third_moment`: `None`
   by default, a closed form where the family has one at little cost, and
   `Some(∞)` where it diverges. Closed: lognormal (`exp(4μ + 8σ²)`), gamma,
-  exponential, Weibull, Burr and loglogistic (their raw moment at 4),
+  exponential, Weibull, Burr, loglogistic and Kumaraswamy (their raw moment at 4),
   `Affine` (from the inner raw moments), `Mixture` (by weights) and
   `Grid` and `SizeOfLoss` (`Σ x⁴ p`). The inverse gamma, the Pareto
   (truncated or not) and the GPD have it too, so that their existence
@@ -726,10 +780,10 @@ pub enum Dist {
 - `Custom` is the single "slow path" door the plan describes; code that
   sees it runs single-threaded and records that in diagnostics.
 
-Done: `prospicio_prob::Dist` with the sixteen severity families (`Lognormal`,
+Done: `prospicio_prob::Dist` with the seventeen severity families (`Lognormal`,
 `Pareto`, `PiecewisePareto`, `LogAffinePareto`, `GeneralizedPareto`,
 `Gamma`, `Tweedie`, `Weibull`, `Loglogistic`, `InverseGamma`,
-`InverseGaussian`, `Burr`, `Beta`, `Truncated` and `Mixture` each in an
+`InverseGaussian`, `Burr`, `Beta`, `Kumaraswamy`, `Truncated` and `Mixture` each in an
 `Arc`, `Grid`) and `Sampled`. It implements `Distribution` by `match` (no
 vtable), names its `family()`, and `as_severity()` gives the `Severity`
 of every variant but `Sampled`, which has no exact layer moments (the
@@ -774,6 +828,18 @@ bare trait objects, and a `Custom` (a function in the caller's language),
 are refused with the reason. Python `distributions.to_json(d)` /
 `from_json(text)` (the loaded object has its family's class), R
 `dist_to_json()` / `dist_from_json()`.
+
+A new family is a new `family` string and not a new format version
+(written down with #1337, which added `kumaraswamy`, keys `a`, `b` and
+`scale`, at version 1; `policy_limits`, `affine`, `size_of_loss` and
+`exponential` joined at version 1 the same way). A build from before the
+family existed refuses its document with "unknown family", which is the
+right failure: it cannot build the distribution, and every document an
+older build wrote still reads. The version moves only when a document
+that an older build would accept must be read differently: a key of an
+existing family renamed, dropped or given another meaning. The frozen
+file `validation/reference/artifacts/distribution_v1_kumaraswamy.json`
+holds the family at version 1 (`validation/tests/artifacts.rs`).
 
 Done: saving and loading a claim count (`prospicio_prob::count_serial`,
 #1316). `CountDist::to_json` writes `format: "risk_rs.count_distribution"`,

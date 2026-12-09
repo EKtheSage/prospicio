@@ -35,6 +35,7 @@ pub mod inverse_gamma;
 pub mod inverse_gaussian;
 #[cfg(feature = "arrow")]
 pub mod ipc;
+pub mod kumaraswamy;
 pub mod large_losses;
 pub mod levy;
 pub mod local_pareto;
@@ -92,6 +93,7 @@ pub use gamma::Gamma;
 pub use grid::{Discretization, DiscretizationReport, Grid};
 pub use inverse_gamma::InverseGamma;
 pub use inverse_gaussian::InverseGaussian;
+pub use kumaraswamy::Kumaraswamy;
 pub use large_losses::{FitStatistics, LargeLosses};
 pub use local_pareto::{
     LocalParetoApproximation, LocalParetoConversion, LogAffinePareto, local_pareto_to_piecewise,

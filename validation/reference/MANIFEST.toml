@@ -58,6 +58,11 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "2823b5b5f1fa54528400408d5fcc3e09ee1751dbce759ac3c502ccb847bbe736"
 
 [[file]]
+path = "artifacts/distribution_v1_kumaraswamy.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "c4142d9055ab18e1c0da824f58154e8a410c1ccd29906b7f62ae2b23c7f1ba26"
+
+[[file]]
 path = "artifacts/distribution_v1_mixture.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "0111a8bb6f69f8cb42716ccc1e95e38becb725a78457819132e0bd58f3d5fd8b"
