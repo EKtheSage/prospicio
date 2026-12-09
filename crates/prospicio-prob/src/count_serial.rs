@@ -23,10 +23,19 @@
 //! parameters), `compound_poisson` (`lambda` and `secondary`) and
 //! `empirical` (`probs`).
 //!
-//! An empirical count's probabilities are kept as written: the constructor
+//! An empirical count's probabilities are kept as written when their sum
+//! is within rounding of 1 (`2 n ε` for `n` of them): the constructor
 //! [`EmpiricalCount::new`] divides them by their sum, which for values it
 //! normalised itself can move the last bit, so the reader checks them and
-//! keeps them (the same problem as #1326 for policy limits).
+//! keeps them (the same problem as #1326 for policy limits). Probabilities
+//! whose sum is further from 1, within the constructor's `1e-9`, are
+//! rescaled as the constructor rescales them.
+//!
+//! A key the family does not use is ignored, in the envelope and in a
+//! nested body. Reading builds the count, so a document costs what its
+//! constructor costs: a compound Poisson count computes its probability
+//! table by a recursion whose work grows with the square of its mean, so
+//! one with a mean in the millions takes very long to load.
 
 use prospicio_core::{Error, Result};
 use serde_json::{Map, Value, json};
@@ -367,6 +376,80 @@ mod tests {
 
     fn doc(extra: &str) -> String {
         format!(r#"{{"format": "risk_rs.count_distribution", {extra}}}"#)
+    }
+
+    #[test]
+    fn an_empirical_count_off_by_more_than_rounding_loads_normalised() {
+        // A hand-written document whose probabilities sum to 1 only within
+        // the constructor's 1e-9 loads as the constructor builds it.
+        let given = vec![0.5, 0.5000000005];
+        let text =
+            doc(r#""format_version": 1, "family": "empirical", "probs": [0.5, 0.5000000005]"#);
+        let back = CountDist::from_json(&text).unwrap();
+        let built = CountDist::Empirical(EmpiricalCount::new(given.clone()).unwrap());
+        assert_eq!(back, built);
+        let CountDist::Empirical(e) = &back else {
+            panic!("not an empirical count");
+        };
+        assert_ne!(e.probs(), given.as_slice());
+        // What it loads to is a saved count like any other.
+        assert_exact(&back);
+    }
+
+    #[test]
+    fn every_normalised_table_reloads_exactly() {
+        // The reader keeps probabilities whose sum is within rounding of 1,
+        // which must hold for every table the constructor normalised, long
+        // ones included, or the reload would rescale them again.
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for n in [1, 2, 3, 7, 10, 100, 1_000, 10_007, 100_003] {
+            for _ in 0..if n > 1_000 { 3 } else { 200 } {
+                let raw: Vec<f64> = (0..n).map(|_| next() + 1e-3).collect();
+                let total: f64 = raw.iter().sum();
+                let scaled: Vec<f64> = raw.iter().map(|w| w / total).collect();
+                let e = EmpiricalCount::new(scaled).unwrap();
+                let d = CountDist::Empirical(e);
+                let back = CountDist::from_json(&d.to_json()).unwrap();
+                assert_eq!(back, d, "a table of {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored() {
+        let plain = CountDist::ZeroModified(Box::new(
+            ZeroModified::new(
+                CountDist::CompoundPoisson(Box::new(CompoundPoisson::new(2.0, pois(3.0)).unwrap())),
+                0.1,
+            )
+            .unwrap(),
+        ));
+        let text = doc(
+            r#""format_version": 1, "note": "kept by hand", "family": "zero_modified", "p0": 0.1, "base": {"family": "compound_poisson", "lambda": 2, "weight": 7, "secondary": {"family": "poisson", "lambda": 3, "source": [1, 2]}}"#,
+        );
+        let back = CountDist::from_json(&text).unwrap();
+        assert_eq!(back, plain);
+        assert_eq!(back.to_json(), plain.to_json());
+        let mixed = CountDist::MixedPoisson(
+            MixedPoisson::new(5.0, Mixing::Gamma { cv: 0.5 }, 0.0).unwrap(),
+        );
+        let text = doc(
+            r#""format_version": 1, "family": "mixed_poisson", "lambda": 5, "shift": 0, "mixing": {"family": "gamma", "cv": 0.5, "max": 40, "label": "x"}"#,
+        );
+        let back = CountDist::from_json(&text).unwrap();
+        assert_eq!(back, mixed);
+        assert_eq!(back.to_json(), mixed.to_json());
+        // The severity reader has the same rule.
+        let severity = r#"{"format": "risk_rs.distribution", "format_version": 1, "family": "lognormal", "meanlog": 7, "sdlog": 0.5, "note": 1}"#;
+        let plain = r#"{"format": "risk_rs.distribution", "format_version": 1, "family": "lognormal", "meanlog": 7, "sdlog": 0.5}"#;
+        let read = |text: &str| crate::Dist::from_json(text).unwrap().to_json().unwrap();
+        assert_eq!(read(severity), read(plain));
     }
 
     #[test]

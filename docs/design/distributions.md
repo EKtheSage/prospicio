@@ -605,9 +605,17 @@ gives `pmf` bit for bit. Every constructor but one rebuilds from its
 parameters alone; `EmpiricalCount::new` divides the probabilities by their
 sum, which moves the last bit of values it normalised itself
 (`[0.3, 0.3, 0.3, 0.1]` sum to `0.9999999999999999`), so the reader checks
-the saved probabilities as `new` does and keeps them as written
-(`EmpiricalCount::from_saved`, crate-private). A hand-written document whose
-probabilities sum to 1 only within `1e-9` therefore loads unnormalised.
+the saved probabilities as `new` does and keeps them as written when their
+sum is within rounding of 1 (`2 n ε` for `n` probabilities; what `new`
+normalised sums to 1 within `(n - 1/2) ε`), in `EmpiricalCount::from_saved`,
+crate-private. Probabilities whose sum is further from 1, within the
+constructor's `1e-9`, are rescaled as `new` rescales them, so a hand-written
+document loads as the count the constructor builds (a hand-written
+`[0.3, 0.3, 0.3, 0.1]` cannot be told from a saved one and is kept). A key
+the family does not use is ignored, in the envelope and in a nested body
+(the severity reader does the same). Reading runs the constructors, so a
+compound Poisson document with a mean in the millions takes as long to load
+as `CompoundPoisson::new` takes to build its table.
 Python `distributions.count_to_json(count)` and `count_from_json(text)`
 (the loaded object is a `Poisson`, `NegativeBinomial` or `Binomial` for
 those families and a `Count` for the rest; every family has a Python class,
