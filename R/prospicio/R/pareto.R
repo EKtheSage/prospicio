@@ -1304,7 +1304,10 @@ dist_from_json <- function(text) {
 #'   [negative_binomial_count] or a [binomial_count] for those three
 #'   families (a `bernoulli_count()` reloads as a `binomial_count` with one
 #'   trial and a `geometric_count()` as a `negative_binomial_count` with
-#'   shape 1) and a [claim_count_dist] for every other.
+#'   shape 1) and a [claim_count_dist] for every other. A document whose
+#'   family is binomial with 2^53 trials or more is refused, since
+#'   `binomial_count()` takes whole numbers below 2^53; the same binomial
+#'   inside a zero-modified count loads.
 #' @seealso [dist_to_json()] for a severity.
 #' @export
 #' @examples

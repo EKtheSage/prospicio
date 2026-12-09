@@ -23,9 +23,12 @@ near(mean(fit$distribution), 100, 1e-9)
 
 # A gamma from a mean and a skewness: the skewness is 2 / sqrt(shape), so 1
 # is shape 4, and scale = mean / shape = 25; the coefficient of variation is
-# 1 / sqrt(shape) = 0.5 and the excess kurtosis 6 / shape = 1.5.
+# 1 / sqrt(shape) = 0.5, the standard deviation sqrt(shape) * scale = 50,
+# which is not the mean, and the excess kurtosis 6 / shape = 1.5.
 fit <- target_fit("gamma", mean = 100, skewness = 1)
 near(fit$parameters[c("shape", "scale")], c(4, 25), 1e-7)
+near(fit$statistics[["mean"]], 100, 1e-8)
+near(fit$statistics[["std_dev"]], 50, 1e-8)
 near(fit$statistics[["cv"]], 0.5, 1e-8)
 near(fit$statistics[["excess_kurtosis"]], 1.5, 1e-7)
 near(variance(fit$distribution), variance(gamma_distribution(4, 25)), 1e-7)
@@ -57,6 +60,18 @@ near(fit$objective, sum(t$weight * t$relative_error^2), 1e-9)
 # Weights in another order than the arguments go to their targets by name.
 fit <- target_fit("gamma", mean = 100, cv = 0.5, skewness = 2, weights = c(skewness = 3, mean = 2))
 stopifnot(identical(fit$table$weight, c(2, 1, 3)))
+# All five moments, given in another order than the arguments': the rows are
+# mean, std_dev, cv, skewness, excess_kurtosis. The targets are the gamma's
+# of shape 4 and scale 25 above, so the fit meets every one.
+fit <- target_fit("gamma", excess_kurtosis = 1.5, skewness = 1, cv = 0.5, std_dev = 50, mean = 100,
+                  weights = c(excess_kurtosis = 5, cv = 3, std_dev = 2, skewness = 4))
+t <- fit$table
+stopifnot(identical(t$statistic, c("mean", "std_dev", "cv", "skewness", "excess_kurtosis")),
+          identical(t$probability, rep(NA_real_, 5)),
+          identical(t$target, c(100, 50, 0.5, 1, 1.5)),
+          identical(t$weight, c(1, 2, 3, 4, 5)))
+near(t$fitted, t$target, 1e-6)
+near(unname(fit$statistics), t$target, 1e-6)
 
 # A target with a weight of zero is reported and not fitted: the rest is met
 # exactly, and its fitted value is the lognormal's skewness of 4.
@@ -71,6 +86,9 @@ near(fit$table$relative_error[3], (4 - 6) / 6, 1e-6)
 fit <- target_fit("lomax", mean = 100, cv = 2, skewness = 5, weights = c(skewness = 0))
 near(fit$parameters[c("alpha", "scale")], c(8 / 3, 500 / 3), 1e-6)
 near(mean(fit$distribution), 100, 1e-7)
+# The family is the one asked for, not the class that holds it: a Lomax is a
+# Burr distribution with gamma = 1.
+stopifnot(identical(fit$family, "lomax"), S7::S7_inherits(fit$distribution, burr_distribution))
 s <- fit$statistics
 stopifnot(is.na(s[["skewness"]]), !is.nan(s[["skewness"]]), is.na(s[["excess_kurtosis"]]),
           !is.nan(s[["excess_kurtosis"]]), !anyNA(s[c("mean", "std_dev", "cv")]),

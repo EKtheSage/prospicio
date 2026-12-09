@@ -637,9 +637,12 @@ for those families, rebuilt from the loaded count's parameters through the
 class's constructor since these three classes take parameters and not a
 pointer, and a `claim_count_dist` for the rest. A `bernoulli_count()`
 reloads as a `binomial_count` and a `geometric_count()` as a
-`negative_binomial_count`. A binomial document whose `n` is 2^53 or more,
-beyond the whole numbers the R binding takes as doubles, is refused by
-`binomial_count()`.
+`negative_binomial_count`. A document whose own family is binomial and
+whose `n` is 2^53 or more is refused by `binomial_count()`, which takes its
+trials as a double and so whole numbers below 2^53 only (Python reads the
+document). The limit is the class's and not the reader's: the same binomial
+inside a zero-modified document is not rebuilt through the constructor, so
+it loads as a `claim_count_dist` and is written back unchanged.
 
 Done: fits to target statistics (`prospicio_prob::target_fit`, #1315).
 `fit_targets(family, targets, start)` fits a body family to summary

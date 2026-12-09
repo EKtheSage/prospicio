@@ -9,6 +9,11 @@ counts <- list(
   poisson_count(2.5),
   negative_binomial_count(2, 3),
   binomial_count(10, 0.3),
+  # Parameters that need every digit: the three classes with constructors
+  # of their own are rebuilt from the loaded count's parameters.
+  poisson_count(pi),
+  negative_binomial_count(0.1 + 0.2, 1 / 3),
+  binomial_count(7, 1 / 3),
   logarithmic_count(0.4),
   zero_truncated_count(poisson_count(2)),
   zero_modified_count(negative_binomial_count(2, 3), 0.25),
@@ -100,12 +105,19 @@ expect_error_like(count_from_json(change('"family":"poisson"', '"family":"geomet
 expect_error_like(count_from_json(change('"lambda":2.0', '"lambda":-1')), "lambda")
 expect_error_like(count_from_json(change('"lambda":2.0', '"lambda":"two"')), "lambda")
 
-# A binomial count of 2^53 trials or more, which a double cannot hold
-# exactly, is refused by binomial_count() and not rounded.
+# A document whose family is binomial with 2^53 trials or more, which a
+# double cannot hold exactly, is refused by binomial_count() and not
+# rounded. The same binomial inside a zero-modified count is not rebuilt
+# through binomial_count(): it loads and is written back unchanged.
 expect_error_like(
   count_from_json(change('"family":"poisson"', '"family":"binomial","n":9007199254740993,"p":0.3')),
   "below 2^53"
 )
+text <- paste0('{"base":{"family":"binomial","n":9007199254740993,"p":0.3},',
+               '"family":"zero_modified","format":"risk_rs.count_distribution",',
+               '"format_version":1,"p0":0.25}')
+back <- count_from_json(text)
+stopifnot(S7::S7_inherits(back, claim_count_dist), identical(count_to_json(back), text))
 
 # What the writer refuses: anything that is not a claim count.
 expect_error_like(count_to_json(lognormal(0, 1)), "expected a claim count")

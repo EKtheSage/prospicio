@@ -21,7 +21,10 @@ count, in the class a user would have built: a \link{poisson_count}, a
 \link{negative_binomial_count} or a \link{binomial_count} for those three
 families (a \code{bernoulli_count()} reloads as a \code{binomial_count} with one
 trial and a \code{geometric_count()} as a \code{negative_binomial_count} with
-shape 1) and a \link{claim_count_dist} for every other.
+shape 1) and a \link{claim_count_dist} for every other. A document whose
+family is binomial with 2^53 trials or more is refused, since
+\code{binomial_count()} takes whole numbers below 2^53; the same binomial
+inside a zero-modified count loads.
 }
 \description{
 \code{count_to_json()} writes a claim count as a versioned JSON document: its
