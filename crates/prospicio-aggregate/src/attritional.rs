@@ -231,7 +231,10 @@ pub fn attritional_losses(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prospicio_prob::copula::{Archimedean, ArchimedeanCopula, GaussianCopula, StudentTCopula};
+    use prospicio_prob::copula::{
+        Archimedean, ArchimedeanCopula, GaussianCopula, NestedArchimedeanCopula, NestedNode,
+        StudentTCopula,
+    };
     use prospicio_prob::copula_serial::AnyCopula;
     use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
     use prospicio_prob::{Dist, Empirical, Gamma, Lognormal};
@@ -391,13 +394,23 @@ mod tests {
         assert_eq!(weak.0, gaussian(0.1).to_json());
         assert_eq!(strong.0, gaussian(0.9).to_json());
         assert_ne!(weak.1, strong.1);
-        // Another family with the same matrix hashes apart, and the enum
-        // over the copulas as the copula it holds.
+        // Another family with the same matrix is recorded by its own
+        // document and hashes apart, and the enum over the copulas as the
+        // copula it holds.
         let t = StudentTCopula::new(&[1.0, 0.1, 0.1, 0.1, 1.0, 0.1, 0.1, 0.1, 1.0], 3, 4.0);
-        assert_ne!(record(&t.unwrap()).1, weak.1);
+        let t = t.unwrap();
+        assert_eq!(record(&t).0, t.to_json());
+        assert_ne!(record(&t).1, weak.1);
         assert_eq!(record(&AnyCopula::from(gaussian(0.1))), weak);
         let clayton = ArchimedeanCopula::new(Archimedean::Clayton, 2.0, 3).unwrap();
         assert_eq!(record(&clayton).0, clayton.to_json());
+        // A nested Archimedean copula: classes 1 and 2 joined more
+        // strongly than either with class 0.
+        let inner = NestedNode::new(4.0, vec![1, 2], vec![]);
+        let root = NestedNode::new(2.0, vec![0], vec![inner]);
+        let nested = NestedArchimedeanCopula::new(Archimedean::Gumbel, root).unwrap();
+        assert_eq!(record(&nested).0, nested.to_json().unwrap());
+        assert_eq!(record(&AnyCopula::from(nested.clone())), record(&nested));
         // A copula without a document is recorded by its dimension: a
         // vine, and a caller's own.
         let pair = |theta: f64| PairCopula::new(PairFamily::Gumbel, theta, 0).unwrap();
