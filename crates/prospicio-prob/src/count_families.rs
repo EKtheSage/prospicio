@@ -871,6 +871,24 @@ impl EmpiricalCount {
         })
     }
 
+    /// The probabilities of a saved count: checked as [`new`](Self::new)
+    /// checks them, then kept as given when their sum is within rounding of
+    /// 1 (`2 n ε` for `n` values) and rescaled as `new` rescales them
+    /// otherwise. The division by their sum would move the last bit of
+    /// values `new` had normalised itself; those sum to 1 within
+    /// `(n - 1/2) ε` (the rounding of two sums and of a quotient), so a
+    /// saved count reloads bit for bit (`count_serial`).
+    pub(crate) fn from_saved(probs: Vec<f64>) -> Result<Self> {
+        let rescaled = Self::new(probs.clone())?;
+        let sum: f64 = probs.iter().sum();
+        let rounding = 2.0 * probs.len() as f64 * f64::EPSILON;
+        Ok(if (sum - 1.0).abs() <= rounding {
+            Self { probs }
+        } else {
+            rescaled
+        })
+    }
+
     /// A fixed count, `N = n` with probability 1, `aggregate`'s `fixed`.
     ///
     /// ```

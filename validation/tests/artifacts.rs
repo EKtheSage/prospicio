@@ -30,7 +30,12 @@ use prospicio_models::{Design, Family, Fitted, Link, Model};
 use prospicio_nn::{
     AttentionCann, AttentionCannFit, Cann, CannFit, Head, TabularNet, TabularNetFit, Target,
 };
-use prospicio_prob::{Dist, Distribution, Gamma, Lognormal, Mixture, Pareto, SeverityDist};
+use prospicio_prob::count_families::{
+    CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
+};
+use prospicio_prob::{
+    Counting, Dist, Distribution, Gamma, Lognormal, Mixture, NegativeBinomial, Pareto, SeverityDist,
+};
 use serde_json::Value;
 
 fn dir() -> PathBuf {
@@ -252,6 +257,27 @@ fn distributions() -> Vec<(&'static str, Dist)> {
                     (0.3, sev(Pareto::new(1e5, 2.0).unwrap().into())),
                 ])
                 .unwrap(),
+            )),
+        ),
+    ]
+}
+
+/// Counts of `risk_rs.count_distribution` version 1: a mixed Poisson with a
+/// shift, and a nested zero-modified compound Poisson.
+fn counts() -> Vec<(&'static str, CountDist)> {
+    let nb = CountDist::NegativeBinomial(NegativeBinomial::new(2.0, 3.0).unwrap());
+    let compound = CompoundPoisson::new(1.5, nb).unwrap();
+    vec![
+        (
+            "mixed_poisson",
+            CountDist::MixedPoisson(
+                MixedPoisson::new(10.0, Mixing::InverseGaussian { cv: 0.5 }, 0.25).unwrap(),
+            ),
+        ),
+        (
+            "zero_modified_compound",
+            CountDist::ZeroModified(Box::new(
+                ZeroModified::new(CountDist::CompoundPoisson(Box::new(compound)), 0.1).unwrap(),
             )),
         ),
     ]
@@ -494,6 +520,21 @@ fn every_frozen_distribution_loads_as_it_was_written() {
 }
 
 #[test]
+fn every_frozen_count_loads_as_it_was_written() {
+    for (name, built) in counts() {
+        let file = format!("count_distribution_v1_{name}.json");
+        let text = read(&file);
+        assert_eq!(version_of(&text), 1, "{file}");
+        let n = CountDist::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(n, built, "{file}: not the count it was written from");
+        for k in [0, 1, 2, 10] {
+            assert_eq!(n.pmf(k).to_bits(), built.pmf(k).to_bits(), "{file} at {k}");
+        }
+        same_document(&file, &text, &n.to_json().unwrap());
+    }
+}
+
+#[test]
 fn every_frozen_model_loads_and_predicts_as_a_refit() {
     let (d, _) = data();
     for fit in fits() {
@@ -535,6 +576,7 @@ fn format_version_0_is_refused_by_every_reader() {
     };
     assert!(Tower::from_json(&zero("tower_v1.json")).is_err());
     assert!(Dist::from_json(&zero("distribution_v1_gamma.json")).is_err());
+    assert!(CountDist::from_json(&zero("count_distribution_v1_mixed_poisson.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
 }
@@ -566,6 +608,13 @@ fn write_missing_artifacts() {
         write(
             format!("distribution_v1_{name}.json"),
             d.to_json().unwrap(),
+            1,
+        );
+    }
+    for (name, n) in counts() {
+        write(
+            format!("count_distribution_v1_{name}.json"),
+            n.to_json().unwrap(),
             1,
         );
     }

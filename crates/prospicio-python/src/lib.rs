@@ -123,7 +123,7 @@ mod prospicio_native {
         PyVarianceGamma, invert_chf,
     };
     #[pymodule_export]
-    use super::counts::PyCount;
+    use super::counts::{PyCount, count_from_json, count_to_json};
     #[pymodule_export]
     use super::credibility::{
         PyBuhlmannStraubFit, PyHachemeisterFit, PyHierarchicalCredibilityFit, PyLimitedFluctuation,

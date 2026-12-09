@@ -1,0 +1,15 @@
+{
+  "base": {
+    "family": "compound_poisson",
+    "lambda": 1.5,
+    "secondary": {
+      "beta": 3.0,
+      "family": "negative_binomial",
+      "r": 2.0
+    }
+  },
+  "family": "zero_modified",
+  "format": "risk_rs.count_distribution",
+  "format_version": 1,
+  "p0": 0.1
+}
