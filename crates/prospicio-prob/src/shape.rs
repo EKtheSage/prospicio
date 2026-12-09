@@ -354,9 +354,11 @@ mod tests {
     use prospicio_core::StreamRng;
 
     use super::*;
+    use crate::evt::Gpd;
     use crate::{
-        Affine, Exponential, Gamma, Grid, InverseGaussian, Lognormal, Pareto, PiecewisePareto,
-        PolicyLimits, Sampled, Truncated,
+        Affine, Burr, Exponential, Gamma, Grid, InverseGamma, InverseGaussian, Loglogistic,
+        Lognormal, Mixture, Pareto, PiecewisePareto, PolicyLimits, Sampled, SizeOfLoss, Truncated,
+        Weibull,
     };
 
     fn sev(d: impl Into<Dist>) -> SeverityDist {
@@ -532,6 +534,69 @@ mod tests {
             closed.excess_kurtosis(),
             1e-9
         ));
+    }
+
+    #[test]
+    fn the_closed_fourth_moments_agree_with_the_quadrature() {
+        // E[X^4] = 4 ∫ x³ S(x) dx from zero, whatever the family: the
+        // closed forms against a quadrature of the survival function.
+        let lognormal = Lognormal::new(1.0, 0.5).unwrap();
+        let gamma = Gamma::new(2.5, 40.0).unwrap();
+        let mixture = Mixture::from_dists(vec![(0.25, sev(gamma)), (0.75, sev(lognormal))]);
+        let bounded = Pareto::new(100.0, 2.5).unwrap().truncated(900.0).unwrap();
+        let cases: Vec<(&str, SeverityDist)> = vec![
+            ("lognormal", sev(lognormal)),
+            ("gamma", sev(gamma)),
+            ("exponential", sev(Exponential::new(70.0).unwrap())),
+            ("weibull", sev(Weibull::new(1.7, 30.0).unwrap())),
+            ("burr", sev(Burr::new(4.0, 1.8, 50.0).unwrap())),
+            ("loglogistic", sev(Loglogistic::new(6.0, 20.0).unwrap())),
+            (
+                "inverse gamma",
+                sev(InverseGamma::new(6.5, 2500.0).unwrap()),
+            ),
+            ("pareto", sev(Pareto::new(100.0, 6.0).unwrap())),
+            ("truncated pareto", sev(bounded)),
+            ("gpd", sev(Gpd::new(0.1, 300.0).unwrap())),
+            (
+                "shifted gpd",
+                sev(Gpd::new(-0.2, 300.0).unwrap().shifted(500.0).unwrap()),
+            ),
+            ("affine", sev(Affine::new(sev(gamma), 2.0, 100.0).unwrap())),
+            ("mixture", sev(mixture.unwrap())),
+        ];
+        for (name, d) in cases {
+            let closed = d.fourth_moment().unwrap();
+            let upper = d.quantile(1.0).unwrap();
+            let quadrature = survival_moment(&d, 4, 0.0, upper, Some(d.mean()));
+            assert!(
+                (closed / quadrature - 1.0).abs() < 1e-10,
+                "{name}: {closed} against {quadrature}"
+            );
+        }
+        // Points, by hand: 0, 1 and 2 with masses 0.5, 0.3 and 0.2 give
+        // 0.3 + 16 * 0.2; band averages 200 and 1200 with 3 claims and 1.
+        let grid = Grid::new(1.0, vec![0.5, 0.3, 0.2]).unwrap();
+        assert!((grid.fourth_moment().unwrap() - 3.5).abs() < 1e-14);
+        let bands = SizeOfLoss::new(&[0.0, 500.0, 2000.0], &[3.0, 1.0], &[600.0, 1200.0]);
+        let want = 0.75 * 200.0_f64.powi(4) + 0.25 * 1200.0_f64.powi(4);
+        assert!((bands.unwrap().fourth_moment().unwrap() / want - 1.0).abs() < 1e-14);
+        // What diverges is infinite, not a number.
+        let infinite = Some(f64::INFINITY);
+        assert_eq!(Pareto::new(100.0, 4.0).unwrap().fourth_moment(), infinite);
+        assert_eq!(
+            Burr::new(1.9, 2.0, 100.0).unwrap().fourth_moment(),
+            infinite
+        );
+        assert_eq!(
+            Loglogistic::new(4.0, 100.0).unwrap().fourth_moment(),
+            infinite
+        );
+        assert_eq!(
+            InverseGamma::new(4.0, 100.0).unwrap().fourth_moment(),
+            infinite
+        );
+        assert_eq!(Gpd::new(0.25, 10.0).unwrap().fourth_moment(), infinite);
     }
 
     #[test]

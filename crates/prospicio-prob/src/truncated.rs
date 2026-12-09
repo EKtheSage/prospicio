@@ -289,12 +289,15 @@ impl Severity for Truncated {
         self.layer_moments(limit, attachment).1
     }
 
-    /// `E[X³]` of the loss in the window ([`Truncated::raw_moment`]).
+    /// `E[X³]` of the loss in the window: the inner severity's on the
+    /// window `(0, ∞)`, and otherwise from the moments of `X - lower`, the
+    /// third by quadrature of this distribution's survival function.
+    /// Infinite when it diverges, which only an infinite `upper` allows.
     fn third_moment(&self) -> Option<f64> {
         Some(self.raw_moment(3))
     }
 
-    /// `E[X⁴]` of the loss in the window ([`Truncated::raw_moment`]).
+    /// `E[X⁴]` of the loss in the window, as the third moment.
     fn fourth_moment(&self) -> Option<f64> {
         Some(self.raw_moment(4))
     }

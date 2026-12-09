@@ -399,8 +399,14 @@ impl Severity for SeverityDist {
         each_severity!(self, d => d.layer_third_moment(limit, attachment))
     }
 
+    /// Through the trait object: `Grid` and `Gpd` have `tvar` methods of
+    /// their own, which a call by method syntax would take in place of
+    /// the trait's.
     fn tvar(&self, p: f64) -> Result<f64> {
-        each_severity!(self, d => d.tvar(p))
+        self.0
+            .as_severity()
+            .expect("SeverityDist never holds Sampled")
+            .tvar(p)
     }
 }
 
@@ -519,6 +525,16 @@ mod tests {
                     );
                     assert_eq!(s.mean(), d.mean(), "{family}");
                     assert_eq!(s.dist().family(), family);
+                    // The moments and the tail value at risk are the
+                    // family's own through the trait, bit for bit.
+                    assert_eq!(s.third_moment(), r.third_moment(), "{family}");
+                    assert_eq!(s.fourth_moment(), r.fourth_moment(), "{family}");
+                    assert_eq!(
+                        s.layer_third_moment(500.0, 200.0).to_bits(),
+                        r.layer_third_moment(500.0, 200.0).to_bits(),
+                        "{family}"
+                    );
+                    assert_eq!(s.tvar(0.9), r.tvar(0.9), "{family}");
                 }
                 Err(back) => {
                     assert_eq!(family, "sampled");
