@@ -10,6 +10,9 @@ sources:
   - id: code
     resource: ../crates/prospicio-prob/src/target_fit.rs
     title: prospicio_prob::target_fit and its unit tests
+  - id: shape
+    resource: ../crates/prospicio-prob/src/shape.rs
+    title: prospicio_prob::shape, where the closed forms and their rounding bound live since #1339
 ---
 
 # Facts
@@ -51,6 +54,11 @@ sources:
   target it could meet: a Lomax asked for mean 4416, coefficient of
   variation 3.1 and skewness 0.99 ends with a mean near 0 and an objective
   of 2.50, against an infimum of 1.50 with the mean met.
+* Since #1339 the closed forms, the raw moments and the rounding bound are
+  in the private module `prospicio_prob::shape`, behind `Dist::skewness`
+  and `Dist::excess_kurtosis`, and `fit_targets` reads them there: the two
+  agree bit for bit, NaN included. The other severities' route is
+  [the quadrature one](/findings/shape-statistics-by-quadrature.md).
 * `fit_targets` gives a candidate whose targeted statistic does not exist
   a NaN objective, which the Nelder-Mead helper reads as `+inf`, and lifts
   the shape parameters of its built starts so that the highest targeted
