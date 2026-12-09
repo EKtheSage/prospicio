@@ -25,9 +25,12 @@ pub(crate) const TOLERANCE: f64 = 1e-6;
 
 /// The relative error allowed for in a moment that came from a quadrature
 /// of the survival function. The quadrature halves its panels until two
-/// levels agree to `1e-12`; the unit tests of this module find the moments
-/// of capped and truncated exponentials within `1e-12` of their closed
-/// forms, and this is ten times that.
+/// levels agree to `1e-12`, piece by piece between the points where the
+/// survival function jumps or bends ([`Severity::breaks`]); the unit tests
+/// of this module find the moments of capped and truncated exponentials
+/// within `1e-12` of their closed forms and hold those of sampled profiles
+/// with such points (limits over lognormal losses above a threshold and
+/// over a Pareto) to this bound, which is ten times that.
 const QUADRATURE_NOISE: f64 = 1e-11;
 
 /// `E[X^k]` of a body family's distribution, infinite or NaN where it does
@@ -116,12 +119,18 @@ pub(crate) fn shape_statistics(dist: &Dist) -> (f64, f64) {
             // the inner severity's values, which keeps fewer digits the
             // smaller the window's probability is against them.
             let lost = 4.0 * f64::EPSILON * d.inner().survival(d.lower()) / d.probability();
-            numerical(d.as_ref(), QUADRATURE_NOISE + lost)
+            // The window may open below the inner severity's lower end.
+            let start = d
+                .inner()
+                .quantile(0.0)
+                .map_or(d.lower(), |q| q.max(d.lower()));
+            numerical(d.as_ref(), start, QUADRATURE_NOISE + lost)
         }
         other => other
             .as_severity()
             .map_or((f64::NAN, f64::NAN), |severity| {
-                numerical(severity, QUADRATURE_NOISE)
+                let start = severity.quantile(0.0).unwrap_or(0.0);
+                numerical(severity, start, QUADRATURE_NOISE)
             }),
     }
 }
@@ -201,19 +210,19 @@ fn discrete(points: impl Iterator<Item = (f64, f64)>, mean: f64) -> (f64, f64) {
     (mu3 / mu2.powf(1.5), mu4 / (mu2 * mu2) - 3.0)
 }
 
-/// The lower end of the support of `severity`, about which [`numerical`]
-/// takes its moments, with the mean of the loss above it; `(0, mean)` when
-/// `quantile(0)` is zero or is not the lower end (some loss lies below it,
-/// as below the base's lower end under a policy limit that is lower still).
-fn lower_end(severity: &(dyn Severity + Send + Sync), mean: f64) -> (f64, f64) {
-    let lower = severity.quantile(0.0).unwrap_or(0.0);
-    if !(lower.is_finite() && lower > 0.0) {
-        return (0.0, mean);
-    }
-    // `E[(X - lower)+] = E[X] - lower` only if no loss is below `lower`.
-    let excess = severity.stop_loss(lower);
-    if (excess - (mean - lower)).abs() <= 1e-9 * mean {
-        (lower, excess)
+/// The point about which [`numerical`] takes its moments, with the mean of
+/// the loss above it: `start` when it is positive and no loss lies below
+/// it, and `(0, mean)` otherwise. `start` is `quantile(0)`, which is not
+/// the lower end of every support: policy limits report their base's, and
+/// a limit may be lower still.
+///
+/// The test is in probability, `F` just below `start` being exactly zero.
+/// A test in money (`E[(X - start)+]` against `E[X] - start`) lets through
+/// a small probability far below `start`, which the third and the fourth
+/// central moments do not forgive.
+fn lower_end(severity: &(dyn Severity + Send + Sync), start: f64, mean: f64) -> (f64, f64) {
+    if start.is_finite() && start > 0.0 && severity.cdf(start.next_down()) == 0.0 {
+        (start, severity.stop_loss(start))
     } else {
         (0.0, mean)
     }
@@ -221,7 +230,8 @@ fn lower_end(severity: &(dyn Severity + Send + Sync), mean: f64) -> (f64, f64) {
 
 /// The skewness and the excess kurtosis of a severity without closed forms
 /// for them, from the moments of `Y = X - a` of orders 1 to 4, with `a` the
-/// lower end of the support: both statistics are free of location, and the
+/// lower end of the support (`start`, if no loss lies below it, and zero
+/// otherwise, [`lower_end`]): both statistics are free of location, and the
 /// raw moments of `Y` cancel less in a central moment than those of `X`
 /// when the support starts far from zero (a truncation to a window, a
 /// Pareto's threshold).
@@ -235,7 +245,7 @@ fn lower_end(severity: &(dyn Severity + Send + Sync), mean: f64) -> (f64, f64) {
 /// [`central`] with `noise` as the moments' relative error
 /// ([`QUADRATURE_NOISE`] or more), so one in which that error may exceed
 /// [`TOLERANCE`] is NaN.
-fn numerical(severity: &(dyn Severity + Send + Sync), noise: f64) -> (f64, f64) {
+fn numerical(severity: &(dyn Severity + Send + Sync), start: f64, noise: f64) -> (f64, f64) {
     let nan = (f64::NAN, f64::NAN);
     let (mean, variance) = (severity.mean(), severity.variance());
     if !(mean.is_finite() && variance.is_finite() && variance > 0.0) {
@@ -245,7 +255,7 @@ fn numerical(severity: &(dyn Severity + Send + Sync), noise: f64) -> (f64, f64) 
     if third == Some(f64::INFINITY) {
         return nan;
     }
-    let (lower, y1) = lower_end(severity, mean);
+    let (lower, y1) = lower_end(severity, start, mean);
     let y2 = severity.layer_second_moment(f64::INFINITY, lower);
     let y3 = match third {
         Some(closed) if lower == 0.0 => closed,
@@ -293,15 +303,23 @@ impl Dist {
     /// a Pareto, and so on) goes by the first four moments of the loss
     /// above the lower end of its support: the third and the fourth from
     /// the family's closed form when it has one and the support starts at
-    /// zero, and from a quadrature of the survival function otherwise. The
+    /// zero, and from a quadrature of the survival function otherwise,
+    /// split at the points where that function jumps or bends
+    /// ([`Severity::breaks`](crate::Severity::breaks): policy limits, the
+    /// ends of a mixture's components and of a wrapped severity). The
     /// moments are taken to be right to `1e-11`, and the value is NaN where
     /// that may leave an error above `1e-6`: for a skewness, when the
     /// coefficient of variation of the loss above the lower end is below
-    /// about 4%. In the unit tests the route agrees with the closed forms
-    /// of capped and truncated exponentials, and with the lognormal's and
-    /// the gamma's own through a wrapper that changes nothing, to `1e-9`.
-    /// A discretized severity under another wrapper is integrated across
-    /// its steps, which the bound does not cover.
+    /// about 4%. In the unit tests the route agrees to `1e-9` with the
+    /// closed forms of capped and truncated exponentials, of lognormal
+    /// losses above a threshold under three limits, of a Pareto under two
+    /// to four limits and of two Paretos mixed, and with the lognormal's
+    /// and the gamma's own through a wrapper that changes nothing; over
+    /// 120 sampled profiles of each kind it agrees to `1e-7`, which is what
+    /// those closed forms keep. The bound does not cover a survival
+    /// function with a jump or a bend that the severity does not report:
+    /// a [`Custom`](crate::Custom) severity with one, and a discretized
+    /// severity under another wrapper, are integrated across them.
     ///
     /// ```
     /// use prospicio_prob::{Dist, Exponential, PolicyLimits, SeverityDist};
@@ -710,5 +728,392 @@ mod tests {
             "{skewness} against {exact}, standard error {standard_error}"
         );
         assert!((mean / model.mean() - 1.0).abs() < 2e-3);
+    }
+
+    /// `E[min(X, L)^k]` of a Pareto from `t` with index `alpha` (not `k`):
+    /// `t^k + k ∫_t^L x^(k-1) (t / x)^alpha dx`, which is
+    /// `t^k (1 + k ((L / t)^(k - alpha) - 1) / (k - alpha))`, and
+    /// `alpha t^k / (alpha - k)` with no limit.
+    fn capped_pareto(t: f64, alpha: f64, limit: f64, k: i32) -> f64 {
+        let kf = f64::from(k);
+        if limit == f64::INFINITY {
+            return alpha * t.powi(k) / (alpha - kf);
+        }
+        t.powi(k) * (1.0 + kf * ((limit / t).powf(kf - alpha) - 1.0) / (kf - alpha))
+    }
+
+    /// `E[min(X, L)^k | X > a]` of a lognormal for `L > a`, from the normal
+    /// distribution function: with `z(x) = (ln x - μ) / σ`,
+    /// `E[X^k; a < X <= L] = exp(k μ + k² σ² / 2) (Φ(z(L) - k σ) - Φ(z(a) - k σ))`,
+    /// to which the capped losses add `L^k Φ(-z(L))`, all over `Φ(-z(a))`.
+    fn capped_lognormal_above(mu: f64, sigma: f64, a: f64, limit: f64, k: i32) -> f64 {
+        use prospicio_math::special::norm_cdf;
+        let kf = f64::from(k);
+        let z = |x: f64| (x.ln() - mu) / sigma;
+        let inside = (kf * mu + 0.5 * kf * kf * sigma * sigma).exp()
+            * (norm_cdf(z(limit) - kf * sigma) - norm_cdf(z(a) - kf * sigma));
+        (inside + limit.powi(k) * norm_cdf(-z(limit))) / norm_cdf(-z(a))
+    }
+
+    #[test]
+    fn several_limits_above_a_positive_lower_end_keep_the_closed_moments() {
+        // Lognormal losses above 1000 under three limits: the atoms at the
+        // two lower limits lie inside the range of the integral of the
+        // fourth moment, taken from the lower end 1000.
+        let (mu, sigma, a) = (5.009826116808247, 1.965716906354115, 1000.0);
+        let limits = vec![37838.16636822396, 1898.4766658518056, 37793.940051881065];
+        let weights = vec![0.4801545125426464, 0.6051593061278185, 0.7575751418822856];
+        let total: f64 = weights.iter().sum();
+        let raw = [1, 2, 3, 4].map(|k| {
+            limits
+                .iter()
+                .zip(&weights)
+                .map(|(&l, w)| w / total * capped_lognormal_above(mu, sigma, a, l, k))
+                .sum::<f64>()
+        });
+        let (skewness, kurtosis) = from_raw(raw);
+        let above = |inner: Lognormal| sev(Truncated::new(sev(inner), a, f64::INFINITY).unwrap());
+        let inner = Lognormal::new(mu, sigma).unwrap();
+        let capped = PolicyLimits::new(above(inner), limits.clone(), weights.clone()).unwrap();
+        assert!((capped.mean() / raw[0] - 1.0).abs() < 1e-12);
+        let third = capped.third_moment().unwrap();
+        let fourth = capped.fourth_moment().unwrap();
+        assert!((third / raw[2] - 1.0).abs() < 1e-11, "{third} {}", raw[2]);
+        assert!((fourth / raw[3] - 1.0).abs() < 1e-11, "{fourth} {}", raw[3]);
+        let d = Dist::from(capped);
+        assert!(close(d.skewness(), skewness, 1e-9), "{}", d.skewness());
+        assert!(
+            close(d.excess_kurtosis(), kurtosis, 1e-9),
+            "{} against {kurtosis}",
+            d.excess_kurtosis()
+        );
+        // The same loss with the wrappers the other way round: every limit
+        // is above 1000, so the capped loss is above 1000 when the loss is.
+        let capped = PolicyLimits::new(sev(inner), limits.clone(), weights.clone()).unwrap();
+        let window = Truncated::new(sev(capped), a, f64::INFINITY).unwrap();
+        let third = window.third_moment().unwrap();
+        let fourth = window.fourth_moment().unwrap();
+        assert!((third / raw[2] - 1.0).abs() < 1e-11, "{third} {}", raw[2]);
+        assert!((fourth / raw[3] - 1.0).abs() < 1e-11, "{fourth} {}", raw[3]);
+        let d = Dist::from(window);
+        assert!(close(d.skewness(), skewness, 1e-9), "{}", d.skewness());
+        assert!(close(d.excess_kurtosis(), kurtosis, 1e-9));
+        // The fit these statistics feed: the closed mean and excess
+        // kurtosis as targets give the lognormal back. With the kurtosis
+        // taken across the atoms the search converged on a meanlog of 4.83.
+        use crate::severity_fit::Family;
+        use crate::target_fit::{Statistic, Target, Wrapper, fit_targets_wrapped};
+        let wrappers = [
+            Wrapper::Truncated {
+                lower: a,
+                upper: f64::INFINITY,
+            },
+            Wrapper::PolicyLimits { limits, weights },
+        ];
+        let targets = [
+            Target::new(Statistic::Mean, raw[0]),
+            Target::new(Statistic::ExcessKurtosis, kurtosis),
+        ];
+        let fit = fit_targets_wrapped(Family::Lognormal, &wrappers, &targets, None).unwrap();
+        let fitted = fit.parameters();
+        assert!((fitted[0] - mu).abs() < 1e-5, "{fitted:?}");
+        assert!((fitted[1] - sigma).abs() < 1e-5, "{fitted:?}");
+    }
+
+    #[test]
+    fn limits_over_a_pareto_keep_the_closed_moments() {
+        // The Pareto's survival function bends at its threshold and the
+        // capped loss has an atom at each limit.
+        let open = f64::INFINITY;
+        let cases: [(f64, f64, Vec<f64>, Vec<f64>); 4] = [
+            (1451.68, 5.3043, vec![157_592.8, open], vec![1.0, 1.0]),
+            (100.0, 4.5, vec![500.0, 2000.0], vec![1.0, 3.0]),
+            (
+                100.0,
+                6.0,
+                vec![150.0, 400.0, 130.0, 2500.0],
+                vec![1.0, 2.0, 3.0, 4.0],
+            ),
+            (100.0, 10.5, vec![110.0, 150.0], vec![2.0, 1.0]),
+        ];
+        for (t, alpha, limits, weights) in cases {
+            let total: f64 = weights.iter().sum();
+            let raw = [1, 2, 3, 4].map(|k| {
+                limits
+                    .iter()
+                    .zip(&weights)
+                    .map(|(&l, w)| w / total * capped_pareto(t, alpha, l, k))
+                    .sum::<f64>()
+            });
+            let (skewness, kurtosis) = from_raw(raw);
+            let base = sev(Pareto::new(t, alpha).unwrap());
+            let capped = PolicyLimits::new(base, limits, weights).unwrap();
+            let third = capped.third_moment().unwrap();
+            let fourth = capped.fourth_moment().unwrap();
+            assert!((third / raw[2] - 1.0).abs() < 1e-11, "{alpha}: {third}");
+            assert!((fourth / raw[3] - 1.0).abs() < 1e-11, "{alpha}: {fourth}");
+            let d = Dist::from(capped);
+            let (got, got4) = (d.skewness(), d.excess_kurtosis());
+            assert!(close(got, skewness, 1e-9), "{alpha}: {got}");
+            assert!(
+                close(got4, kurtosis, 1e-9),
+                "{alpha}: {got4} against {kurtosis}"
+            );
+        }
+        // A steep Pareto under one limit, taken from zero across the
+        // threshold: the raw moments alone, since their central moments
+        // cancel in the closed form too.
+        for alpha in [30.5, 70.5, 140.5, 286.5] {
+            for limit in [150.0, 400.0] {
+                let base = sev(Pareto::new(100.0, alpha).unwrap());
+                let capped = PolicyLimits::new(base, vec![limit], vec![1.0]).unwrap();
+                let third = capped.third_moment().unwrap();
+                let fourth = capped.fourth_moment().unwrap();
+                let want = [3, 4].map(|k| capped_pareto(100.0, alpha, limit, k));
+                assert!(
+                    (third / want[0] - 1.0).abs() < 1e-11,
+                    "{alpha} {limit}: {third}"
+                );
+                assert!(
+                    (fourth / want[1] - 1.0).abs() < 1e-11,
+                    "{alpha} {limit}: {fourth}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mixture_of_paretos_from_different_thresholds_keeps_the_closed_moments() {
+        // E[X^k] = Σ w alpha t^k / (alpha - k): the mixture's survival
+        // function bends where the later component starts.
+        let cases = [
+            (0.3, (100.0, 6.0), (300.0, 7.0)),
+            (
+                0.07215054184522711,
+                (160.31997682352292, 50.044967684763684),
+                (682.0803546944551, 16.981668931294696),
+            ),
+        ];
+        for (w, first, second) in cases {
+            let raw = [1, 2, 3, 4].map(|k| {
+                w * capped_pareto(first.0, first.1, f64::INFINITY, k)
+                    + (1.0 - w) * capped_pareto(second.0, second.1, f64::INFINITY, k)
+            });
+            let (skewness, kurtosis) = from_raw(raw);
+            let pareto = |(t, alpha): (f64, f64)| Pareto::new(t, alpha).unwrap();
+            let native = Mixture::from_dists(vec![
+                (w, sev(pareto(first))),
+                (1.0 - w, sev(pareto(second))),
+            ]);
+            let boxed = Mixture::new(vec![
+                (
+                    w,
+                    Box::new(pareto(first)) as Box<dyn Severity + Send + Sync>,
+                ),
+                (1.0 - w, Box::new(pareto(second))),
+            ]);
+            for mixture in [native.unwrap(), boxed.unwrap()] {
+                let d = Dist::from(mixture);
+                let (got, got4) = (d.skewness(), d.excess_kurtosis());
+                assert!(close(got, skewness, 1e-9), "{w}: {got} against {skewness}");
+                assert!(
+                    close(got4, kurtosis, 1e-9),
+                    "{w}: {got4} against {kurtosis}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sampled_profiles_keep_the_closed_moments() {
+        // Parameters drawn at a fixed random number seed, each case with a
+        // jump or a bend inside the range of its integrals: lognormal losses
+        // above a threshold under one to four limits (the wrappers in both
+        // orders), a Pareto under one to four limits, and two Paretos mixed.
+        // The raw moments are held to 1e-11, the error the guard allows
+        // for; the statistics to 1e-7, which is what the closed central
+        // moments about zero keep here themselves.
+        use prospicio_math::special::norm_cdf;
+        let mut rng = StreamRng::new(1339, 0);
+        let mut uniform = |lo: f64, hi: f64| lo + (hi - lo) * rng.next_open01();
+        let check = |d: SeverityDist, raw: [f64; 4], label: &str| {
+            let third = d.third_moment().unwrap();
+            let fourth = d.fourth_moment().unwrap();
+            assert!((third / raw[2] - 1.0).abs() < 1e-11, "{label}: {third}");
+            assert!((fourth / raw[3] - 1.0).abs() < 1e-11, "{label}: {fourth}");
+            let (skewness, kurtosis) = from_raw(raw);
+            let (got, got4) = (d.skewness(), d.excess_kurtosis());
+            assert!(close(got, skewness, 1e-7), "{label}: {got} {skewness}");
+            assert!(close(got4, kurtosis, 1e-7), "{label}: {got4} {kurtosis}");
+        };
+        for case in 0..120 {
+            let count = 1 + case % 4;
+            let weights: Vec<f64> = (0..count).map(|_| uniform(0.1, 1.0)).collect();
+            let total: f64 = weights.iter().sum();
+            let mix = |limits: &[f64], moment: &dyn Fn(f64) -> f64| {
+                let terms = limits.iter().zip(&weights);
+                terms.map(|(&l, w)| w / total * moment(l)).sum::<f64>()
+            };
+            // Every fifth profile has an uncapped band.
+            let profile = |base: f64, spread: Vec<f64>| -> Vec<f64> {
+                let limit = |(i, s): (usize, f64)| {
+                    if i == 0 && case % 5 == 0 {
+                        f64::INFINITY
+                    } else {
+                        base * (1.0 + s.exp())
+                    }
+                };
+                spread.into_iter().enumerate().map(limit).collect()
+            };
+
+            let (mu, sigma) = (uniform(4.0, 9.0), uniform(0.3, 2.2));
+            let a = (mu + sigma * uniform(-1.5, 1.0)).exp();
+            let limits = profile(a, (0..count).map(|_| uniform(0.05, 6.0)).collect());
+            // With no limit, E[X^k | X > a] = exp(k μ + k² σ² / 2) Φ(k σ - z(a)) / Φ(-z(a)).
+            let open = |k: i32| {
+                let (kf, z) = (f64::from(k), (a.ln() - mu) / sigma);
+                (kf * mu + 0.5 * kf * kf * sigma * sigma).exp() * norm_cdf(kf * sigma - z)
+                    / norm_cdf(-z)
+            };
+            let raw = [1, 2, 3, 4].map(|k| {
+                mix(&limits, &|l| {
+                    if l.is_finite() {
+                        capped_lognormal_above(mu, sigma, a, l, k)
+                    } else {
+                        open(k)
+                    }
+                })
+            });
+            let inner = sev(Lognormal::new(mu, sigma).unwrap());
+            let above = sev(Truncated::new(inner.clone(), a, f64::INFINITY).unwrap());
+            let capped = PolicyLimits::new(above, limits.clone(), weights.clone()).unwrap();
+            check(sev(capped), raw, &format!("capped lognormal {case}"));
+            let capped = PolicyLimits::new(inner, limits, weights.clone()).unwrap();
+            let window = Truncated::new(sev(capped), a, f64::INFINITY).unwrap();
+            check(sev(window), raw, &format!("lognormal window {case}"));
+
+            let (t, alpha) = (uniform(50.0, 2000.0), uniform(4.3, 40.0));
+            let limits = profile(t, (0..count).map(|_| uniform(-3.0, 4.0)).collect());
+            let raw = [1, 2, 3, 4].map(|k| mix(&limits, &|l| capped_pareto(t, alpha, l, k)));
+            let pareto = sev(Pareto::new(t, alpha).unwrap());
+            let capped = PolicyLimits::new(pareto.clone(), limits, weights.clone()).unwrap();
+            check(sev(capped), raw, &format!("capped pareto {case}"));
+
+            let (t2, alpha2, w) = (
+                uniform(50.0, 2000.0),
+                uniform(4.3, 60.0),
+                uniform(0.02, 0.98),
+            );
+            let raw = [1, 2, 3, 4].map(|k| {
+                w * capped_pareto(t, alpha, f64::INFINITY, k)
+                    + (1.0 - w) * capped_pareto(t2, alpha2, f64::INFINITY, k)
+            });
+            let other = sev(Pareto::new(t2, alpha2).unwrap());
+            let mixture = Mixture::from_dists(vec![(w, pareto), (1.0 - w, other)]).unwrap();
+            let d = Dist::from(mixture);
+            let (skewness, kurtosis) = from_raw(raw);
+            let (got, got4) = (d.skewness(), d.excess_kurtosis());
+            assert!(close(got, skewness, 1e-7), "mixture {case}: {got}");
+            assert!(close(got4, kurtosis, 1e-7), "mixture {case}: {got4}");
+        }
+    }
+
+    #[test]
+    fn a_small_probability_below_the_base_is_not_left_out() {
+        // An exponential with mean 5 in the window (1000, 1010]: with no
+        // memory, Y = X - 1000 is the exponential cut at 10, whose moments
+        // are θ^k γ(k + 1, 2) / (1 - exp(-2)). One policy in 10^10 or in
+        // 10^12 has a limit of 1, so the loss is 1 with that probability w:
+        // about the mean m = w + (1 - w) m_b the central moments are
+        // w (1 - m)^k + (1 - w) E[(X_b - m)^k], and the base's are its own
+        // central moments c_i moved by d = m_b - m. The point 999 below the
+        // base moves the kurtosis by w 999⁴ / σ⁴, 2 and 0.02 here, so the
+        // lower end of the base, which `quantile(0)` reports, is not the
+        // lower end of the loss: the statistic is right or it is NaN.
+        let theta = 5.0_f64;
+        let y =
+            [1, 2, 3, 4].map(|k| theta.powi(k) * lower_gamma(k + 1, 2.0) / -(-2.0_f64).exp_m1());
+        let c2 = y[1] - y[0] * y[0];
+        let c3 = y[2] - 3.0 * y[0] * y[1] + 2.0 * y[0].powi(3);
+        let c4 = y[3] - 4.0 * y[0] * y[2] + 6.0 * y[0] * y[0] * y[1] - 3.0 * y[0].powi(4);
+        for w in [1e-10, 1e-12] {
+            let base_mean = 1000.0 + y[0];
+            let mean = w + (1.0 - w) * base_mean;
+            let (low, d) = (1.0 - mean, base_mean - mean);
+            let mu2 = w * low * low + (1.0 - w) * (c2 + d * d);
+            let mu3 = w * low.powi(3) + (1.0 - w) * (c3 + 3.0 * c2 * d + d.powi(3));
+            let mu4 =
+                w * low.powi(4) + (1.0 - w) * (c4 + 4.0 * c3 * d + 6.0 * c2 * d * d + d.powi(4));
+            let (skewness, kurtosis) = (mu3 / mu2.powf(1.5), mu4 / (mu2 * mu2) - 3.0);
+            let base = Truncated::new(sev(Exponential::new(theta).unwrap()), 1000.0, 1010.0);
+            let limits = vec![1.0, f64::INFINITY];
+            let capped = PolicyLimits::new(sev(base.unwrap()), limits, vec![w, 1.0 - w]).unwrap();
+            assert_eq!(capped.quantile(0.0).unwrap(), 1000.0);
+            let d = Dist::from(capped);
+            let (got, got4) = (d.skewness(), d.excess_kurtosis());
+            assert!(
+                got.is_nan() || close(got, skewness, TOLERANCE),
+                "{w}: {got}"
+            );
+            assert!(
+                got4.is_nan() || close(got4, kurtosis, TOLERANCE),
+                "{w}: {got4} against {kurtosis}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_with_little_of_the_probability_above_its_lower_end_is_nan() {
+        // On a window the survival function is a difference of two of the
+        // inner severity's values, each right to about one part in 10^16 of
+        // S(lower), so it keeps fewer digits the less of S(lower) the window
+        // holds. A lognormal(7, 1.2) has a hazard rate of 6e-4 at 1000: a
+        // window 1e-5 wide holds 6e-9 of the probability above 1000 and
+        // leaves the moments about 1e-7, which the statistics of a nearly
+        // uniform loss multiply by 40 and by 200. A window 0.01 wide leaves
+        // 1e-10 and is given: nearly uniform, with a skewness near 0 and an
+        // excess kurtosis near -6/5.
+        let inner = sev(Lognormal::new(7.0, 1.2).unwrap());
+        let narrow = Dist::from(Truncated::new(inner.clone(), 1000.0, 1000.00001).unwrap());
+        assert!(narrow.skewness().is_nan() && narrow.excess_kurtosis().is_nan());
+        let wider = Dist::from(Truncated::new(inner, 1000.0, 1000.01).unwrap());
+        assert!(wider.skewness().abs() < 1e-4, "{}", wider.skewness());
+        assert!((wider.excess_kurtosis() + 1.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_window_from_below_a_pareto_threshold_keeps_the_closed_moments() {
+        // A Pareto from t cut at T, by the window (0, T]: the density is
+        // alpha t^alpha x^(-alpha - 1) / (1 - (t / T)^alpha) on (t, T], so
+        // E[X^k] = alpha t^k ((T / t)^(k - alpha) - 1) / ((k - alpha) (1 - (t / T)^alpha)).
+        let (t, top) = (100.0_f64, 150.0_f64);
+        for alpha in [10.5, 30.5, 140.5] {
+            let raw = [1, 2, 3, 4].map(|k| {
+                let kf = f64::from(k);
+                alpha * t.powi(k) * ((top / t).powf(kf - alpha) - 1.0)
+                    / ((kf - alpha) * (1.0 - (t / top).powf(alpha)))
+            });
+            let window = Truncated::new(sev(Pareto::new(t, alpha).unwrap()), 0.0, top).unwrap();
+            let third = window.third_moment().unwrap();
+            let fourth = window.fourth_moment().unwrap();
+            assert!((third / raw[2] - 1.0).abs() < 1e-11, "{alpha}: {third}");
+            assert!((fourth / raw[3] - 1.0).abs() < 1e-11, "{alpha}: {fourth}");
+            // The closed central moments lose about 2e-16 / cv^4 to the
+            // cancellation of the raw ones about zero: 3e-12 at alpha 10.5
+            // and 1e-7 at alpha 140.5, where the coefficient of variation is
+            // 0.7%.
+            let (skewness, kurtosis) = from_raw(raw);
+            let tolerance = if alpha < 20.0 { 1e-9 } else { 1e-6 };
+            let d = Dist::from(window);
+            let (got, got4) = (d.skewness(), d.excess_kurtosis());
+            assert!(
+                close(got, skewness, tolerance),
+                "{alpha}: {got} against {skewness}"
+            );
+            assert!(
+                close(got4, kurtosis, tolerance),
+                "{alpha}: {got4} against {kurtosis}"
+            );
+        }
     }
 }

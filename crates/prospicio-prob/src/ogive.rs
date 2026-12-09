@@ -208,6 +208,11 @@ impl Distribution for Ogive {
 }
 
 impl Severity for Ogive {
+    /// The band boundaries, where the slope of `F` changes.
+    fn breaks(&self) -> Vec<f64> {
+        self.x.clone()
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;

@@ -22,7 +22,7 @@ use crate::dist::{Dist, SeverityDist};
 use crate::distribution::Distribution;
 use crate::grouped_fit::minimize;
 use crate::severity_fit::Family;
-use crate::shape::{moment_noise, reliable, shape_statistics};
+use crate::shape::{TOLERANCE, moment_noise, reliable, shape_statistics};
 use crate::{Affine, Loglogistic, PolicyLimits, Truncated};
 
 /// A statistic of a distribution that a target fit can match.
@@ -309,6 +309,9 @@ struct Candidate<'a> {
     noise: f64,
     /// Whether `dist` is the member under wrappers.
     wrapped: bool,
+    /// The rounding error of the distribution function on the windows of
+    /// the wrappers ([`window_rounding`]); zero without a truncation.
+    window: f64,
     /// The skewness and the excess kurtosis, computed once: under a
     /// truncation or policy limits they cost two quadratures.
     shape: Cell<Option<(f64, f64)>>,
@@ -321,6 +324,7 @@ impl<'a> Candidate<'a> {
             dist,
             noise: moment_noise(inner),
             wrapped,
+            window: if wrapped { window_rounding(dist) } else { 0.0 },
             shape: Cell::new(None),
         }
     }
@@ -342,6 +346,12 @@ impl<'a> Candidate<'a> {
     /// A statistic of the distribution, NaN where it does not exist or
     /// where its rounding error may be above the tolerance.
     fn statistic(&self, statistic: Statistic) -> f64 {
+        // A window that holds too little of the member's probability keeps
+        // too few digits of its distribution function for any statistic: a
+        // variance sums a few integrals of it, each with that error.
+        if 10.0 * self.window > TOLERANCE {
+            return f64::NAN;
+        }
         let (dist, noise) = (self.dist, self.noise);
         let v = match statistic {
             Statistic::Mean => reliable(dist.mean(), noise),
@@ -377,6 +387,18 @@ impl<'a> Candidate<'a> {
             sum += t.weight * ((f - t.value) / t.value).powi(2);
         }
         sum
+    }
+}
+
+/// The largest rounding error of the distribution function on a window
+/// among the truncations in `dist`, a member of a family under wrappers
+/// ([`crate::Truncated`]'s `rounding`); zero when there is no truncation.
+fn window_rounding(dist: &Dist) -> f64 {
+    match dist {
+        Dist::Truncated(d) => d.rounding().max(window_rounding(d.inner().dist())),
+        Dist::Affine(d) => window_rounding(d.inner().dist()),
+        Dist::PolicyLimits(d) => window_rounding(d.base().dist()),
+        _ => 0.0,
     }
 }
 
@@ -524,6 +546,15 @@ pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) ->
 /// truncation or policy limits integrate the survival function at every
 /// candidate. A quantile target inside the atom of a policy limit does not
 /// move with the parameters and fixes nothing.
+///
+/// On a window the distribution function is a difference of two of the
+/// member's values, so a window that holds little of the probability on
+/// its side of the member's median keeps few digits. A candidate whose
+/// window keeps fewer than seven (it holds less than about `1e-8` of that
+/// probability) is not a fit, and the fit fails when every start is one,
+/// as a lognormal's are under a window of `1e-7` at 1000. The narrower the
+/// window, the more candidates the search spends on it: a window a
+/// thousandth as wide as its lower end takes seconds.
 ///
 /// The built starts take the targets as the family's own, which is rough
 /// under a wrapper. Under a truncation or policy limits the mean guess is
@@ -1307,8 +1338,14 @@ mod wrapped_tests {
         assert!(finite >= 14 && nan >= 6, "{finite} finite, {nan} NaN");
     }
 
+    /// `fit_targets` is `fit_targets_wrapped` with no wrappers, so this
+    /// shows that the two entries are one fit and that a fit with no
+    /// wrappers is the member itself. It does not show that the plain fit
+    /// is what it was before the wrappers: its own tests above do that, to
+    /// their tolerances (bits may differ between platforms' `exp` and `ln`, so
+    /// none are pinned here).
     #[test]
-    fn no_wrappers_is_the_plain_fit_bit_for_bit() {
+    fn no_wrappers_is_the_plain_fit() {
         let cases: [(Family, Vec<Target>); 3] = [
             (
                 Family::Lognormal,
@@ -1493,5 +1530,54 @@ mod wrapped_tests {
             }
             assert!(candidate.statistic(Statistic::Quantile(0.5)).is_finite());
         }
+    }
+
+    #[test]
+    fn a_narrow_window_is_fitted_or_refused() {
+        // A window a tenth as wide as its lower end. The search passes
+        // candidates under which the window holds very little of the
+        // probability (a lognormal with an sdlog in the millions fits the
+        // two targets to 1e-8), whose moments used to take a third of a
+        // second each: this fit took minutes.
+        let wrappers = [truncated(1000.0, 1100.0)];
+        let truth = [7.0, 1.2];
+        let dist = wrap(&Family::Lognormal.dist(&truth).unwrap(), &wrappers).unwrap();
+        let targets = [
+            Target::new(Statistic::Mean, dist.mean()),
+            Target::new(Statistic::Cv, dist.std_dev() / dist.mean()),
+        ];
+        let fit = fit_targets_wrapped(Family::Lognormal, &wrappers, &targets, None).unwrap();
+        for (got, want) in fit.parameters().iter().zip(truth) {
+            assert!(near(*got, want, 1e-5), "{got} against {want}");
+        }
+        assert!(fit.objective() < 1e-14, "{}", fit.objective());
+        // A candidate whose window keeps fewer than seven digits of the
+        // distribution function is no fit, whatever the statistic.
+        let flat = Family::Lognormal.dist(&[-2.485, 1e9]).unwrap();
+        let wrapped = wrap(&flat, &wrappers).unwrap();
+        let candidate = Candidate::new(&wrapped, &flat, true);
+        assert!(window_rounding(&wrapped) > 1e-7);
+        for statistic in [Statistic::Mean, Statistic::Cv, Statistic::Quantile(0.5)] {
+            assert!(candidate.statistic(statistic).is_nan(), "{statistic:?}");
+        }
+        // The window is found under limits and a scale too, and a window in
+        // a tail keeps its digits.
+        let under = [truncated(1000.0, 1100.0), capped(1050.0)];
+        assert!(window_rounding(&wrap(&flat, &under).unwrap()) > 1e-7);
+        let tail = wrap(
+            &Family::Lognormal.dist(&[0.0, 1.0]).unwrap(),
+            &[truncated(1e6, 2e6)],
+        );
+        assert!(window_rounding(&tail.unwrap()) < 1e-14);
+        // A window of 1e-7 at 1000 holds too little under every start: the
+        // fit is refused at once, where it used to search without an end.
+        let sliver = [truncated(1000.0, 1000.0000001)];
+        let targets = [
+            Target::new(Statistic::Mean, 100.0),
+            Target::new(Statistic::Cv, 1.0),
+        ];
+        let refused = fit_targets_wrapped(Family::Lognormal, &sliver, &targets, None);
+        let message = refused.unwrap_err().to_string();
+        assert!(message.contains("no lognormal start"), "{message}");
     }
 }

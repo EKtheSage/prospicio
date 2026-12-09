@@ -348,6 +348,11 @@ impl Distribution for PiecewisePareto {
 }
 
 impl Severity for PiecewisePareto {
+    /// The thresholds, where the index changes.
+    fn breaks(&self) -> Vec<f64> {
+        self.thresholds().to_vec()
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;

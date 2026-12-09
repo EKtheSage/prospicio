@@ -399,6 +399,10 @@ impl Severity for SeverityDist {
         each_severity!(self, d => d.layer_third_moment(limit, attachment))
     }
 
+    fn breaks(&self) -> Vec<f64> {
+        each_severity!(self, d => d.breaks())
+    }
+
     /// Through the trait object: `Grid` and `Gpd` have `tvar` methods of
     /// their own, which a call by method syntax would take in place of
     /// the trait's.

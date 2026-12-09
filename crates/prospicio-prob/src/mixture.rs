@@ -178,6 +178,15 @@ impl Distribution for Mixture {
 }
 
 impl Severity for Mixture {
+    /// Every component's points and ends: the mixture's survival function
+    /// bends where a component starts or stops.
+    fn breaks(&self) -> Vec<f64> {
+        self.components
+            .iter()
+            .flat_map(|c| crate::severity::breaks_and_ends(c.as_ref()))
+            .collect()
+    }
+
     /// `Σ w_i E[X_i^3]`; `None` if a component has no closed form.
     fn third_moment(&self) -> Option<f64> {
         self.weights

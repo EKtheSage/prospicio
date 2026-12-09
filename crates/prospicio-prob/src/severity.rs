@@ -58,7 +58,8 @@ pub trait Severity: Distribution {
     /// by adaptive Gauss–Legendre quadrature of the survival function
     /// (relative accuracy about `1e-10`), on panels that start at the scale
     /// of the loss above `a` and double, so that a finite limit far wider
-    /// than that scale keeps its accuracy. NaN in either argument gives NaN.
+    /// than that scale keeps its accuracy, piece by piece between the
+    /// points of [`Severity::breaks`]. NaN in either argument gives NaN.
     /// `limit = +inf` gives the unlimited layer, infinite when the third
     /// moment is; `layer_third_moment(u, 0)`
     /// is the limited third moment `E[min(X, u)^3]`.
@@ -117,6 +118,35 @@ pub trait Severity: Distribution {
     /// The excess kurtosis needs it ([`crate::Dist::excess_kurtosis`]).
     fn fourth_moment(&self) -> Option<f64> {
         None
+    }
+
+    /// The points inside the support at which the survival function jumps
+    /// or bends: the atoms at policy limits, the lower ends of a mixture's
+    /// later components, the thresholds of a piecewise Pareto. Empty for a
+    /// severity whose survival function is smooth between the ends of its
+    /// support, which is the default. The ends themselves (`quantile(0)`
+    /// and `quantile(1)`) need not be listed.
+    ///
+    /// The quadratures of the survival function split their range at these
+    /// points and at the ends ([`Severity::layer_third_moment`]), so that no
+    /// panel holds one: a rule that takes the integrand as smooth is wrong
+    /// across a jump by an amount it cannot see. A severity with a jump or
+    /// a bend that it does not list here (a [`crate::Custom`] one, a
+    /// discretized one under a wrapper) is integrated across it.
+    ///
+    /// ```
+    /// use prospicio_prob::{Dist, Pareto, PolicyLimits, Severity, SeverityDist};
+    ///
+    /// let x = SeverityDist::try_from(Dist::from(Pareto::new(100.0, 2.0).unwrap())).unwrap();
+    /// let capped = PolicyLimits::new(x, vec![1000.0, 5000.0], vec![3.0, 1.0]).unwrap();
+    /// // The two limits, and the Pareto's threshold, where its survival
+    /// // function leaves 1.
+    /// let mut points = capped.breaks();
+    /// points.sort_by(f64::total_cmp);
+    /// assert_eq!(points, [100.0, 1000.0, 5000.0]);
+    /// ```
+    fn breaks(&self) -> Vec<f64> {
+        Vec::new()
     }
 
     /// Tail value at risk at level `p` in `[0, 1)`, the mean of the worst
@@ -181,6 +211,10 @@ impl<T: Severity + ?Sized> Severity for Box<T> {
         (**self).layer_third_moment(limit, attachment)
     }
 
+    fn breaks(&self) -> Vec<f64> {
+        (**self).breaks()
+    }
+
     fn tvar(&self, p: f64) -> prospicio_core::Result<f64> {
         (**self).tvar(p)
     }
@@ -233,16 +267,27 @@ pub(crate) fn adaptive(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64, floor: f64) -> 
     go(&args, lo, hi, whole, floor.max(0.0), 0)
 }
 
+/// The points of [`Severity::breaks`] of `d` and the two ends of its
+/// support, those that are finite: where its survival function may jump or
+/// bend. A wrapper maps its inner severity's through its own transformation.
+pub(crate) fn breaks_and_ends<D: Severity + ?Sized>(d: &D) -> Vec<f64> {
+    let mut points = d.breaks();
+    points.extend([0.0, 1.0].into_iter().filter_map(|p| d.quantile(p).ok()));
+    points.retain(|x| x.is_finite());
+    points
+}
+
 /// `j ∫_0^w u^(j-1) S(a + u) du`, the `j`-th moment of the loss to the layer
 /// `w` xs `a` (`w` may be infinite), by quadrature of the survival function
 /// on panels that resolve every scale of the loss above `a`.
 ///
-/// A single panel far wider than the scale on which `S` falls places every
-/// node where `S` is zero, and returns zero. The panels here start at a
-/// fraction of the mean excess `stop_loss(a) / S(a)` (from `excess`, when
-/// finite) and of the distance to the quantiles at which `S` has fallen to
-/// `S(a) / 2^k`, and double from there ([`decaying`]).
-pub(crate) fn survival_moment<D: Distribution + ?Sized>(
+/// The range is split at the points where `S` jumps or bends
+/// ([`breaks_and_ends`]) and each piece is integrated on its own
+/// ([`survival_piece`]): a panel with such a point inside it can pass the
+/// test of its two halves against the whole while it is wrong (an atom just
+/// inside the end of a panel lies beyond its outermost nodes). A range
+/// without such a point is one piece.
+pub(crate) fn survival_moment<D: Severity + ?Sized>(
     d: &D,
     j: i32,
     a: f64,
@@ -255,7 +300,53 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
     if w <= 0.0 {
         return 0.0;
     }
-    let s_a = d.survival(a);
+    // In distance from `a`, strictly inside the range.
+    let mut points: Vec<f64> = breaks_and_ends(d)
+        .into_iter()
+        .filter(|&x| x > a)
+        .map(|x| x - a)
+        .filter(|&u| u > 0.0 && u < w)
+        .collect();
+    if points.is_empty() {
+        return survival_piece(d, j, a, 0.0, w, excess);
+    }
+    points.sort_by(f64::total_cmp);
+    points.dedup();
+    points.push(w);
+    let (mut total, mut from) = (0.0, 0.0);
+    for to in points {
+        // The mean excess is known at `a` alone; a later piece takes its
+        // scale from the quantiles above its start.
+        let excess = if from == 0.0 { excess } else { None };
+        let part = survival_piece(d, j, a, from, to - from, excess);
+        if !part.is_finite() {
+            return part;
+        }
+        total += part;
+        from = to;
+    }
+    total
+}
+
+/// `j ∫_from^(from + w) u^(j-1) S(a + u) du`, one piece of
+/// [`survival_moment`] (`w` may be infinite), on which `S` is smooth.
+///
+/// A single panel far wider than the scale on which `S` falls places every
+/// node where `S` is zero, and returns zero. The panels here start at a
+/// fraction of the mean excess over the start of the piece (`excess` over
+/// `S` there, when finite) and of the distance to the quantiles at which
+/// `S` has fallen to `2^-k` of its value at the start, and double from
+/// there ([`decaying`]).
+fn survival_piece<D: Distribution + ?Sized>(
+    d: &D,
+    j: i32,
+    a: f64,
+    from: f64,
+    w: f64,
+    excess: Option<f64>,
+) -> f64 {
+    let start = a + from;
+    let s_a = d.survival(start);
     if s_a.is_nan() {
         return f64::NAN;
     }
@@ -270,10 +361,10 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
         }
         if let Ok(q) = d.quantile(p)
             && q.is_finite()
-            && q > a
-            && q - a < w
+            && q > start
+            && q - start < w
         {
-            cuts.push(q - a);
+            cuts.push(q - start);
         }
     }
     let mean_excess = excess.map_or(f64::NAN, |e| e / s_a);
@@ -282,7 +373,7 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
         step = step.min(mean_excess);
     }
     if !step.is_finite() {
-        step = if w.is_finite() { w } else { a.max(1.0) };
+        step = if w.is_finite() { w } else { start.max(1.0) };
     }
     let jf = f64::from(j);
     if w == f64::INFINITY {
@@ -293,24 +384,24 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
         // and `decaying_faded` carries the octaves on from there.
         let floor = (s_a * 1e-250).max(f64::MIN_POSITIVE);
         let g = |u: f64| {
-            let s = d.survival(a + u);
+            let s = d.survival(start + u);
             if s <= floor {
                 0.0
             } else {
-                jf * u.powi(j - 1) * s
+                jf * (from + u).powi(j - 1) * s
             }
         };
         // Faded rather than cut off: `S` was already near the floor half
         // way back, as it is not where the support ends from a moderate `S`.
-        let faded = |u: f64| d.survival(a + 0.5 * u) <= floor * 1e50;
+        let faded = |u: f64| d.survival(start + 0.5 * u) <= floor * 1e50;
         return decaying_faded(&g, w, step / 4.0, &cuts, &faded);
     }
     let g = |u: f64| {
-        let s = d.survival(a + u);
+        let s = d.survival(start + u);
         if s == 0.0 {
             0.0
         } else {
-            jf * u.powi(j - 1) * s
+            jf * (from + u).powi(j - 1) * s
         }
     };
     decaying(&g, w, step / 4.0, &cuts)
@@ -358,7 +449,22 @@ pub(crate) fn narrow_layer<D: Severity + ?Sized>(d: &D, j: i32, limit: f64, a: f
 /// `cuts`. An infinite `extent` is followed until the panels stop
 /// contributing; an integral that keeps growing is infinite.
 pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f64]) -> f64 {
-    decaying_faded(g, extent, step, cuts, &|_| false)
+    decaying_with(g, extent, step, cuts, &|_| false, 0.0)
+}
+
+/// [`decaying`] for an integrand known to carry a rounding error of `noise`
+/// times its own size (a distribution function formed as a difference of
+/// two nearly equal values): the panels are not halved to resolve what is
+/// below that, which would take every panel to its depth limit and give
+/// nothing.
+pub(crate) fn decaying_noisy(
+    g: &dyn Fn(f64) -> f64,
+    extent: f64,
+    step: f64,
+    cuts: &[f64],
+    noise: f64,
+) -> f64 {
+    decaying_with(g, extent, step, cuts, &|_| false, noise)
 }
 
 /// [`decaying`], where on an infinite `extent` an integrand that has
@@ -372,6 +478,19 @@ pub(crate) fn decaying_faded(
     step: f64,
     cuts: &[f64],
     faded: &dyn Fn(f64) -> bool,
+) -> f64 {
+    decaying_with(g, extent, step, cuts, faded, 0.0)
+}
+
+/// [`decaying_faded`] with the integrand's relative rounding error `noise`
+/// ([`decaying_noisy`]; zero for an integrand right to its last digits).
+fn decaying_with(
+    g: &dyn Fn(f64) -> f64,
+    extent: f64,
+    step: f64,
+    cuts: &[f64],
+    faded: &dyn Fn(f64) -> bool,
+    noise: f64,
 ) -> f64 {
     if extent.is_nan() || step.is_nan() {
         return f64::NAN;
@@ -440,7 +559,7 @@ pub(crate) fn decaying_faded(
         // halve the panel to the depth limit.
         let coarse = prospicio_math::integrate::gauss_legendre(|x| Ok::<_, ()>(g(x)), lo, hi)
             .unwrap_or(f64::NAN);
-        let floor = 1e-13 * total.abs().max(coarse.abs());
+        let floor = noise.max(1e-13) * total.abs().max(coarse.abs());
         let part = adaptive(g, lo, hi, floor);
         if !part.is_finite() {
             return part;
@@ -634,5 +753,51 @@ mod tests {
         // Divergent integral returns +inf once octave boundaries overflow f64.
         let div = decaying(&|u| 1.0 / (1.0 + u).sqrt(), f64::INFINITY, 1.0, &[]);
         assert_eq!(div, f64::INFINITY);
+    }
+
+    #[test]
+    fn a_stated_rounding_error_bounds_the_work() {
+        // exp(-u) with an error of 1e-7 of its size that changes from point
+        // to point, as a distribution function formed by a difference has:
+        // ∫_0^10 is 1 - exp(-10). Told nothing, the panels are halved to
+        // their limits after an agreement the error does not allow; told
+        // the error, the same integral takes a small part of the work.
+        let calls = std::cell::Cell::new(0u64);
+        let g = |u: f64| {
+            calls.set(calls.get() + 1);
+            (-u).exp() * (1.0 + 1e-7 * (u * 1e9).sin())
+        };
+        let want = -(-10.0_f64).exp_m1();
+        let plain = decaying(&g, 10.0, 1.0, &[]);
+        let untold = calls.replace(0);
+        let noisy = super::decaying_noisy(&g, 10.0, 1.0, &[], 1e-7);
+        let told = calls.get();
+        assert!((plain / want - 1.0).abs() < 1e-6 && (noisy / want - 1.0).abs() < 1e-6);
+        assert!(told < 2000 && untold > 50 * told, "{told} against {untold}");
+        // A smooth integrand is integrated as before, to the last bit.
+        let smooth = |u: f64| (-u).exp();
+        let same = super::decaying_noisy(&smooth, 10.0, 1.0, &[], 0.0);
+        assert_eq!(same.to_bits(), decaying(&smooth, 10.0, 1.0, &[]).to_bits());
+    }
+
+    #[test]
+    fn the_moments_are_split_at_the_breaks() {
+        use crate::{Dist, Distribution, Pareto, PolicyLimits, Severity, SeverityDist};
+        // A Pareto from 100 with alpha 2 under limits of 150 and 300 by
+        // halves. E[min(X, L)^3] of the Pareto is
+        // 100³ (1 + 3 (L / 100 - 1)) = 3 100² L - 2 100³, so the third
+        // moment is 1e4 * 1.5 * (150 + 300) - 2e6 = 4.75e6. The integral
+        // from zero passes the threshold, where the survival function
+        // leaves 1, and the atom at 150.
+        let pareto = SeverityDist::try_from(Dist::from(Pareto::new(100.0, 2.0).unwrap()));
+        let capped = PolicyLimits::new(pareto.unwrap(), vec![150.0, 300.0], vec![1.0, 1.0]);
+        let capped = capped.unwrap();
+        let whole = super::survival_moment(&capped, 3, 0.0, 300.0, Some(capped.mean()));
+        assert!((whole / 4.75e6 - 1.0).abs() < 1e-13, "{whole}");
+        // The same through a box, which forwards the break points.
+        let boxed: Box<dyn Severity + Send + Sync> = Box::new(capped);
+        assert_eq!(boxed.breaks().len(), 3);
+        let again = super::survival_moment(&boxed, 3, 0.0, 300.0, Some(boxed.mean()));
+        assert_eq!(again.to_bits(), whole.to_bits());
     }
 }

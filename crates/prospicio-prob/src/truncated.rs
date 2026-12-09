@@ -156,6 +156,26 @@ impl Truncated {
         self.p
     }
 
+    /// A bound on the rounding error of the distribution function on the
+    /// window, as a probability: it is a difference of two of the inner
+    /// severity's values over `p`, each right to about one unit in its last
+    /// place (and to the smallest positive number, for a value that has
+    /// underflowed). The values are `F` when the window lies below the
+    /// inner median, `S` when it lies above it, and either across it. A
+    /// window that holds little of them keeps few digits: the moments by
+    /// quadrature stop at this error ([`Truncated::censored`]), and a fit to
+    /// target statistics takes a candidate past `1e-7` as no fit.
+    pub(crate) fn rounding(&self) -> f64 {
+        let terms = if self.s_upper >= 0.5 {
+            self.f_lower + self.p
+        } else if self.f_lower >= 0.5 {
+            self.s_lower
+        } else {
+            1.0
+        };
+        4.0 * (f64::EPSILON * terms + f64::from_bits(1)) / self.p
+    }
+
     /// `[a', b']`: `[a, b]` clamped to the window.
     fn clamp(&self, a: f64, b: f64) -> (f64, f64) {
         (
@@ -289,6 +309,13 @@ impl Severity for Truncated {
         self.layer_moments(limit, attachment).1
     }
 
+    /// The inner severity's points and ends that lie inside the window.
+    fn breaks(&self) -> Vec<f64> {
+        let mut points = crate::severity::breaks_and_ends(&self.inner);
+        points.retain(|&x| x > self.lower && x < self.upper);
+        points
+    }
+
     /// `E[X³]` of the loss in the window: the inner severity's on the
     /// window `(0, ∞)`, and otherwise from the moments of `X - lower`, the
     /// third by quadrature of this distribution's survival function.
@@ -419,9 +446,10 @@ impl Truncated {
                 .copied()
                 .filter(|&d| d > 0.0)
                 .fold(extent, f64::min);
-            let first = crate::severity::decaying(tail, extent, step / 4.0, &cuts);
+            let (step, noise) = (step / 4.0, self.rounding());
+            let first = crate::severity::decaying_noisy(tail, extent, step, &cuts, noise);
             let second =
-                crate::severity::decaying(&|d| 2.0 * d * tail(d), extent, step / 4.0, &cuts);
+                crate::severity::decaying_noisy(&|d| 2.0 * d * tail(d), extent, step, &cuts, noise);
             (first, second)
         };
         let lows: Vec<f64> = [2, 4, 8, 12, 16, 24, 32]
@@ -513,5 +541,41 @@ mod tests {
         assert!(Truncated::new(g.clone(), -1.0, 10.0).is_err());
         let p = sev(Pareto::new(100.0, 2.0).unwrap());
         assert!(Truncated::new(p, 0.0, 50.0).is_err());
+    }
+
+    #[test]
+    fn a_window_with_little_of_the_probability_keeps_what_its_rounding_allows() {
+        // A lognormal with a very large sdlog has a density proportional to
+        // 1 / x on a window far narrower than its spread (the exponent
+        // changes by 1e-8 or less across this one), so the loss in (a, b]
+        // has mean (b - a) / ln(b / a) and second moment
+        // (b² - a²) / (2 ln(b / a)). The window holds 4e-6 to 1e-9 of the
+        // probability, and the distribution function on it, a difference of
+        // two values near a half, keeps that many digits fewer: the moments
+        // are right to that, without the quadrature halving its panels to
+        // resolve the rounding.
+        let (a, b) = (1000.0_f64, 1100.0_f64);
+        let log = (b / a).ln();
+        let mean = (b - a) / log;
+        let sd = ((b * b - a * a) / (2.0 * log) - mean * mean).sqrt();
+        for sdlog in [1e4, 1e6, 3e7] {
+            let inner = sev(Lognormal::new(-2.485, sdlog).unwrap());
+            let t = Truncated::new(inner, a, b).unwrap();
+            let rounding = t.rounding();
+            assert!(rounding > 1e-11 && rounding < 1e-6, "{sdlog}: {rounding}");
+            assert!((t.mean() / mean - 1.0).abs() < 1e-9 + rounding, "{sdlog}");
+            let got = t.variance().sqrt();
+            assert!(
+                (got / sd - 1.0).abs() < 1e-8 + 10.0 * rounding,
+                "{sdlog}: {got}"
+            );
+        }
+        // A window in a tail keeps its digits however little it holds: the
+        // values subtracted are of the window's own size.
+        let tail = Truncated::new(sev(Lognormal::new(0.0, 1.0).unwrap()), 1e6, 2e6).unwrap();
+        assert!(tail.probability() < 1e-40 && tail.rounding() < 1e-14);
+        // Below the smallest normal number the values have lost digits.
+        let lost = Truncated::new(sev(Lognormal::new(8.054, 0.0275).unwrap()), a, b).unwrap();
+        assert!(lost.probability() < 1e-300 && lost.rounding() > 1e-7);
     }
 }

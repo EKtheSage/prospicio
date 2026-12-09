@@ -191,18 +191,35 @@ impl Severity for Affine {
         v
     }
 
-    /// `E[(sX + b)³] = s³ m₃ + 3 s² b m₂ + 3 s b² m₁ + b³`.
+    /// The inner severity's points and ends, scaled and shifted.
+    fn breaks(&self) -> Vec<f64> {
+        crate::severity::breaks_and_ends(&self.inner)
+            .into_iter()
+            .map(|x| self.scale * x + self.shift)
+            .collect()
+    }
+
+    /// `E[(sX + b)³] = s³ m₃ + 3 s² b m₂ + 3 s b² m₁ + b³`, infinite when
+    /// the inner third moment is (a zero shift would multiply an infinite
+    /// lower moment into a NaN).
     fn third_moment(&self) -> Option<f64> {
         let m3 = self.inner.third_moment()?;
+        if m3 == f64::INFINITY {
+            return Some(f64::INFINITY);
+        }
         let (s, b) = (self.scale, self.shift);
         let m1 = self.inner.mean();
         let m2 = self.inner.variance() + m1 * m1;
         Some(s.powi(3) * m3 + 3.0 * s * s * b * m2 + 3.0 * s * b * b * m1 + b.powi(3))
     }
 
-    /// `E[(sX + b)⁴] = s⁴ m₄ + 4 s³ b m₃ + 6 s² b² m₂ + 4 s b³ m₁ + b⁴`.
+    /// `E[(sX + b)⁴] = s⁴ m₄ + 4 s³ b m₃ + 6 s² b² m₂ + 4 s b³ m₁ + b⁴`,
+    /// infinite when the inner fourth moment is, as the third.
     fn fourth_moment(&self) -> Option<f64> {
         let m4 = self.inner.fourth_moment()?;
+        if m4 == f64::INFINITY {
+            return Some(f64::INFINITY);
+        }
         let m3 = self.inner.third_moment()?;
         let (s, b) = (self.scale, self.shift);
         let m1 = self.inner.mean();
@@ -293,6 +310,28 @@ mod tests {
         // An infinite variance stays infinite.
         let p = Affine::new(sev(Pareto::new(100.0, 1.5).unwrap()), 2.0, 5.0).unwrap();
         assert_eq!(p.layer_second_moment(f64::INFINITY, 0.0), f64::INFINITY);
+    }
+
+    #[test]
+    fn a_moment_that_diverges_is_infinite_whatever_the_shift() {
+        // With a zero shift the lower moments enter with a factor of zero,
+        // and zero times an infinite moment is NaN.
+        let infinite = Some(f64::INFINITY);
+        for shift in [0.0, 5.0] {
+            let scaled = |alpha: f64| {
+                Affine::new(sev(Pareto::new(100.0, alpha).unwrap()), 2.0, shift).unwrap()
+            };
+            // No variance, no third moment and no fourth moment in turn.
+            assert_eq!(scaled(1.5).third_moment(), infinite, "{shift}");
+            assert_eq!(scaled(1.5).fourth_moment(), infinite, "{shift}");
+            assert_eq!(scaled(2.5).third_moment(), infinite, "{shift}");
+            assert_eq!(scaled(2.5).fourth_moment(), infinite, "{shift}");
+            assert!(scaled(3.5).third_moment().unwrap().is_finite());
+            assert_eq!(scaled(3.5).fourth_moment(), infinite, "{shift}");
+        }
+        // E[(2 X)³] = 8 alpha t³ / (alpha - 3) with alpha 3.5 and t 100.
+        let y = Affine::new(sev(Pareto::new(100.0, 3.5).unwrap()), 2.0, 0.0).unwrap();
+        assert!((y.third_moment().unwrap() / 5.6e7 - 1.0).abs() < 1e-14);
     }
 
     #[test]

@@ -227,6 +227,14 @@ impl Severity for PolicyLimits {
             .sum()
     }
 
+    /// The finite limits, where the capped losses sit as atoms, and the
+    /// base severity's own points and ends.
+    fn breaks(&self) -> Vec<f64> {
+        let mut points = crate::severity::breaks_and_ends(&self.base);
+        points.extend(self.each().map(|(_, l)| l).filter(|l| l.is_finite()));
+        points
+    }
+
     /// The weighted sum of the base severity's layer third moments, as the
     /// first two: no quadrature runs across the atoms at the limits.
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
