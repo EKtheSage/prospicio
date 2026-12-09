@@ -54,6 +54,12 @@
 #'   deduction, `"total_deductions"`, `"nmbf"` or `"margin"`.
 #' @param percentiles,tvar_levels,sd_multiples,quantile,tvar The grid of
 #'   statistics, as [statistics()].
+#' @param var_excess_levels,tvar_excess_levels The levels, in percent, of
+#'   the excesses over the mean, as [statistics()]: a deal's
+#'   `"Percentile <q> - Mean"` or `"TVaR <q> - Mean"` is its reading at the
+#'   book's rank less its own mean, so the deals add up to the book's, and
+#'   under `tail = "lower"` it is the shortfall of the low tail below the
+#'   mean, a number at or below 0.
 #' @param tail `"upper"`, or `"lower"` to read low values as the risk, as
 #'   for a margin.
 #' @param rate The annual rate the NPV discounts at, to month 0.
@@ -227,10 +233,13 @@ book_summary <- function(book) {
 #' @export
 book_distribution <- function(book, item, percentiles, tvar_levels = double(),
                               sd_multiples = double(), quantile = "inverted_cdf",
-                              tvar = "exact", tail = "upper") {
+                              tvar = "exact", tail = "upper",
+                              var_excess_levels = double(), tvar_excess_levels = double()) {
   check_book(book)
   r <- rust_result(book$ptr$distribution(as.character(item), as.double(percentiles),
                                          as.double(tvar_levels), as.double(sd_multiples),
+                                         as.double(var_excess_levels),
+                                         as.double(tvar_excess_levels),
                                          quantile, tvar, tail))
   shape <- function(v) matrix(v, nrow = length(r$co_names), dimnames = list(r$co_names, r$deals))
   list(total = stats::setNames(r$total, r$names), contribution = shape(r$contribution),

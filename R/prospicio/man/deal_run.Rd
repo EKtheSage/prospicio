@@ -70,7 +70,9 @@ book_distribution(
   sd_multiples = double(),
   quantile = "inverted_cdf",
   tvar = "exact",
-  tail = "upper"
+  tail = "upper",
+  var_excess_levels = double(),
+  tvar_excess_levels = double()
 )
 
 book_cashflows(
@@ -141,6 +143,13 @@ statistics, as \code{\link[=statistics]{statistics()}}.}
 
 \item{tail}{\code{"upper"}, or \code{"lower"} to read low values as the risk, as
 for a margin.}
+
+\item{var_excess_levels, tvar_excess_levels}{The levels, in percent, of
+the excesses over the mean, as \code{\link[=statistics]{statistics()}}: a deal's
+\code{"Percentile <q> - Mean"} or \code{"TVaR <q> - Mean"} is its reading at the
+book's rank less its own mean, so the deals add up to the book's, and
+under \code{tail = "lower"} it is the shortfall of the low tail below the
+mean, a number at or below 0.}
 
 \item{rate}{The annual rate the NPV discounts at, to month 0.}
 

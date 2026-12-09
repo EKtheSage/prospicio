@@ -21,6 +21,40 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
 ## What exists
 
 - `prospicio_prob::risk::{var_sorted, tvar_sorted}`.
+- The excess of a quantile and of a TVaR over the mean (#1343), the
+  capital measure "the 99.5th percentile less the expected loss".
+  `Empirical::var_excess(p)` is `var(p) - mean` and `tvar_excess(p)` is
+  `tvar(p) - mean`, with `var_excess_with` and `tvar_excess_with` under a
+  `QuantileMethod` or a `TvarMethod`; each fails as the measure it is built
+  on does. The word is the one `TailRow::excess` already uses for a
+  quantile less the mean. On a `PredictiveDistribution` they read the
+  total, as `var` and `tvar` do. `StatisticsGrid::var_excess_levels` and
+  `tvar_excess_levels` (levels in percent, none by default, and not
+  required to be among the percentiles or the TVaR levels) add the cells
+  `"Percentile <q> - Mean"` after the percentiles and `"TVaR <q> - Mean"`
+  after the TVaRs, before mean ± k SD, with `<q>` written as the other
+  cells write it. A grid without them gives the table it gave, name for
+  name and bit for bit. One rule holds on every path that computes the
+  cells: an excess cell is that table's reading of the measure less that
+  table's `"Mean"`. So `of` and the bootstrap (`bootstrap_se`, each
+  resample's own quantile less its own mean) read the grid's quantile and
+  TVaR methods less the mean of the draws, equal to the `Empirical`
+  methods; `co_statistics` reads the item at the driver's rank less the
+  item at the driver's mean (its `"Mean"`), since its cells are selections
+  by rank and not the grid's methods; and the book's distribution
+  (`time-value.md`, decisions 26 and 27) reads each deal less the deal's
+  own mean and turns the cell back with the others on the lower tail. Not
+  built: a variant of `LevelMeasure`, an allocation by these measures and
+  closed forms on `Distribution`, where a caller has `quantile(p) -
+  mean()`. Python `Sampled.var_excess(p, method)` and `tvar_excess(p,
+  method)`, the same without `method` on `PredictiveDistribution`, and
+  the keywords `var_excess_levels` and `tvar_excess_levels` of
+  `statistics`, `co_statistics`, `bootstrap_se` and
+  `DealBook.distribution`. R `var_excess()` and `tvar_excess()`, generics
+  with methods for a `sampled` and a `predictive_distribution`, and the
+  same two arguments, last so that calls by position still work, on
+  `statistics()`, `co_statistics()`, `bootstrap_se()` and
+  `book_distribution()`.
 - `prospicio_prob::Distortion`: `Tvar(p)`, `Wang(λ)`, `ProportionalHazard(ρ)`,
   `DualPower(β)`, `Exponential(k)`, and the families of Mildenhall and
   Major (*Pricing Insurance Risk*, 2022) and CAS Monograph 15: `Ccoc(r)`

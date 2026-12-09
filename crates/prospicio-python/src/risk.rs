@@ -784,6 +784,22 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
         .ok_or_else(|| crate::unknown_name("TVaR method", name, TvarMethod::NAMES))
 }
 
+/// `grid` with the levels of its excesses over the mean, each left as it is
+/// (none) when not given.
+pub(crate) fn excess_levels(
+    mut grid: StatisticsGrid,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
+) -> PyResult<StatisticsGrid> {
+    if let Some(levels) = var_excess_levels {
+        grid = grid.var_excess_levels(levels).map_err(to_py)?;
+    }
+    if let Some(levels) = tvar_excess_levels {
+        grid = grid.tvar_excess_levels(levels).map_err(to_py)?;
+    }
+    Ok(grid)
+}
+
 /// A results table's statistics in one call, under stated conventions.
 ///
 /// Every table has ``"Mean"``, ``"SD"`` (population, dividing by ``n``),
@@ -792,6 +808,14 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
 /// each percentile, ``"TVaR <q>"`` for each TVaR level and ``"Mean + <k>
 /// SD"``, ``"Mean - <k> SD"`` for each multiple, with levels in percent as
 /// given, so the names are stable keys to join on.
+///
+/// The excess of a percentile or of a TVaR over the mean (the 99.5th
+/// percentile less the expected loss, say) is a cell too:
+/// ``"Percentile <q> - Mean"`` for each of ``var_excess_levels``, after the
+/// percentiles, and ``"TVaR <q> - Mean"`` for each of
+/// ``tvar_excess_levels``, after the TVaRs, read under ``quantile`` and
+/// ``tvar`` as ``Sampled.var_excess`` and ``Sampled.tvar_excess`` read
+/// them.
 ///
 /// Parameters
 /// ----------
@@ -803,6 +827,12 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
 ///     In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
 /// sd_multiples : list of float, optional
 ///     By default 1, 2 and 3.
+/// var_excess_levels : list of float, optional
+///     The levels, in percent, of the percentiles reported less the mean;
+///     none by default. They need not be among ``percentiles``.
+/// tvar_excess_levels : list of float, optional
+///     The levels, in percent, of the TVaRs reported less the mean; none
+///     by default. They need not be among ``tvar_levels``.
 /// quantile : str
 ///     ``"inverted_cdf"`` (the default, ``Sampled.var``'s), ``"linear"``
 ///     (numpy's default, R ``type = 7``) or ``"kth_largest"`` (the ``k``-th
@@ -833,14 +863,21 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
 /// ...                 quantile="linear", tvar="linear")
 /// >>> st["Percentile 50"], st["TVaR 50"]
 /// (2.5, 3.25)
+/// >>> st = statistics([1.0, 2.0, 3.0, 10.0], [75], tvar_levels=[50],
+/// ...                 var_excess_levels=[75], tvar_excess_levels=[50])
+/// >>> st["Mean"], st["Percentile 75 - Mean"], st["TVaR 50 - Mean"]
+/// (4.0, -1.0, 2.5)
 #[pyfunction]
-#[pyo3(signature = (dist, percentiles, *, tvar_levels = None, sd_multiples = None, quantile = "inverted_cdf", tvar = "exact"))]
+#[pyo3(signature = (dist, percentiles, *, tvar_levels = None, sd_multiples = None, var_excess_levels = None, tvar_excess_levels = None, quantile = "inverted_cdf", tvar = "exact"))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn statistics<'py>(
     py: Python<'py>,
     dist: &Bound<'py, PyAny>,
     percentiles: Vec<f64>,
     tvar_levels: Option<Vec<f64>>,
     sd_multiples: Option<Vec<f64>>,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
     quantile: &str,
     tvar: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -854,6 +891,7 @@ pub(crate) fn statistics<'py>(
     if let Some(k) = sd_multiples {
         grid = grid.sd_multiples(k).map_err(to_py)?;
     }
+    grid = excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
     let out = PyDict::new(py);
     if let Ok(pd) = dist.extract::<PyRef<'_, PyPredictiveDistribution>>() {
         let inner = &pd.inner;
@@ -889,7 +927,10 @@ pub(crate) fn statistics<'py>(
 /// ``"Mean"`` is the item on the first ``o[i]`` whose driver is at or above
 /// the driver's mean, ``"Percentile <q>"`` the item on ``o[i]`` with ``i``
 /// from ``h`` by ``rule``, and ``"TVaR <q>"`` the item's mean over
-/// ``o[ceil(h):]`` whatever the rule.
+/// ``o[ceil(h):]`` whatever the rule. ``"Percentile <q> - Mean"`` and
+/// ``"TVaR <q> - Mean"`` (``var_excess_levels`` and ``tvar_excess_levels``)
+/// are those readings less this table's ``"Mean"``, the item at the
+/// driver's mean and not the item's own mean.
 ///
 /// Parameters
 /// ----------
@@ -902,6 +943,9 @@ pub(crate) fn statistics<'py>(
 ///     In percent, in ``[0, 100]``.
 /// tvar_levels : list of float, optional
 ///     In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
+/// var_excess_levels, tvar_excess_levels : list of float, optional
+///     The levels, in percent, of the percentiles and of the TVaRs
+///     reported less the table's mean; none by default.
 /// rule : str
 ///     ``"round_half_even"`` (the default: halves to the even index, as
 ///     Python's and numpy's ``round``), ``"floor"`` or ``"ceil"``.
@@ -927,14 +971,21 @@ pub(crate) fn statistics<'py>(
 /// ...                    tvar_levels=[62.5])
 /// >>> co["margin"]["Percentile 62.5"], round(co["margin"]["TVaR 62.5"], 12)
 /// (0.2, 0.05)
+/// >>> co = co_statistics({"margin": [0.3, 0.0, 0.4, 0.2, 0.1]}, ulr, [],
+/// ...                    tvar_levels=[], var_excess_levels=[100])
+/// >>> co["margin"]
+/// {'Mean': 0.2, 'Percentile 100 - Mean': -0.2}
 #[pyfunction]
-#[pyo3(signature = (items, driver, percentiles, *, tvar_levels = None, rule = "round_half_even"))]
+#[pyo3(signature = (items, driver, percentiles, *, tvar_levels = None, var_excess_levels = None, tvar_excess_levels = None, rule = "round_half_even"))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn co_statistics<'py>(
     py: Python<'py>,
     items: &Bound<'py, PyAny>,
     driver: &Bound<'py, PyAny>,
     percentiles: Vec<f64>,
     tvar_levels: Option<Vec<f64>>,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
     rule: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
     use prospicio_prob::statistics::IndexRule;
@@ -952,6 +1003,7 @@ pub(crate) fn co_statistics<'py>(
     if let Some(levels) = tvar_levels {
         grid = grid.tvar_levels(levels).map_err(to_py)?;
     }
+    let grid = excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
     let out = PyDict::new(py);
     if let Ok(pd) = items.extract::<PyRef<'_, PyPredictiveDistribution>>() {
         let inner = &pd.inner;
@@ -1048,7 +1100,7 @@ pub(crate) fn co_statistics<'py>(
 ///     The fixed part of each column: a list for a list, a dict with the
 ///     same keys for a dict, a predictive distribution with the same
 ///     components for one.
-/// tvar_levels, sd_multiples, quantile, tvar
+/// tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar
 ///     As for ``statistics``.
 ///
 /// Returns
@@ -1072,7 +1124,7 @@ pub(crate) fn co_statistics<'py>(
 /// >>> 7 < se["Mean"] < 11
 /// True
 #[pyfunction]
-#[pyo3(signature = (dist, percentiles, *, replicates = 200, seed = 0, hold_fixed = None, tvar_levels = None, sd_multiples = None, quantile = "inverted_cdf", tvar = "exact"))]
+#[pyo3(signature = (dist, percentiles, *, replicates = 200, seed = 0, hold_fixed = None, tvar_levels = None, sd_multiples = None, var_excess_levels = None, tvar_excess_levels = None, quantile = "inverted_cdf", tvar = "exact"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bootstrap_se<'py>(
     py: Python<'py>,
@@ -1083,6 +1135,8 @@ pub(crate) fn bootstrap_se<'py>(
     hold_fixed: Option<&Bound<'py, PyAny>>,
     tvar_levels: Option<Vec<f64>>,
     sd_multiples: Option<Vec<f64>>,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
     quantile: &str,
     tvar: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -1096,6 +1150,7 @@ pub(crate) fn bootstrap_se<'py>(
     if let Some(k) = sd_multiples {
         grid = grid.sd_multiples(k).map_err(to_py)?;
     }
+    grid = excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
     let out = PyDict::new(py);
     if let Ok(pd) = dist.extract::<PyRef<'_, PyPredictiveDistribution>>() {
         let fixed = hold_fixed

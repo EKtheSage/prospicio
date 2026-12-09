@@ -73,7 +73,7 @@ booster_base_score_rust <- function(link_name, y, w, offset) rust_native_result(
 
 bootstrap_rows_rust <- function(n, seed, stream) rust_native_result(.Call(wrap__bootstrap_rows_rust, n, seed, stream))
 
-bootstrap_se_rust <- function(columns, k, fixed, percentiles, tvar_levels, sd_multiples, quantile, tvar, replicates, seed) rust_native_result(.Call(wrap__bootstrap_se_rust, columns, k, fixed, percentiles, tvar_levels, sd_multiples, quantile, tvar, replicates, seed))
+bootstrap_se_rust <- function(columns, k, fixed, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, replicates, seed) rust_native_result(.Call(wrap__bootstrap_se_rust, columns, k, fixed, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, replicates, seed))
 
 buhlmann_straub_rust <- function(ratios, weights, nrow, ncol, estimator, tol, max_iter) rust_native_result(.Call(wrap__buhlmann_straub_rust, ratios, weights, nrow, ncol, estimator, tol, max_iter))
 
@@ -111,7 +111,7 @@ clash_aggregate_rust <- function(counts, frequency, a, b, points_a, points_b) ru
 
 clash_rust <- function(counts) rust_native_result(.Call(wrap__clash_rust, counts))
 
-co_statistics_rust <- function(driver, items, percentiles, tvar_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, rule))
+co_statistics_rust <- function(driver, items, percentiles, tvar_levels, var_excess_levels, tvar_excess_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, var_excess_levels, tvar_excess_levels, rule))
 
 completed_bayes_bf_normalised_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_bf_normalised_rust, fit, triangle, column, levels))
 
@@ -655,7 +655,7 @@ split_plan_modification_rust <- function(class_code, payroll, expected_loss_rate
 
 stacking_weights_rust <- function(lpd, k) rust_native_result(.Call(wrap__stacking_weights_rust, lpd, k))
 
-statistics_rust <- function(draws, percentiles, tvar_levels, sd_multiples, quantile, tvar) rust_native_result(.Call(wrap__statistics_rust, draws, percentiles, tvar_levels, sd_multiples, quantile, tvar))
+statistics_rust <- function(draws, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar) rust_native_result(.Call(wrap__statistics_rust, draws, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar))
 
 tabular_net_fit_design <- function(x, names, offset, weights, embed_factors, embed_dims, embed_references, head_names, head_families, head_links, head_powers, head_loss_weights, ys, head_weights, head_offsets, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience) rust_native_result(.Call(wrap__tabular_net_fit_design, x, names, offset, weights, embed_factors, embed_dims, embed_references, head_names, head_families, head_links, head_powers, head_loss_weights, ys, head_weights, head_offsets, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience))
 
@@ -1365,7 +1365,7 @@ Book$calendar <- function(start_year) rust_native_result(.Call(wrap__Book__calen
 
 Book$cashflows <- function(rate, lower, upper, points, bisections, newton_steps, extend) rust_native_result(.Call(wrap__Book__cashflows, self, rate, lower, upper, points, bisections, newton_steps, extend))
 
-Book$distribution <- function(item, percentiles, tvar_levels, sd_multiples, quantile, tvar, tail) rust_native_result(.Call(wrap__Book__distribution, self, item, percentiles, tvar_levels, sd_multiples, quantile, tvar, tail))
+Book$distribution <- function(item, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, tail) rust_native_result(.Call(wrap__Book__distribution, self, item, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, tail))
 
 Book$items <- function() .Call(wrap__Book__items, self)
 
@@ -4539,7 +4539,11 @@ PredictiveDistribution$total <- function() .Call(wrap__PredictiveDistribution__t
 
 PredictiveDistribution$tvar <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__tvar, self, p))
 
+PredictiveDistribution$tvar_excess <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__tvar_excess, self, p))
+
 PredictiveDistribution$var <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__var, self, p))
+
+PredictiveDistribution$var_excess <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__var_excess, self, p))
 
 PredictiveDistribution$variance <- function() .Call(wrap__PredictiveDistribution__variance, self)
 
@@ -4887,7 +4891,11 @@ Sampled$quantile <- function(p) rust_native_result(.Call(wrap__Sampled__quantile
 
 Sampled$tvar <- function(p, method) rust_native_result(.Call(wrap__Sampled__tvar, self, p, method))
 
+Sampled$tvar_excess <- function(p, method) rust_native_result(.Call(wrap__Sampled__tvar_excess, self, p, method))
+
 Sampled$var <- function(p, method) rust_native_result(.Call(wrap__Sampled__var, self, p, method))
+
+Sampled$var_excess <- function(p, method) rust_native_result(.Call(wrap__Sampled__var_excess, self, p, method))
 
 Sampled$variance <- function() .Call(wrap__Sampled__variance, self)
 

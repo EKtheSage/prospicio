@@ -272,11 +272,18 @@ frame).
     tail. The mean is the deal's own mean, not its value at the book's
     mean, so every contribution adds up to the book's. The marginal
     effect is the book's statistic less the book's without the deal, and
-    the marginal effects need not add up.
+    the marginal effects need not add up. An excess over the mean
+    (`"Percentile <q> - Mean"`, `"TVaR <q> - Mean"`, #1343) is the deal's
+    reading at the book's rank less the deal's own mean, so the excesses
+    add up to the book's too and each stays its cell less `"Mean"`.
 27. **The tail is a setting**: `Tail::Upper` reads high values as the
     risk (a loss), `Tail::Lower` low ones (a margin) by reading the
     item's negative and turning the values back, so `"TVaR 99"` of a
-    margin is the mean of its lowest 1%.
+    margin is the mean of its lowest 1%. An excess over the mean is
+    turned back with the two cells it is the difference of and keeps its
+    name: `"TVaR 99 - Mean"` of a margin is the mean of its lowest 1% less
+    its mean, a number at or below 0 and the negative of the excess read
+    on the item's negative (#1343).
 28. **A simulation's commission can come off the premium collected**
     (#609): under `PremiumFlow::deduct_commission`, off by default so
     every result stays as it was, the premium paid in is

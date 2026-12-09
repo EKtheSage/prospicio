@@ -1395,6 +1395,72 @@ impl PySampled {
             .map_err(to_py)
     }
 
+    /// The excess of the value at risk at level ``p`` over the mean,
+    /// ``var(p, method) - mean()``: a capital measure such as the 99.5th
+    /// percentile less the expected loss. It is negative when the quantile
+    /// is below the mean.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    /// method : str, default "inverted_cdf"
+    ///     As ``var``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import Sampled
+    /// >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+    /// >>> s.mean(), s.var(0.75), s.var_excess(0.75)
+    /// (4.0, 3.0, -1.0)
+    /// >>> s.var_excess(0.5, method="linear")
+    /// -1.5
+    #[pyo3(signature = (p, method = "inverted_cdf"))]
+    fn var_excess(&self, p: f64, method: &str) -> PyResult<f64> {
+        self.inner
+            .var_excess_with(p, crate::risk::quantile_method(method)?)
+            .map_err(to_py)
+    }
+
+    /// The excess of the tail value at risk at level ``p`` over the mean,
+    /// ``tvar(p, method) - mean()``.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    /// method : str, default "exact"
+    ///     As ``tvar``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import Sampled
+    /// >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+    /// >>> s.tvar(0.5), s.tvar_excess(0.5)
+    /// (6.5, 2.5)
+    #[pyo3(signature = (p, method = "exact"))]
+    fn tvar_excess(&self, p: f64, method: &str) -> PyResult<f64> {
+        self.inner
+            .tvar_excess_with(p, crate::risk::tvar_method(method)?)
+            .map_err(to_py)
+    }
+
     /// Window TVaR: the mean of the draws between the levels ``p_low`` and
     /// ``p_high``, a band of bad years such as the 98th to 99th
     /// percentiles. It equals ``((1 - p_low) tvar(p_low) - (1 - p_high)
@@ -2263,6 +2329,44 @@ impl PyPredictiveDistribution {
     ///     If ``p`` is outside ``[0, 1]``.
     fn tvar(&self, p: f64) -> PyResult<f64> {
         self.inner.tvar(p).map_err(to_py)
+    }
+
+    /// The excess of the total's value at risk at level ``p`` over its
+    /// mean, ``var(p) - mean()``.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]``.
+    fn var_excess(&self, p: f64) -> PyResult<f64> {
+        self.inner.var_excess(p).map_err(to_py)
+    }
+
+    /// The excess of the total's tail value at risk at level ``p`` over
+    /// its mean, ``tvar(p) - mean()``.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]``.
+    fn tvar_excess(&self, p: f64) -> PyResult<f64> {
+        self.inner.tvar_excess(p).map_err(to_py)
     }
 
     /// Where this result came from: model, parameters, seed, stream scheme,
