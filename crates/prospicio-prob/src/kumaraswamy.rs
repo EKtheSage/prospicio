@@ -378,12 +378,14 @@ impl Distribution for Kumaraswamy {
 
     /// `θ² b B(1 + 2/a, b)` less the square of the mean, or the square of
     /// the mean times `exp_m1` of `ln E[X²] - 2 ln E[X]` where that
-    /// difference cancels (`a` above 4 or `b` below a quarter).
+    /// difference cancels (`a` above 4 or `b` below a quarter). A logarithm
+    /// that is not finite (`2/a` overflows) is left to the difference,
+    /// which is NaN there.
     fn variance(&self) -> f64 {
         let m = self.mean();
         match ln_second_ratio(1.0 / self.a, self.b) {
-            Some(d) => m * m * d.exp_m1(),
-            None => self.raw_moment(2.0) - m * m,
+            Some(d) if d.is_finite() => m * m * d.exp_m1(),
+            _ => self.raw_moment(2.0) - m * m,
         }
     }
 
@@ -1077,5 +1079,9 @@ mod tests {
         let zeta3 = 1.202_056_903_159_594_2;
         close(squared_cv(1e9, 1e-12), 2.0 * zeta3 * 1e-30, 1e-7, "a = 1e9");
         assert!((tetragamma(1.0) / (-2.0 * zeta3) - 1.0).abs() < 1e-14);
+        // Where `2/a` overflows the logarithm is not finite, and the
+        // variance is not minus the square of the mean.
+        let v = Kumaraswamy::new(7e-309, 0.1, 1e300).unwrap().variance();
+        assert!(v.is_nan() || v.is_sign_positive(), "{v}");
     }
 }
