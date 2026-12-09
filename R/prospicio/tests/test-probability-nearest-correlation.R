@@ -60,6 +60,17 @@ mirrored <- nearest_correlation(t(skew))
 stopifnot(identical(mirrored$matrix, res$matrix))
 near_abs(mirrored$distance, res$distance, 1e-15)
 
+# A diagonal that is not 1 is set to 1. Setting it already gives a positive
+# definite matrix here, so the entry beside it stays. With -2 on the
+# diagonal both eigenvalues are below the floor for two sweeps, which must
+# not end the iteration.
+for (d in c(1.3, -2)) {
+  res <- nearest_correlation(matrix(c(d, 0.5, 0.5, d), 2))
+  stopifnot(res$converged)
+  near_abs(res$matrix, matrix(c(1, 0.5, 0.5, 1), 2), 1e-9)
+  near_abs(res$max_change, abs(d - 1), 1e-9)
+}
+
 # The sweep limit is reported and is not an error.
 res <- nearest_correlation(indefinite, max_iterations = 2)
 stopifnot(!res$converged, res$iterations == 2, all(diag(res$matrix) == 1))

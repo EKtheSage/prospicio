@@ -18,9 +18,10 @@ unit diagonal: the iteration starts from \code{(A + t(A)) / 2}.}
 \item{min_eigenvalue}{The floor on the eigenvalues of the result, in
 \verb{[0, 1)}.}
 
-\item{tolerance}{The iteration stops when the Frobenius norm of the
-change of its iterate over a sweep is at most this share of the
-iterate's norm.}
+\item{tolerance}{The iteration stops when the change of its
+unit-diagonal iterate over a sweep and that iterate's distance from the
+one with the eigenvalues raised are each at most this share of the
+iterate's Frobenius norm.}
 
 \item{max_iterations}{The most sweeps. Reaching it is not an error:
 \code{converged} is \code{FALSE} and the last iterate is returned.}

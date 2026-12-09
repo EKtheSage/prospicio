@@ -786,9 +786,10 @@ copula_from_json <- function(text) {
 #'   unit diagonal: the iteration starts from `(A + t(A)) / 2`.
 #' @param min_eigenvalue The floor on the eigenvalues of the result, in
 #'   `[0, 1)`.
-#' @param tolerance The iteration stops when the Frobenius norm of the
-#'   change of its iterate over a sweep is at most this share of the
-#'   iterate's norm.
+#' @param tolerance The iteration stops when the change of its
+#'   unit-diagonal iterate over a sweep and that iterate's distance from the
+#'   one with the eigenvalues raised are each at most this share of the
+#'   iterate's Frobenius norm.
 #' @param max_iterations The most sweeps. Reaching it is not an error:
 #'   `converged` is `FALSE` and the last iterate is returned.
 #' @returns A list with `matrix` (symmetric, a diagonal of exactly 1, with

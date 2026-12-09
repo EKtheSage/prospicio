@@ -123,9 +123,14 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   the same iteration converges to the nearest of them, which is positive
   definite: the default floor is `1e-8` (with a tolerance of `1e-10` and at
   most 1000 sweeps), and a floor must be below 1, where only the identity
-  is left. The iteration stops when the Frobenius norm of the change of
-  the unit-diagonal iterate over a sweep is at most the tolerance times
-  the iterate's norm; reaching the sweep limit is reported by
+  is left. The iteration stops when two Frobenius norms are each at most
+  the tolerance times the norm of the unit-diagonal iterate: its change
+  over a sweep, and its distance from the clipped iterate. The change
+  alone, the rule first written, returned the identity as converged for a
+  2 by 2 matrix with -2 on the diagonal and 0.5 beside it, where both
+  eigenvalues are below the floor for two sweeps and the unit-diagonal
+  iterate repeats itself; Higham's test has the distance too. Reaching the
+  sweep limit is reported by
   `converged()` and is not an error. The result is the last clipped
   iterate scaled to a unit diagonal, `x_ij / sqrt(x_ii x_jj)`, and not the
   unit-diagonal iterate: the scaling is a congruence, so the eigenvalues

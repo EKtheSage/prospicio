@@ -62,6 +62,17 @@ def test_an_array_that_is_not_symmetric_is_measured_as_it_was_given():
     assert near["iterations"] == 1
 
 
+def test_a_diagonal_that_is_not_one_is_set_to_one():
+    # Setting the diagonal to 1 already gives a positive definite matrix, so
+    # the entry beside it stays. With -2 on the diagonal both eigenvalues
+    # are below the floor for two sweeps, which must not end the iteration.
+    for diagonal in (1.3, -2.0):
+        near = nearest_correlation([[diagonal, 0.5], [0.5, diagonal]])
+        assert near["converged"]
+        assert np.abs(near["matrix"] - np.array([[1.0, 0.5], [0.5, 1.0]])).max() < 1e-9
+        assert near["max_change"] == pytest.approx(abs(diagonal - 1.0), abs=1e-9)
+
+
 def test_the_sweep_limit_is_reported_and_is_not_an_error():
     near = nearest_correlation(INDEFINITE, max_iterations=2)
     assert not near["converged"] and near["iterations"] == 2

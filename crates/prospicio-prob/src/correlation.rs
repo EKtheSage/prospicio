@@ -136,11 +136,15 @@ pub fn nearest_correlation(matrix: &[f64], dim: usize) -> Result<NearestCorrelat
 /// result is singular whenever the matrix given was not positive
 /// semi-definite, so a Cholesky factorisation refuses it. A small positive
 /// floor keeps the set convex, so the iteration still converges to the
-/// nearest matrix of the set, and its result is positive definite. A sweep
-/// is one pass of both projections, and the iteration stops when the
-/// Frobenius norm of the change of the unit-diagonal iterate over a sweep
-/// is at most `tolerance` times the iterate's norm, or after
-/// `max_iterations` sweeps, which is reported in
+/// nearest matrix of the set, and its result is positive definite.
+///
+/// A sweep is one pass of both projections. The iteration stops when two
+/// Frobenius norms are each at most `tolerance` times the norm of the
+/// unit-diagonal iterate: its change over the sweep, and its distance from
+/// the clipped iterate of the same sweep. Both are in Higham's test, and
+/// the second is needed: while every eigenvalue is below the floor the
+/// unit-diagonal iterate repeats itself, far from the answer. The iteration
+/// also stops after `max_iterations` sweeps, which is reported in
 /// [`converged`](NearestCorrelation::converged) and is not an error.
 ///
 /// The matrix need not be symmetric or have a unit diagonal: the iteration
@@ -287,18 +291,25 @@ pub fn nearest_correlation_with(
         for ((x, r), ds) in x.iter_mut().zip(&r).zip(&ds) {
             *x = r + ds;
         }
-        // The projection onto the unit diagonal, and its change over the
-        // sweep.
-        let (mut change, mut norm) = (0.0, 0.0);
+        // The projection onto the unit diagonal, its change over the sweep
+        // and its distance from the clipped iterate, which is all on the
+        // diagonal. The change alone does not tell: it is zero whenever the
+        // clipped iterate repeats its off-diagonal entries, as it does
+        // while every eigenvalue is below the floor. With both small, the
+        // correction has stopped moving too (it moves by their sum).
+        let (mut change, mut gap, mut norm) = (0.0, 0.0, 0.0);
         for i in 0..n {
             for j in 0..n {
-                let new = if i == j { 1.0 } else { x[i * n + j] };
+                let clipped = x[i * n + j];
+                let new = if i == j { 1.0 } else { clipped };
                 let old = std::mem::replace(&mut y[i * n + j], new);
                 change += (new - old) * (new - old);
+                gap += (new - clipped) * (new - clipped);
                 norm += new * new;
             }
         }
-        converged = norm.is_finite() && change.sqrt() <= tolerance * norm.sqrt();
+        let limit = tolerance * norm.sqrt();
+        converged = limit.is_finite() && change.sqrt() <= limit && gap.sqrt() <= limit;
     }
 
     // The clipped iterate has its eigenvalues at or above the floor and a
@@ -563,11 +574,26 @@ mod tests {
         assert!((near.max_change() - 0.3).abs() < 1e-9);
         assert!((near.distance() - (0.09_f64 + 0.04).sqrt()).abs() < 1e-9);
         assert!((near.min_eigenvalue_after() - 0.6).abs() < 1e-9);
+        // The same with a negative diagonal. Both eigenvalues are below
+        // the floor on the first two sweeps, which leave the unit-diagonal
+        // iterate at the identity twice: the iteration must not stop there.
+        let a = [-2.0, 0.5, 0.5, -2.0];
+        let near = nearest_correlation(&a, 2).unwrap();
+        assert!(near.converged());
+        assert_eq!(near.matrix()[0], 1.0);
+        assert!(
+            (near.matrix()[1] - 0.5).abs() < 1e-9,
+            "{}",
+            near.matrix()[1]
+        );
+        assert!((near.max_change() - 3.0).abs() < 1e-9);
+        assert!((near.min_eigenvalue_after() - 0.5).abs() < 1e-9);
         // Minus the identity, and the zero matrix under a floor of zero:
         // the nearest correlation matrix is the identity.
         let minus = [-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0];
         let near = nearest_correlation(&minus, 3).unwrap();
         assert!(near.converged());
+        assert_eq!(near.iterations(), 4);
         assert_eq!(near.matrix(), [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         assert_eq!(near.min_eigenvalue_before(), -1.0);
         assert_eq!(near.max_change(), 2.0);

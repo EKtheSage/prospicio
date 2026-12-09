@@ -2072,8 +2072,10 @@ pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>
 /// min_eigenvalue : float, default 1e-8
 ///     The floor on the eigenvalues of the result, in ``[0, 1)``.
 /// tolerance : float, default 1e-10
-///     The iteration stops when the Frobenius norm of the change of its
-///     iterate over a sweep is at most this share of the iterate's norm.
+///     The iteration stops when the change of its unit-diagonal iterate
+///     over a sweep and that iterate's distance from the one with the
+///     eigenvalues raised are each at most this share of the iterate's
+///     Frobenius norm.
 /// max_iterations : int, default 1000
 ///     The most sweeps. Reaching it is not an error: ``converged`` is
 ///     false and the last iterate is returned.
