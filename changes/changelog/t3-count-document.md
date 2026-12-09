@@ -9,5 +9,6 @@
   validated constructor. A document nests at most 127 levels of JSON, the
   depth the reader takes (a chain of 127 nested counts, the innermost
   included, or of 126 when the innermost is a mixed Poisson or empirical
-  count); `to_json` returns a `Result` and refuses a longer chain. Python `distributions.count_to_json` and
-  `count_from_json`, and a `Count` now pickles; the R binding is #1325 (#1316).
+  count); `to_json` returns a `Result` and refuses a longer chain. Python
+  `distributions.count_to_json` and `count_from_json`, and a `Count` now
+  pickles; the R binding is #1325 (#1316).
