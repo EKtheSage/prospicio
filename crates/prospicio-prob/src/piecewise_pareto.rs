@@ -467,6 +467,41 @@ mod tests {
     }
 
     #[test]
+    fn a_third_moment_is_split_at_the_thresholds() {
+        // E[min(X, L)³] = 3 ∫_0^L x² S(x) dx. Below the first threshold S
+        // is 1, which gives t_0³. On the piece from t_i, with index alpha_i
+        // and S(t_i) = s_i, S(x) = s_i (t_i / x)^alpha_i, so up to h the
+        // piece gives 3 s_i t_i^alpha_i (h^(3 - alpha_i) - t_i^(3 - alpha_i)) / (3 - alpha_i),
+        // and the last one, with an index above 3 and no limit,
+        // 3 s_i t_i³ / (alpha_i - 3). The index changes at each threshold,
+        // where the survival function bends, and the thresholds are what
+        // the quadrature and a wrapper over the piecewise Pareto split at.
+        let (t, alpha) = ([100.0_f64, 300.0, 1000.0], [1.5_f64, 0.8, 4.5]);
+        let pp = PiecewisePareto::new(t.to_vec(), alpha.to_vec()).unwrap();
+        assert_eq!(pp.breaks(), t);
+        let closed = |limit: f64| {
+            let (mut total, mut s) = (t[0].powi(3), 1.0);
+            for i in 0..3 {
+                let top = if i < 2 { t[i + 1] } else { f64::INFINITY };
+                let h = top.min(limit);
+                if h > t[i] && h.is_finite() {
+                    let power = 3.0 - alpha[i];
+                    let piece = (h.powf(power) - t[i].powf(power)) / power;
+                    total += 3.0 * s * t[i].powf(alpha[i]) * piece;
+                } else if h > t[i] {
+                    total += 3.0 * s * t[i].powi(3) / (alpha[i] - 3.0);
+                }
+                s *= (t[i] / top).powf(alpha[i]);
+            }
+            total
+        };
+        for limit in [250.0, 5000.0, f64::INFINITY] {
+            let (got, want) = (pp.layer_third_moment(limit, 0.0), closed(limit));
+            assert!(close(got, want, 1e-12), "{limit}: {got} against {want}");
+        }
+    }
+
+    #[test]
     fn survival_is_continuous_with_the_stated_alphas() {
         let pp = example();
         assert_eq!(pp.survival(999.0), 1.0);

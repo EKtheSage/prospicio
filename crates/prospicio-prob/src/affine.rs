@@ -339,6 +339,42 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_third_moment_is_split_at_the_inner_points_scaled_and_shifted() {
+        use crate::Mixture;
+        // Y = 2 X + 100 for X a Pareto from 100 with index 4.5 or one from
+        // 300 with index 5.5, by halves. The layer of Y above 2 d + 100
+        // pays 2 (X - d)+, so its third moment is 8 E[(X - d)+³]. For the
+        // first Pareto, whose threshold t is at or below d,
+        // E[(X - d)+³] = 6 t^alpha d^(3 - alpha) / ((alpha - 1) (alpha - 2) (alpha - 3)),
+        // from 3 ∫ (x - d)² (t / x)^alpha dx above d. The second lies above
+        // d altogether: E[(X - d)³] = m3 - 3 d m2 + 3 d² m1 - d³ with
+        // m_k = alpha t^k / (alpha - k). The survival function of Y bends
+        // at 2 * 300 + 100 = 700, inside the range of the integral: without
+        // that point the layer from the lower end, 300, was 6e-6 off.
+        let mixed = Mixture::from_dists(vec![
+            (0.5, sev(Pareto::new(100.0, 4.5).unwrap())),
+            (0.5, sev(Pareto::new(300.0, 5.5).unwrap())),
+        ]);
+        let y = Affine::new(sev(mixed.unwrap()), 2.0, 100.0).unwrap();
+        let mut points = y.breaks();
+        points.sort_by(f64::total_cmp);
+        points.dedup();
+        assert_eq!(points, [300.0, 700.0]);
+        let (t, a) = (100.0_f64, 4.5_f64);
+        for d in [100.0_f64, 120.0, 200.0] {
+            let low = 6.0 * t.powf(a) * d.powf(3.0 - a) / ((a - 1.0) * (a - 2.0) * (a - 3.0));
+            let m = |k: i32| 5.5 * 300.0_f64.powi(k) / (5.5 - f64::from(k));
+            let high = m(3) - 3.0 * d * m(2) + 3.0 * d * d * m(1) - d.powi(3);
+            let want = 8.0 * 0.5 * (low + high);
+            let got = y.layer_third_moment(f64::INFINITY, 2.0 * d + 100.0);
+            assert!(
+                (got / want - 1.0).abs() < 1e-12,
+                "{d}: {got} against {want}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_bad_parameters() {
         let g = sev(Gamma::new(2.0, 500.0).unwrap());
         assert!(Affine::new(g.clone(), 0.0, 1.0).is_err());
