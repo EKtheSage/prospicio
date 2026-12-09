@@ -15,7 +15,8 @@ target_fit(
   quantiles = NULL,
   weights = NULL,
   quantile_weights = NULL,
-  start = NULL
+  start = NULL,
+  wrappers = NULL
 )
 }
 \arguments{
@@ -41,10 +42,24 @@ each of \code{probs}.}
 
 \item{start}{Optional starting parameters in the family's order, tried
 before the starts built from the targets.}
+
+\item{wrappers}{Optional fixed wrappers, applied to the family in the
+order given: a list of named lists, each with \code{kind} and that kind's
+two terms. \code{list(kind = "truncated", lower = , upper = )} is the loss
+given \verb{lower < X <= upper}, as \code{\link[=truncated_distribution]{truncated_distribution()}} (\code{upper} may
+be \code{Inf}); \code{list(kind = "affine", scale = , shift = )} is
+\code{scale * X + shift}, as \code{\link[=affine_distribution]{affine_distribution()}};
+\code{list(kind = "policy_limits", limits = , weights = )} is \code{min(X, L)}
+with the limit drawn by weight, as \code{\link[=policy_limits_distribution]{policy_limits_distribution()}}.}
 }
 \value{
-A list with \code{family}, \code{distribution}, named \code{parameters},
-\code{objective} (the minimized sum), \code{converged}, \code{table} and \code{statistics}.
+A list with \code{family}, \code{distribution}, \code{inner}, \code{wrappers}, named
+\code{parameters}, \code{objective} (the minimized sum), \code{converged}, \code{table} and
+\code{statistics}. \code{distribution} is the fitted distribution, whose
+statistics the targets are: the fitted member of the family under the
+wrappers. \code{inner} is that member itself, whose \code{parameters} these are,
+and \code{wrappers} the wrappers as they went to the fit; with no wrappers
+\code{inner} is the same distribution and \code{wrappers} an empty list.
 \code{table} is a data frame with one row per target, in the order of the
 arguments and the quantiles by increasing probability: \code{statistic},
 \code{probability} (\code{NA} unless a quantile), \code{target}, \code{fitted},
@@ -78,12 +93,32 @@ read \code{objective} and \code{table}. \code{converged} says that the search st
 not that the targets are met: targets that no member of the family meets
 (a Lomax has a coefficient of variation above 1) end with a large
 objective, converged or not.
+
+With \code{wrappers} the family stands under a truncation to a window, a
+scale and a shift or policy limits, whose terms are given and stay as
+they are: the targets are then statistics of the wrapped loss (the mean
+and a percentile of losses above a deductible and capped at a limit,
+say) and the fit estimates the family's parameters inside the wrappers.
+Under a truncation or policy limits the skewness and the excess kurtosis
+are \code{\link[=skewness]{skewness()}} and \code{\link[=excess_kurtosis]{excess_kurtosis()}} of the wrapped loss, which
+integrate its survival function at every candidate. An invalid wrapper
+(a window that has no probability, weights that do not match the limits)
+is an error before any fitting. A candidate under which a truncation's
+window holds less than about 1e-8 of the probability on its side of the
+candidate's median keeps too few digits and is not a fit; the fit fails
+if every start is one, and the narrower the window, the longer the fit.
 }
 \examples{
 # A lognormal with mean 100 and coefficient of variation 1 has skewness 4.
 fit <- target_fit("lognormal", mean = 100, cv = 1)
 fit$statistics[["skewness"]]
 target_fit("weibull", probs = c(0.5, 0.99), quantiles = c(1000, 9000))$table
+# Losses capped at 250 with a mean of 100 after the cap: the exponential
+# before the cap has a larger mean.
+cap <- list(kind = "policy_limits", limits = 250, weights = 1)
+fit <- target_fit("exponential", mean = 100, wrappers = list(cap))
+mean(fit$distribution)
+mean(fit$inner)
 }
 \seealso{
 \code{\link[=grouped_fit]{grouped_fit()}} and \code{\link[=severity_fit]{severity_fit()}}, which fit to data.

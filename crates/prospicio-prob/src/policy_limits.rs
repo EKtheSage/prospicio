@@ -226,6 +226,50 @@ impl Severity for PolicyLimits {
             .map(|(w, l)| w * self.base.layer_second_moment(limit.min(l - a), a))
             .sum()
     }
+
+    /// The finite limits, where the capped losses sit as atoms, and the
+    /// base severity's own points and ends.
+    fn breaks(&self) -> Vec<f64> {
+        let mut points = crate::severity::breaks_and_ends(&self.base);
+        points.extend(self.each().map(|(_, l)| l).filter(|l| l.is_finite()));
+        points
+    }
+
+    fn survival_rounding(&self) -> f64 {
+        self.base.survival_rounding()
+    }
+
+    /// The weighted sum of the base severity's layer third moments, as the
+    /// first two: no quadrature runs across the atoms at the limits.
+    fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        let a = attachment.max(0.0);
+        self.each()
+            .filter(|&(_, l)| l > a)
+            .map(|(w, l)| w * self.base.layer_third_moment(limit.min(l - a), a))
+            .sum()
+    }
+
+    /// `Σ w_j E[min(X, L_j)³]`, from the base severity's limited third
+    /// moments ([`Severity::layer_third_moment`]): its closed form where it
+    /// has one, a quadrature of its survival function otherwise. Infinite
+    /// when an unlimited band's is.
+    fn third_moment(&self) -> Option<f64> {
+        Some(self.layer_third_moment(f64::INFINITY, 0.0))
+    }
+
+    /// `Σ w_j E[min(X, L_j)⁴]`, from the base severity's limited fourth
+    /// moments: its closed fourth moment under an infinite limit when it
+    /// has one, a quadrature of its survival function otherwise.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(
+            self.each()
+                .map(|(w, l)| w * crate::severity::limited_fourth(&self.base, l))
+                .sum(),
+        )
+    }
 }
 
 #[cfg(test)]

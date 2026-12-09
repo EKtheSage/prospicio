@@ -253,6 +253,8 @@ eventual_ruin_rust <- function(severity, rho, points, part, value, p) rust_nativ
 
 excess_credibility_weights_rust <- function(ages, layer_ldf, layer_cdf, ground_up_ldf, ground_up_tail, shifts, layer_tail, layer_triangle, column, counts, k, max_influence) rust_native_result(.Call(wrap__excess_credibility_weights_rust, ages, layer_ldf, layer_cdf, ground_up_ldf, ground_up_tail, shifts, layer_tail, layer_triangle, column, counts, k, max_influence))
 
+excess_kurtosis_rust <- function(dist) rust_native_result(.Call(wrap__excess_kurtosis_rust, dist))
+
 excess_layer_at_shift_rust <- function(severity, attachment, limit, shift) rust_native_result(.Call(wrap__excess_layer_at_shift_rust, severity, attachment, limit, shift))
 
 excess_layer_exposure_rust <- function(triangle, exposure, shares, name) rust_native_result(.Call(wrap__excess_layer_exposure_rust, triangle, exposure, shares, name))
@@ -641,6 +643,8 @@ simulate_from_means_rust <- function(family_name, theta, power, means, n_rows, d
 
 size_premium_rust <- function(expected_loss, loss_ratio) rust_native_result(.Call(wrap__size_premium_rust, expected_loss, loss_ratio))
 
+skewness_rust <- function(dist) rust_native_result(.Call(wrap__skewness_rust, dist))
+
 sobol_rust <- function(n, dim, scramble, seed) rust_native_result(.Call(wrap__sobol_rust, n, dim, scramble, seed))
 
 solvency2_probability_by_ratio_rust <- function(scr_ratio) rust_native_result(.Call(wrap__solvency2_probability_by_ratio_rust, scr_ratio))
@@ -661,7 +665,7 @@ tabular_net_fit_design <- function(x, names, offset, weights, embed_factors, emb
 
 target_encode_rust <- function(values, y, expected, exposure, trains, tests, k) rust_native_result(.Call(wrap__target_encode_rust, values, y, expected, exposure, trains, tests, k))
 
-target_fit_rust <- function(family, statistic, probability, target, weight, start) rust_native_result(.Call(wrap__target_fit_rust, family, statistic, probability, target, weight, start))
+target_fit_rust <- function(family, statistic, probability, target, weight, start, wrapper_kind, wrapper_first, wrapper_second) rust_native_result(.Call(wrap__target_fit_rust, family, statistic, probability, target, weight, start, wrapper_kind, wrapper_first, wrapper_second))
 
 threshold_diagnostics_rust <- function(draws, thresholds) .Call(wrap__threshold_diagnostics_rust, draws, thresholds)
 

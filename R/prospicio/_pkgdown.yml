@@ -98,6 +98,7 @@ reference:
       - cdf
       - variance
       - std_dev
+      - skewness
       - draws
       - severity
       - risk_measures

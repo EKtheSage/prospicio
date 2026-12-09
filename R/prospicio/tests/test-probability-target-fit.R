@@ -10,8 +10,8 @@ source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE)
 # skewness (w + 2) sqrt(w - 1) = 4 and the excess kurtosis
 # w^4 + 2 w^3 + 3 w^2 - 6 = 38.
 fit <- target_fit("lognormal", mean = 100, cv = 1)
-stopifnot(identical(names(fit), c("family", "distribution", "parameters", "objective",
-                                  "converged", "table", "statistics")),
+stopifnot(identical(names(fit), c("family", "distribution", "inner", "wrappers", "parameters",
+                                  "objective", "converged", "table", "statistics")),
           identical(fit$family, "lognormal"), S7::S7_inherits(fit$distribution, lognormal),
           identical(names(fit$parameters), c("meanlog", "sdlog")),
           identical(names(fit$statistics),
