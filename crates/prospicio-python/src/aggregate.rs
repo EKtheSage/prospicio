@@ -1938,9 +1938,11 @@ pub(crate) fn simulate_events(
 /// The result is what ``EventSet.with_aggregate_part`` takes, and what
 /// ``prospicio.pricing.paid_patterns_by_class`` turns into each
 /// simulation's paid pattern. Its provenance records each class's premium
-/// and loss ratio (``class:<name>``), the copula (``"independent"`` or its
-/// dimension), the random number seed and a hash of the classes; the
-/// copula's parameters are not in the record or the hash.
+/// and loss ratio (``class:<name>``), the copula (``"independent"``, or its
+/// JSON document as ``to_json`` gives it), the random number seed and a
+/// hash of the classes and the copula. A vine copula has no document: it
+/// is recorded as ``"dimension d"``, and its parameters are not in the
+/// record or the hash.
 ///
 /// Parameters
 /// ----------

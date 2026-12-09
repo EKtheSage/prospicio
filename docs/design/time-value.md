@@ -563,9 +563,30 @@ frame).
       pattern for a class the losses do not have is an error, as is a
       repeated name: a misspelt class is refused, not dropped. The class
       patterns pass the checks of any `PatternDraws` (finite,
-      non-decreasing, one length, one ultimate share), so the blend passes
-      them too, and patterns ending at 1 blend to one ending at exactly 1
-      (the total is summed in the order of the numerator).
+      non-decreasing, one length, one ultimate share), and their ends
+      are also within 1e-9 of each other, largest against smallest:
+      `PatternDraws::new` compares each end with the first pattern's
+      only, so it takes two ends 1.8e-9 apart, which simulations paid by
+      one of those classes each would carry into the result. With that
+      the blends pass the checks too: each month of a blend is held
+      between the smallest and the largest of the class patterns it
+      averages, so its end lies among the classes' ends, it never falls,
+      patterns ending at 1 blend to one ending at exactly 1, and a
+      simulation with one class's loss has that class's pattern to the
+      bit. The bound is needed because the rounded average can land one
+      unit in the last place outside (`w × p / w` is not always `p`):
+      with two class ends 1e-9 apart to the last bit, about 15,000 of
+      200,000 random cases tried were refused by `PatternDraws::new`
+      without it.
+    - *Only the ratios of the weights count*, of the class losses and of
+      the fallback weights: they are divided by the power of two at or
+      below the largest before they are added. Class losses of 1e308
+      each would otherwise give a total of infinity and a pattern of
+      zeros with no error. Dividing by a power of two is exact, so a
+      blend whose sums neither overflow nor underflow has the bits of
+      the formula as written wherever that lies between the class
+      patterns (dividing by the largest weight itself moved the last bit
+      of about half of 100,000 random blends tried).
     - *A simulation with no loss* has no pattern by the formula and pays
       nothing whatever its pattern, but the engine needs one: it takes the
       class patterns weighted by `fallback_weights`, one per pattern in
@@ -573,7 +594,14 @@ frame).
       negative and not all zero.
     - *A negative class loss is an error*: with a negative weight the
       blend could fall, which no paid pattern does. A negative column is
-      allowed while its class's total is not negative.
+      allowed while its class's total is not negative. A class whose
+      columns cancel has no loss, also when their sum in floating point
+      is not zero (0.3, -0.1 and -0.2 add to -2.8e-17): a class total
+      within `n ε` times the sum of its columns' sizes, `n` its number
+      of columns, is zero, on either side, so it is neither refused as
+      negative nor paid by that class's pattern alone. Columns of one
+      class whose sizes add to more than the largest number are refused
+      by class and simulation.
     - *The caller's `u[j]`* is simulation `j`'s total loss over the
       classes divided by the terms' premium, in the losses' simulation
       order. The result holds one pattern a simulation
@@ -685,5 +713,11 @@ Positive rescaling preserves IRR. The scan, range extension and bisection compar
   outstanding loss (funded and released every month, no interest, buffer
   or fee), to 1e-12; a blend never falls and patterns ending at 1 blend to
   exactly 1;
-  the patterns are matched by name; the errors. Python and R repeat the
-  hand calculation and the deal.
+  the patterns and the fallback weights are matched by name, not by the
+  losses' column order; losses and weights of 1e308 and of 5e-324 blend
+  by their ratios, with the formula's bits at an ordinary size; class
+  ends 1.8e-9 apart are refused by the classes' names and ends 0.8e-9
+  apart blend; with ends at the tolerance a simulation paid by one class
+  has that class's pattern to the bit; a class whose columns cancel to
+  rounding has no loss, and one below that is refused; the errors.
+  Python and R repeat the hand calculation and the deal.

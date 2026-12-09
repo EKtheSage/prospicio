@@ -273,9 +273,10 @@ simulate_events <- function(frequency, severity, n_sims, seed) {
 #' The result is what [with_aggregate_part()] takes, and what
 #' [paid_patterns_by_class()] turns into each simulation's paid pattern. Its
 #' [provenance()] records each class's premium and loss ratio
-#' (`class:<name>`), the copula (`"independent"` or its dimension), the
-#' random number seed and a hash of the classes; the copula's parameters are
-#' not in the record or the hash.
+#' (`class:<name>`), the copula (`"independent"`, or its JSON document as
+#' [copula_to_json()] gives it), the random number seed and a hash of the
+#' classes and the copula. A vine copula has no document: it is recorded as
+#' `"dimension d"`, and its parameters are not in the record or the hash.
 #'
 #' @param names The class names, not empty and all different.
 #' @param premiums One premium per class, finite and positive.

@@ -126,11 +126,13 @@ impl Copula for Independent {
 ///
 /// The provenance has the model `"attritional_losses"`, a parameter
 /// `class:<name>` for each class (its premium and its loss ratio's JSON
-/// document, or the family's name for a `Custom`), the parameter `copula`
-/// (`"independent"` or the copula's dimension), the random number seed and
-/// a hash of the same inputs. The copula enters the record and the hash by
-/// its dimension only, since a [`Copula`] does not describe itself: two
-/// runs that differ only in the copula's parameters have the same hash.
+/// document, or the family's name for a `Custom`), the parameter `copula`,
+/// the random number seed and a hash of the same inputs. The copula enters
+/// the record and the hash as `"independent"` or as its JSON document
+/// ([`Copula::document`]), which has its family and parameters. A copula
+/// without a document (a vine, a caller's own type) enters as
+/// `"dimension d"` only: two runs that differ only in such a copula's
+/// parameters have the same hash.
 ///
 /// Fails if there is no class, two classes share a name, or `copula` does
 /// not have one dimension per class.
@@ -182,7 +184,9 @@ pub fn attritional_losses(
 
     let copula_text = match copula {
         None => "independent".to_string(),
-        Some(c) => format!("dimension {}", c.dim()),
+        Some(c) => c
+            .document()
+            .unwrap_or_else(|| format!("dimension {}", c.dim())),
     };
     let mut hasher = InputHasher::new();
     hasher
@@ -227,7 +231,9 @@ pub fn attritional_losses(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prospicio_prob::copula::GaussianCopula;
+    use prospicio_prob::copula::{Archimedean, ArchimedeanCopula, GaussianCopula, StudentTCopula};
+    use prospicio_prob::copula_serial::AnyCopula;
+    use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
     use prospicio_prob::{Dist, Empirical, Gamma, Lognormal};
 
     fn ratio(mean: f64, cv: f64) -> SeverityDist {
@@ -345,11 +351,63 @@ mod tests {
         let identity =
             GaussianCopula::new(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], 3).unwrap();
         assert_ne!(hash(&classes, Some(&identity)), p.input_hash);
-        let with = attritional_losses(&classes, Some(&identity), 10, 9).unwrap();
-        assert_eq!(
-            with.provenance().parameters.last().unwrap(),
-            &("copula".to_string(), "dimension 3".to_string())
-        );
+        // A class's name is in the hash too.
+        let mut renamed = classes.clone();
+        renamed[1] = AttritionalClass::new("fire", 200.0, ratio(0.5, 0.3)).unwrap();
+        assert_ne!(hash(&renamed, None), p.input_hash);
+    }
+
+    /// A copula with no document: independent uniforms.
+    struct Unnamed(usize);
+
+    impl Copula for Unnamed {
+        fn dim(&self) -> usize {
+            self.0
+        }
+
+        fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
+            for x in u {
+                *x = rng.next_open01();
+            }
+        }
+    }
+
+    #[test]
+    fn the_copula_is_recorded_by_its_document() {
+        let classes = three();
+        let record = |copula: &dyn Copula| {
+            let pd = attritional_losses(&classes, Some(copula), 10, 9).unwrap();
+            let p = pd.provenance();
+            assert_eq!(p.parameters.last().unwrap().0, "copula");
+            (
+                p.parameters.last().unwrap().1.clone(),
+                p.input_hash.clone().unwrap(),
+            )
+        };
+        let gaussian = |r: f64| GaussianCopula::new(&[1.0, r, r, r, 1.0, r, r, r, 1.0], 3).unwrap();
+        // Two copulas of one family and dimension, with other draws: the
+        // record is each one's document and the hashes differ.
+        let (weak, strong) = (record(&gaussian(0.1)), record(&gaussian(0.9)));
+        assert_eq!(weak.0, gaussian(0.1).to_json());
+        assert_eq!(strong.0, gaussian(0.9).to_json());
+        assert_ne!(weak.1, strong.1);
+        // Another family with the same matrix hashes apart, and the enum
+        // over the copulas as the copula it holds.
+        let t = StudentTCopula::new(&[1.0, 0.1, 0.1, 0.1, 1.0, 0.1, 0.1, 0.1, 1.0], 3, 4.0);
+        assert_ne!(record(&t.unwrap()).1, weak.1);
+        assert_eq!(record(&AnyCopula::from(gaussian(0.1))), weak);
+        let clayton = ArchimedeanCopula::new(Archimedean::Clayton, 2.0, 3).unwrap();
+        assert_eq!(record(&clayton).0, clayton.to_json());
+        // A copula without a document is recorded by its dimension: a
+        // vine, and a caller's own.
+        let pair = |theta: f64| PairCopula::new(PairFamily::Gumbel, theta, 0).unwrap();
+        let vine = |theta: f64| {
+            let pairs = vec![vec![pair(theta), pair(2.0)], vec![pair(1.5)]];
+            VineCopula::new(VineKind::Drawable, vec![0, 1, 2], pairs).unwrap()
+        };
+        assert_eq!(record(&vine(2.0)).0, "dimension 3");
+        assert_eq!(record(&vine(2.0)), record(&vine(3.0)));
+        assert_eq!(record(&Unnamed(3)).0, "dimension 3");
     }
 
     #[test]
@@ -372,20 +430,39 @@ mod tests {
     fn a_custom_loss_ratio_is_named_by_its_family_and_keeps_its_thread() {
         // An exponential loss ratio with mean 0.6 given by its functions,
         // which must stay on the calling thread: the draws are those of
-        // the same functions allowed on any thread.
-        let custom = |parallel_safe: bool| {
-            let cdf: prospicio_prob::custom::Callback =
-                std::sync::Arc::new(|x: f64| Ok((1.0 - (-x / 0.6).exp()).max(0.0)));
-            let quantile: prospicio_prob::custom::Callback =
-                std::sync::Arc::new(|p: f64| Ok(-0.6 * (1.0 - p).ln()));
+        // the same functions allowed on any thread. Each call of a
+        // function notes the thread it runs on.
+        use std::sync::{Arc, Mutex};
+        use std::thread::{self, ThreadId};
+        let custom = |parallel_safe: bool, threads: &Arc<Mutex<Vec<ThreadId>>>| {
+            let note = |threads: &Arc<Mutex<Vec<ThreadId>>>| {
+                let threads = Arc::clone(threads);
+                move || threads.lock().unwrap().push(thread::current().id())
+            };
+            let (in_cdf, in_quantile) = (note(threads), note(threads));
+            let cdf: prospicio_prob::custom::Callback = Arc::new(move |x: f64| {
+                in_cdf();
+                Ok((1.0 - (-x / 0.6).exp()).max(0.0))
+            });
+            let quantile: prospicio_prob::custom::Callback = Arc::new(move |p: f64| {
+                in_quantile();
+                Ok(-0.6 * (1.0 - p).ln())
+            });
             let d = prospicio_prob::Custom::new("exponential", cdf, Some(quantile), parallel_safe);
             SeverityDist::try_from(Dist::from(d.unwrap())).unwrap()
         };
         let run = |parallel_safe: bool| {
-            let class = AttritionalClass::new("motor", 500.0, custom(parallel_safe)).unwrap();
-            attritional_losses(&[class], None, 2_000, 13).unwrap()
+            let threads = Arc::new(Mutex::new(Vec::new()));
+            let ratio = custom(parallel_safe, &threads);
+            let class = AttritionalClass::new("motor", 500.0, ratio).unwrap();
+            let pd = attritional_losses(&[class], None, 2_000, 13).unwrap();
+            let threads = threads.lock().unwrap().clone();
+            (pd, threads)
         };
-        let (serial, parallel) = (run(false), run(true));
+        let ((serial, threads), (parallel, _)) = (run(false), run(true));
+        // One call a simulation at least, every one on this thread.
+        assert!(threads.len() >= 2_000, "{}", threads.len());
+        assert!(threads.iter().all(|&t| t == thread::current().id()));
         assert_eq!(serial.draw_matrix(), parallel.draw_matrix());
         // Mean 500 × 0.6 = 300 and the same standard deviation: within
         // five standard errors, 5 × 300 / sqrt(2,000) = 33.5.

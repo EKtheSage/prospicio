@@ -35,13 +35,20 @@ stopifnot(p$model == "attritional_losses", p$seed == 1344,
           startsWith(p$parameters[["class:property"]], "premium 200, loss ratio {"),
           startsWith(p$parameters[["class:liability"]], "premium 300, loss ratio {"),
           grepl("\"family\":\"gamma\"", p$parameters[["class:liability"]], fixed = TRUE),
-          p$parameters[["copula"]] == "dimension 3")
+          # The copula is recorded by its document, the family and the factor.
+          p$parameters[["copula"]] == copula_to_json(copula))
 # Other premiums are other inputs; another random number seed is not.
 input_hash <- function(premiums, seed) {
   provenance(attritional_losses(classes, premiums, ratios(), 50, seed, copula = copula))$input_hash
 }
 stopifnot(input_hash(premiums, 1) == p$input_hash,
           input_hash(c(500, 200, 301), 1344) != p$input_hash)
+# Another correlation is another input.
+weaker <- correlation
+weaker[2, 3] <- weaker[3, 2] <- 0.1
+other <- attritional_losses(classes, premiums, ratios(), 50, 1344,
+                            copula = gaussian_copula(weaker))
+stopifnot(provenance(other)$input_hash != p$input_hash)
 
 # Without a copula the classes are independent. Each class's mean is its
 # premium times its expected loss ratio: 325, 100 and 210, within five

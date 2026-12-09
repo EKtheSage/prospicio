@@ -42,7 +42,8 @@ def test_three_classes_under_a_gaussian_copula_are_simulate_bit_for_bit():
     assert parameters["class:property"].startswith("premium 200, loss ratio {")
     assert parameters["class:liability"].startswith("premium 300, loss ratio {")
     assert '"family":"gamma"' in parameters["class:liability"]
-    assert parameters["copula"] == "dimension 3"
+    # The copula is recorded by its document, the family and the factor.
+    assert parameters["copula"] == copula.to_json()
 
     # Other premiums are other inputs; another random number seed is not.
     def input_hash(premiums, seed):
@@ -51,6 +52,10 @@ def test_three_classes_under_a_gaussian_copula_are_simulate_bit_for_bit():
 
     assert input_hash(PREMIUMS, 1) == p["input_hash"]
     assert input_hash([500.0, 200.0, 301.0], 1344) != p["input_hash"]
+    # Another correlation is another input.
+    weaker = GaussianCopula([[1.0, 0.5, 0.2], [0.5, 1.0, 0.1], [0.2, 0.1, 1.0]])
+    other = attritional_losses(NAMES, PREMIUMS, ratios(), 50, 1344, copula=weaker)
+    assert other.provenance()["input_hash"] != p["input_hash"]
 
 
 def test_without_a_copula_the_classes_are_independent_inverse_transforms():

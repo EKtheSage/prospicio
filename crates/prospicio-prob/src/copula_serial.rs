@@ -139,6 +139,10 @@ impl Copula for AnyCopula {
             Self::NestedArchimedean(c) => c.cdf(u),
         }
     }
+
+    fn document(&self) -> Option<String> {
+        self.to_json().ok()
+    }
 }
 
 impl AnyCopula {
@@ -515,6 +519,27 @@ mod tests {
             node = NestedNode::new(k as f64, vec![k - 1], vec![node]);
         }
         node
+    }
+
+    #[test]
+    fn the_trait_gives_each_copulas_document() {
+        // `Copula::document` (#1344) is `to_json` on the enum and on each
+        // type behind a `&dyn Copula`; a tree too deep to save has none.
+        for c in every() {
+            let text = c.to_json().unwrap();
+            assert_eq!(c.document().as_deref(), Some(text.as_str()));
+            let inner: &dyn Copula = match &c {
+                AnyCopula::Gaussian(x) => x,
+                AnyCopula::StudentT(x) => x,
+                AnyCopula::Archimedean(x) => x,
+                AnyCopula::NestedArchimedean(x) => x,
+            };
+            assert_eq!(inner.document(), Some(text));
+        }
+        let levels = MAX_TREE_LEVELS + 1;
+        let deep = NestedArchimedeanCopula::new(Archimedean::Gumbel, chain(levels)).unwrap();
+        assert_eq!(deep.document(), None);
+        assert_eq!(AnyCopula::from(deep).document(), None);
     }
 
     #[test]

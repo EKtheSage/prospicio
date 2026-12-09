@@ -94,7 +94,9 @@ fn three_classes_under_a_gaussian_copula_are_copula_simulate_bit_for_bit() {
     assert!(param("class:property").starts_with("premium 200, loss ratio {"));
     assert!(param("class:liability").starts_with("premium 300, loss ratio {"));
     assert!(param("class:liability").contains("\"family\":\"gamma\""));
-    assert_eq!(param("copula"), "dimension 3");
+    // The copula is recorded by its document, the family and the factor.
+    assert_eq!(param("copula"), correlation().to_json());
+    assert!(param("copula").contains("\"family\":\"gaussian\""));
 
     // Other premiums are other inputs: another hash. The same inputs on
     // another random number seed are the same inputs.
@@ -104,6 +106,11 @@ fn three_classes_under_a_gaussian_copula_are_copula_simulate_bit_for_bit() {
     };
     assert_eq!(hash(premiums, 1), p.input_hash.clone().unwrap());
     assert_ne!(hash([500.0, 200.0, 301.0], seed), hash(premiums, seed));
+    // Another correlation is another input, with other draws.
+    let weaker = GaussianCopula::new(&[1.0, 0.5, 0.2, 0.5, 1.0, 0.1, 0.2, 0.1, 1.0], 3).unwrap();
+    let other = attritional_losses(&classes(premiums), Some(&weaker), n_sims, seed).unwrap();
+    assert_ne!(other.provenance().input_hash, p.input_hash);
+    assert_ne!(other.draw_matrix(), pd.draw_matrix());
 }
 
 #[test]

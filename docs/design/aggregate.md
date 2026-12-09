@@ -1926,14 +1926,20 @@ Decisions:
   no document), the parameter `copula`, the random number seed and an
   input hash of the names, premiums, loss ratio documents and the copula
   entry. The hash does not take the random number seed or the number of
-  simulations, so the same classes hash equal across runs.
-- (e) *The copula is recorded by its dimension only* (`independent`, or
-  `dimension d`): the `Copula` trait has `dim`, `sample` and `cdf` and
-  nothing that names or describes a copula, and the helper takes any
-  `&dyn Copula`. Two runs that differ only in the copula's family or
-  parameters therefore share an input hash. Recording more needs a
-  describing method on the trait, which is a change to `prospicio-prob`
-  for its own item.
+  simulations, so the same classes hash equal across runs. A unit test
+  changes each input in turn, a name included, and sees another hash.
+- (e) *The copula is recorded by its document* (`independent` without
+  one): the helper takes any `&dyn Copula`, and the trait has a provided
+  method `Copula::document() -> Option<String>` for this record, which
+  the Gaussian, Student t, Archimedean and nested Archimedean copulas and
+  the enum over them (`copula_serial::AnyCopula`) answer with their JSON
+  document (`to_json`, `risk.md`), family and parameters. Two runs that
+  differ in the copula's family or parameters therefore have different
+  input hashes, as their draws differ. A copula without a document (a
+  vine, a nested tree too deep to save, a caller's own type) keeps the
+  default `None` and is recorded as `dimension d`: two such runs that
+  differ only in the copula's parameters still share a hash, and the
+  bindings' documentation says so for the vines.
 - (f) *The bindings take plain lists* (names, premiums, loss ratio
   distributions and an optional copula): Python
   `aggregate.attritional_losses` and R `attritional_losses()`, each
@@ -1948,15 +1954,21 @@ Tests. Unit tests in the module: one class without a copula equals the
 inverse transform of the scaled loss ratio on the simulation's stream,
 bit for bit, with its mean within five standard errors of
 `premium × E[ratio]`; three classes under a copula equal `copula::simulate`
-on the scaled marginals; the provenance and what moves the input hash; a
-`Custom` loss ratio that must stay on its thread draws what the same
-functions draw on any thread and is recorded by its family; the errors.
+on the scaled marginals; the provenance and what moves the input hash
+(a premium, a loss ratio, a name, a copula); the copula's record (its
+document for the four families and the enum, two correlations hashing
+apart, the dimension for a vine and for a type without a document); a
+`Custom` loss ratio that must stay on its thread has every call of its
+functions on the calling thread, draws what the same functions draw on
+any thread and is recorded by its family; the errors.
 `validation/tests/aggregate_attritional_classes.rs`: three classes under
 a Gaussian copula equal `copula::simulate` on the three `Affine` marginals
 bit for bit, with the labels, each class's mean within five standard
-errors, the provenance and the input hash; the result is taken as an
-event set's aggregate part. Python and R repeat the copula comparison
-against their own `simulate` and `copula_simulate()`.
+errors, the provenance with the copula's document, and the input hash,
+which another premium or another correlation moves; the result is taken
+as an event set's aggregate part. Python and R repeat the copula
+comparison against their own `simulate` and `copula_simulate()`, and the
+record and the hash.
 
 ## Validation
 
