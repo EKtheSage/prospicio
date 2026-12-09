@@ -12,3 +12,4 @@ Finished items are in [done/javascript.md](done/javascript.md), which agents rea
 
 - [wasm-npm-setup] the one-time npm setup is the user's: the first version published by hand, the trusted publisher added before the next release, then the repository variable `NPM_PUBLISH` set to `true` (`docs/release.md`, one-time setup, step 4)
 - [wasm-more-functions] further functions as the user asks, each in its lane's module file (`wasm.md` O5)
+- #1333 `docs/design/wasm.md` item 6 names the version rule and not a number for towers and panels, and says whether `Count` reads the count document (the other stale statements are in the Models and Probability lanes)

@@ -8,3 +8,13 @@ Finished items are in [done/aggregate.md](done/aggregate.md), which agents read 
 
 ## Next
 
+- #1319 saved documents for event loss tables and year loss tables
+- #1320 saved documents for payment patterns, cash flow terms and cat bonds
+- #1322 version 2 of the event set document: the library versions and the stream scheme, and one rule for a large random number seed
+- #1327 `PaymentPattern::new` keeps shares that already sum to 1 within rounding
+- #1328 a deal run cannot write a document that its own reader refuses (patterns checked where they are set or saved)
+- #1329 a tower with pro rata limit allocation is stamped with a format version of its own
+- #1330 a deal scale's flat commission is written by the tower document, or cannot be set
+- #1332 the tower reader reads `null` as absent for every optional layer key
+- #1344 attritional losses from a loss ratio distribution and premium by class, each class with its own payment pattern
+- #1331 the event set reader refuses `format_version` 0 (the other readers are in the Probability and Reserving lanes)
