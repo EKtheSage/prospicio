@@ -23,6 +23,7 @@ use crate::distribution::Distribution;
 use crate::grouped_fit::minimize;
 use crate::severity_fit::Family;
 use crate::shape::{TOLERANCE, moment_noise, reliable, shape_statistics};
+use crate::truncated::window_rounding;
 use crate::{Affine, Loglogistic, PolicyLimits, Truncated};
 
 /// A statistic of a distribution that a target fit can match.
@@ -279,7 +280,12 @@ impl TargetFit {
     /// limits integrate the survival function and are NaN where that may
     /// leave an error above `1e-6`. The rounding bound of the fitted member
     /// carries over: a moment of a wrapped Burr or Lomax whose `alpha` is
-    /// above about `1e8` is NaN too.
+    /// above about `1e8` is NaN too. Under policy limits the standard
+    /// deviation and the coefficient of variation are NaN for any family
+    /// when the capped loss has a coefficient of variation below about
+    /// 0.002%, as policy limits over a window far narrower than its
+    /// distance from zero do: their variance is a difference of moments
+    /// about zero.
     pub fn statistic(&self, statistic: Statistic) -> f64 {
         self.candidate().statistic(statistic)
     }
@@ -366,7 +372,15 @@ impl<'a> Candidate<'a> {
                 } else {
                     0.0
                 };
-                reliable(if statistic == Statistic::Cv { cv } else { sd }, lost)
+                // Policy limits cancel in their variance whatever the
+                // member's own bound is.
+                let limits = if self.wrapped {
+                    limits_cancellation(dist, Some(cv))
+                } else {
+                    0.0
+                };
+                let value = if statistic == Statistic::Cv { cv } else { sd };
+                reliable(reliable(value, lost), limits)
             }
             Statistic::Skewness => self.shape().0,
             Statistic::ExcessKurtosis => self.shape().1,
@@ -390,14 +404,30 @@ impl<'a> Candidate<'a> {
     }
 }
 
-/// The largest rounding error of the distribution function on a window
-/// among the truncations in `dist`, a member of a family under wrappers
-/// ([`crate::Truncated`]'s `rounding`); zero when there is no truncation.
-fn window_rounding(dist: &Dist) -> f64 {
+/// A bound on the relative rounding error that the policy limits in `dist`
+/// leave in its standard deviation, for `dist` a member of a family under
+/// wrappers. [`PolicyLimits`] takes its variance as `E[X²] - E[X]²` about
+/// zero, each term right to about two units in the last place, so the
+/// variance loses `2 ε (1 + 2 / cv²)` to cancellation with `cv` the capped
+/// loss's own coefficient of variation, whatever the member (the bound of
+/// [`moment_noise`] is zero for a lognormal and a gamma). A scale and a
+/// shift over the limits change the outer coefficient of variation and
+/// leave that loss as it is, so it is read at the limits themselves;
+/// `outer` is the coefficient of variation of `dist` when the caller has
+/// it. A variance that cancelled to nothing gives an infinite bound.
+fn limits_cancellation(dist: &Dist, outer: Option<f64>) -> f64 {
     match dist {
-        Dist::Truncated(d) => d.rounding().max(window_rounding(d.inner().dist())),
-        Dist::Affine(d) => window_rounding(d.inner().dist()),
-        Dist::PolicyLimits(d) => window_rounding(d.base().dist()),
+        Dist::PolicyLimits(d) => {
+            let cv = outer.unwrap_or_else(|| d.std_dev() / d.mean());
+            let own = 2.0 * f64::EPSILON * (1.5 + 1.0 / (cv * cv));
+            // A NaN bound stays NaN, and so no fit.
+            if own.is_nan() {
+                return own;
+            }
+            own.max(limits_cancellation(d.base().dist(), None))
+        }
+        Dist::Affine(d) => limits_cancellation(d.inner().dist(), None),
+        Dist::Truncated(d) => limits_cancellation(d.inner().dist(), None),
         _ => 0.0,
     }
 }
@@ -551,8 +581,12 @@ pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) ->
 /// member's values, so a window that holds little of the probability on
 /// its side of the member's median keeps few digits. A candidate whose
 /// window keeps fewer than seven (it holds less than about `1e-8` of that
-/// probability) is not a fit, and the fit fails when every start is one
-/// (in the tests, a lognormal's under a window of `1e-7` at 1000). The
+/// probability) is not a fit, whatever the targets: its mean and its
+/// quantiles are refused with the rest, though a window that narrow fixes
+/// them by itself, since they do not tell one member from another there.
+/// The fit fails when every start is such a candidate
+/// (in the tests, a lognormal's under a window of `1e-7` at 1000). A
+/// window inside a window counts as the one window that both leave. The
 /// narrower the window, the more candidates the search spends on it: a
 /// window a thousandth as wide as its lower end takes seconds.
 ///
@@ -1579,5 +1613,106 @@ mod wrapped_tests {
         let refused = fit_targets_wrapped(Family::Lognormal, &sliver, &targets, None);
         let message = refused.unwrap_err().to_string();
         assert!(message.contains("no lognormal start"), "{message}");
+    }
+
+    #[test]
+    fn policy_limits_over_a_narrow_window_have_a_right_standard_deviation_or_none() {
+        // Policy limits take their variance as E[X²] - E[X]² about zero,
+        // which loses about 2e-16 / cv² to cancellation whatever the member
+        // (a lognormal's own moments carry no rounding bound). On a window
+        // of width w at 1000 the loss is uniform to 1e-8 of its standard
+        // deviation or better (the density changes by 1e-3 w across it):
+        // with U uniform on (0, 1), half the policies capped at c and the
+        // rest not, E[min(U, c)] = c - c² / 2 and E[min(U, c)²] = c² - 2 c³ / 3,
+        // E[U] = 1 / 2 and E[U²] = 1 / 3. At c = 1 / 2 the standard
+        // deviation is w sqrt(15) / 16. It was returned 6.4e-6 off at a
+        // width of 0.01 and 3.3e-3 off at 1e-4.
+        for family in [Family::Lognormal, Family::Gamma, Family::Weibull] {
+            let inner = match family {
+                Family::Lognormal => family.dist(&[7.0, 1.2]),
+                Family::Gamma => family.dist(&[2.0, 500.0]),
+                _ => family.dist(&[1.5, 1500.0]),
+            };
+            let inner = inner.unwrap();
+            for width in [1.0_f64, 0.1, 0.01, 1e-3, 1e-4] {
+                let (lower, upper) = (1000.0_f64, 1000.0 + width);
+                let w = upper - lower;
+                let limit = lower + 0.5 * w;
+                let c = (limit - lower) / w;
+                let first = 0.5 * (c - 0.5 * c * c) + 0.25;
+                let second = 0.5 * (c * c - 2.0 * c.powi(3) / 3.0) + 1.0 / 6.0;
+                let want = w * (second - first * first).sqrt();
+                let shifted = Wrapper::Affine {
+                    scale: 1.0,
+                    shift: 5000.0,
+                };
+                let limits = Wrapper::PolicyLimits {
+                    limits: vec![limit, f64::INFINITY],
+                    weights: vec![1.0, 1.0],
+                };
+                // The shift moves the mean and leaves the cancellation
+                // under it as it was.
+                for wrappers in [
+                    vec![truncated(lower, upper), limits.clone()],
+                    vec![truncated(lower, upper), limits, shifted],
+                ] {
+                    let wrapped = wrap(&inner, &wrappers).unwrap();
+                    let candidate = Candidate::new(&wrapped, &inner, true);
+                    let sd = candidate.statistic(Statistic::StdDev);
+                    let case = format!("{family:?} {width} {}", wrappers.len());
+                    assert!(sd.is_nan() || near(sd, want, 1e-6), "{case}: {sd}");
+                    let cv = candidate.statistic(Statistic::Cv);
+                    assert_eq!(cv.is_nan(), sd.is_nan(), "{case}");
+                    if width == 1.0 {
+                        assert!(sd.is_finite(), "{case}");
+                    }
+                    if width <= 0.01 {
+                        assert!(sd.is_nan(), "{case}: {sd}");
+                    }
+                    assert!(candidate.statistic(Statistic::Mean).is_finite());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_inside_a_window_carries_the_error_of_both() {
+        // The outer window's distribution function is a difference of the
+        // inner window's values, which carry the inner window's error: two
+        // truncations that leave the window from 1000 to 1000.000001 keep
+        // as few digits as that window alone, and neither is a fit.
+        let inner = Family::Lognormal.dist(&[7.0, 1.2]).unwrap();
+        let one = [truncated(1000.0, 1000.000001)];
+        let two = [truncated(1000.0, 1100.0), truncated(1000.0, 1000.000001)];
+        for wrappers in [&one[..], &two[..]] {
+            let wrapped = wrap(&inner, wrappers).unwrap();
+            let rounding = window_rounding(&wrapped);
+            assert!(rounding > 1e-7 && rounding < 1e-5, "{rounding}");
+            let candidate = Candidate::new(&wrapped, &inner, true);
+            assert!(candidate.statistic(Statistic::StdDev).is_nan());
+        }
+        // The first two moments stop at that error: a window of 1e-8 inside
+        // the window from 1000 to 1100 is uniform, with a standard
+        // deviation of its width over sqrt(12), which came back 2.8e-6 off
+        // under a stated rounding of 2.8e-14.
+        let wide = wrap(&inner, &[truncated(1000.0, 1100.0)]).unwrap();
+        let upper = 1000.0 + 1e-8;
+        let nested = Truncated::new(SeverityDist::try_from(wide).unwrap(), 1000.0, upper).unwrap();
+        let rounding = nested.rounding();
+        assert!(rounding > 1e-6 && rounding < 1e-3, "{rounding}");
+        let want = (upper - 1000.0) / 12.0_f64.sqrt();
+        let sd = nested.std_dev();
+        assert!((sd / want - 1.0).abs() < 1e-8 + rounding, "{sd}");
+        // A scale and a shift, and policy limits, pass the window's error
+        // on as it is.
+        let scaled = Wrapper::Affine {
+            scale: 2.0,
+            shift: 100.0,
+        };
+        let alone = window_rounding(&wrap(&inner, &one).unwrap());
+        for outer in [scaled, capped(5000.0)] {
+            let under = wrap(&inner, &[one[0].clone(), outer]).unwrap();
+            assert_eq!(window_rounding(&under), alone);
+        }
     }
 }

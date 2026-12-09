@@ -165,6 +165,11 @@ impl Truncated {
     /// window that holds little of them keeps few digits: the moments by
     /// quadrature stop at this error ([`Truncated::censored`]), and a fit to
     /// target statistics takes a candidate past `1e-7` as no fit.
+    ///
+    /// Over a severity that is itself on a window ([`window_rounding`]),
+    /// the two values carry that window's error too, which this window
+    /// divides by its own probability: a window inside a window keeps as
+    /// few digits as the one window that both leave.
     pub(crate) fn rounding(&self) -> f64 {
         let terms = if self.s_upper >= 0.5 {
             self.f_lower + self.p
@@ -173,7 +178,8 @@ impl Truncated {
         } else {
             1.0
         };
-        4.0 * (f64::EPSILON * terms + f64::from_bits(1)) / self.p
+        let own = 4.0 * (f64::EPSILON * terms + f64::from_bits(1));
+        (own + 2.0 * window_rounding(self.inner.dist())) / self.p
     }
 
     /// `[a', b']`: `[a, b]` clamped to the window.
@@ -182,6 +188,24 @@ impl Truncated {
             a.clamp(self.lower, self.upper),
             b.clamp(self.lower, self.upper),
         )
+    }
+}
+
+/// A bound on the rounding error of the distribution function of `dist`
+/// that the truncations in it leave ([`Truncated::rounding`]), as a
+/// probability: a scale and a shift and policy limits pass on that of the
+/// severity under them, and a mixture has at most the largest of its
+/// components'. Zero for a distribution with no truncation in it.
+pub(crate) fn window_rounding(dist: &Dist) -> f64 {
+    match dist {
+        Dist::Truncated(d) => d.rounding(),
+        Dist::Affine(d) => window_rounding(d.inner().dist()),
+        Dist::PolicyLimits(d) => window_rounding(d.base().dist()),
+        Dist::Mixture(d) => d.dists().map_or(0.0, |parts| {
+            let each = parts.iter().map(|part| window_rounding(part.dist()));
+            each.fold(0.0, f64::max)
+        }),
+        _ => 0.0,
     }
 }
 
