@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A Kumaraswamy's limited and tail moments are one incomplete beta term each, and its functions keep their digits at extreme shapes only in logarithms
-description: "With z = (u / scale)^a, E[min(X, u)^j] = E[X^j] I_z(j/a, b + 1) and E[X^j; X > u] - u^j S(u) = E[X^j] I_{1-z}(b + 1, j/a), which is the partial moment scale^j b B(z; 1 + j/a, b) plus u^j S(u) to 1e-12 without that sum's cancellation: at shapes 1 and 40 the expected excess over 99% of the scale, 1e-82 of the mean, agrees with its closed form to 1e-12. The distribution function, the survival function and the quantile hold 1e-12 at shapes of 1e-3 and 1e3 when 1 - z is -exp_m1(a ln(u / scale)) above a half and ln(u / scale) is ln_1p of the exact distance to the top; the logarithm of the rounded ratio is off by more than 1e-6 a part in 1e12 below the top."
+description: "With z = (u / scale)^a, E[min(X, u)^j] = E[X^j] I_z(j/a, b + 1) and E[X^j; X > u] - u^j S(u) = E[X^j] I_{1-z}(b + 1, j/a), which is the partial moment scale^j b B(z; 1 + j/a, b) plus u^j S(u) to 1e-12 without that sum's cancellation: at shapes 1 and 40 the expected excess over 99% of the scale, 1e-82 of the mean, agrees with its closed form to 1e-12. The distribution function and the survival function hold 1e-12 at shapes of 1e-3 and 1e3 when 1 - z is -exp_m1(a ln(u / scale)) above a half and ln(u / scale) is ln_1p of the exact distance to the top; the logarithm of the rounded ratio is off by more than 1e-6 a part in 1e12 below the top."
 tags: [prospicio-prob, kumaraswamy, beta, severity, limited-moments, incomplete-beta, numerics]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-09T22:00:00Z }
