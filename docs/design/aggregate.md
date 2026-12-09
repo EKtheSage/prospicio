@@ -1883,6 +1883,94 @@ Decisions:
   Rayon as a plain dependency, as `prospicio-aggregate` does (decision
   (c)).
 
+### Attritional losses by class (#1344)
+
+Status: built.
+
+Attritional losses are often modelled as a loss ratio distribution times
+a premium, one per class of business. Every piece existed: a loss ratio
+scaled by a premium is `Affine::new(ratio, premium, 0)`, dependent
+marginals are `copula::simulate`, and an event set takes one column per
+class as its aggregate part (`EventSet::with_aggregate_part`). A caller
+assembled them class by class and kept the columns and labels in step by
+hand. `attritional_losses(classes, copula, n_sims, seed)`
+(`prospicio_aggregate::attritional`) does the assembly: each
+`AttritionalClass` is a name, a premium and the distribution of the loss
+ratio, and the result is a `PredictiveDistribution` with one column per
+class in the given order, labelled by the class names on the dimension
+`class`. The paid pattern of each simulation, when the classes pay at
+different speeds, is `PatternDraws::from_classes` in `prospicio-pricing`
+(`time-value.md`, decision 39).
+
+Decisions:
+
+- (a) *No new numbers.* The helper calls `copula::simulate` on the scaled
+  loss ratios, so its draws are that function's on the same marginals, bit
+  for bit, with its stream scheme and samplers; it adds labels and
+  provenance only. There is no second simulation loop.
+- (b) *Without a copula the classes are independent*: a private copula
+  that takes one uniform per class, in order, from the simulation's stream
+  goes through the same `copula::simulate`, so one class alone is the
+  scaled loss ratio sampled by inverse transform on stream `i` of the
+  random number seed. No independence copula is added to `prospicio-prob`:
+  a Gaussian copula with the identity matrix is independent too, and
+  takes each uniform through a normal quantile and back, so its draws
+  agree with these to rounding and not bit for bit (a unit test has both:
+  other bits, the same losses to 1e-9).
+- (c) *A premium is finite and positive, a name not empty and not
+  repeated*, since the name is the class's label; the copula needs one
+  dimension per class. A class with no premium is left out by the caller.
+- (d) *The provenance* has the model `attritional_losses`, a parameter
+  `class:<name>` for each class (its premium and the loss ratio's JSON
+  document, `Dist::to_json`, or the family's name for a `Custom`, which has
+  no document), the parameter `copula`, the random number seed and an
+  input hash of the names, premiums, loss ratio documents and the copula
+  entry. The hash does not take the random number seed or the number of
+  simulations, so the same classes hash equal across runs. A unit test
+  changes each input in turn, a name included, and sees another hash.
+- (e) *The copula is recorded by its document* (`independent` without
+  one): the helper takes any `&dyn Copula`, and the trait has a provided
+  method `Copula::document() -> Option<String>` for this record, which
+  the Gaussian, Student t, Archimedean and nested Archimedean copulas and
+  the enum over them (`copula_serial::AnyCopula`) answer with their JSON
+  document (`to_json`, `risk.md`), family and parameters. Two runs that
+  differ in the copula's family or parameters therefore have different
+  input hashes, as their draws differ. A copula without a document (a
+  vine, a nested tree too deep to save, a caller's own type) keeps the
+  default `None` and is recorded as `dimension d`: two such runs that
+  differ only in the copula's parameters still share a hash, and the
+  bindings' documentation says so for the vines.
+- (f) *The bindings take plain lists* (names, premiums, loss ratio
+  distributions and an optional copula): Python
+  `aggregate.attritional_losses` and R `attritional_losses()`, each
+  building the `AttritionalClass` values itself, so the type has no class
+  of its own in either language.
+
+Not built: a whole-deal assembly (classes, large losses and a tower in
+one call), inuring between classes, and switching classes on and off; the
+written and earned patterns by class (`time-value.md`, decision 39).
+
+Tests. Unit tests in the module: one class without a copula equals the
+inverse transform of the scaled loss ratio on the simulation's stream,
+bit for bit, with its mean within five standard errors of
+`premium × E[ratio]`; three classes under a copula equal `copula::simulate`
+on the scaled marginals; the provenance and what moves the input hash
+(a premium, a loss ratio, a name, a copula); the copula's record (its
+document for the four families and the enum, two correlations hashing
+apart, the dimension for a vine and for a type without a document); a
+`Custom` loss ratio that must stay on its thread has every call of its
+functions on the calling thread (the same functions allowed on any
+thread are called off it), draws what those draw and is recorded by its
+family; the errors.
+`validation/tests/aggregate_attritional_classes.rs`: three classes under
+a Gaussian copula equal `copula::simulate` on the three `Affine` marginals
+bit for bit, with the labels, each class's mean within five standard
+errors, the provenance with the copula's document, and the input hash,
+which another premium or another correlation moves; the result is taken
+as an event set's aggregate part. Python and R repeat the copula
+comparison against their own `simulate` and `copula_simulate()`, and the
+record and the hash.
+
 ## Validation
 
 `validation/tests/aggregate.rs` checks Panjer and FFT against a brute-force
