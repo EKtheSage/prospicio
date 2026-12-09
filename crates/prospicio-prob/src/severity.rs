@@ -380,8 +380,7 @@ pub(crate) fn survival_moment<D: Severity + ?Sized>(
 /// fraction of the mean excess over the start of the piece (`excess` over
 /// `S` there, when finite) and of the distance to the quantiles at which
 /// `S` has fallen to `2^-k` of its value at the start, and double from
-/// there ([`decaying`]). `noise` is the rounding error of `S`
-/// ([`decaying_noisy`]).
+/// there ([`decaying_noisy`], with `noise` the rounding error of `S`).
 fn survival_piece<D: Distribution + ?Sized>(
     d: &D,
     j: i32,
@@ -494,15 +493,12 @@ pub(crate) fn narrow_layer<D: Severity + ?Sized>(d: &D, j: i32, limit: f64, a: f
 /// does (a survival function times a power), on panels at `step 2^k` and at
 /// `cuts`. An infinite `extent` is followed until the panels stop
 /// contributing; an integral that keeps growing is infinite.
-pub(crate) fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f64]) -> f64 {
-    decaying_with(g, extent, step, cuts, &|_| false, 0.0)
-}
-
-/// [`decaying`] for an integrand known to carry a rounding error of `noise`
-/// times its own size (a distribution function formed as a difference of
-/// two nearly equal values): the panels are not halved to resolve what is
-/// below that, which would take every panel to its depth limit and give
-/// nothing.
+///
+/// `noise` is the rounding error the integrand is known to carry, as a
+/// part of its own size (a distribution function formed as a difference of
+/// two nearly equal values), and zero for one right to its last digits:
+/// the panels are not halved to resolve what is below that, which would
+/// take every panel to its depth limit and give nothing.
 pub(crate) fn decaying_noisy(
     g: &dyn Fn(f64) -> f64,
     extent: f64,
@@ -513,7 +509,7 @@ pub(crate) fn decaying_noisy(
     decaying_with(g, extent, step, cuts, &|_| false, noise)
 }
 
-/// [`decaying`], where on an infinite `extent` an integrand that has
+/// [`decaying_noisy`], where on an infinite `extent` an integrand that has
 /// `faded` to zero at `u` (rather than ended there) is carried on as a
 /// power law: on `S(u) ~ c u^-α` whole octaves fall by `r = 2^(j - α)`, so
 /// the octave in which `g` faded is replaced by the geometric series from
@@ -531,8 +527,7 @@ pub(crate) fn decaying_faded(
     decaying_with(g, extent, step, cuts, faded, noise)
 }
 
-/// The panels behind [`decaying`], [`decaying_noisy`] and
-/// [`decaying_faded`].
+/// The panels behind [`decaying_noisy`] and [`decaying_faded`].
 fn decaying_with(
     g: &dyn Fn(f64) -> f64,
     extent: f64,
@@ -774,7 +769,10 @@ pub(crate) use severity_from_moments;
 
 #[cfg(test)]
 mod tests {
-    use super::decaying;
+    /// [`super::decaying_noisy`] for an integrand right to its last digits.
+    fn decaying(g: &dyn Fn(f64) -> f64, extent: f64, step: f64, cuts: &[f64]) -> f64 {
+        super::decaying_noisy(g, extent, step, cuts, 0.0)
+    }
 
     #[test]
     fn decaying_ignores_ulp_sliver_before_doubling_boundary() {
