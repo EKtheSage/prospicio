@@ -88,12 +88,12 @@ mod prospicio_native {
         PyApproximation, PyBivariateReport, PyClash, PyCompoundMoments, PyCompoundReport,
         PyEventLossTable, PyEventSet, PyExposure, PyFiniteRuin, PyGridAudit, PyGridSize, PyHawkes,
         PyHawkesFit, PyJointGrid, PyLatticeBucket, PyOccurrencePml, PyPicks, PyRenewalRuin, PyRuin,
-        PyTimeline, PyUnitEventLossTables, PyValidation, audit_grid, audit_portfolio_grid,
-        compound_moments, day_hour_times, dyadic_lattice_step, eventual_ruin, fft, fft_auto,
-        fft_bivariate, finite_horizon_ruin, lattice_bucket, lattice_candidates, layer_loss_picks,
-        occurrence_exceedance, occurrence_pml, panjer, recommend_grid, recommend_portfolio_grid,
-        round_bucket, simulate_events, simulate_events_weighted, validate_grid, wiener_hopf,
-        year_correlation_for_ratio, ylt_hash,
+        PyTimeline, PyUnitEventLossTables, PyValidation, attritional_losses, audit_grid,
+        audit_portfolio_grid, compound_moments, day_hour_times, dyadic_lattice_step, eventual_ruin,
+        fft, fft_auto, fft_bivariate, finite_horizon_ruin, lattice_bucket, lattice_candidates,
+        layer_loss_picks, occurrence_exceedance, occurrence_pml, panjer, recommend_grid,
+        recommend_portfolio_grid, round_bucket, simulate_events, simulate_events_weighted,
+        validate_grid, wiener_hopf, year_correlation_for_ratio, ylt_hash,
     };
     #[pymodule_export]
     use super::bayes_logistic_credibility::{
@@ -111,7 +111,7 @@ mod prospicio_native {
     #[pymodule_export]
     use super::cashflow::{
         PyCashflowTerms, PyCashflows, PyCollateralRequirement, PyForward, PyPremiumAdjustment,
-        PyValuation, condition_on_paid, deal_ave,
+        PyValuation, condition_on_paid, deal_ave, paid_patterns_by_class,
     };
     #[pymodule_export]
     use super::casualty::{

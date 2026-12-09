@@ -134,6 +134,12 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   `copula` class; the R crate's own enum over its copulas also holds the
   vines, so it converts to and from `AnyCopula` and `copula_to_json()`
   refuses a vine with an error. Vine copulas have no document yet (#1318).
+  The `Copula` trait has a provided method `document() -> Option<String>`
+  (#1344) for code that holds a `&dyn Copula` and records what it
+  simulated: the four types and `AnyCopula` return their document (`None`
+  for a nested tree too deep to save), and any other copula keeps the
+  default `None`. `prospicio_aggregate::attritional_losses` writes it to
+  its provenance and its input hash.
 - The nearest correlation matrix (#1341, `prospicio_prob::correlation`).
   `nearest_correlation(matrix, dim)` and `nearest_correlation_with(matrix,
   dim, min_eigenvalue, tolerance, max_iterations)` return a

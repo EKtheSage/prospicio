@@ -71,7 +71,8 @@ accounts per simulation:
   with `npv(rate)` and `irr(options)` through `npv_rows` and `irr_rows`.
   `run_with_requirement` takes each simulation's requirement path in
   place of the terms, and `run_with_patterns` each simulation's paid
-  pattern (`PatternDraws`, decision 33).
+  pattern (`PatternDraws`, decision 33; `PatternDraws::from_classes`
+  builds them from patterns by class of business, decision 39).
 - `trace(u, commission)` gives every account line of one simulation
   month by month (`Trace`), with `conservation_error()`;
   `trace_with_pattern` the same under a paid pattern of its own.
@@ -526,6 +527,113 @@ frame).
     `Interpolation::LogLinear` is renamed `LogLinearUnpaid` (`ln(1 − F)`
     linear in time), apart from the reserving crate's log-linear reading
     of the factors.
+39. **A paid pattern by class of business** (#1344): a deal's losses
+    often come from classes that pay at different speeds, and the engine
+    has one paid pattern for the whole deal. `PatternDraws::from_classes(
+    losses, dim, patterns, fallback_weights)` gives each simulation the
+    pattern its classes pay by together. If class `c` has loss `L_c` in a
+    simulation and has paid the share `p_c(t)` by the end of month `t`,
+    the simulation has paid `Σ_c L_c p_c(t)`, so its pattern is
+    `Σ_c L_c p_c(t) / Σ_c L_c`. That is exact, not an approximation,
+    because payments are linear in the losses: the deal run by
+    `run_with_patterns` on its total loss pays in every month what the
+    classes pay by their own patterns, under any rules (checked to
+    1e-12). The investor's flows are not linear in the losses in general
+    (a floor, a limit switch, funding dates, a buffer or a fee can break
+    it), so the deal's flows are the classes' flows added only under
+    rules that keep them linear: the test has collateral at the
+    outstanding loss, funded and released every month, with no interest,
+    buffer or fee, where they agree to 1e-12. The engine itself is
+    unchanged.
+    - *Only the paid pattern varies by class.* `PatternDraws` (decision
+      33) is the one pattern of the terms that can differ by simulation;
+      written and earned stay the terms' single patterns. Written and
+      earned premium by class would need a second pattern slot in the
+      engine, and are not random in the way the mix of losses is: a
+      caller with premium by class adds the class patterns weighted by
+      premium once, before building the terms.
+    - *The losses are a `PredictiveDistribution`*, one simulation a row,
+      as `prospicio_aggregate::attritional_losses` gives them
+      (`aggregate.md`, "Attritional losses by class"). The columns that
+      share a label on `dim` are one class and are added, so losses by
+      class and peril need no step before. A label is matched by its
+      text.
+    - *The patterns are given by class label* and matched by name, not by
+      column order. Every class of the losses needs a pattern, and a
+      pattern for a class the losses do not have is an error, as is a
+      repeated name: a misspelt class is refused, not dropped. The class
+      patterns pass the checks of any `PatternDraws` (finite,
+      non-decreasing, one length, one ultimate share), and their ends
+      are also within 1e-9 of each other, largest against smallest:
+      `PatternDraws::new` compares each end with the first pattern's
+      only, so it takes two ends 1.8e-9 apart, which simulations paid by
+      one of those classes each would carry into the result. With that
+      the blends pass the checks too: each month of a blend is held
+      between the smallest and the largest of the class patterns it
+      averages, so its end lies among the classes' ends, it never falls,
+      patterns ending at 1 blend to one ending at exactly 1, and a
+      simulation with one class's loss has that class's pattern to the
+      bit. The bound is needed because the rounded average can land one
+      unit in the last place outside (`w × p / w` is not always `p`):
+      with two class ends 1e-9 apart to the last bit, about 15,000 of
+      200,000 random cases tried were refused by `PatternDraws::new`
+      without it.
+    - *Only the ratios of the weights count*, of the class losses and of
+      the fallback weights: they are divided by the power of two at or
+      below the largest before they are added. Class losses of 1e308
+      each would otherwise give a total of infinity and a pattern of
+      zeros with no error. Dividing by a power of two is exact, so a
+      blend whose sums neither overflow nor underflow has the bits of
+      the formula as written wherever that lies between the class
+      patterns (dividing by the largest weight itself moved the last bit
+      of about half of 100,000 random blends tried).
+    - *A simulation with no loss* has no pattern by the formula and pays
+      nothing whatever its pattern, but the engine needs one: it takes the
+      class patterns weighted by `fallback_weights`, one per pattern in
+      the patterns' order (the premiums, say), which must be finite, not
+      negative and not all zero.
+    - *A negative class loss is an error*: with a negative weight the
+      blend could fall, which no paid pattern does. A negative column is
+      allowed while its class's total is not negative. A class whose
+      columns cancel has no loss, also when their sum in floating point
+      is not zero (0.3, -0.1 and -0.2 add to -2.8e-17): a class total
+      within `n ε` times the sum of its columns' sizes, `n` its number
+      of columns, is zero, on either side, so it is neither refused as
+      negative nor paid by that class's pattern alone. The bound is on
+      the size of the total, not on the rounding of the sum alone: the
+      columns are rounded before they arrive (0.3, -0.1 and -0.2 as
+      stored add to -2.8e-17 without any rounding), so a sum free of
+      error would still refuse them. The price is that a true net within
+      the bound is no loss either, on either side: with two columns of
+      1e9, a net of up to 8.3e-7 (7 units in the last place) loses its
+      weight, or is accepted when negative, and 9.5e-7 (8 units) does
+      not. That is `n ε` of the columns' sizes, nothing in the cash
+      flows, though the simulation's pattern is then that of its other
+      classes; a class with one column, all `attritional_losses` gives,
+      is never changed. The rustdoc, the Python docstring and the R help
+      state the bound. Columns of one class whose sizes add to more than
+      the largest number are refused by class and simulation, in those
+      words: their sum can still be finite (1.5e308 and -1e308), but the
+      bound cannot be formed.
+    - *Class patterns too large to average are refused*: nothing bounds
+      a paid share but being finite, and with shares beyond about 9e307
+      a product with a scaled weight, or the sum, passes the largest
+      number. The bounds on a blend would turn an infinite average into
+      the largest class pattern (shares of 1e308 and 1.7e308 with equal
+      losses gave 1.7e308 for 1.35e308), so a month whose average is not
+      finite is refused by simulation before it is bounded; the fallback
+      blend is refused only in a simulation that needs it.
+    - *The caller's `u[j]`* is simulation `j`'s total loss over the
+      classes divided by the terms' premium, in the losses' simulation
+      order. The result holds one pattern a simulation
+      (`PatternDraws::new`), `n_sims × months` numbers.
+    - *Bindings*: `PatternDraws` is not a class in Python or R, where
+      patterns travel as the rows of `paid_patterns`, so the constructor is
+      a function returning those rows: Python
+      `pricing.paid_patterns_by_class(losses, patterns, fallback_weights,
+      dim="class")` (`patterns` a dict by class) and R
+      `paid_patterns_by_class()` (`patterns` a matrix with a row a class
+      named by `rownames`, or a named list).
 
 ## Conventions left as settings (cash-flow engine)
 
@@ -614,3 +722,27 @@ Positive rescaling preserves IRR. The scan, range extension and bisection compar
   the earned pattern is the accident-date route's; the sample
   submission's chain ladder pays 15.0% and 58.6% by months 12 and 24, the
   issue's figures for the fit's draws converted one by one.
+- A paid pattern by class (#1344, decision 39; unit tests in
+  `cashflow/class_patterns.rs` and
+  `validation/tests/aggregate_attritional_classes.rs`): two classes with
+  patterns `[0.5, 1]` and `[0.2, 1]` and losses `(100, 0)`, `(0, 50)`,
+  `(100, 100)` and `(0, 0)` give `[0.5, 1]`, `[0.2, 1]`, `[0.35, 1]` and,
+  under fallback weights 3 and 1, `[0.425, 1]`, by hand; a deal of two
+  classes run by `run_with_patterns` on the blend pays in every month what
+  the two classes pay run apart on their own patterns, and its investor
+  flows are theirs added under the default rules with collateral at the
+  outstanding loss (funded and released every month, no interest, buffer
+  or fee), to 1e-12; a blend never falls and patterns ending at 1 blend to
+  exactly 1;
+  the patterns and the fallback weights are matched by name, not by the
+  losses' column order; losses and weights of 1e308 and of 5e-324 blend
+  by their ratios, with the formula's bits at an ordinary size; class
+  ends 1.8e-9 apart are refused by the classes' names and ends 0.8e-9
+  apart blend; with ends at the tolerance a simulation paid by one class
+  has that class's pattern to the bit; a class whose columns cancel to
+  rounding has no loss, and one below that is refused; the bound's size
+  (with two columns of 1e9, a net of 7 units in the last place is no
+  loss on either side, and 8 units are a loss, or refused when
+  negative); class patterns near the largest number are refused by
+  simulation, not averaged to a wrong number; the errors.
+  Python and R repeat the hand calculation and the deal.

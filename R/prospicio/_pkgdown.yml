@@ -130,6 +130,7 @@ reference:
       - audit_grid
       - simulate_events
       - simulate_events_weighted
+      - attritional_losses
       - hawkes
       - hawkes_fit
       - event_set_from_long
@@ -289,6 +290,7 @@ reference:
       - cashflow_valuation
       - condition_on_paid
       - deal_ave
+      - paid_patterns_by_class
       - deal_run
       - book_marginal_price
       - book_adequacy
