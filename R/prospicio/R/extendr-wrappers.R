@@ -419,6 +419,8 @@ murphy_rust <- function(y, pred, family_name, weights, theta, power) rust_native
 
 mvn_cdf_rust <- function(lower, upper, correlation, abs_tol, max_points, scrambles, seed) rust_native_result(.Call(wrap__mvn_cdf_rust, lower, upper, correlation, abs_tol, max_points, scrambles, seed))
 
+nearest_correlation_rust <- function(matrix, dim, min_eigenvalue, tolerance, max_iterations) rust_native_result(.Call(wrap__nearest_correlation_rust, matrix, dim, min_eigenvalue, tolerance, max_iterations))
+
 normalized_gini_rust <- function(y, pred, exposure) rust_native_result(.Call(wrap__normalized_gini_rust, y, pred, exposure))
 
 occurrence_cession_statistics_rust <- function(frequency, severity, shares, limits, attachments) rust_native_result(.Call(wrap__occurrence_cession_statistics_rust, frequency, severity, shares, limits, attachments))

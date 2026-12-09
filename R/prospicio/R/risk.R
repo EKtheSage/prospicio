@@ -758,6 +758,74 @@ copula_from_json <- function(text) {
   copula(rust_result(RiskCopula$from_json(as.character(text))))
 }
 
+#' The nearest correlation matrix
+#'
+#' A correlation matrix set by judgement, entry by entry, or put together
+#' from blocks is often not positive definite, and [gaussian_copula()] and
+#' [t_copula()] refuse it. `nearest_correlation()` returns the nearest
+#' matrix in the Frobenius norm that is symmetric, has a unit diagonal and
+#' has every eigenvalue at or above `min_eigenvalue`, and reports how far it
+#' is from the matrix given. Nothing repairs a matrix silently: the copulas
+#' keep refusing an invalid one.
+#'
+#' The method is Higham's alternating projections with Dykstra's correction
+#' (Higham 2002, "Computing the nearest correlation matrix: a problem from
+#' finance", IMA Journal of Numerical Analysis 22), without weights. With
+#' `min_eigenvalue = 0` the result is Higham's, which is singular whenever
+#' the matrix given, made symmetric and with its diagonal set to 1, is not
+#' positive semi-definite, so the copulas refuse it or accept it only by
+#' rounding; the small positive default makes it positive definite. The
+#' eigenvalues of the result are at or above `min_eigenvalue` to rounding,
+#' also when `max_iterations` was reached. Its entries are right to about
+#' `tolerance`, or to about `1e-15` times the largest absolute entry of the
+#' matrix given where that is more.
+#'
+#' A matrix that passes already (symmetric, a diagonal of exactly 1, entries
+#' in `[-1, 1]`, the smallest eigenvalue at or above `min_eigenvalue`) comes
+#' back bit for bit, with `changed` `FALSE` and no iterations, and so does a
+#' result given back with the same `min_eigenvalue`. That test is against
+#' `min_eigenvalue`, not against the copulas' own: a positive definite
+#' matrix whose smallest eigenvalue is `1e-9` is moved under the default.
+#'
+#' @param matrix A square numeric matrix. It need not be symmetric or have a
+#'   unit diagonal: the iteration starts from `(A + t(A)) / 2` with its
+#'   diagonal set to 1, which has the same nearest matrix.
+#' @param min_eigenvalue The floor on the eigenvalues of the result, in
+#'   `[0, 1)`.
+#' @param tolerance In `(0, 1)`. The iteration stops when the change of its
+#'   unit-diagonal iterate over a sweep and that iterate's distance from the
+#'   one with the eigenvalues raised are each at most this share of the
+#'   iterate's Frobenius norm.
+#' @param max_iterations The most sweeps. Reaching it is not an error:
+#'   `converged` is `FALSE` and the last iterate is returned, brought to the
+#'   floor.
+#' @returns A list with `matrix` (symmetric, a diagonal of exactly 1, with
+#'   the dimension names of the matrix given), `distance` (the Frobenius
+#'   norm of the change from the matrix as given), `max_change` (the largest
+#'   absolute change of an entry), `min_eigenvalue_before` (of
+#'   `(A + t(A)) / 2`), `min_eigenvalue_after` (of the result),
+#'   `iterations`, `converged` and `changed`.
+#' @export
+#' @examples
+#' a <- matrix(c(1, 0.9, 0.9,
+#'               0.9, 1, -0.9,
+#'               0.9, -0.9, 1), 3, byrow = TRUE)
+#' near <- nearest_correlation(a)
+#' round(near$matrix, 6)
+#' c(near$distance, near$max_change, near$min_eigenvalue_before)
+#' gaussian_copula(near$matrix)
+nearest_correlation <- function(matrix, min_eigenvalue = 1e-8, tolerance = 1e-10,
+                                max_iterations = 1000) {
+  a <- as.matrix(matrix)
+  if (nrow(a) != ncol(a)) stop("matrix must be square", call. = FALSE)
+  # Row by row, since the matrix given need not be symmetric; the result is.
+  near <- rust_result(nearest_correlation_rust(as.double(t(a)), as.double(nrow(a)),
+                                               as.double(min_eigenvalue), as.double(tolerance),
+                                               as.double(max_iterations)))
+  near$matrix <- array(near$matrix, dim(a), dimnames(a))
+  near
+}
+
 #' Vine copulas
 #'
 #' A C- or D-vine copula built from bivariate pair copulas (Aas et al.
