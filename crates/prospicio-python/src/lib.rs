@@ -305,8 +305,9 @@ mod prospicio_native {
         allocate, bootstrap_se, calibrate, calibrate_distortions, capital, co_statistics,
         copula_from_json, covar, entropic, equal_risk, esscher, esscher_allocation, fit_pair,
         fit_vine, haircut, hill, iman_conover, kendall_tau, marginal_expected_shortfall,
-        mean_excess, mvn_cdf, pseudo_observations, rearrange, risk_ratios, select_pair,
-        select_vine, shapley, simulate, sobol, statistics, threshold_diagnostics, worst_var,
+        mean_excess, mvn_cdf, nearest_correlation, pseudo_observations, rearrange, risk_ratios,
+        select_pair, select_vine, shapley, simulate, sobol, statistics, threshold_diagnostics,
+        worst_var,
     };
     #[pymodule_export]
     use super::target_fit::{PyTargetFit, fit_targets};

@@ -100,6 +100,60 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   `copula` class; the R crate's own enum over its copulas also holds the
   vines, so it converts to and from `AnyCopula` and `copula_to_json()`
   refuses a vine with an error. Vine copulas have no document yet (#1318).
+- The nearest correlation matrix (#1341, `prospicio_prob::correlation`).
+  `nearest_correlation(matrix, dim)` and `nearest_correlation_with(matrix,
+  dim, min_eigenvalue, tolerance, max_iterations)` return a
+  `NearestCorrelation`: the nearest matrix in the Frobenius norm that is
+  symmetric, has a unit diagonal and has every eigenvalue at or above a
+  floor, with its distance from the matrix given (the Frobenius norm of
+  the change), the largest change of an entry, the smallest eigenvalue
+  before and after, the sweeps run and whether they converged. Nothing
+  repairs a matrix silently: `GaussianCopula::new` and
+  `StudentTCopula::new` keep refusing an invalid one, so a repair is a step
+  the caller takes and can inspect. The method is Higham's alternating
+  projections with Dykstra's correction (Higham 2002, "Computing the
+  nearest correlation matrix: a problem from finance", IMA Journal of
+  Numerical Analysis 22, algorithm 3.3). One projection sets the diagonal
+  to 1; the other raises the eigenvalues below `min_eigenvalue` to it,
+  through `linalg::symmetric_eigen`. With a floor of zero that is Higham's
+  projection onto the positive semi-definite matrices, whose result is
+  singular whenever the matrix given was not positive semi-definite, so
+  the constructors' Cholesky factorisation still refuses it. The matrices
+  with eigenvalues at or above a positive floor are a convex set too, so
+  the same iteration converges to the nearest of them, which is positive
+  definite: the default floor is `1e-8` (with a tolerance of `1e-10` and at
+  most 1000 sweeps), and a floor must be below 1, where only the identity
+  is left. The iteration stops when the Frobenius norm of the change of
+  the unit-diagonal iterate over a sweep is at most the tolerance times
+  the iterate's norm; reaching the sweep limit is reported by
+  `converged()` and is not an error. The result is the last clipped
+  iterate scaled to a unit diagonal, `x_ij / sqrt(x_ii x_jj)`, and not the
+  unit-diagonal iterate: the scaling is a congruence, so the eigenvalues
+  stay at the floor, where the unit-diagonal iterate ended 0.5% to 28%
+  below a floor of `1e-8` on the matrices tried
+  (`knowledge/findings/nearest-correlation-floor.md`). It is then made
+  exactly symmetric with a diagonal of exactly 1 and entries in
+  `[-1, 1]`, which the constructors test exactly, and the smallest
+  eigenvalue reported is computed from the matrix returned. The matrix
+  given need not be symmetric or have a unit diagonal: the iteration starts
+  from `(A + Aᵀ) / 2`, the eigenvalue before is that matrix's, and the
+  distance and the largest change are from the matrix as given. A matrix
+  that passes already (symmetric, a diagonal of exactly 1, entries in
+  `[-1, 1]`, the smallest eigenvalue at or above the floor) is returned bit
+  for bit with no sweep and `changed()` false. That test is against the
+  floor and not against the constructors: a positive definite matrix
+  whose smallest eigenvalue is `1e-9` is moved under the default. It is
+  made to the accuracy of the eigenvalue routine (64 ulps times the
+  dimension), so a result given back is not moved again, and a valid
+  singular matrix passes under a floor of zero. Refused: a `dim` of zero,
+  a length other than `dim × dim`, an entry that is not finite or entries
+  whose squares overflow, a floor outside `[0, 1)`, a tolerance that is not
+  positive and finite, and a sweep limit of zero. Weights and fixed
+  entries (Higham's weighted norm) are out of scope. Python
+  `risk.nearest_correlation(matrix, *, min_eigenvalue, tolerance,
+  max_iterations)` returns a dict with `matrix` as a 2-d array; R
+  `nearest_correlation()` returns a list with `matrix` as a matrix under
+  the dimension names of the one given.
 - `prospicio_prob::vine` (decided 2026-10-14): `PairCopula` (independence,
   Gaussian, Student t (#568), Clayton, Gumbel, Frank, Joe; Clayton, Gumbel
   and Joe rotated by 90, 180 or 270 degrees) with its cdf, density, `h₂(u | v) = ∂C/∂v`,
