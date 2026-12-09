@@ -108,6 +108,32 @@ impl PyLognormal {
         self.inner.std_dev()
     }
 
+    /// Skewness of the distribution, ``(w + 2) * sqrt(w - 1)`` with
+    /// ``w = exp(sdlog**2)``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import Lognormal
+    /// >>> round(Lognormal.from_mean_cv(100.0, 1.0).skewness(), 6)  # w = 2
+    /// 4.0
+    fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+    }
+
+    /// Excess kurtosis of the distribution,
+    /// ``w**4 + 2 * w**3 + 3 * w**2 - 6`` with ``w = exp(sdlog**2)``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
+    }
+
     /// Distribution function ``P(X <= x)``.
     ///
     /// Parameters
@@ -1062,6 +1088,27 @@ impl PyGrid {
         self.inner.variance()
     }
 
+    /// Skewness of the distribution, from the sums of ``(x - mean)**k * p``
+    /// over the grid points; ``nan`` when all the mass is on one point.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+    }
+
+    /// Excess kurtosis of the distribution, from the sums of
+    /// ``(x - mean)**k * p`` over the grid points; ``nan`` when all the mass
+    /// is on one point.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
+    }
+
     /// Distribution function ``P(X <= x)``.
     ///
     /// Parameters
@@ -1299,6 +1346,26 @@ impl PySampled {
     /// float
     fn variance(&self) -> f64 {
         self.inner.variance()
+    }
+
+    /// Skewness of the draws, ``mean((x - mean)**3) / std**3`` (dividing by
+    /// ``n``); ``nan`` when the draws are all equal.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+    }
+
+    /// Excess kurtosis of the draws, ``mean((x - mean)**4) / std**4 - 3``
+    /// (dividing by ``n``); ``nan`` when the draws are all equal.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
     }
 
     /// Empirical distribution function ``P(X <= x)``.

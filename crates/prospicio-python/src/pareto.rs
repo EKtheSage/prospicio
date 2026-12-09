@@ -45,6 +45,48 @@ macro_rules! severity_class {
                 self.inner.std_dev()
             }
 
+            /// Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+            /// where it does not exist (an infinite third moment) or cannot be given
+            /// to 1e-6.
+            ///
+            /// A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+            /// closed form, an ``Affine`` the skewness of the severity it scales and
+            /// shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+            /// other severity (truncated, capped by policy limits, a mixture, a
+            /// Pareto) goes by the first four moments of the loss above the lower end
+            /// of its support, the third and the fourth from a closed form or from a
+            /// quadrature of the survival function: the value is ``nan`` where that
+            /// may leave an error above 1e-6, which for the skewness is a coefficient
+            /// of variation of that loss below about 4%.
+            ///
+            /// Returns
+            /// -------
+            /// float
+            ///
+            /// Examples
+            /// --------
+            /// >>> from prospicio.distributions import Gamma, PolicyLimits
+            /// >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+            /// 1.0
+            /// >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+            /// True
+            fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+                Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+            }
+
+            /// Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+            /// ``nan`` where it does not exist (an infinite fourth moment) or cannot
+            /// be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+            /// a coefficient of variation of the loss above the lower end of its
+            /// support below about 11%.
+            ///
+            /// Returns
+            /// -------
+            /// float
+            fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+                Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
+            }
+
             /// Distribution function ``P(X <= x)``.
             ///
             /// Parameters

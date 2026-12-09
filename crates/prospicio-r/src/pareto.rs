@@ -952,9 +952,10 @@ fn lev_distance_fit_rust(
     ))
 }
 
-/// A severity fitted to target statistics (`fit_targets`): `list(family,
-/// dist_family, ptr, parameters, objective, converged, statistic,
-/// probability, target, fitted, relative_error, weight, statistics)`. The
+/// A severity fitted to target statistics (`fit_targets_wrapped`):
+/// `list(family, dist_family, ptr, inner_family, inner_ptr, parameters,
+/// objective, converged, statistic, probability, target, fitted,
+/// relative_error, weight, statistics)`. The
 /// targets come as four parallel vectors, in the order they go to the fit:
 /// `statistic` is `"mean"`, `"std_dev"`, `"cv"`, `"skewness"`,
 /// `"excess_kurtosis"` or `"quantile"`, the last with its `probability`
@@ -962,8 +963,15 @@ fn lev_distance_fit_rust(
 /// have one value per target, `probability` NaN unless a quantile;
 /// `statistics` is the fitted distribution's mean, standard deviation,
 /// coefficient of variation, skewness and excess kurtosis, NaN where
-/// `TargetFit::statistic` is. Empty `start` means none.
+/// `TargetFit::statistic` is. Empty `start` means none. The wrappers come
+/// as three parallel values, in the order they apply: `wrapper_kind` is
+/// `"truncated"`, `"affine"` or `"policy_limits"`, and `wrapper_first` and
+/// `wrapper_second` hold each wrapper's two terms as numeric vectors (the
+/// lower and upper ends, the scale and the shift, the limits and their
+/// weights). `ptr` is the wrapped distribution, `inner_ptr` the fitted
+/// member of the family.
 #[extendr]
+#[allow(clippy::too_many_arguments)]
 fn target_fit_rust(
     family: &str,
     statistic: Vec<String>,
@@ -971,9 +979,14 @@ fn target_fit_rust(
     target: &[f64],
     weight: &[f64],
     start: &[f64],
+    wrapper_kind: Vec<String>,
+    wrapper_first: List,
+    wrapper_second: List,
 ) -> Result<List> {
     use prospicio_prob::severity_fit::Family;
-    use prospicio_prob::target_fit::{Statistic, Target, TargetFit, fit_targets};
+    use prospicio_prob::target_fit::{
+        Statistic, Target, TargetFit, Wrapper, fit_targets, fit_targets_wrapped,
+    };
     const MOMENTS: [Statistic; 5] = [
         Statistic::Mean,
         Statistic::StdDev,
@@ -1005,7 +1018,61 @@ fn target_fit_rust(
         })
         .collect::<Result<Vec<_>>>()?;
     let start = (!start.is_empty()).then_some(start);
-    let fit: TargetFit = fit_targets(family, &targets, start).map_err(to_r)?;
+    if wrapper_first.len() != wrapper_kind.len() || wrapper_second.len() != wrapper_kind.len() {
+        return Err(Error::Other(
+            "each wrapper needs its kind and its two terms".into(),
+        ));
+    }
+    let terms = |list: &List| {
+        list.values()
+            .map(|v| {
+                v.as_real_vector()
+                    .ok_or_else(|| Error::Other("a wrapper's terms must be numeric".into()))
+            })
+            .collect::<Result<Vec<Vec<f64>>>>()
+    };
+    let one = |v: &[f64], kind: &str| match v {
+        [x] => Ok(*x),
+        _ => Err(Error::Other(format!(
+            "each term of a wrapper of kind {kind:?} must be one number"
+        ))),
+    };
+    let wrappers = wrapper_kind
+        .iter()
+        .zip(
+            terms(&wrapper_first)?
+                .into_iter()
+                .zip(terms(&wrapper_second)?),
+        )
+        .map(|(kind, (first, second))| {
+            Ok(match kind.as_str() {
+                "truncated" => Wrapper::Truncated {
+                    lower: one(&first, kind)?,
+                    upper: one(&second, kind)?,
+                },
+                "affine" => Wrapper::Affine {
+                    scale: one(&first, kind)?,
+                    shift: one(&second, kind)?,
+                },
+                "policy_limits" => Wrapper::PolicyLimits {
+                    limits: first,
+                    weights: second,
+                },
+                other => {
+                    return Err(Error::Other(format!(
+                        "a wrapper's kind must be \"truncated\", \"affine\" or \
+                         \"policy_limits\", got {other:?}"
+                    )));
+                }
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let fit: TargetFit = if wrappers.is_empty() {
+        fit_targets(family, &targets, start)
+    } else {
+        fit_targets_wrapped(family, &wrappers, &targets, start)
+    }
+    .map_err(to_r)?;
     let mut parameters: Robj = fit.parameters().to_vec().into();
     parameters.set_names(family.parameter_names().iter().copied())?;
     let mut statistics: Robj = MOMENTS
@@ -1019,6 +1086,8 @@ fn target_fit_rust(
         family = family.name(),
         dist_family = fit.dist().family(),
         ptr = crate::distributions::dist_to_robj(fit.dist().clone())?,
+        inner_family = fit.inner().family(),
+        inner_ptr = crate::distributions::dist_to_robj(fit.inner().clone())?,
         parameters = parameters,
         objective = fit.objective(),
         converged = fit.converged(),

@@ -246,6 +246,20 @@ fn layer_third_moment_rust(severity: Robj, limit: &[f64], attachment: &[f64]) ->
         .collect())
 }
 
+/// The skewness of any distribution, NaN where it does not exist or
+/// cannot be given to 1e-6 (`Dist::skewness`).
+#[extendr]
+fn skewness_rust(dist: Robj) -> Result<f64> {
+    Ok(dist_from_robj(&dist)?.skewness())
+}
+
+/// The excess kurtosis of any distribution, NaN where it does not exist or
+/// cannot be given to 1e-6 (`Dist::excess_kurtosis`).
+#[extendr]
+fn excess_kurtosis_rust(dist: Robj) -> Result<f64> {
+    Ok(dist_from_robj(&dist)?.excess_kurtosis())
+}
+
 /// A severity accepted wherever a parametric or discretized loss
 /// distribution can be used: any distribution but a sampled one, which has
 /// no exact layer moments.
@@ -1002,6 +1016,8 @@ extendr_module! {
     mod distributions;
     fn tvar_weighted_rust;
     fn layer_third_moment_rust;
+    fn skewness_rust;
+    fn excess_kurtosis_rust;
     fn tvar_threshold_rust;
     fn window_tvar_weighted_rust;
     fn join_rust;

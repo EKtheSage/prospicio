@@ -355,8 +355,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Affine, Exponential, Gamma, Grid, InverseGaussian, Lognormal, Pareto, PolicyLimits,
-        Sampled, Truncated,
+        Affine, Exponential, Gamma, Grid, InverseGaussian, Lognormal, Pareto, PiecewisePareto,
+        PolicyLimits, Sampled, Truncated,
     };
 
     fn sev(d: impl Into<Dist>) -> SeverityDist {
@@ -505,6 +505,33 @@ mod tests {
         assert!(capped.skewness().is_finite() && capped.excess_kurtosis().is_finite());
         let window = Dist::from(Truncated::new(sev(pareto(2.5)), 200.0, 900.0).unwrap());
         assert!(window.skewness().is_finite() && window.excess_kurtosis().is_finite());
+    }
+
+    #[test]
+    fn a_power_tail_without_closed_moments_is_decided_by_the_quadrature() {
+        // A piecewise Pareto of one piece is the Pareto, and has no closed
+        // third or fourth moment in the crate: the integrals from the
+        // threshold decide what exists, and give the Pareto's closed forms.
+        let piece =
+            |alpha: f64| Dist::from(PiecewisePareto::new(vec![100.0], vec![alpha]).unwrap());
+        let heavy = piece(2.5);
+        assert!(heavy.skewness().is_nan() && heavy.excess_kurtosis().is_nan());
+        let middle = piece(3.5);
+        let want = Dist::from(Pareto::new(100.0, 3.5).unwrap()).skewness();
+        assert!(
+            close(middle.skewness(), want, 1e-9),
+            "{}",
+            middle.skewness()
+        );
+        assert!(middle.excess_kurtosis().is_nan());
+        let light = piece(6.0);
+        let closed = Dist::from(Pareto::new(100.0, 6.0).unwrap());
+        assert!(close(light.skewness(), closed.skewness(), 1e-9));
+        assert!(close(
+            light.excess_kurtosis(),
+            closed.excess_kurtosis(),
+            1e-9
+        ));
     }
 
     #[test]
