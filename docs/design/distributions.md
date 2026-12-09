@@ -593,16 +593,33 @@ Nelder-Mead helper of `fit_lev_distance`. The error is relative, so a
 zero target is refused, and so is a target set that leaves the scale open
 (a coefficient of variation, a skewness and a kurtosis alone) or has fewer
 targets with a positive weight than the family has parameters. The
-skewness and the excess kurtosis are closed forms private to the module,
-from the raw moments of the seven body families (the lognormal's from
-`w = exp(sdlog^2)`); the crate has no public fourth moment and the
-Pareto families, which need a threshold, are refused. A candidate at which
-a targeted moment does not exist (a Burr with `alpha * gamma <= 3` has no
-skewness) has no objective and the search moves away from it; the search
-starts from the caller's start and from starts built from the targets (a
-mean and a coefficient of variation guess, at the guess, half and twice
-it, with the shape parameters lifted so that the highest targeted moment
-exists). The wrapped families (truncated, shifted, capped), whose moments
+skewness and the excess kurtosis are closed forms private to the module:
+the lognormal's from `exp(sdlog^2) - 1`, the gamma's `2 / sqrt(shape)` and
+`6 / shape`, and the other body families' from their raw moments; the
+crate has no public fourth moment and the Pareto families, which need a
+threshold, are refused. A candidate at which a targeted moment does not
+exist (a Burr with `alpha * gamma <= 3` has no skewness) has no objective
+and the search moves away from it. So does a candidate at which rounding
+may leave an error above `1e-6` in a targeted statistic, which is then NaN
+and not a wrong number: the raw moments of a Weibull, a Burr and a
+loglogistic cancel in a central moment when the coefficient of variation
+is small (below about 0.8% for the excess kurtosis, 0.1% for the skewness
+and 0.002% for the standard deviation), and the log-gammas of a Burr or a
+Lomax lose the digits of every moment when `alpha` is above about `1e8`.
+The module bounds each statistic's rounding error from the sizes of the
+terms it sums, so a search cannot run on to parameters where rounding
+makes up a better fit. The search starts from the caller's start and then
+from starts built from the targets (a mean guess and a coefficient of
+variation guess, the latter also at half and at twice its value, with the
+shape parameters lifted so that the highest targeted moment exists).
+`converged` says that the simplex met its tolerance and not that the
+targets are met: targets that no member of the family meets (a Lomax has a
+coefficient of variation above 1) end near the edge of the parameters with
+a large objective, sometimes giving up a target they could meet, since a
+relative error flattens as a statistic tends to 0; a warning or a flag for
+that is not part of #1315. A target with a weight of zero is reported with
+a NaN fitted value where its statistic does not exist. The wrapped
+families (truncated, shifted, capped), whose moments
 have no closed form, are out of scope. Python `distributions.fit_targets`
 returns a `TargetFit` with the fitted value and relative error of each
 target; the R binding is #1325.

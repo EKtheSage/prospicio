@@ -77,7 +77,11 @@ impl PyTargetFit {
         self.inner.objective()
     }
 
-    /// Whether the simplex met its tolerance.
+    /// Whether the simplex met its tolerance: the search stopped, which
+    /// does not say that the targets are met. Read ``objective`` or the
+    /// ``relative_error`` of ``rows`` for that. Targets that no member of
+    /// the family meets (a Lomax has a coefficient of variation above 1) end
+    /// with a large objective, converged or not.
     #[getter]
     fn converged(&self) -> bool {
         self.inner.converged()
@@ -85,7 +89,9 @@ impl PyTargetFit {
 
     /// One dict per target, in the order the targets went to the fit:
     /// ``statistic``, ``probability`` (None unless a quantile), ``target``,
-    /// ``fitted``, ``relative_error`` and ``weight``.
+    /// ``fitted``, ``relative_error`` and ``weight``. ``fitted`` and
+    /// ``relative_error`` are NaN where ``statistic`` is, which only a
+    /// target with a weight of zero can be.
     #[getter]
     fn rows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let errors = self.inner.relative_errors();
@@ -114,7 +120,11 @@ impl PyTargetFit {
     }
 
     /// Any statistic of the fitted distribution, targeted or not; NaN where
-    /// it does not exist (a moment the family lacks at these parameters).
+    /// it does not exist (a moment the family lacks at these parameters) or
+    /// where rounding may leave an error above 1e-6 in it: for a Weibull,
+    /// Burr, Lomax or loglogistic, an excess kurtosis below a coefficient
+    /// of variation of about 0.8%, a skewness below about 0.1%, and any
+    /// moment of a Burr or Lomax whose ``alpha`` is above about 1e8.
     ///
     /// Parameters
     /// ----------
@@ -150,7 +160,11 @@ impl PyTargetFit {
 ///
 /// The skewness and the excess kurtosis exist in closed form for these
 /// families; a candidate at which a targeted moment does not exist (a
-/// Burr whose ``alpha * gamma`` is at most 3 has no skewness) is not a fit.
+/// Burr whose ``alpha * gamma`` is at most 3 has no skewness) is not a fit,
+/// and neither is one at which rounding may leave an error above 1e-6 in a
+/// targeted statistic (``TargetFit.statistic``). The fit that is returned
+/// need not meet the targets: read ``TargetFit.objective`` and
+/// ``TargetFit.rows``.
 ///
 /// Parameters
 /// ----------

@@ -7,7 +7,8 @@
 //! parameters. The skewness and the excess kurtosis come from closed forms
 //! private to this module, for the seven body families of
 //! [`Family`]; a moment that does not exist at a candidate makes its
-//! statistic NaN and the candidate infeasible.
+//! statistic NaN and the candidate infeasible, and so does a statistic in
+//! which rounding may leave an error above `1e-6` ([`TargetFit::statistic`]).
 
 use prospicio_core::{Error, Result};
 use prospicio_math::special::{ln_gamma, norm_quantile};
@@ -143,12 +144,15 @@ impl TargetFit {
         &self.targets
     }
 
-    /// The fitted value of each target's statistic, in the targets' order.
+    /// The fitted value of each target's statistic, in the targets' order;
+    /// NaN where [`TargetFit::statistic`] is, which only a target with a
+    /// weight of zero can be.
     pub fn fitted(&self) -> &[f64] {
         &self.fitted
     }
 
-    /// `(fitted − target) / target` for each target, in the targets' order.
+    /// `(fitted − target) / target` for each target, in the targets' order;
+    /// NaN where the fitted value is.
     pub fn relative_errors(&self) -> Vec<f64> {
         self.fitted
             .iter()
@@ -163,12 +167,26 @@ impl TargetFit {
     }
 
     /// Any statistic of the fitted distribution, targeted or not; NaN where
-    /// it does not exist.
+    /// it does not exist, or where rounding may leave an error above `1e-6`
+    /// in it (relative; absolute for a skewness or an excess kurtosis below
+    /// 1). That happens to the Weibull, the Burr, the Lomax and the
+    /// loglogistic, whose moments are log-gammas or sines that cancel in a
+    /// central moment when the coefficient of variation is small: an excess
+    /// kurtosis below a coefficient of variation of about 0.8%, a skewness
+    /// below about 0.1%, a standard deviation below about 0.002%. It also
+    /// happens to any moment of a Burr or a Lomax whose `alpha` is above
+    /// about `1e8`, its Weibull or exponential limit to more digits than its
+    /// log-gammas keep.
     pub fn statistic(&self, statistic: Statistic) -> f64 {
         statistic_of(&self.dist, statistic)
     }
 
-    /// Whether the simplex met its tolerance.
+    /// Whether the simplex met its tolerance, which says that the search
+    /// stopped and not that the targets are met: read
+    /// [`TargetFit::objective`] or [`TargetFit::relative_errors`] for that.
+    /// Targets that no member of the family meets (a Lomax has a coefficient
+    /// of variation above 1) end near the edge of the parameters with a
+    /// large objective, converged or not.
     pub fn converged(&self) -> bool {
         self.converged
     }
@@ -208,52 +226,119 @@ fn raw_moment(dist: &Dist, k: u32) -> Option<f64> {
     Some(m)
 }
 
+/// The accuracy asked of a statistic: one whose rounding error may be above
+/// this is NaN. The error is relative for a mean, a standard deviation and
+/// a coefficient of variation, and relative to the larger of the statistic
+/// and 1 for a skewness and an excess kurtosis, which can be near zero.
+const TOLERANCE: f64 = 1e-6;
+
+/// A bound on the relative rounding error of a moment of `dist`, from
+/// [`raw_moment`] or from the distribution itself: two units in the last
+/// place, and for the Burr those of `ln Γ(alpha)` too, since its moments
+/// take the difference of two log-gammas of that size. It is zero for the
+/// lognormal and the gamma, whose statistics here are closed forms that do
+/// not cancel.
+fn moment_noise(dist: &Dist) -> f64 {
+    let ulps = match dist {
+        Dist::Lognormal(_) | Dist::Gamma(_) => 0.0,
+        Dist::Burr(d) => 2.0 + 2.0 * ln_gamma(d.alpha()).abs(),
+        _ => 2.0,
+    };
+    ulps * f64::EPSILON
+}
+
+/// `value`, or NaN if the bound `error` on its rounding error, in the units
+/// of [`TOLERANCE`], is above the tolerance or is itself NaN.
+fn reliable(value: f64, error: f64) -> f64 {
+    if error <= TOLERANCE { value } else { f64::NAN }
+}
+
 /// The skewness and the excess kurtosis of a body family's distribution;
-/// NaN where the moment does not exist or the family is not a body family.
+/// NaN where the moment does not exist, where the raw moments cancel too
+/// far to give it, or where the family is not a body family.
 fn shape_statistics(dist: &Dist) -> (f64, f64) {
-    if let Dist::Lognormal(d) = dist {
-        let w = (d.sdlog() * d.sdlog()).exp();
-        return (
-            (w + 2.0) * (w - 1.0).sqrt(),
-            w.powi(4) + 2.0 * w.powi(3) + 3.0 * w * w - 6.0,
-        );
+    match dist {
+        Dist::Lognormal(d) => {
+            let excess = (d.sdlog() * d.sdlog()).exp_m1();
+            let w = 1.0 + excess;
+            return (
+                (w + 2.0) * excess.sqrt(),
+                excess * (w.powi(3) + 3.0 * w * w + 6.0 * w + 6.0),
+            );
+        }
+        Dist::Gamma(d) => return (2.0 / d.shape().sqrt(), 6.0 / d.shape()),
+        _ => {}
     }
     let raw: Option<Vec<f64>> = (1..=4).map(|k| raw_moment(dist, k)).collect();
     let Some(m) = raw else {
         return (f64::NAN, f64::NAN);
     };
+    let noise = moment_noise(dist);
     if m.iter().any(|v| !v.is_finite()) {
         let third = m[..3].iter().all(|v| v.is_finite());
-        let skew = if third { central(&m).0 } else { f64::NAN };
+        let skew = if third {
+            central(&m, noise).0
+        } else {
+            f64::NAN
+        };
         return (skew, f64::NAN);
     }
-    let (s, k) = central(&m);
-    (s, k)
+    central(&m, noise)
 }
 
 /// The skewness and the excess kurtosis from the raw moments `m[0..]` of
-/// orders 1 to 3 or 4 (the kurtosis NaN without the fourth).
-fn central(m: &[f64]) -> (f64, f64) {
+/// orders 1 to 3 or 4 (the kurtosis NaN without the fourth), each with a
+/// relative rounding error of at most `noise`.
+///
+/// A central moment is a sum of products of raw moments that cancels when
+/// the coefficient of variation is small, and its rounding error is at most
+/// `noise` times the sum of its terms' sizes. A statistic whose error bound
+/// is above [`TOLERANCE`] is NaN.
+fn central(m: &[f64], noise: f64) -> (f64, f64) {
     let (m1, m2, m3) = (m[0], m[1], m[2]);
     let mu2 = m2 - m1 * m1;
+    if mu2.is_nan() || mu2 <= 0.0 {
+        return (f64::NAN, f64::NAN);
+    }
+    let lost2 = noise * (m2 + m1 * m1) / mu2;
     let mu3 = m3 - 3.0 * m1 * m2 + 2.0 * m1.powi(3);
     let skew = mu3 / mu2.powf(1.5);
+    let lost3 = noise * (m3 + 3.0 * m1 * m2 + 2.0 * m1.powi(3)) / mu2.powf(1.5);
+    let error = lost3 + 1.5 * skew.abs() * lost2;
+    let skew = reliable(skew, error / skew.abs().max(1.0));
     let kurt = match m.get(3) {
         Some(m4) => {
             let mu4 = m4 - 4.0 * m1 * m3 + 6.0 * m1 * m1 * m2 - 3.0 * m1.powi(4);
-            mu4 / (mu2 * mu2) - 3.0
+            let ratio = mu4 / (mu2 * mu2);
+            let terms = m4 + 4.0 * m1 * m3 + 6.0 * m1 * m1 * m2 + 3.0 * m1.powi(4);
+            let lost4 = noise * terms / (mu2 * mu2);
+            let error = lost4 + 2.0 * ratio.abs() * lost2;
+            reliable(ratio - 3.0, error / (ratio - 3.0).abs().max(1.0))
         }
         None => f64::NAN,
     };
     (skew, kurt)
 }
 
-/// A statistic of `dist`, NaN where it does not exist.
+/// A statistic of `dist`, NaN where it does not exist or where its rounding
+/// error may be above [`TOLERANCE`].
 fn statistic_of(dist: &Dist, statistic: Statistic) -> f64 {
+    let noise = moment_noise(dist);
     let v = match statistic {
-        Statistic::Mean => dist.mean(),
-        Statistic::StdDev => dist.std_dev(),
-        Statistic::Cv => dist.std_dev() / dist.mean(),
+        Statistic::Mean => reliable(dist.mean(), noise),
+        Statistic::StdDev | Statistic::Cv => {
+            let sd = dist.std_dev();
+            let cv = sd / dist.mean();
+            // The variance `m2 - m1^2` is `1 / (1 + 2 / cv^2)` of its terms'
+            // sizes; the square root halves the error and the mean adds its
+            // own.
+            let lost = if noise > 0.0 {
+                noise * (1.5 + 1.0 / (cv * cv))
+            } else {
+                0.0
+            };
+            reliable(if statistic == Statistic::Cv { cv } else { sd }, lost)
+        }
         Statistic::Skewness => shape_statistics(dist).0,
         Statistic::ExcessKurtosis => shape_statistics(dist).1,
         Statistic::Quantile(p) => dist.quantile(p).unwrap_or(f64::NAN),
@@ -370,10 +455,13 @@ fn from_mean_cv(family: Family, mean: f64, cv: f64, order: u32, burr_alpha: f64)
 /// many targets with a positive weight as the family has parameters, and
 /// one of them a mean, a standard deviation or a quantile, which fix the
 /// scale. Parameters at which a targeted moment does not exist are not a
-/// fit. The search starts from `start` when given and from parameters built
-/// from the targets (a mean and a coefficient of variation guess, each
-/// half and twice the guess) otherwise; it fails if none of them has a
-/// finite objective.
+/// fit, and neither are parameters at which rounding may leave an error
+/// above `1e-6` in a targeted statistic ([`TargetFit::statistic`]). The
+/// search starts from `start` when given, then from parameters built from
+/// the targets: a mean guess and a coefficient of variation guess, the
+/// latter also at half and at twice its value, each with two tail indices
+/// for the Burr. It fails if none of them has a finite objective. A fit
+/// that is returned need not meet the targets ([`TargetFit::converged`]).
 ///
 /// ```
 /// use prospicio_prob::severity_fit::Family;
@@ -601,9 +689,36 @@ mod tests {
         let e = Dist::from(Exponential::new(7.0).unwrap());
         let (s, k) = shape_statistics(&e);
         assert!(near(s, 2.0, 1e-12) && near(k, 6.0, 1e-12));
+        // The gamma's raw moments give its closed forms at a moderate shape.
         let g = Dist::from(Gamma::new(2.5, 3.0).unwrap());
-        let (s, k) = shape_statistics(&g);
+        let m: Vec<f64> = (1..=4).map(|j| raw_moment(&g, j).unwrap()).collect();
+        let (s, k) = central(&m, moment_noise(&g));
         assert!(near(s, 2.0 / 2.5_f64.sqrt(), 1e-12) && near(k, 6.0 / 2.5, 1e-11));
+    }
+
+    #[test]
+    fn the_gamma_shape_statistics_hold_at_a_large_shape() {
+        // 2 / sqrt(shape) and 6 / shape; the raw moments cancel there.
+        for shape in [2.5, 1e2, 1e4, 3e4, 1e6, 1e8] {
+            let g = Dist::from(Gamma::new(shape, 3.0).unwrap());
+            let (s, k) = shape_statistics(&g);
+            assert!(near(s, 2.0 / shape.sqrt(), 1e-14), "shape {shape}: {s}");
+            assert!(near(k, 6.0 / shape, 1e-14), "shape {shape}: {k}");
+        }
+    }
+
+    #[test]
+    fn a_gamma_with_a_small_cv_is_recovered_from_its_kurtosis() {
+        // Shape 1e4 has a coefficient of variation of 0.01 and an excess
+        // kurtosis of 6e-4.
+        let targets = [
+            Target::new(Statistic::Mean, 100.0),
+            Target::new(Statistic::ExcessKurtosis, 6e-4),
+        ];
+        let fit = fit_targets(Family::Gamma, &targets, None).unwrap();
+        assert!(near(fit.parameters()[0], 1e4, 1e-6));
+        assert!(near(fit.parameters()[1], 0.01, 1e-6));
+        assert!(near(fit.statistic(Statistic::Cv), 0.01, 1e-6));
     }
 
     #[test]
@@ -622,8 +737,22 @@ mod tests {
         ));
         // The raw moments give the same values.
         let m: Vec<f64> = (1..=4).map(|j| raw_moment(&d, j).unwrap()).collect();
-        let (s2, k2) = central(&m);
+        let (s2, k2) = central(&m, moment_noise(&d));
         assert!(near(s, s2, 1e-10) && near(k, k2, 1e-9));
+    }
+
+    #[test]
+    fn the_lognormal_shape_statistics_hold_at_a_small_sdlog() {
+        // With x = exp(s^2) - 1 = s^2 + s^4 / 2 + s^6 / 6 + ..., the skewness
+        // is (3 + x) sqrt(x) and the excess kurtosis x (16 + 15 x + 6 x^2 +
+        // x^3); exp(s^2) - 1 in floating point keeps half the digits of x.
+        let s = 1e-4_f64;
+        let d = Dist::from(Lognormal::new(0.0, s).unwrap());
+        let x = s.powi(2) + s.powi(4) / 2.0 + s.powi(6) / 6.0;
+        let (skew, kurt) = shape_statistics(&d);
+        assert!(near(skew, (3.0 + x) * x.sqrt(), 1e-14), "{skew}");
+        let exact = x * (16.0 + 15.0 * x + 6.0 * x * x + x.powi(3));
+        assert!(near(kurt, exact, 1e-14), "{kurt}");
     }
 
     #[test]
@@ -638,9 +767,193 @@ mod tests {
         let a = 5.5;
         let d = Dist::from(Burr::new(a, 1.0, 3.0).unwrap());
         let (s, k) = shape_statistics(&d);
+        let (_, skew, kurt) = lomax_closed_forms(a);
+        assert!(near(s, skew, 1e-10) && near(k, kurt, 1e-9));
+    }
+
+    fn lomax_closed_forms(a: f64) -> (f64, f64, f64) {
+        let cv = (a / (a - 2.0)).sqrt();
         let skew = 2.0 * (1.0 + a) / (a - 3.0) * ((a - 2.0) / a).sqrt();
         let kurt = 6.0 * (a.powi(3) + a * a - 6.0 * a - 2.0) / (a * (a - 3.0) * (a - 4.0));
-        assert!(near(s, skew, 1e-10) && near(k, kurt, 1e-9));
+        (cv, skew, kurt)
+    }
+
+    /// Whether `got` is NaN or within `tol` of `want`, relative to the
+    /// larger of `want` and 1.
+    fn nan_or_near(got: f64, want: f64, tol: f64) -> bool {
+        got.is_nan() || (got - want).abs() <= tol * want.abs().max(1.0)
+    }
+
+    #[test]
+    fn a_lomax_statistic_is_right_or_nan_at_any_alpha() {
+        // The log-gammas of a large alpha lose the digits of the moments.
+        for a in [5.0, 1e2, 1e4, 1e6, 1e7, 1e8, 1e10, 1e13, 1e16] {
+            let d = Dist::from(Burr::new(a, 1.0, 3.0).unwrap());
+            let (cv, skew, kurt) = lomax_closed_forms(a);
+            let mean = statistic_of(&d, Statistic::Mean);
+            let ratio = mean * (a - 1.0) / 3.0;
+            assert!(nan_or_near(ratio, 1.0, 2e-6), "{a:e}: {mean}");
+            let got = statistic_of(&d, Statistic::Cv);
+            assert!(nan_or_near(got, cv, 2e-6), "{a:e}: cv {got}");
+            let got = statistic_of(&d, Statistic::Skewness);
+            assert!(nan_or_near(got, skew, 2e-6), "{a:e}: skewness {got}");
+            let got = statistic_of(&d, Statistic::ExcessKurtosis);
+            assert!(nan_or_near(got, kurt, 2e-6), "{a:e}: kurtosis {got}");
+            if a <= 1e6 {
+                assert!(mean.is_finite() && got.is_finite(), "{a:e}");
+            }
+            if a >= 1e10 {
+                assert!(mean.is_nan() && got.is_nan(), "{a:e}");
+                assert!(statistic_of(&d, Statistic::StdDev).is_nan(), "{a:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_weibull_statistic_is_right_or_nan_at_any_shape() {
+        // As the shape c grows, c ln X tends to minus a Gumbel variable: the
+        // coefficient of variation tends to pi / (sqrt(6) c), the skewness to
+        // -12 sqrt(6) zeta(3) / pi^3 and the excess kurtosis to 12 / 5, each
+        // with a relative or absolute error of the order 1 / c. The constants
+        // 1, 6 and 30 bound that first-order term (the values at shapes 20 to
+        // 100, where the moments keep their digits, give 0.7, 5.9 and 28).
+        let pi = std::f64::consts::PI;
+        let zeta3 = 1.202_056_903_159_594_f64;
+        let skew = -12.0 * 6.0_f64.sqrt() * zeta3 / pi.powi(3);
+        for c in [20.0, 1e2, 1e3, 3e3, 1e4, 1e5, 1e6, 1e8] {
+            let d = Dist::from(Weibull::new(c, 4.0).unwrap());
+            let (s, k) = shape_statistics(&d);
+            assert!(s.is_nan() || (s - skew).abs() <= 6.0 / c, "{c:e}: {s}");
+            assert!(k.is_nan() || (k - 2.4).abs() <= 30.0 / c, "{c:e}: {k}");
+            let cv = statistic_of(&d, Statistic::Cv);
+            let limit = pi / (6.0_f64.sqrt() * c);
+            assert!(nan_or_near(cv / limit, 1.0, 1.0 / c + 2e-6), "{c:e}: {cv}");
+            if c <= 1e2 {
+                assert!(s.is_finite() && k.is_finite(), "{c:e}");
+            }
+            if c <= 1e4 {
+                assert!(cv.is_finite(), "{c:e}");
+            }
+            if c >= 1e4 {
+                assert!(s.is_nan() && k.is_nan(), "{c:e}");
+            }
+            if c >= 1e6 {
+                assert!(cv.is_nan(), "{c:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loglogistic_statistic_is_right_or_nan_at_any_shape() {
+        // As the shape c grows, c ln X tends to a logistic variable: the
+        // coefficient of variation tends to pi / (sqrt(3) c) and the excess
+        // kurtosis to 6 / 5, each with an error of the order 1 / c^2, and
+        // the skewness to 0 at the rate 1 / c. The constants 3, 200 and 10
+        // bound those terms (the values at shapes 20 to 100, where the
+        // moments keep their digits, give 2.0, 196 and 8.9).
+        let pi = std::f64::consts::PI;
+        for c in [20.0, 1e2, 1e3, 1e4, 1e5, 1e6, 1e8] {
+            let d = Dist::from(Loglogistic::new(c, 4.0).unwrap());
+            let (s, k) = shape_statistics(&d);
+            assert!(s.is_nan() || s.abs() <= 10.0 / c, "{c:e}: {s}");
+            assert!(
+                k.is_nan() || (k - 1.2).abs() <= 200.0 / (c * c),
+                "{c:e}: {k}"
+            );
+            let cv = statistic_of(&d, Statistic::Cv);
+            let limit = pi / (3.0_f64.sqrt() * c);
+            let tol = 3.0 / (c * c) + 2e-6;
+            assert!(nan_or_near(cv / limit, 1.0, tol), "{c:e}: {cv}");
+            if c <= 1e2 {
+                assert!(s.is_finite() && k.is_finite(), "{c:e}");
+            }
+            if c <= 1e4 {
+                assert!(cv.is_finite(), "{c:e}");
+            }
+            if c >= 1e4 {
+                assert!(s.is_nan() && k.is_nan(), "{c:e}");
+            }
+            if c >= 1e6 {
+                assert!(cv.is_nan(), "{c:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_statistics_of_the_test_members_are_finite() {
+        for (family, p) in two_sets() {
+            let d = family.dist(&p).unwrap();
+            assert!(statistic_of(&d, Statistic::Mean).is_finite(), "{family:?}");
+            assert!(statistic_of(&d, Statistic::Cv).is_finite(), "{family:?}");
+            assert!(
+                statistic_of(&d, Statistic::StdDev).is_finite(),
+                "{family:?}"
+            );
+            let skew = statistic_of(&d, Statistic::Skewness);
+            assert!(skew.is_finite(), "{family:?} {p:?}");
+        }
+    }
+
+    /// A Lomax fitted to a mean, a coefficient of variation and, if given,
+    /// a skewness that no Lomax has together.
+    fn infeasible_lomax(mean: f64, cv: f64, skewness: Option<f64>) -> TargetFit {
+        let mut targets = vec![
+            Target::new(Statistic::Mean, mean),
+            Target::new(Statistic::Cv, cv),
+        ];
+        targets.extend(skewness.map(|s| Target::new(Statistic::Skewness, s)));
+        fit_targets(Family::Lomax, &targets, None).unwrap()
+    }
+
+    #[test]
+    fn targets_no_lomax_meets_end_at_true_statistics() {
+        // A Lomax has a coefficient of variation above 1 and a skewness above
+        // 2, both falling to those limits (the exponential) as alpha grows.
+        // In each case below the errors of the two are least in the limit,
+        // so no Lomax has an objective below the limit's: a search that
+        // returns less has gone on to an alpha where rounding makes up the
+        // statistics. The second search gives up the mean on the way, which
+        // the first and the third keep.
+        for (mean, cv, skewness, keeps_the_mean) in [
+            (36.5145, 0.4902, Some(3.7686), true),
+            (4416.45, 3.0985, Some(0.98923), false),
+            (100.0, 0.3, None, true),
+        ] {
+            let fit = infeasible_lomax(mean, cv, skewness);
+            let limit =
+                ((1.0 - cv) / cv).powi(2) + skewness.map_or(0.0, |s: f64| ((2.0 - s) / s).powi(2));
+            let label = format!("{mean} {cv}: {:?} {}", fit.parameters(), fit.objective());
+            assert!(fit.objective() >= limit * (1.0 - 1e-6), "{label}");
+            let (a, scale) = (fit.parameters()[0], fit.parameters()[1]);
+            let (true_cv, true_skew, _) = lomax_closed_forms(a);
+            let truth = [scale / (a - 1.0), true_cv, true_skew];
+            let mut objective = 0.0;
+            for ((fitted, t), truth) in fit.fitted().iter().zip(fit.targets()).zip(truth) {
+                assert!(near(*fitted, truth, 1e-5), "{label}: {fitted} {truth}");
+                objective += ((truth - t.value()) / t.value()).powi(2);
+            }
+            assert!(near(fit.objective(), objective, 1e-5), "{label}");
+            assert!(fit.relative_errors()[1].abs() > 0.5, "{label}");
+            if keeps_the_mean {
+                assert!(near(fit.fitted()[0], mean, 1e-3), "{label}");
+                assert!(fit.objective() <= limit * 1.01, "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_zero_weight_target_that_does_not_exist_is_nan() {
+        // Mean 100 and cv 3 give alpha 2.25, where a Lomax has no skewness.
+        let targets = [
+            Target::new(Statistic::Mean, 100.0),
+            Target::new(Statistic::Cv, 3.0),
+            Target::new(Statistic::Skewness, 1.0).weight(0.0),
+        ];
+        let fit = fit_targets(Family::Lomax, &targets, None).unwrap();
+        assert!(near(fit.parameters()[0], 2.25, 1e-8));
+        assert!(fit.objective() < 1e-16);
+        assert!(fit.fitted()[2].is_nan() && fit.relative_errors()[2].is_nan());
+        assert!(fit.relative_errors()[..2].iter().all(|e| e.abs() < 1e-8));
     }
 
     #[test]
