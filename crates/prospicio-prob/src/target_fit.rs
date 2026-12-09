@@ -588,7 +588,12 @@ pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) ->
 /// (in the tests, a lognormal's under a window of `1e-7` at 1000). A
 /// window inside a window counts as the one window that both leave. The
 /// narrower the window, the more candidates the search spends on it: a
-/// window a thousandth as wide as its lower end takes seconds.
+/// window a thousandth as wide as its lower end takes seconds. A skewness
+/// or an excess kurtosis target under a truncation costs more again,
+/// since on a narrow window those statistics hardly tell one member from
+/// another and every start runs to its limit of iterations: for a
+/// lognormal fitted to a mean and a skewness, seconds under a window as
+/// wide as its lower end and minutes under one a tenth as wide.
 ///
 /// The built starts take the targets as the family's own, which is rough
 /// under a wrapper. Under a truncation or policy limits the mean guess is

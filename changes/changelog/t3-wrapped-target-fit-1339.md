@@ -24,9 +24,10 @@
   and `PolicyLimits` now have both, so `compound_moments` takes a truncated
   or a capped severity (#1339).
 - `Severity::breaks()` lists the points inside a severity's support where
-  its survival function jumps or bends (policy limits, the ends of a
-  mixture's components, piecewise Pareto thresholds, an ogive's
-  boundaries, and a wrapped severity's own points), empty by default, and
+  its survival function jumps or bends (policy limits, the band averages
+  of a size-of-loss table, the ends of a mixture's components, piecewise
+  Pareto thresholds, an ogive's boundaries, and a wrapped severity's own
+  points), empty by default, and
   the quadratures of a survival function are split there.
   `layer_third_moment` was wrong where its range held such a point: by
   2.6e-4 for a mixture of two Paretos from different thresholds, and by up
@@ -41,3 +42,14 @@
   of the inner probability no longer spend their quadrature on the
   rounding of the distribution function: one evaluation that took 50 to
   90 ms takes about 0.1 ms, to the same digits (#1339).
+- `Severity::survival_rounding()` states the rounding error of a
+  severity's survival function: zero by default, and for a `Truncated`
+  four units in the last place of `S(lower)` over the window's
+  probability, passed on by `Affine`, `PolicyLimits` and `Mixture`.
+  `layer_third_moment` and the other moment quadratures stop at it, and
+  the skewness and the excess kurtosis count it under any wrapper
+  (#1339).
+- `Truncated::quantile` above 50% on a window below the inner severity's
+  median is bisected on the distribution function. It used the survival
+  function, a difference of two values near 1 there: the 90% quantile of
+  a lognormal(7, 1.2) truncated to (0, 0.1] was 5e-4 off (#1339).
