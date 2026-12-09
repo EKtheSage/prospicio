@@ -1,7 +1,8 @@
 //! The Kumaraswamy distribution, scaled to `[0, θ]`.
 
 use prospicio_core::{Error, Result};
-use prospicio_math::special::{beta_inc, ln_gamma};
+use prospicio_math::integrate::gauss_legendre;
+use prospicio_math::special::{beta_fraction, digamma, ln_gamma, trigamma};
 
 use crate::distribution::{Distribution, check_probability};
 use crate::severity::{Moments, severity_from_moments};
@@ -49,20 +50,99 @@ fn ln_one_minus_exp(t: f64) -> f64 {
     }
 }
 
-/// `I_x(p, q)` and `1 - I_x(p, q)`, from `x` and `complement = 1 - x`, each
-/// given to its own digits. The one on whose side of the centre of the
-/// beta distribution the argument lies is evaluated directly, from its own
-/// argument, and the other is one less it: neither `x` nor its complement
-/// is read off a rounded `1 - x`. A small value is then a difference from
-/// 1 only where `p` is far below 1, since `I_x(p, q)` is near 1 there at a
-/// small `x` already.
-fn beta_inc_pair(p: f64, q: f64, x: f64, complement: f64) -> (f64, f64) {
-    if x < (p + 1.0) / (p + q + 2.0) {
-        let lower = beta_inc(p, q, x);
-        (lower, 1.0 - lower)
+/// From this argument on the difference of two log-gammas is taken from
+/// Stirling's series, whose sixth term is below `1e-17` there.
+const STIRLING_FROM: f64 = 20.0;
+
+/// `ln(Γ(1 + r) Γ(1 + b) / Γ(1 + r + b))`, the logarithm of `E[(X / θ)^k]`
+/// at `r = k/a`; it is symmetric in `r` and `b`.
+///
+/// With `x` one more than the larger of the two and `s` the smaller, it is
+/// `ln Γ(1 + s) + ln Γ(x) - ln Γ(x + s)`. The two log-gammas at `x` are of
+/// size `x ln x` and their difference of size `s ln x`, so their rounding
+/// would be the whole of the moment from `x` near `1e14` (a large `b`, the
+/// family's Weibull limit, or a small `a`). From [`STIRLING_FROM`] the
+/// difference is therefore written out from Stirling's series,
+/// `ln Γ(x) = (x - 1/2) ln x - x + ln(2π)/2 + 1/(12x) - 1/(360x³) + ...`:
+/// `-(x - 1/2) ln_1p(s/x) - s ln(x + s) + s` and the difference of the two
+/// tails, in which nothing is larger than `s ln(x + s)`.
+fn ln_moment(r: f64, b: f64) -> f64 {
+    let (s, larger) = if r < b { (r, b) } else { (b, r) };
+    let x = 1.0 + larger;
+    if x < STIRLING_FROM {
+        return ln_gamma(1.0 + r) + ln_gamma(1.0 + b) - ln_gamma(1.0 + r + b);
+    }
+    let tail = |x: f64| {
+        let f = 1.0 / (x * x);
+        let odd = -1.0 / 360.0 + f * (1.0 / 1260.0 + f * (-1.0 / 1680.0 + f / 1188.0));
+        (1.0 / 12.0 + f * odd) / x
+    };
+    ln_gamma(1.0 + s) - (x - 0.5) * (s / x).ln_1p() - s * (x + s).ln() + s + tail(x) - tail(x + s)
+}
+
+/// A step in `1/a` or in `b` below this is short: [`ln_second_ratio`] takes
+/// a difference of log-gammas over it as the integral of the derivative.
+const SHORT_STEP: f64 = 0.25;
+
+/// `ψ''(x)`, the derivative of the trigamma function, for `x > 0`: the
+/// recurrence `ψ''(x) = ψ''(x + 1) - 2/x³` up to 20, then the asymptotic
+/// series, whose first omitted term is below `1e-15` of the whole there.
+fn tetragamma(x: f64) -> f64 {
+    let mut x = x;
+    let mut acc = 0.0;
+    while x < 20.0 {
+        acc -= 2.0 / (x * x * x);
+        x += 1.0;
+    }
+    let f = 1.0 / (x * x);
+    let high = 1.0 / 6.0 + f * (-1.0 / 6.0 + f * (3.0 / 10.0 - f * 5.0 / 6.0));
+    acc - f * (1.0 + 1.0 / x + f * (0.5 - f * high))
+}
+
+/// `∫_0^hi f`, for an `f` with no singularity within 1 of the range and a
+/// range of at most [`SHORT_STEP`], which the 8-point rule integrates to
+/// rounding.
+fn short_integral(f: impl Fn(f64) -> f64, hi: f64) -> f64 {
+    let done: std::result::Result<f64, std::convert::Infallible> =
+        gauss_legendre(|x| Ok(f(x)), 0.0, hi);
+    done.unwrap_or(f64::NAN)
+}
+
+/// `D = ln E[X²] - 2 ln E[X]` at `r = 1/a`, the logarithm of one more than
+/// the squared coefficient of variation, where `E[X²] - E[X]²` would
+/// cancel; `None` where it does not (both steps long).
+///
+/// With `f(t) = ln Γ(1 + t) - ln Γ(1 + t + b)`, `D = f(2r) - 2 f(r) + f(0)`:
+/// a second difference in `t` with step `r` of a first difference in the
+/// argument with step `b`, so
+/// `D = -∫_0^b ∫_0^r ∫_0^r ψ''(1 + v + s + t) ds dt dv`, whose integrand has
+/// one sign. `D` is small when `r` is (a large `a`, the loss within `θ/a`
+/// of the top: of order `r²`) or when `b` is (the loss at the top but for a
+/// probability of order `b`), and the differences then cancel: at `b = 1`
+/// they left the variance `1e-6` off at `a = 1e5` and a tenth off at
+/// `1e8`. A short step is therefore integrated and a long one differenced:
+/// `ψ'(1 + s) - ψ'(1 + b + s)` across a long `b`,
+/// `ψ(1 + v + 2r) - 2 ψ(1 + v + r) + ψ(1 + v)` across a long `r`. The square
+/// `[0, r]²` is the integral over `s` in `[0, r]` of `s` times the sum of
+/// the integrand at `s` and at `2r - s`.
+fn ln_second_ratio(r: f64, b: f64) -> Option<f64> {
+    let across_b = |s: f64| {
+        if b < SHORT_STEP {
+            -short_integral(|v| tetragamma(1.0 + s + v), b)
+        } else {
+            trigamma(1.0 + s) - trigamma(1.0 + b + s)
+        }
+    };
+    if r < SHORT_STEP {
+        Some(short_integral(
+            |s| s * (across_b(s) + across_b(2.0 * r - s)),
+            r,
+        ))
+    } else if b < SHORT_STEP {
+        let across_r = |x: f64| digamma(x + 2.0 * r) - 2.0 * digamma(x + r) + digamma(x);
+        Some(-short_integral(|v| across_r(1.0 + v), b))
     } else {
-        let upper = beta_inc(q, p, complement);
-        (1.0 - upper, upper)
+        None
     }
 }
 
@@ -184,17 +264,47 @@ impl Kumaraswamy {
 
     /// `E[X^k] = θ^k b B(1 + k/a, b) = θ^k Γ(1 + k/a) Γ(b + 1) / Γ(1 + k/a + b)`.
     fn raw_moment(&self, k: f64) -> f64 {
-        let r = k / self.a;
-        let ln = ln_gamma(1.0 + r) + ln_gamma(self.b + 1.0) - ln_gamma(1.0 + r + self.b);
-        self.scale.powf(k) * ln.exp()
+        self.scale.powf(k) * ln_moment(k / self.a, self.b).exp()
     }
 
-    /// `I_z(j/a, b + 1)` and one less it at `z = (u / θ)^a`, for
-    /// `0 < u < θ`: the shares of `E[X^j]` that `E[min(X, u)^j]` and
-    /// `E[X^j; X > u] - u^j S(u)` are.
-    fn shares(&self, j: f64, u: f64) -> (f64, f64) {
+    /// Where the incomplete beta function with shapes `p = j/a` and
+    /// `q = b + 1` changes from its own continued fraction to its
+    /// complement's: `(p + 1) / (p + q + 2)`, as `1 / (1 + (q + 1) / (p + 1))`
+    /// for an infinite `p`.
+    fn centre(&self, j: i32) -> f64 {
+        1.0 / (1.0 + (self.b + 2.0) / (f64::from(j) / self.a + 1.0))
+    }
+
+    /// `E[min(X, u)^j]` and `E[X^j; X > u] - u^j S(u)` for `0 < u < θ`, which
+    /// sum to `E[X^j]`: its parts below and above `z = (u / θ)^a` in the
+    /// incomplete beta integral with shapes `p = j/a` and `q = b + 1`.
+    ///
+    /// The part on whose side of the centre of that beta distribution `z`
+    /// lies is one term, and the other is `E[X^j]` less it. `E[X^j]` is
+    /// `θ^j p B(p, q)`, and the incomplete beta function's front factor
+    /// divides by `B(p, q)`, so the term needs no beta function:
+    /// `E[X^j] I_z(p, q) = u^j (1 - z)^q C(p, q; z)` below the centre and
+    /// `E[X^j] I_{1-z}(q, p) = u^j (1 - z)^q (p/q) C(q, p; 1 - z)` above,
+    /// with `C` the continued fraction
+    /// ([`beta_fraction`](prospicio_math::special::beta_fraction)), which
+    /// takes `z` and `1 - z` each to its own digits
+    /// ([`Kumaraswamy::powers`]). A beta function as a difference of
+    /// log-gammas would be off by `2^-52 b ln b`. Where `z` has underflowed
+    /// to zero the first term is `u^j`, as it should be.
+    fn parts(&self, j: i32, u: f64) -> (f64, f64) {
         let (z, y) = self.powers(u);
-        beta_inc_pair(j / self.a, self.b + 1.0, z, y)
+        let (p, q) = (f64::from(j) / self.a, self.b + 1.0);
+        let whole = self.raw_moment(f64::from(j));
+        let front = u.powi(j) * (q * ln_complement(z, y)).exp();
+        // A part within rounding of the whole leaves a difference of
+        // either sign.
+        if z < self.centre(j) {
+            let limited = front * beta_fraction(p, q, z, y);
+            (limited, (whole - limited).max(0.0))
+        } else {
+            let tail = front * (p / q) * beta_fraction(q, p, y, z);
+            ((whole - tail).max(0.0), tail)
+        }
     }
 }
 
@@ -208,10 +318,10 @@ fn ln_complement(z: f64, y: f64) -> f64 {
 /// With `w = (x / θ)^a`, `j ∫ x^(j-1) S(x) dx = θ^j (j/a) ∫ w^(j/a - 1)
 /// (1 - w)^b dw`, an incomplete beta integral with shapes `j/a` and
 /// `b + 1` whose whole is `E[X^j]`. The limited moment and the tail moment
-/// are therefore each one term, the part of `E[X^j]` below and above
-/// `z = (u / θ)^a`, and the tail moment is not formed as the difference of
-/// `E[X^j; X > u]` and `u^j S(u)`, which cancels near the top of the
-/// support.
+/// are therefore the parts of `E[X^j]` below and above `z = (u / θ)^a`
+/// ([`Kumaraswamy::parts`]), and the tail moment is not formed as the
+/// difference of `E[X^j; X > u]` and `u^j S(u)`, which cancels near the top
+/// of the support.
 impl Moments for Kumaraswamy {
     fn third(&self) -> f64 {
         self.raw_moment(3.0)
@@ -223,30 +333,34 @@ impl Moments for Kumaraswamy {
 
     /// `E[X^j] I_z(j/a, b + 1)`.
     fn limited(&self, j: i32, u: f64) -> f64 {
-        let jf = f64::from(j);
         if u <= 0.0 {
             return 0.0;
         }
         if u >= self.scale {
-            return self.raw_moment(jf);
+            return self.raw_moment(f64::from(j));
         }
-        self.raw_moment(jf) * self.shares(jf, u).0
+        self.parts(j, u).0
     }
 
     /// `E[X^j] I_{1-z}(b + 1, j/a)`.
     fn tail(&self, j: i32, u: f64) -> f64 {
-        let jf = f64::from(j);
         if u <= 0.0 {
-            return self.raw_moment(jf);
+            return self.raw_moment(f64::from(j));
         }
         if u >= self.scale {
             return 0.0;
         }
-        self.raw_moment(jf) * self.shares(jf, u).1
+        self.parts(j, u).1
     }
 
-    fn pivot(&self, _j: i32) -> Option<f64> {
-        Some(self.mean())
+    /// Where `z` is the centre at which [`Kumaraswamy::parts`] changes
+    /// sides, so that a layer integral takes limited moments where those
+    /// are the one term and tail moments where these are. The mean is not
+    /// that point: with a small `a` it lies far below it, and a limit
+    /// between the two had its limited moment as the whole less a tail
+    /// moment that is the whole to rounding.
+    fn pivot(&self, j: i32) -> Option<f64> {
+        Some(self.scale * (self.centre(j).ln() / self.a).exp())
     }
 }
 
@@ -258,10 +372,15 @@ impl Distribution for Kumaraswamy {
         self.raw_moment(1.0)
     }
 
-    /// `θ² b B(1 + 2/a, b)` less the square of the mean.
+    /// `θ² b B(1 + 2/a, b)` less the square of the mean, or the square of
+    /// the mean times `exp_m1` of [`ln_second_ratio`] where that
+    /// difference cancels (`a` above 4 or `b` below a quarter).
     fn variance(&self) -> f64 {
         let m = self.mean();
-        self.raw_moment(2.0) - m * m
+        match ln_second_ratio(1.0 / self.a, self.b) {
+            Some(d) => m * m * d.exp_m1(),
+            None => self.raw_moment(2.0) - m * m,
+        }
     }
 
     /// `1 - (1 - z)^b` as `-exp_m1(b ln(1 - z))`.
@@ -314,6 +433,7 @@ impl Distribution for Kumaraswamy {
 #[cfg(test)]
 mod tests {
     use prospicio_core::StreamRng;
+    use prospicio_math::special::beta_inc;
 
     use super::*;
     use crate::{Beta, Dist, Severity};
@@ -716,5 +836,239 @@ mod tests {
         let any = Dist::from(d);
         assert_eq!(any.family(), "kumaraswamy");
         assert_eq!(any.as_severity().unwrap().lev(700.0), d.lev(700.0));
+    }
+
+    #[test]
+    fn the_limited_moments_hold_where_the_power_underflows() {
+        // With `a = 1e3`, `z = (u / θ)^a` is zero at `u = 0.4 θ` and below
+        // the smallest normal number at `0.48 θ`: `S = 1` on `[0, u]` to
+        // rounding, so `E[min(X, u)] = u` and a layer below `u` is paid in
+        // full. A limited moment formed as `E[X] I_z` was zero there.
+        let d = Kumaraswamy::new(1e3, 2.0, 1.0).unwrap();
+        let close = |got: f64, want: f64| assert!((got / want - 1.0).abs() < 1e-14, "{got} {want}");
+        close(d.lev(0.4), 0.4);
+        close(d.lev(0.48), 0.48);
+        close(d.stop_loss(0.4), d.mean() - 0.4);
+        close(d.layer(0.2, 0.2), 0.2);
+        close(d.layer(0.24, 0.24), 0.24);
+        close(d.layer_second_moment(0.24, 0.24), 0.24 * 0.24);
+        assert!(d.layer_variance(0.24, 0.24).abs() < 1e-15);
+        close(Kumaraswamy::new(200.0, 3.0, 1.0).unwrap().lev(0.02), 0.02);
+        close(Kumaraswamy::new(50.0, 2.0, 1.0).unwrap().lev(1e-7), 1e-7);
+        // With `b = 1` on `[0, 1]`, `S = 1 - x^a`, so
+        // `E[min(X, u)] = u (1 - u^a / (a + 1)) = u (a + 1 - u^a) / (a + 1)`,
+        // with `1 - u^a` as `-exp_m1(a ln u)`, and the mean is
+        // `a / (a + 1)`. The expected excess is their difference, taken
+        // here from the distance to the top, which is exact:
+        // `(1 - u) - (1 - u^(a + 1)) / (a + 1)`.
+        for (a, u) in [
+            (1e3, 0.4),
+            (1e3, 0.9),
+            (1e3, 0.999),
+            (1e4, 0.9),
+            (1e6, 0.999),
+            (1e-3, 1e-300),
+            (1e-3, 0.5),
+        ] {
+            let d = Kumaraswamy::new(a, 1.0, 1.0).unwrap();
+            let ln_power = a * f64::ln(u);
+            let power = ln_power.exp();
+            let got = d.lev(u);
+            let lev = u * (a - ln_power.exp_m1()) / (a + 1.0);
+            assert!((got / lev - 1.0).abs() < 1e-14, "{a} {u}: {got} {lev}");
+            let stop = (1.0 - u) - (1.0 - u * power) / (a + 1.0);
+            let got = d.stop_loss(u);
+            assert!((got / stop - 1.0).abs() < 1e-11, "{a} {u}: {got} {stop}");
+            let total = d.lev(u) + d.stop_loss(u);
+            assert!((total / d.mean() - 1.0).abs() < 1e-14, "{a} {u}");
+        }
+    }
+
+    #[test]
+    fn the_moments_keep_their_digits_at_a_large_b_and_a_small_a() {
+        // With `a = 1`, `E[X^k] = k! / ((b + 1) ... (b + k))` on `[0, 1]`.
+        // The two log-gammas at `b` are of size `b ln b`, and their
+        // difference left the mean `4e-3` off at `b = 1e13`.
+        for b in [25.0, 1e3, 1e7, 1e9, 1e11, 1e13, 1e15] {
+            let d = Kumaraswamy::new(1.0, b, 1.0).unwrap();
+            let closed = |k: i32| (1..=k).map(|i| f64::from(i) / (b + f64::from(i))).product();
+            let moments = [
+                d.mean(),
+                d.raw_moment(2.0),
+                d.third_moment().unwrap(),
+                d.fourth_moment().unwrap(),
+            ];
+            for (k, got) in (1..).zip(moments) {
+                let want: f64 = closed(k);
+                assert!((got / want - 1.0).abs() < 1e-13, "{b} {k}: {got}");
+            }
+        }
+        // With `b = 1`, `E[X^k] = a / (a + k)`: the same difference with
+        // `k/a` the large argument.
+        for a in [0.04, 1e-2, 1e-5, 1e-9, 1e-11, 1e-15] {
+            let d = Kumaraswamy::new(a, 1.0, 1.0).unwrap();
+            for k in [1.0, 2.0, 3.0, 4.0] {
+                let got = d.raw_moment(k);
+                assert!((got * (a + k) / a - 1.0).abs() < 1e-13, "{a} {k}: {got}");
+            }
+        }
+        // A step that is not an integer, by the recurrence in `b`: with
+        // `r = k/a`, `E[X^k]` at `b + 1` is `(b + 1) / (b + 1 + r)` times
+        // that at `b`. From `b = 15.3`, where the log-gammas are taken
+        // directly, over the change to the series at 19 and on to
+        // `1015.3`.
+        let moment = |b: f64, k: f64| Kumaraswamy::new(2.0, b, 1.0).unwrap().raw_moment(k);
+        for k in [1.0, 3.0] {
+            let r = k / 2.0;
+            let mut want = moment(15.3, k);
+            for i in 1..=1000 {
+                let b = 15.3 + f64::from(i);
+                want *= b / (b + r);
+                if [1, 3, 4, 5, 30, 1000].contains(&i) {
+                    assert!((moment(b, k) / want - 1.0).abs() < 1e-12, "{b} {k}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_limited_moments_keep_their_digits_at_a_large_b() {
+        // With `a = 1` on `[0, 1]`, `S = (1 - x)^b`, so
+        // `E[(X - u)+] = (1 - u)^(b + 1) / (b + 1)` and `E[min(X, u)]` is
+        // `1 / (b + 1)` less it. A beta function from log-gammas at `b`
+        // left both `1e-3` off at `b = 1e13`; `u b` of 1 is below the
+        // centre of the incomplete beta integral and 3 above it.
+        for b in [1e3, 1e7, 1e9, 1e11, 1e13] {
+            let d = Kumaraswamy::new(1.0, b, 1.0).unwrap();
+            for scaled in [0.01, 1.0, 3.0, 30.0] {
+                let u = scaled / b;
+                let ln_power = (b + 1.0) * (-u).ln_1p();
+                let lev = -ln_power.exp_m1() / (b + 1.0);
+                let stop = ln_power.exp() / (b + 1.0);
+                assert!((d.lev(u) / lev - 1.0).abs() < 1e-13, "{b} {scaled}");
+                assert!((d.stop_loss(u) / stop - 1.0).abs() < 1e-13, "{b} {scaled}");
+                // `E[min(X, u)²] = 2 ∫_0^u x (1 - x)^b dx`
+                // `= 2 (1 - (1 - u)^(b + 1) (1 + (b + 1) u)) / ((b + 1) (b + 2))`,
+                // the bracket as `-exp_m1` of its logarithm.
+                let bracket = -(ln_power + ((b + 1.0) * u).ln_1p()).exp_m1();
+                let second = 2.0 * bracket / ((b + 1.0) * (b + 2.0));
+                let got = d.layer_second_moment(u, 0.0);
+                // At `u b = 0.01` the bracket is `5e-5`, a difference of
+                // terms near 1.
+                assert!((got / second - 1.0).abs() < 1e-10, "{b} {scaled}: {got}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_shape_statistics_hold_at_a_large_b() {
+        // `a = 1` is the beta with shapes 1 and `b`: skewness
+        // `2 (b - 1) sqrt(b + 2) / ((b + 3) sqrt(b))` and excess kurtosis
+        // `6 ((b - 1)² (b + 2) - b (b + 3)) / (b (b + 3) (b + 4))`, near
+        // the exponential's 2 and 6. Moments `1e-4` off gave 1.9989 and
+        // 6.005 at `b = 1e11`, finite.
+        for b in [1e7, 1e9, 1e11, 1e13, 1e15] {
+            let any = Dist::from(Kumaraswamy::new(1.0, b, 1.0).unwrap());
+            let skewness = 2.0 * (b - 1.0) * (b + 2.0).sqrt() / ((b + 3.0) * b.sqrt());
+            let kurtosis =
+                6.0 * ((b - 1.0).powi(2) * (b + 2.0) - b * (b + 3.0)) / (b * (b + 3.0) * (b + 4.0));
+            assert!((any.skewness() - skewness).abs() < 1e-9, "{b}");
+            assert!((any.excess_kurtosis() - kurtosis).abs() < 1e-9, "{b}");
+        }
+        // As `b` grows, `b (X / θ)^a` tends to an exponential variable with
+        // mean 1, its density `(1 - t / b)^(b - 1)` being `e^-t` to a part
+        // in `b`: the family's Weibull limit, with shape `a`.
+        // At shape 15 the coefficient of variation is 8%, below which the
+        // general route gives no excess kurtosis.
+        for (a, fourth) in [(2.0, true), (15.0, false)] {
+            let any = Dist::from(Kumaraswamy::new(a, 1e9, 1.0).unwrap());
+            let limit = Dist::from(crate::Weibull::new(a, 1.0).unwrap());
+            let (got, want) = (any.skewness(), limit.skewness());
+            assert!((got - want).abs() < 1e-7, "{a}: {got} {want}");
+            if fourth {
+                let (got, want) = (any.excess_kurtosis(), limit.excess_kurtosis());
+                assert!((got - want).abs() < 1e-7, "{a}: {got} {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_limit_between_the_mean_and_the_centre_keeps_its_second_moment() {
+        // With a small `a` the mean is far below the point where the
+        // incomplete beta integral changes sides: at `a = 0.001`, `b = 7`
+        // on `[0, 2500]` the mean is `1e-13` and that point within 1% of
+        // the top. A limit between the two, with the layer integral split
+        // at the mean, had `E[min(X, u)²]` as the whole less a tail moment
+        // that is the whole to rounding, 27% off at `u = 2.5e-9`.
+        for (a, u) in [
+            (0.001, 2.5e-9),
+            (0.01, 2.5e-6),
+            (0.005, 2.5e-6),
+            (0.3, 40.0),
+        ] {
+            let d = Kumaraswamy::new(a, 7.0, 2500.0).unwrap();
+            assert!(d.mean() < u && u < d.pivot(2).unwrap(), "{a}");
+            let numeric = 2.0 * integral(&|x| x * d.survival(x), 0.0, u);
+            let got = d.layer_second_moment(u, 0.0);
+            assert!((got / numeric - 1.0).abs() < 1e-11, "{a}: {got} {numeric}");
+            let first = integral(&|x| d.survival(x), 0.0, u);
+            assert!((d.layer(u, 0.0) / first - 1.0).abs() < 1e-11, "{a}");
+        }
+        // The split is where `z` is the centre, for either order.
+        let d = Kumaraswamy::new(2.0, 3.0, 10.0).unwrap();
+        for j in [1, 2] {
+            let pivot = d.pivot(j).unwrap();
+            let z = (pivot / 10.0f64).powi(2);
+            let p = f64::from(j) / 2.0;
+            assert!((z / ((p + 1.0) / (p + 6.0)) - 1.0).abs() < 1e-14, "{j}");
+        }
+        // A power `a` near the smallest number leaves the top itself.
+        let d = Kumaraswamy::new(1e-300, 3.0, 10.0).unwrap();
+        assert_eq!(d.pivot(1), Some(10.0));
+    }
+    #[test]
+    fn the_variance_does_not_cancel_at_a_large_a_or_a_small_b() {
+        let close = |got: f64, want: f64, tol: f64, what: &str| {
+            assert!((got / want - 1.0).abs() < tol, "{what}: {got} {want}");
+        };
+        // `b = 1` is the power distribution, with variance
+        // `θ² a / ((a + 1)² (a + 2))`. `E[X²] - E[X]²` was `1e-6` off at
+        // `a = 1e5` and returned `1.1e-16` for `1e-18` at `a = 1e9`.
+        for a in [3.0, 5.0, 1e3, 1e5, 1e6, 1e7, 1e8, 1e9, 1e12] {
+            let d = Kumaraswamy::new(a, 1.0, 1.0).unwrap();
+            let want = a / ((a + 1.0).powi(2) * (a + 2.0));
+            close(d.variance(), want, 1e-13, &format!("a = {a}"));
+        }
+        // `a = 1` is the beta with shapes 1 and `b`, with variance
+        // `θ² b / ((b + 1)² (b + 2))`; on `[0, 2500]` here.
+        for b in [1e-12, 1e-6, 1e-3, 0.1, 0.24, 0.26, 5.0, 1e9] {
+            let d = Kumaraswamy::new(1.0, b, 2500.0).unwrap();
+            let want = 6.25e6 * b / ((b + 1.0).powi(2) * (b + 2.0));
+            close(d.variance(), want, 1e-13, &format!("b = {b}"));
+        }
+        // Both steps short, from the recurrence in `b`: `E[X^k]` at `b` is
+        // `(b + 1 + k r) / (b + 1)` times that at `b + 1`, with `r = 1/a`,
+        // so one more than the squared coefficient of variation is that
+        // at `b + 1` times `(1 + 2ρ) / (1 + ρ)² = 1 - ρ² / (1 + ρ)²`, with
+        // `ρ = r / (b + 1)`. At `b + 1` the step in `b` is long.
+        let squared_cv = |a: f64, b: f64| {
+            let d = Kumaraswamy::new(a, b, 1.0).unwrap();
+            d.variance() / d.mean().powi(2)
+        };
+        for (a, b) in [(1e3, 0.2), (40.0, 0.1), (1e6, 0.05), (4.5, 0.24)] {
+            let rho: f64 = 1.0 / (a * (b + 1.0));
+            let step = (-(rho / (1.0 + rho)).powi(2)).ln_1p();
+            let want = (squared_cv(a, b + 1.0).ln_1p() + step).exp_m1();
+            close(squared_cv(a, b), want, 1e-11, &format!("{a} {b}"));
+        }
+        // As `b` falls to zero the squared coefficient of variation is
+        // `b (2 ψ(1 + r) - ψ(1 + 2r) - ψ(1))` to a part in `1 / b`. At
+        // `a = 2` the bracket is `3 - 4 ln 2`; as `r` falls to zero too it
+        // is `-ψ''(1) r² = 2 ζ(3) r²` to a part of order `r`.
+        let want = 1e-12 * (3.0 - 4.0 * std::f64::consts::LN_2);
+        close(squared_cv(2.0, 1e-12), want, 1e-11, "a = 2");
+        let zeta3 = 1.202_056_903_159_594_2;
+        close(squared_cv(1e9, 1e-12), 2.0 * zeta3 * 1e-30, 1e-7, "a = 1e9");
+        assert!((tetragamma(1.0) / (-2.0 * zeta3) - 1.0).abs() < 1e-14);
     }
 }

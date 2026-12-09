@@ -199,3 +199,55 @@ fn the_expected_excess_keeps_its_digits_near_the_top() {
         assert!((layer / want - 1.0).abs() < 1e-12, "{b} {u}");
     }
 }
+
+/// Shapes of a thousand and of a thousandth, against closed forms on
+/// `[0, θ]`. With `b = 1`, `S = 1 - (x / θ)^a`, so
+/// `E[min(X, u)] = u (a + 1 - (u / θ)^a) / (a + 1)`, the bracket's
+/// `1 - (u / θ)^a` as `-exp_m1(a ln(u / θ))`. With `a = 1`,
+/// `S = (1 - x / θ)^b`, so `E[(X - u)+] = θ y^(b + 1) / (b + 1)` with
+/// `y = 1 - u / θ`, and `E[min(X, u)]` is `θ / (b + 1)` less it. At
+/// `a = 1e3` the power `(u / θ)^a` underflows to zero from `u = 0.4 θ` down,
+/// where the limited expected value is `u`.
+#[test]
+fn the_limited_expected_value_holds_at_shapes_of_a_thousand_and_a_thousandth() {
+    let scale = 2500.0;
+    let close = |got: f64, want: f64, what: &str| {
+        assert!((got / want - 1.0).abs() < 1e-12, "{what}: {got} {want}");
+    };
+    for a in [1e-3, 1e3] {
+        let d = Kumaraswamy::new(a, 1.0, scale).unwrap();
+        let lev = |u: f64| u * (a - (a * (u / scale).ln()).exp_m1()) / (a + 1.0);
+        for share in [1e-6, 0.02, 0.4, 0.9, 0.999] {
+            let u = scale * share;
+            let what = format!("a = {a}, u = {u}");
+            close(d.lev(u), lev(u), &what);
+            close(d.lev(u) + d.stop_loss(u), d.mean(), &what);
+            close(d.layer(0.5 * u, 0.5 * u), lev(u) - lev(0.5 * u), &what);
+        }
+        close(d.mean(), scale * a / (a + 1.0), "mean");
+    }
+    assert_eq!(Kumaraswamy::new(1e3, 2.0, scale).unwrap().lev(1000.0), 1000.0);
+    // At `b = 1e3` the loss is within a few thousandths of the scale from
+    // zero, and the expected excess underflows near the top.
+    for (b, shares) in [
+        (1e-3, [1e-6, 0.02, 0.4, 0.9, 0.999]),
+        (1e3, [1e-6, 1e-4, 0.002, 0.02, 0.4]),
+    ] {
+        let d = Kumaraswamy::new(1.0, b, scale).unwrap();
+        for share in shares {
+            let u = scale * share;
+            let what = format!("b = {b}, u = {u}");
+            // In the upper half the difference `θ - u` is exact, where
+            // `1 - u / θ` rounds; in the lower half `ln_1p` keeps `u / θ`.
+            let ln_y = if share > 0.5 {
+                ((scale - u) / scale).ln()
+            } else {
+                (-u / scale).ln_1p()
+            };
+            let ln_power = (b + 1.0) * ln_y;
+            close(d.stop_loss(u), scale * ln_power.exp() / (b + 1.0), &what);
+            close(d.lev(u), -scale * ln_power.exp_m1() / (b + 1.0), &what);
+        }
+        close(d.mean(), scale / (b + 1.0), "mean");
+    }
+}
