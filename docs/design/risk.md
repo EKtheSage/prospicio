@@ -175,6 +175,63 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   max_iterations)` returns a dict with `matrix` as a 2-d array; R
   `nearest_correlation()` returns a list with `matrix` as a matrix under
   the dimension names of the one given.
+- A correlation matrix between classes, expanded to their members (#1342,
+  `prospicio_prob::correlation`). `expand_correlation(classes, n_classes,
+  class_of, within)` returns an `ExpandedCorrelation`: the matrix between
+  the members, with 1 on the diagonal, `within[c]` between two different
+  members of the same class `c` and `classes[c][d]` between members of the
+  different classes `c` and `d`. `class_of` holds the class index of each
+  member, in member order, and `within` one value per class. A class may
+  have no member, and the value of `within` for a class with fewer than two
+  members is not used. The eigenvalues of the member matrix follow from its
+  blocks: a vector that is zero outside one class and sums to zero is an
+  eigenvector with the eigenvalue `1 − within[c]`, `n_c − 1` times for a
+  class of `n_c` members, and on the vectors that are constant on each
+  class the matrix acts as the reduced matrix `B` over the classes that
+  have members, with `B[c][c] = 1 + (n_c − 1) within[c]` and
+  `B[c][d] = sqrt(n_c n_d) classes[c][d]`. So the member matrix is
+  positive definite exactly when `within[c] < 1` for every class with two
+  or more members and `B` is positive definite, which is what
+  `is_positive_definite()` reports, from a Cholesky factorisation of `B`
+  and not of the member matrix: within rounding of the boundary a copula's
+  own factorisation can decide the other way. A grid test over classes of
+  1, 2 and 4 members confirms the eigenvalues to `1e-12` and the flag
+  against `linalg::cholesky` on the member matrix
+  (`knowledge/findings/block-correlation-eigenvalues.md`). Definiteness is
+  reported and not refused, so that a caller can pass the matrix to
+  `nearest_correlation` on purpose; nothing repairs it for the caller.
+  `defect()` is `None` for a positive definite matrix and else the first
+  reason that applies, in words, for the first class it applies to: a
+  within-class correlation of 1 in a class of two or more members; a
+  within-class correlation too low for its class, at or below
+  `−1 / (n_c − 1)`, where `B[c][c]` is zero or less (the matrix is singular
+  at the bound); or a reduced matrix that is not positive definite, which
+  is to say correlations between classes that are too strong for those
+  within them, or for one another. The reasons name the size of the class
+  and its value and not its index, which counts from zero in Rust and
+  Python and from one in R. Refused, as bad input: a class matrix that is
+  empty or of the wrong length, has an entry that is not finite or outside
+  `[-1, 1]`, a diagonal that is not exactly 1 or is not exactly symmetric
+  (the tests of the copula constructors short of the factorisation, with
+  the finite test first so that a NaN is not reported as asymmetry);
+  `within` not one value in `[-1, 1]` per class, the classes without
+  members included; `class_of` empty or with an index at or above
+  `n_classes`. The class matrix itself need not be positive definite, and
+  its diagonal is tested and not used. Python `risk.expand_correlation(
+  classes, class_of, within)` takes zero-based class indices and `within`
+  as one float for every class or a sequence with one per class, and
+  returns a dict with `matrix` as a 2-d array, `is_positive_definite` and
+  `defect` (`None` when there is none). R `expand_correlation(classes,
+  class_of, within)` takes one-based indices, or a factor or character
+  vector matched against the dimension names of `classes` (a factor by its
+  labels, never by its codes, since the order of its levels need not be the
+  matrix's), and returns a list with `matrix` under the names of `class_of`
+  when it has them, `is_positive_definite` and `defect` (`NA` when there is
+  none). A `within` of one value per class that has names is matched by
+  them against the same dimension names, and refused when `classes` has
+  none or a class has no name among them: read by position, values named
+  in another order than the matrix would go to the wrong classes and give
+  a plausible matrix.
 - `prospicio_prob::vine` (decided 2026-10-14): `PairCopula` (independence,
   Gaussian, Student t (#568), Clayton, Gumbel, Frank, Joe; Clayton, Gumbel
   and Joe rotated by 90, 180 or 270 degrees) with its cdf, density, `h₂(u | v) = ∂C/∂v`,

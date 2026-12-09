@@ -6,7 +6,7 @@ use prospicio_core::StreamRng;
 use prospicio_prob::capital::{AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
 use prospicio_prob::copula_serial::AnyCopula as SavedCopula;
-use prospicio_prob::correlation::nearest_correlation_with;
+use prospicio_prob::correlation::{expand_correlation, nearest_correlation_with};
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -1375,6 +1375,37 @@ fn nearest_correlation_rust(
     ))
 }
 
+/// The correlation matrix between the members of classes, from the
+/// row-major `n_classes × n_classes` matrix between the classes, the class
+/// index of each member (counting from zero) and one within-class
+/// correlation per class: `list(matrix, is_positive_definite, defect)`,
+/// with `defect` `NA` when the matrix is positive definite. The result is
+/// symmetric, so its row-major order is R's order too.
+#[extendr]
+fn expand_correlation_rust(
+    classes: &[f64],
+    n_classes: f64,
+    class_of: &[f64],
+    within: &[f64],
+) -> Result<List> {
+    let class_of: Vec<usize> = class_of
+        .iter()
+        .map(|&c| whole(c, "class_of").map(|c| c as usize))
+        .collect::<Result<_>>()?;
+    let expanded = expand_correlation(
+        classes,
+        whole(n_classes, "n_classes")? as usize,
+        &class_of,
+        within,
+    )
+    .map_err(to_r)?;
+    Ok(list!(
+        matrix = expanded.matrix().to_vec(),
+        is_positive_definite = expanded.is_positive_definite(),
+        defect = expanded.defect()
+    ))
+}
+
 /// `P(lower < X < upper)` for `X ~ N(0, R)`: `c(value, error, points,
 /// converged)`. `correlation` is symmetric, so R's order is row-major too.
 #[extendr]
@@ -1455,6 +1486,7 @@ extendr_module! {
     fn pseudo_observations_rust;
     fn weighted_tail_rust;
     fn mvn_cdf_rust;
+    fn expand_correlation_rust;
     fn nearest_correlation_rust;
     fn sobol_rust;
     fn statistics_rust;
