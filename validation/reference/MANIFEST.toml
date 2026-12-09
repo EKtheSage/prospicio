@@ -28,6 +28,21 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "072a48a948929f67730646f918f5bac83ad17248e4ef7b1718b6fb37c673a296"
 
 [[file]]
+path = "artifacts/copula_v1_gaussian.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "e1417ace3f3bf19f9b2cde0ae88dcb3a0d669933bb3f31454e3d91263527f351"
+
+[[file]]
+path = "artifacts/copula_v1_nested_archimedean.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "818b7428037dbd59e29350070558d02fc773608e1936686da2b033363ffd1466"
+
+[[file]]
+path = "artifacts/copula_v1_student_t.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "a62cc1ea7b3b45d8c346f74cee5e8abbfdb9fa7663a220c078f7d39acf16e82d"
+
+[[file]]
 path = "artifacts/count_distribution_v1_mixed_poisson.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "1db786b4b170650163720beff52e2a14b9e73f90d86e12c7e793e2456424636d"

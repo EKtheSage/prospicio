@@ -549,6 +549,7 @@
 "tower::layer_losses_from_unlimited" = "unbound on 2026-10-28 (seed); review"
 
 [r.prospicio_prob]
+"copula_serial::AnyCopula" = "bound in Python; the R binding is #1325"
 "statistics::SampleMoments" = "a scalar helper that the Excel add-in uses (#976); R has it natively (mean, sd and moments in base R)"
 "statistics::sample_moments" = "a scalar helper that the Excel add-in uses (#976); R has it natively (mean, sd and moments in base R)"
 "chf::TiltSide" = "the side tilted is read in Python and R from the report's tilt pair, (0, tau) for a right power tail and (tau, 0) for a left one"

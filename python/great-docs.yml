@@ -559,6 +559,7 @@ reference:
       - risk.GaussianCopula
       - risk.StudentTCopula
       - risk.ArchimedeanCopula
+      - risk.copula_from_json
       - risk.simulate
       - risk.iman_conover
   - title: Extreme value tails

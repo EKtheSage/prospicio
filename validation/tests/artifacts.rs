@@ -30,6 +30,10 @@ use prospicio_models::{Design, Family, Fitted, Link, Model};
 use prospicio_nn::{
     AttentionCann, AttentionCannFit, Cann, CannFit, Head, TabularNet, TabularNetFit, Target,
 };
+use prospicio_prob::copula::{
+    Archimedean, Copula, GaussianCopula, NestedArchimedeanCopula, NestedNode, StudentTCopula,
+};
+use prospicio_prob::copula_serial::AnyCopula;
 use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
 };
@@ -279,6 +283,35 @@ fn counts() -> Vec<(&'static str, CountDist)> {
             CountDist::ZeroModified(Box::new(
                 ZeroModified::new(CountDist::CompoundPoisson(Box::new(compound)), 0.1).unwrap(),
             )),
+        ),
+    ]
+}
+
+/// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
+/// (each saved by its Cholesky factor) and a nested Archimedean copula.
+fn copulas() -> Vec<(&'static str, AnyCopula)> {
+    let r = [
+        1.0, 0.45, 0.2, -0.1, 0.45, 1.0, 0.35, 0.15, 0.2, 0.35, 1.0, 0.3, -0.1, 0.15, 0.3, 1.0,
+    ];
+    vec![
+        ("gaussian", GaussianCopula::new(&r, 4).unwrap().into()),
+        ("student_t", StudentTCopula::new(&r, 4, 5.5).unwrap().into()),
+        (
+            "nested_archimedean",
+            NestedArchimedeanCopula::new(
+                Archimedean::Gumbel,
+                NestedNode::new(
+                    1.5,
+                    vec![0],
+                    vec![NestedNode::new(
+                        2.5,
+                        vec![1],
+                        vec![NestedNode::new(4.0, vec![2, 3], vec![])],
+                    )],
+                ),
+            )
+            .unwrap()
+            .into(),
         ),
     ]
 }
@@ -535,6 +568,24 @@ fn every_frozen_count_loads_as_it_was_written() {
 }
 
 #[test]
+fn every_frozen_copula_loads_as_it_was_written() {
+    for (name, built) in copulas() {
+        let file = format!("copula_v1_{name}.json");
+        let text = read(&file);
+        assert_eq!(version_of(&text), 1, "{file}");
+        let c = AnyCopula::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(c, built, "{file}: not the copula it was written from");
+        let draw = |c: &AnyCopula| {
+            let mut u = vec![0.0; c.dim()];
+            c.sample(&mut prospicio_core::StreamRng::new(11, 3), &mut u);
+            u.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+        };
+        assert_eq!(draw(&c), draw(&built), "{file}");
+        same_document(&file, &text, &c.to_json().unwrap());
+    }
+}
+
+#[test]
 fn every_frozen_model_loads_and_predicts_as_a_refit() {
     let (d, _) = data();
     for fit in fits() {
@@ -577,6 +628,7 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Tower::from_json(&zero("tower_v1.json")).is_err());
     assert!(Dist::from_json(&zero("distribution_v1_gamma.json")).is_err());
     assert!(CountDist::from_json(&zero("count_distribution_v1_mixed_poisson.json")).is_err());
+    assert!(AnyCopula::from_json(&zero("copula_v1_gaussian.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
 }
@@ -617,6 +669,9 @@ fn write_missing_artifacts() {
             n.to_json().unwrap(),
             1,
         );
+    }
+    for (name, c) in copulas() {
+        write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
     for fit in fits() {
         write(

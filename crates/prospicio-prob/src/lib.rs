@@ -16,6 +16,7 @@ pub mod burr;
 pub mod capital;
 pub mod chf;
 pub mod copula;
+pub mod copula_serial;
 pub mod count_families;
 pub mod count_serial;
 pub mod counting;
