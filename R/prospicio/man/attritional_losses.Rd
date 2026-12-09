@@ -41,9 +41,10 @@ in order from the simulation's stream.
 The result is what \code{\link[=with_aggregate_part]{with_aggregate_part()}} takes, and what
 \code{\link[=paid_patterns_by_class]{paid_patterns_by_class()}} turns into each simulation's paid pattern. Its
 \code{\link[=provenance]{provenance()}} records each class's premium and loss ratio
-(\verb{class:<name>}), the copula (\code{"independent"} or its dimension), the
-random number seed and a hash of the classes; the copula's parameters are
-not in the record or the hash.
+(\verb{class:<name>}), the copula (\code{"independent"}, or its JSON document as
+\code{\link[=copula_to_json]{copula_to_json()}} gives it), the random number seed and a hash of the
+classes and the copula. A vine copula has no document: it is recorded as
+\code{"dimension d"}, and its parameters are not in the record or the hash.
 }
 \examples{
 losses <- attritional_losses(
