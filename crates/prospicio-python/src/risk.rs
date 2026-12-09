@@ -1,9 +1,11 @@
 //! `prospicio.risk`: distortion risk measures, allocation, copulas and
 //! Iman-Conover, over `prospicio_prob`.
 
+use numpy::PyArray2;
 use prospicio_core::StreamRng;
 use prospicio_prob::capital::{Allocation, AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
+use prospicio_prob::correlation::nearest_correlation_with;
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -2037,6 +2039,114 @@ pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>
         }
         _ => return Err(PyValueError::new_err("an unsupported copula family")),
     })
+}
+
+/// The nearest correlation matrix to ``matrix`` that a copula accepts, and
+/// how far it is from the matrix given.
+///
+/// A correlation matrix set by judgement, entry by entry, or put together
+/// from blocks is often not positive definite, and ``GaussianCopula`` and
+/// ``StudentTCopula`` refuse it. This returns the nearest matrix in the
+/// Frobenius norm that is symmetric, has a unit diagonal and has every
+/// eigenvalue at or above ``min_eigenvalue``, by Higham's alternating
+/// projections with Dykstra's correction (Higham 2002, "Computing the
+/// nearest correlation matrix: a problem from finance", IMA Journal of
+/// Numerical Analysis 22), without weights. Nothing repairs a matrix
+/// silently: the copulas keep refusing an invalid one.
+///
+/// With ``min_eigenvalue=0`` the result is Higham's, which is singular
+/// whenever the matrix given, made symmetric and with its diagonal set to
+/// 1, is not positive semi-definite, so the copulas refuse it or accept it
+/// only by rounding; the small positive default makes it positive definite.
+/// The eigenvalues of the result are at or above ``min_eigenvalue`` to
+/// rounding, also when ``max_iterations`` was reached. Its entries are
+/// right to about ``tolerance``, or to about ``1e-15`` times the largest
+/// absolute entry of the matrix given where that is more.
+///
+/// A matrix that passes already (symmetric, a diagonal of exactly 1,
+/// entries in ``[-1, 1]``, the smallest eigenvalue at or above
+/// ``min_eigenvalue``) comes back bit for bit, with ``changed`` false and
+/// no iterations, and so does a result given back with the same
+/// ``min_eigenvalue``. That test is against ``min_eigenvalue``, not against
+/// the copulas' own: a positive definite matrix whose smallest eigenvalue
+/// is ``1e-9`` is moved under the default.
+///
+/// Parameters
+/// ----------
+/// matrix : list of list of float
+///     Square, as rows or a 2-d array. It need not be symmetric or have a
+///     unit diagonal: the iteration starts from ``(A + A.T) / 2`` with its
+///     diagonal set to 1, which has the same nearest matrix.
+/// min_eigenvalue : float, default 1e-8
+///     The floor on the eigenvalues of the result, in ``[0, 1)``.
+/// tolerance : float, default 1e-10
+///     In ``(0, 1)``. The iteration stops when the change of its
+///     unit-diagonal iterate over a sweep and that iterate's distance from
+///     the one with the eigenvalues raised are each at most this share of
+///     the iterate's Frobenius norm.
+/// max_iterations : int, default 1000
+///     The most sweeps. Reaching it is not an error: ``converged`` is
+///     false and the last iterate is returned, brought to the floor.
+///
+/// Returns
+/// -------
+/// dict
+///     ``matrix`` (a 2-d array: symmetric, a diagonal of exactly 1),
+///     ``distance`` (the Frobenius norm of the change from the matrix as
+///     given), ``max_change`` (the largest absolute change of an entry),
+///     ``min_eigenvalue_before`` (of ``(A + A.T) / 2``),
+///     ``min_eigenvalue_after`` (of the result), ``iterations``,
+///     ``converged`` and ``changed``.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the matrix is not square, is empty or has an entry that is not
+///     finite, ``min_eigenvalue`` is not in ``[0, 1)``, ``tolerance`` is not
+///     in ``(0, 1)``, or ``max_iterations`` is zero.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import GaussianCopula, nearest_correlation
+/// >>> a = [[1.0, 0.9, 0.9], [0.9, 1.0, -0.9], [0.9, -0.9, 1.0]]
+/// >>> near = nearest_correlation(a)
+/// >>> near["matrix"].round(6).tolist()
+/// [[1.0, 0.5, 0.5], [0.5, 1.0, -0.5], [0.5, -0.5, 1.0]]
+/// >>> round(near["distance"], 6), round(near["min_eigenvalue_before"], 6)
+/// (0.979796, -0.8)
+/// >>> near["converged"], near["changed"], GaussianCopula(near["matrix"]).dim
+/// (True, True, 3)
+#[pyfunction]
+#[pyo3(signature = (matrix, *, min_eigenvalue = 1e-8, tolerance = 1e-10, max_iterations = 1000))]
+pub(crate) fn nearest_correlation<'py>(
+    py: Python<'py>,
+    matrix: Vec<Vec<f64>>,
+    min_eigenvalue: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = matrix.len();
+    if matrix.iter().any(|row| row.len() != d) {
+        return Err(PyValueError::new_err("matrix must be square"));
+    }
+    let flat: Vec<f64> = matrix.into_iter().flatten().collect();
+    let near = py
+        .detach(|| nearest_correlation_with(&flat, d, min_eigenvalue, tolerance, max_iterations))
+        .map_err(to_py)?;
+    let rows: Vec<Vec<f64>> = near.matrix().chunks(d).map(<[f64]>::to_vec).collect();
+    let out = PyDict::new(py);
+    out.set_item(
+        "matrix",
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?,
+    )?;
+    out.set_item("distance", near.distance())?;
+    out.set_item("max_change", near.max_change())?;
+    out.set_item("min_eigenvalue_before", near.min_eigenvalue_before())?;
+    out.set_item("min_eigenvalue_after", near.min_eigenvalue_after())?;
+    out.set_item("iterations", near.iterations())?;
+    out.set_item("converged", near.converged())?;
+    out.set_item("changed", near.changed())?;
+    Ok(out)
 }
 
 /// ``n`` draws of uniforms; draw ``i`` uses stream ``i`` of ``seed``.

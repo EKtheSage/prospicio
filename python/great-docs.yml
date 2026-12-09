@@ -560,6 +560,7 @@ reference:
       - risk.StudentTCopula
       - risk.ArchimedeanCopula
       - risk.copula_from_json
+      - risk.nearest_correlation
       - risk.simulate
       - risk.iman_conover
   - title: Extreme value tails

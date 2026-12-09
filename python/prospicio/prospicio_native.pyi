@@ -49234,6 +49234,85 @@ def mvn_cdf(upper: Sequence[float], correlation: Sequence[Sequence[float]], lowe
     (True, True)
     """
 
+def nearest_correlation(matrix: Sequence[Sequence[float]], *, min_eigenvalue: float = 1e-8, tolerance: float = 1e-10, max_iterations: int = 1000) -> dict:
+    """
+    The nearest correlation matrix to ``matrix`` that a copula accepts, and
+    how far it is from the matrix given.
+    
+    A correlation matrix set by judgement, entry by entry, or put together
+    from blocks is often not positive definite, and ``GaussianCopula`` and
+    ``StudentTCopula`` refuse it. This returns the nearest matrix in the
+    Frobenius norm that is symmetric, has a unit diagonal and has every
+    eigenvalue at or above ``min_eigenvalue``, by Higham's alternating
+    projections with Dykstra's correction (Higham 2002, "Computing the
+    nearest correlation matrix: a problem from finance", IMA Journal of
+    Numerical Analysis 22), without weights. Nothing repairs a matrix
+    silently: the copulas keep refusing an invalid one.
+    
+    With ``min_eigenvalue=0`` the result is Higham's, which is singular
+    whenever the matrix given, made symmetric and with its diagonal set to
+    1, is not positive semi-definite, so the copulas refuse it or accept it
+    only by rounding; the small positive default makes it positive definite.
+    The eigenvalues of the result are at or above ``min_eigenvalue`` to
+    rounding, also when ``max_iterations`` was reached. Its entries are
+    right to about ``tolerance``, or to about ``1e-15`` times the largest
+    absolute entry of the matrix given where that is more.
+    
+    A matrix that passes already (symmetric, a diagonal of exactly 1,
+    entries in ``[-1, 1]``, the smallest eigenvalue at or above
+    ``min_eigenvalue``) comes back bit for bit, with ``changed`` false and
+    no iterations, and so does a result given back with the same
+    ``min_eigenvalue``. That test is against ``min_eigenvalue``, not against
+    the copulas' own: a positive definite matrix whose smallest eigenvalue
+    is ``1e-9`` is moved under the default.
+    
+    Parameters
+    ----------
+    matrix : list of list of float
+        Square, as rows or a 2-d array. It need not be symmetric or have a
+        unit diagonal: the iteration starts from ``(A + A.T) / 2`` with its
+        diagonal set to 1, which has the same nearest matrix.
+    min_eigenvalue : float, default 1e-8
+        The floor on the eigenvalues of the result, in ``[0, 1)``.
+    tolerance : float, default 1e-10
+        In ``(0, 1)``. The iteration stops when the change of its
+        unit-diagonal iterate over a sweep and that iterate's distance from
+        the one with the eigenvalues raised are each at most this share of
+        the iterate's Frobenius norm.
+    max_iterations : int, default 1000
+        The most sweeps. Reaching it is not an error: ``converged`` is
+        false and the last iterate is returned, brought to the floor.
+    
+    Returns
+    -------
+    dict
+        ``matrix`` (a 2-d array: symmetric, a diagonal of exactly 1),
+        ``distance`` (the Frobenius norm of the change from the matrix as
+        given), ``max_change`` (the largest absolute change of an entry),
+        ``min_eigenvalue_before`` (of ``(A + A.T) / 2``),
+        ``min_eigenvalue_after`` (of the result), ``iterations``,
+        ``converged`` and ``changed``.
+    
+    Raises
+    ------
+    ValueError
+        If the matrix is not square, is empty or has an entry that is not
+        finite, ``min_eigenvalue`` is not in ``[0, 1)``, ``tolerance`` is not
+        in ``(0, 1)``, or ``max_iterations`` is zero.
+    
+    Examples
+    --------
+    >>> from prospicio.risk import GaussianCopula, nearest_correlation
+    >>> a = [[1.0, 0.9, 0.9], [0.9, 1.0, -0.9], [0.9, -0.9, 1.0]]
+    >>> near = nearest_correlation(a)
+    >>> near["matrix"].round(6).tolist()
+    [[1.0, 0.5, 0.5], [0.5, 1.0, -0.5], [0.5, -0.5, 1.0]]
+    >>> round(near["distance"], 6), round(near["min_eigenvalue_before"], 6)
+    (0.979796, -0.8)
+    >>> near["converged"], near["changed"], GaussianCopula(near["matrix"]).dim
+    (True, True, 3)
+    """
+
 def normalized_gini(y: Sequence[float], pred: Sequence[float], exposure: Sequence[float] |None = None) -> float:
     """
     The normalized Gini: ``gini`` over the Gini of a perfect ranking (rows
