@@ -963,9 +963,10 @@ with no wrappers and returns what it did, bit for bit. Decided:
   fitted to the mean and the skewness of its truth takes 2.7 s under the
   window from 1000 to 2000 and 170 s under the one from 1000 to 1100,
   and to the mean, the skewness and the excess kurtosis under the window
-  from 200 to 5000 it takes 1.4 s (release build, measured by hand;
-  13 s, 384 s and 310 s before the quadratures stopped at the window's
-  rounding). What is left under the narrow window is the search and not
+  from 200 to 5000 it takes 1.4 s (release build, measured by hand; the
+  three were reported at 13 s, 384 s and 310 s before the quadratures
+  stopped at the window's rounding, on a machine under another load).
+  What is left under the narrow window is the search and not
   the candidates: about 500,000 of them at 0.3 ms, every start running to
   its limit of iterations, since the skewness of a loss on a window a
   tenth as wide as its lower end hardly tells two members apart.

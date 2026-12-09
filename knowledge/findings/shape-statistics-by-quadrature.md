@@ -143,7 +143,8 @@ rule does with a jump inside a panel) is in
   `cv` read at the limits (a shift over them changes the outer one), for
   every family: NaN from `w = 0.01` down, right to `1e-6` at `w = 1`.
 * By hand, not asserted: a lognormal fitted to the mean and the skewness
-  of its truth under `(1000, 1100]` takes 170 s after these changes (384 s
-  before), in about 500,000 candidates at 0.3 ms, every start running to
-  its limit of iterations; under `(1000, 2000]` it takes 2.7 s (13 s), and
-  with the excess kurtosis under `(200, 5000]` 1.4 s (310 s).
+  of its truth under `(1000, 1100]` takes 170 s, in about 500,000
+  candidates at 0.3 ms, every start running to its limit of iterations;
+  under `(1000, 2000]` it takes 2.7 s, and with the excess kurtosis under
+  `(200, 5000]` 1.4 s. Before the quadratures stopped at the rounding the
+  three were reported at 384 s, 13 s and 310 s under another load.

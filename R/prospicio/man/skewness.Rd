@@ -37,10 +37,10 @@ mixture, a Pareto) goes by the first four moments of the loss above the
 lower end of its support, the third and the fourth from the family's
 closed form or from a quadrature of the survival function. The
 quadrature is split where the survival function jumps or bends (at
-policy limits, at the ends of a mixture's components and of a wrapped
-severity). A \code{\link[=custom_distribution]{custom_distribution()}} with such a point, and a grid or a
-size-of-loss table under a wrapper, are integrated across it, which the
-1e-6 below does not cover.
+policy limits, at the band averages of a size-of-loss table, at the
+ends of a mixture's components and of a wrapped severity). A
+\code{\link[=custom_distribution]{custom_distribution()}} with such a point, and a grid under a wrapper,
+are integrated across it, which the 1e-6 below does not cover.
 }
 \examples{
 # A gamma has skewness 2 / sqrt(shape) and excess kurtosis 6 / shape.

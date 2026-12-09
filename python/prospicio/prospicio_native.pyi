@@ -199,10 +199,10 @@ class Affine:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -5049,10 +5049,10 @@ class Beta:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -6171,10 +6171,10 @@ class Burr:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -12410,10 +12410,10 @@ class Custom:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -18039,10 +18039,10 @@ class Exponential:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -18967,10 +18967,10 @@ class Gamma:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -19421,10 +19421,10 @@ class GeneralizedPareto:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -23170,10 +23170,10 @@ class InverseGamma:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -23450,10 +23450,10 @@ class InverseGaussian:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -26117,10 +26117,10 @@ class LogAffinePareto:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -26704,10 +26704,10 @@ class Loglogistic:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -30085,10 +30085,10 @@ class Mixture:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -34444,10 +34444,10 @@ class Pareto:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -35465,10 +35465,10 @@ class PiecewisePareto:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -35856,10 +35856,10 @@ class PolicyLimits:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -40330,10 +40330,10 @@ class SizeOfLoss:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -44328,10 +44328,10 @@ class Truncated:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -44742,10 +44742,10 @@ class Tweedie:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
@@ -46086,10 +46086,10 @@ class Weibull:
         may leave an error above 1e-6, which for the skewness is a coefficient
         of variation of that loss below about 4%. The quadrature is split
         where the survival function jumps or bends (at policy limits, at the
-        ends of a mixture's components and of a wrapped severity). A
-        ``Custom`` severity with such a point, and a ``Grid`` or a
-        ``SizeOfLoss`` under a wrapper, are integrated across it, which the
-        1e-6 does not cover.
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
         
         Returns
         -------
