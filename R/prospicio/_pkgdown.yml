@@ -442,6 +442,7 @@ reference:
     contents:
       - copula
       - copula_to_json
+      - expand_correlation
       - nearest_correlation
       - copula_sample
       - copula_cdf

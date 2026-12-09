@@ -1,4 +1,9 @@
-//! Repairs of a correlation matrix (`docs/design/risk.md`).
+//! Building and repairing a correlation matrix (`docs/design/risk.md`).
+//!
+//! [`expand_correlation`] builds the matrix between the members of classes
+//! from a matrix between the classes and one correlation within each
+//! class, and reports whether the result is positive definite.
+//! [`nearest_correlation`] repairs a matrix that is not.
 //!
 //! A correlation matrix set by judgement, entry by entry, or put together
 //! from blocks is often not positive definite, and
@@ -8,9 +13,33 @@
 //! reports how far it moved. Nothing calls it for the caller: the
 //! constructors keep refusing, so a repair is always a step the caller
 //! takes and can inspect.
+//!
+//! # The eigenvalues of an expanded matrix
+//!
+//! Let class `c` have `n_c` members and the correlation `w_c` between two
+//! of them, and let `r_cd` be the correlation between a member of class `c`
+//! and one of class `d`. The member matrix `M` has the block
+//! `(1 − w_c) I + w_c J` on class `c` and the constant block `r_cd J`
+//! between classes `c` and `d`, where `J` is a matrix of ones.
+//!
+//! - A vector that is zero outside class `c` and sums to zero (a contrast
+//!   of the class) is sent to zero by every `J`, so `M v = (1 − w_c) v`:
+//!   the eigenvalue `1 − w_c`, with multiplicity `n_c − 1`.
+//! - The other eigenvectors are orthogonal to every contrast, so they are
+//!   constant on each class. With `u_c` the vector that is `1 / √n_c` on
+//!   class `c` and zero elsewhere,
+//!   `M u_c = (1 + (n_c − 1) w_c) u_c + Σ_d √(n_c n_d) r_cd u_d`, so on
+//!   the span of the `u_c` the matrix `M` acts as the reduced matrix `B`
+//!   over the classes that have members, with
+//!   `B_cc = 1 + (n_c − 1) w_c` and `B_cd = √(n_c n_d) r_cd`.
+//!
+//! So the eigenvalues of `M` are `1 − w_c`, `n_c − 1` times for each
+//! class, and those of `B`. `M` is positive definite exactly when
+//! `w_c < 1` for every class with two or more members and `B` is positive
+//! definite, which needs `w_c > −1 / (n_c − 1)` on its diagonal.
 
 use prospicio_core::{Error, Result};
-use prospicio_math::linalg::{symmetric_eigen, symmetric_eigenvalues};
+use prospicio_math::linalg::{cholesky, symmetric_eigen, symmetric_eigenvalues};
 
 /// The eigenvalue floor of [`nearest_correlation`].
 const MIN_EIGENVALUE: f64 = 1e-8;
@@ -419,6 +448,251 @@ fn invalid(name: &'static str, value: f64, reason: &'static str) -> Error {
         value,
         reason,
     }
+}
+
+/// The result of [`expand_correlation`]: the matrix between the members,
+/// and whether it is positive definite.
+///
+/// ```
+/// use prospicio_prob::correlation::expand_correlation;
+///
+/// // Two members of class 0 and two of class 1: 0.1 within a class cannot
+/// // go with 0.9 between the classes.
+/// let classes = [1.0, 0.9, 0.9, 1.0];
+/// let expanded = expand_correlation(&classes, 2, &[0, 0, 1, 1], &[0.1, 0.1]).unwrap();
+/// assert_eq!(expanded.dim(), 4);
+/// assert_eq!(expanded.matrix()[..4], [1.0, 0.1, 0.9, 0.9]);
+/// assert!(!expanded.is_positive_definite());
+/// assert!(expanded.defect().unwrap().contains("reduced matrix"));
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExpandedCorrelation {
+    matrix: Vec<f64>,
+    dim: usize,
+    defect: Option<String>,
+}
+
+impl ExpandedCorrelation {
+    /// The matrix between the members, row-major, in the order of
+    /// `class_of`: exactly symmetric, with a diagonal of exactly 1 and
+    /// entries in `[-1, 1]`.
+    pub fn matrix(&self) -> &[f64] {
+        &self.matrix
+    }
+
+    /// The number of members, which is the number of rows.
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Whether the matrix is positive definite, decided from the classes
+    /// and not from a factorisation of the matrix: every class with two or
+    /// more members has a within-class correlation below 1, and the reduced
+    /// matrix over the classes has a Cholesky factor (the module doc
+    /// derives the rule). Within rounding of the boundary a factorisation
+    /// of the matrix itself can decide the other way.
+    pub fn is_positive_definite(&self) -> bool {
+        self.defect.is_none()
+    }
+
+    /// Why the matrix is not positive definite, in words; `None` when it
+    /// is. One of three reasons, the first that applies, each for the first
+    /// class it applies to:
+    ///
+    /// 1. a class with two or more members has a within-class correlation
+    ///    of 1, so two of its members are one variable;
+    /// 2. a within-class correlation is too low for the size of its class:
+    ///    at or below `−1 / (n − 1)` for a class of `n` members;
+    /// 3. the correlations between classes are too strong for those within
+    ///    them, or for one another: the reduced matrix over the classes is
+    ///    not positive definite.
+    pub fn defect(&self) -> Option<&str> {
+        self.defect.as_deref()
+    }
+}
+
+/// The correlation matrix between the members of classes, from the
+/// `n_classes × n_classes` matrix `classes` between the classes
+/// (row-major), the class index of each member in `class_of` and the
+/// correlation between two members of one class in `within`, one value per
+/// class.
+///
+/// Entry `(i, j)` of the result is 1 on the diagonal, `within[c]` for two
+/// different members of the same class `c`, and `classes[c][d]` for
+/// members of the different classes `c` and `d`. A class may have no
+/// member, and then its row of `classes` and its value of `within` are
+/// tested as the others and not used; the value of `within` for a class
+/// with one member is not used either.
+///
+/// Whether the result is positive definite is reported by
+/// [`is_positive_definite`](ExpandedCorrelation::is_positive_definite) and
+/// [`defect`](ExpandedCorrelation::defect) and is not an error, so a matrix
+/// that is not can be passed to [`nearest_correlation`] on purpose. The
+/// eigenvalues of the result are `1 − within[c]`, `n_c − 1` times for each
+/// class of `n_c` members, and those of the reduced matrix `B` over the
+/// classes that have members, with `B[c][c] = 1 + (n_c − 1) within[c]` and
+/// `B[c][d] = sqrt(n_c n_d) classes[c][d]` (the module doc has the
+/// derivation). So it is positive definite exactly when `within[c] < 1`
+/// for every class with two or more members and `B` is positive definite.
+///
+/// # Errors
+///
+/// [`Error::InvalidParameter`] when `n_classes` is zero or `classes` does
+/// not hold `n_classes × n_classes` numbers, an entry of it is not finite
+/// or not in `[-1, 1]`, its diagonal is not exactly 1 or it is not exactly
+/// symmetric; when `within` does not hold one value per class, or one of
+/// them is not finite or not in `[-1, 1]`; when `class_of` is empty or
+/// holds an index at or above `n_classes`.
+///
+/// ```
+/// use prospicio_prob::GaussianCopula;
+/// use prospicio_prob::correlation::expand_correlation;
+///
+/// // Two classes with a correlation of 0.3. The first has two members,
+/// // correlated at 0.5; the second has one.
+/// let classes = [1.0, 0.3, 0.3, 1.0];
+/// let expanded = expand_correlation(&classes, 2, &[0, 0, 1], &[0.5, 0.5]).unwrap();
+/// assert_eq!(
+///     expanded.matrix(),
+///     [1.0, 0.5, 0.3, 0.5, 1.0, 0.3, 0.3, 0.3, 1.0]
+/// );
+/// assert!(expanded.is_positive_definite() && expanded.defect().is_none());
+/// assert!(GaussianCopula::new(expanded.matrix(), expanded.dim()).is_ok());
+/// ```
+pub fn expand_correlation(
+    classes: &[f64],
+    n_classes: usize,
+    class_of: &[usize],
+    within: &[f64],
+) -> Result<ExpandedCorrelation> {
+    let k = n_classes;
+    if k == 0 || k.checked_mul(k) != Some(classes.len()) {
+        return Err(invalid(
+            "classes",
+            classes.len() as f64,
+            "must be a non-empty n_classes × n_classes matrix",
+        ));
+    }
+    // Before the test of symmetry, which a NaN fails too.
+    if let Some(&bad) = classes.iter().find(|x| !x.is_finite()) {
+        return Err(invalid("classes", bad, "entries must be finite"));
+    }
+    for c in 0..k {
+        if classes[c * k + c] != 1.0 {
+            return Err(invalid("classes", classes[c * k + c], "diagonal must be 1"));
+        }
+        for d in 0..c {
+            let (a, b) = (classes[c * k + d], classes[d * k + c]);
+            if a != b {
+                return Err(invalid("classes", a, "must be symmetric"));
+            }
+            if !(-1.0..=1.0).contains(&a) {
+                return Err(invalid("classes", a, "entries must be in [-1, 1]"));
+            }
+        }
+    }
+    if within.len() != k {
+        return Err(invalid(
+            "within",
+            within.len() as f64,
+            "must hold one value per class",
+        ));
+    }
+    // A NaN is in no range.
+    if let Some(&bad) = within.iter().find(|w| !(-1.0..=1.0).contains(*w)) {
+        return Err(invalid(
+            "within",
+            bad,
+            "values must be finite and in [-1, 1]",
+        ));
+    }
+    let n = class_of.len();
+    if n == 0 {
+        return Err(invalid("class_of", 0.0, "must hold at least one member"));
+    }
+    if let Some(&bad) = class_of.iter().find(|c| **c >= k) {
+        return Err(invalid(
+            "class_of",
+            bad as f64,
+            "class indices must be below n_classes",
+        ));
+    }
+    let Some(entries) = n.checked_mul(n) else {
+        return Err(invalid("class_of", n as f64, "holds too many members"));
+    };
+
+    // `classes` is exactly symmetric, so the result is too.
+    let mut matrix = vec![0.0; entries];
+    for (i, &c) in class_of.iter().enumerate() {
+        for (j, &d) in class_of.iter().enumerate() {
+            matrix[i * n + j] = if i == j {
+                1.0
+            } else if c == d {
+                within[c]
+            } else {
+                classes[c * k + d]
+            };
+        }
+    }
+    let mut sizes = vec![0_usize; k];
+    for &c in class_of {
+        sizes[c] += 1;
+    }
+    Ok(ExpandedCorrelation {
+        defect: defect(classes, k, &sizes, within),
+        matrix,
+        dim: n,
+    })
+}
+
+/// Why the matrix expanded from `classes` and `within`, with `sizes[c]`
+/// members in class `c`, is not positive definite; `None` when it is. Its
+/// eigenvalues are `1 − within[c]` on the contrasts of each class and
+/// those of the reduced matrix on the class means (the module doc).
+fn defect(classes: &[f64], k: usize, sizes: &[usize], within: &[f64]) -> Option<String> {
+    // The eigenvalue `1 − within[c]`, which a class has only with two
+    // members or more. `within` is at most 1, so the test is of equality.
+    if let Some(c) = (0..k).find(|&c| sizes[c] >= 2 && within[c] >= 1.0) {
+        return Some(format!(
+            "the within-class correlation of a class of {} members is 1, \
+             so two of its members are one variable",
+            sizes[c]
+        ));
+    }
+    // The diagonal of the reduced matrix, `1 + (n_c − 1) within[c]`: the
+    // variance of the sum of the class's members over `n_c`. At zero the
+    // matrix is singular, which is not positive definite either.
+    let diagonal = |c: usize| 1.0 + (sizes[c] - 1) as f64 * within[c];
+    if let Some(c) = (0..k).find(|&c| sizes[c] >= 2 && diagonal(c) <= 0.0) {
+        return Some(format!(
+            "the within-class correlation {} is too low for a class of {} \
+             members: it must be above -1 / {}",
+            within[c],
+            sizes[c],
+            sizes[c] - 1
+        ));
+    }
+    // The reduced matrix over the classes that have members, and the same
+    // factorisation as the copulas run on the member matrix.
+    let occupied: Vec<usize> = (0..k).filter(|&c| sizes[c] > 0).collect();
+    let m = occupied.len();
+    let mut reduced = vec![0.0; m * m];
+    for (a, &c) in occupied.iter().enumerate() {
+        reduced[a * m + a] = diagonal(c);
+        for (b, &d) in occupied.iter().enumerate().take(a) {
+            let v = ((sizes[c] * sizes[d]) as f64).sqrt() * classes[c * k + d];
+            reduced[a * m + b] = v;
+            reduced[b * m + a] = v;
+        }
+    }
+    if cholesky(&reduced, m).is_none() {
+        return Some(
+            "the correlations between classes are too strong for those within the classes, \
+             or for one another: the reduced matrix over the classes is not positive definite"
+                .to_string(),
+        );
+    }
+    None
 }
 
 #[cfg(test)]
@@ -922,6 +1196,389 @@ mod tests {
         assert!(near.converged());
         for (got, want) in near.matrix().iter().zip(exact.matrix()) {
             assert!((got - want).abs() < 1e-6, "{got} for {want}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod expand_tests {
+    use super::*;
+    use crate::GaussianCopula;
+
+    /// Whole tenths, so that a grid value is the nearest double to its
+    /// decimal and not a sum of steps.
+    fn tenths(values: &[i32]) -> Vec<f64> {
+        values.iter().map(|&v| f64::from(v) / 10.0).collect()
+    }
+
+    /// Two classes with 0.3 between them, the members in classes 0, 0 and
+    /// 1, and 0.5 within a class: the matrix by hand.
+    #[test]
+    fn two_classes_and_three_members_by_hand() {
+        let classes = [1.0, 0.3, 0.3, 1.0];
+        let expanded = expand_correlation(&classes, 2, &[0, 0, 1], &[0.5, 0.5]).unwrap();
+        assert_eq!(expanded.dim(), 3);
+        assert_eq!(
+            expanded.matrix(),
+            [1.0, 0.5, 0.3, 0.5, 1.0, 0.3, 0.3, 0.3, 1.0]
+        );
+        assert!(expanded.is_positive_definite());
+        assert_eq!(expanded.defect(), None);
+        assert!(GaussianCopula::new(expanded.matrix(), 3).is_ok());
+        // The members in another order, and a value of `within` for the
+        // class with one member, which is not used.
+        let mixed = expand_correlation(&classes, 2, &[0, 1, 0], &[0.5, -1.0]).unwrap();
+        assert_eq!(
+            mixed.matrix(),
+            [1.0, 0.3, 0.5, 0.3, 1.0, 0.3, 0.5, 0.3, 1.0]
+        );
+        assert!(mixed.is_positive_definite());
+        // One class and one value: every pair has it.
+        let one = expand_correlation(&[1.0], 1, &[0, 0, 0], &[0.2]).unwrap();
+        assert_eq!(one.matrix(), [1.0, 0.2, 0.2, 0.2, 1.0, 0.2, 0.2, 0.2, 1.0]);
+        assert!(one.is_positive_definite());
+    }
+
+    #[test]
+    fn one_member_per_class_returns_the_class_matrix_bit_for_bit() {
+        let classes = [1.0, 0.45, -0.2, 0.45, 1.0, 0.35, -0.2, 0.35, 1.0];
+        // No value of `within` is used, a 1 included.
+        for within in [[0.0; 3], [1.0; 3], [-1.0, 0.3, 1.0]] {
+            let expanded = expand_correlation(&classes, 3, &[0, 1, 2], &within).unwrap();
+            assert_eq!(expanded.dim(), 3);
+            for (got, want) in expanded.matrix().iter().zip(&classes) {
+                assert_eq!(got.to_bits(), want.to_bits());
+            }
+            assert!(expanded.is_positive_definite());
+            assert_eq!(expanded.defect(), None);
+        }
+        // In another order it is the class matrix with its rows and
+        // columns in that order.
+        let order = [2, 0, 1];
+        let expanded = expand_correlation(&classes, 3, &order, &[0.0; 3]).unwrap();
+        for (i, &c) in order.iter().enumerate() {
+            for (j, &d) in order.iter().enumerate() {
+                assert_eq!(expanded.matrix()[i * 3 + j], classes[c * 3 + d]);
+            }
+        }
+        // A class matrix that is not positive definite comes back too, and
+        // is reported.
+        let indefinite = [1.0, 0.9, 0.9, 0.9, 1.0, -0.9, 0.9, -0.9, 1.0];
+        let expanded = expand_correlation(&indefinite, 3, &[0, 1, 2], &[0.0; 3]).unwrap();
+        assert_eq!(expanded.matrix(), indefinite);
+        assert!(!expanded.is_positive_definite());
+        assert!(expanded.defect().unwrap().contains("reduced matrix"));
+    }
+
+    /// A class with no member: its row of the class matrix and its value
+    /// of `within` are not used, and it is left out of the reduced matrix.
+    /// The class matrix here is not positive definite (0.99, -0.99 and
+    /// 0.3), and the member matrix is.
+    #[test]
+    fn a_class_with_no_member_is_left_out() {
+        let classes = [1.0, 0.99, 0.3, 0.99, 1.0, -0.99, 0.3, -0.99, 1.0];
+        assert!(cholesky(&classes, 3).is_none());
+        let expanded = expand_correlation(&classes, 3, &[0, 0, 2], &[0.5, 1.0, 0.2]).unwrap();
+        assert_eq!(
+            expanded.matrix(),
+            [1.0, 0.5, 0.3, 0.5, 1.0, 0.3, 0.3, 0.3, 1.0]
+        );
+        assert!(expanded.is_positive_definite());
+        assert!(GaussianCopula::new(expanded.matrix(), 3).is_ok());
+    }
+
+    /// The rule of the module doc against the member matrix itself, for
+    /// classes of 1, 2 and 4 members: the eigenvalues of the member matrix
+    /// are `1 − w_c`, `n_c − 1` times for each class, and those of the
+    /// reduced matrix, built here from its formula; and
+    /// `is_positive_definite()` agrees with a Cholesky factorisation of
+    /// the member matrix wherever its smallest eigenvalue is not within
+    /// `1e-9` of zero.
+    #[test]
+    fn the_rule_agrees_with_the_member_matrix_over_a_grid() {
+        let sizes = [1.0_f64, 2.0, 4.0];
+        let class_of = [0, 1, 1, 2, 2, 2, 2];
+        let n = class_of.len();
+        // -0.4 is below -1 / 3, the bound of the class of four.
+        let within_values = tenths(&[-4, -2, 0, 3, 6, 9, 10]);
+        let between_values = tenths(&[-9, -5, 0, 4, 9]);
+        let mut betweens = Vec::new();
+        for &r01 in &between_values {
+            for &r02 in &between_values {
+                for &r12 in &between_values {
+                    betweens.push([r01, r02, r12]);
+                }
+            }
+        }
+        let (mut definite, mut indefinite, mut at_the_boundary) = (0, 0, 0);
+        let (mut boundary_ones, mut closest) = (0, f64::INFINITY);
+        let mut reasons = [0; 3];
+        for &w1 in &within_values {
+            for &w2 in &within_values {
+                for &[r01, r02, r12] in &betweens {
+                    let classes = [1.0, r01, r02, r01, 1.0, r12, r02, r12, 1.0];
+                    let within = [1.0, w1, w2];
+                    let expanded = expand_correlation(&classes, 3, &class_of, &within).unwrap();
+                    let case = format!("within {w1}, {w2}, between {r01}, {r02}, {r12}");
+                    // The value for the class of one member is not used.
+                    let other = expand_correlation(&classes, 3, &class_of, &[-1.0, w1, w2]);
+                    assert_eq!(expanded, other.unwrap(), "{case}");
+                    assert_eq!(
+                        expanded.defect().is_none(),
+                        expanded.is_positive_definite(),
+                        "{case}"
+                    );
+                    let member = expanded.matrix();
+
+                    // The eigenvalues.
+                    let mut reduced = [0.0; 9];
+                    for c in 0..3 {
+                        for d in 0..3 {
+                            reduced[c * 3 + d] = if c == d {
+                                1.0 + (sizes[c] - 1.0) * within[c]
+                            } else {
+                                (sizes[c] * sizes[d]).sqrt() * classes[c * 3 + d]
+                            };
+                        }
+                    }
+                    let mut want = vec![1.0 - w1, 1.0 - w2, 1.0 - w2, 1.0 - w2];
+                    want.extend(symmetric_eigenvalues(&reduced, 3));
+                    want.sort_by(f64::total_cmp);
+                    let got = symmetric_eigenvalues(member, n);
+                    for (got, want) in got.iter().zip(&want) {
+                        assert!((got - want).abs() < 1e-12, "{got} for {want}: {case}");
+                    }
+
+                    if let Some(reason) = expanded.defect() {
+                        let kind = ["is 1", "too low", "reduced matrix"]
+                            .iter()
+                            .position(|text| reason.contains(text));
+                        reasons[kind.unwrap_or_else(|| panic!("{reason}"))] += 1;
+                    }
+                    // A within-class correlation of 1 is never accepted,
+                    // also where rounding lets a factorisation through.
+                    if w1 == 1.0 || w2 == 1.0 {
+                        assert!(!expanded.is_positive_definite(), "{case}");
+                    }
+                    if got[0].abs() < 1e-9 {
+                        at_the_boundary += 1;
+                        boundary_ones += usize::from(w1 == 1.0 || w2 == 1.0);
+                        continue;
+                    }
+                    closest = closest.min(got[0].abs());
+                    let factored = cholesky(member, n).is_some();
+                    assert_eq!(factored, got[0] > 0.0, "{case}");
+                    assert_eq!(expanded.is_positive_definite(), factored, "{case}");
+                    if factored {
+                        definite += 1;
+                    } else {
+                        indefinite += 1;
+                    }
+                }
+            }
+        }
+        // Both answers occur among the 6125 cases. Those at the boundary
+        // are singular in exact arithmetic (384 with a within-class
+        // correlation of 1 and nothing else wrong, 9 with a singular
+        // reduced matrix), and the others are far from it (the nearest
+        // has a smallest eigenvalue of 0.0026 in absolute value), so the
+        // counts do not depend on rounding.
+        assert_eq!((definite, indefinite, at_the_boundary), (461, 5271, 393));
+        assert_eq!(boundary_ones, 384);
+        assert!((closest - 0.0026).abs() < 5e-5, "{closest}");
+        // Each reason occurs: 13 of the 49 pairs of within-class values
+        // hold a 1, and 6 of the others hold -0.4 for the class of four,
+        // each with 125 class matrices. The reduced matrix is the reason
+        // in 3280 cases away from the boundary, and in those of the 9
+        // singular ones that its factorisation refuses.
+        assert_eq!(reasons[..2], [13 * 125, 6 * 125]);
+        assert!((3280..=3289).contains(&reasons[2]), "{reasons:?}");
+    }
+
+    #[test]
+    fn each_reason_is_given_by_a_case_built_for_it() {
+        let classes = [1.0, 0.3, 0.3, 1.0];
+        // 1. Two members of class 0 with a correlation of 1.
+        let expanded = expand_correlation(&classes, 2, &[0, 0, 1], &[1.0, 0.5]).unwrap();
+        assert!(!expanded.is_positive_definite());
+        assert_eq!(
+            expanded.defect(),
+            Some(
+                "the within-class correlation of a class of 2 members is 1, \
+                 so two of its members are one variable"
+            )
+        );
+        // 2. Three members cannot each have -0.6 with the other two: the
+        // bound is -1 / 2, and the matrix is singular at it.
+        for within in [-0.6, -0.5] {
+            let expanded = expand_correlation(&[1.0], 1, &[0, 0, 0], &[within]).unwrap();
+            assert!(!expanded.is_positive_definite());
+            assert_eq!(
+                expanded.defect().unwrap(),
+                format!(
+                    "the within-class correlation {within} is too low for a class of 3 \
+                     members: it must be above -1 / 2"
+                )
+            );
+            assert!(cholesky(expanded.matrix(), 3).is_none());
+        }
+        assert!(
+            expand_correlation(&[1.0], 1, &[0, 0, 0], &[-0.49])
+                .unwrap()
+                .is_positive_definite()
+        );
+        // Two members can have any correlation above -1.
+        let pair = expand_correlation(&[1.0], 1, &[0, 0], &[-1.0]).unwrap();
+        assert!(pair.defect().unwrap().contains("must be above -1 / 1"));
+        assert!(
+            expand_correlation(&[1.0], 1, &[0, 0], &[-0.99])
+                .unwrap()
+                .is_positive_definite()
+        );
+        // 3. Two classes of two members, 0.1 within and 0.9 between: the
+        // reduced matrix is [[1.1, 1.8], [1.8, 1.1]].
+        let strong = [1.0, 0.9, 0.9, 1.0];
+        let expanded = expand_correlation(&strong, 2, &[0, 0, 1, 1], &[0.1, 0.1]).unwrap();
+        assert!(!expanded.is_positive_definite());
+        assert_eq!(
+            expanded.defect(),
+            Some(
+                "the correlations between classes are too strong for those within the \
+                 classes, or for one another: the reduced matrix over the classes is not \
+                 positive definite"
+            )
+        );
+        assert!(cholesky(expanded.matrix(), 4).is_none());
+        // With 0.9 within, 0.9 between is allowed.
+        let expanded = expand_correlation(&strong, 2, &[0, 0, 1, 1], &[0.9, 0.9]).unwrap();
+        assert!(expanded.is_positive_definite());
+        assert!(GaussianCopula::new(expanded.matrix(), 4).is_ok());
+        // The first reason that applies is given: a correlation of 1
+        // before one that is too low, and that before the reduced matrix.
+        let all = expand_correlation(&strong, 2, &[0, 0, 0, 1, 1], &[-0.6, 1.0]).unwrap();
+        assert!(all.defect().unwrap().contains("is 1"));
+        let two = expand_correlation(&strong, 2, &[0, 0, 0, 1, 1], &[-0.6, 0.1]).unwrap();
+        assert!(two.defect().unwrap().contains("too low"));
+        // And each reason is given for the first class it applies to, with
+        // that class's size and value: both classes have a correlation of
+        // 1, then both have one too low (-0.4 is below -1 / 3).
+        let ones = expand_correlation(&strong, 2, &[0, 0, 1, 1, 1], &[1.0, 1.0]).unwrap();
+        assert!(ones.defect().unwrap().contains("a class of 2 members is 1"));
+        let lows = expand_correlation(&strong, 2, &[0, 0, 0, 1, 1, 1, 1], &[-0.6, -0.4]).unwrap();
+        let reason = lows.defect().unwrap();
+        assert!(reason.contains("-0.6 is too low for a class of 3 members"));
+    }
+
+    #[test]
+    fn a_matrix_that_is_not_positive_definite_can_be_repaired() {
+        let classes = [1.0, 0.9, 0.9, 1.0];
+        let expanded = expand_correlation(&classes, 2, &[0, 0, 1, 1], &[0.1, 0.1]).unwrap();
+        assert!(!expanded.is_positive_definite());
+        assert!(GaussianCopula::new(expanded.matrix(), 4).is_err());
+        let near = nearest_correlation(expanded.matrix(), 4).unwrap();
+        assert!(near.converged() && near.changed());
+        assert!(GaussianCopula::new(near.matrix(), 4).is_ok());
+        // The reduced matrix has the eigenvalues 1.1 - 1.8 and 1.1 + 1.8.
+        assert!((near.min_eigenvalue_before() + 0.7).abs() < 1e-14);
+    }
+
+    #[test]
+    fn invalid_arguments_are_refused() {
+        let reason = |r: Result<ExpandedCorrelation>| match r {
+            Err(Error::InvalidParameter { name, reason, .. }) => (name, reason),
+            other => panic!("expected an invalid parameter, got {other:?}"),
+        };
+        let good = [1.0, 0.3, 0.3, 1.0];
+        let members = [0, 0, 1];
+        let within = [0.5, 0.5];
+        assert!(expand_correlation(&good, 2, &members, &within).is_ok());
+
+        // The class matrix.
+        let size = (
+            "classes",
+            "must be a non-empty n_classes × n_classes matrix",
+        );
+        assert_eq!(reason(expand_correlation(&[], 0, &[0], &[])), size);
+        assert_eq!(
+            reason(expand_correlation(&[1.0; 6], 2, &members, &within)),
+            size
+        );
+        assert_eq!(
+            reason(expand_correlation(&good, usize::MAX, &members, &within)),
+            size
+        );
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                reason(expand_correlation(
+                    &[1.0, bad, 0.3, 1.0],
+                    2,
+                    &members,
+                    &within
+                )),
+                ("classes", "entries must be finite")
+            );
+        }
+        assert_eq!(
+            reason(expand_correlation(
+                &[0.9, 0.3, 0.3, 1.0],
+                2,
+                &members,
+                &within
+            )),
+            ("classes", "diagonal must be 1")
+        );
+        assert_eq!(
+            reason(expand_correlation(
+                &[1.0, 0.3, f64::from_bits(0.3_f64.to_bits() + 1), 1.0],
+                2,
+                &members,
+                &within
+            )),
+            ("classes", "must be symmetric")
+        );
+        for bad in [1.5, -1.0 - 1e-15] {
+            assert_eq!(
+                reason(expand_correlation(
+                    &[1.0, bad, bad, 1.0],
+                    2,
+                    &members,
+                    &within
+                )),
+                ("classes", "entries must be in [-1, 1]")
+            );
+        }
+
+        // The within-class correlations: one per class, also for a class
+        // with one member or none, whose value is not used.
+        for bad in [&[0.5][..], &[0.5; 3], &[]] {
+            assert_eq!(
+                reason(expand_correlation(&good, 2, &members, bad)),
+                ("within", "must hold one value per class")
+            );
+        }
+        for bad in [f64::NAN, f64::INFINITY, 1.0 + 1e-15, -1.5] {
+            for within in [[bad, 0.5], [0.5, bad]] {
+                assert_eq!(
+                    reason(expand_correlation(&good, 2, &members, &within)),
+                    ("within", "values must be finite and in [-1, 1]")
+                );
+            }
+            assert_eq!(
+                reason(expand_correlation(&good, 2, &[0, 0], &[0.5, bad])),
+                ("within", "values must be finite and in [-1, 1]")
+            );
+        }
+
+        // The members.
+        assert_eq!(
+            reason(expand_correlation(&good, 2, &[], &within)),
+            ("class_of", "must hold at least one member")
+        );
+        for bad in [2, usize::MAX] {
+            assert_eq!(
+                reason(expand_correlation(&good, 2, &[0, bad], &within)),
+                ("class_of", "class indices must be below n_classes")
+            );
         }
     }
 }

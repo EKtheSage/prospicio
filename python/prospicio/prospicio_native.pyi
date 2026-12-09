@@ -47226,6 +47226,92 @@ def eventual_ruin(severity: Grid, rho: float |None = None, *, loss_ratio: float 
     0.156
     """
 
+def expand_correlation(classes: Sequence[Sequence[float]], class_of: Sequence[int], within: Any) -> dict:
+    """
+    The correlation matrix between the members of classes, from a matrix
+    between the classes and the correlation between two members of one
+    class.
+    
+    Entry ``(i, j)`` of the result is 1 on the diagonal, ``within[c]`` for
+    two different members of the same class ``c``, and ``classes[c][d]`` for
+    members of the different classes ``c`` and ``d``. A class may have no
+    member; its row of ``classes`` and its value of ``within`` are then not
+    used, and neither is the value of ``within`` for a class with one
+    member.
+    
+    Whether the result is positive definite is reported and is not an error,
+    so a matrix that is not can be passed to ``nearest_correlation`` on
+    purpose. Its eigenvalues are ``1 - within[c]``, ``n_c - 1`` times for
+    each class of ``n_c`` members, and those of the reduced matrix ``B``
+    over the classes that have members, with
+    ``B[c][c] = 1 + (n_c - 1) * within[c]`` and
+    ``B[c][d] = sqrt(n_c * n_d) * classes[c][d]``. So it is positive
+    definite exactly when ``within[c] < 1`` for every class with two or more
+    members and ``B`` is positive definite. The flag is decided from that
+    rule, so within rounding of the boundary a copula's own factorisation of
+    the matrix can decide the other way.
+    
+    Parameters
+    ----------
+    classes : list of list of float
+        The correlation matrix between the classes, as rows or a 2-d array:
+        exactly symmetric, with a diagonal of exactly 1 and entries in
+        ``[-1, 1]``. It need not be positive definite.
+    class_of : list of int
+        The class of each member, in member order: an index into ``classes``
+        that counts from zero.
+    within : float or list of float
+        The correlation between two members of one class, in ``[-1, 1]``:
+        one value for every class, or one value per class.
+    
+    Returns
+    -------
+    dict
+        ``matrix`` (a 2-d array with one row per member: exactly symmetric,
+        a diagonal of exactly 1), ``is_positive_definite`` and ``defect``:
+        ``None`` when the matrix is positive definite, else the first of
+        three reasons that applies, in words. A class with two or more
+        members has a within-class correlation of 1; a within-class
+        correlation is at or below ``-1 / (n - 1)`` for its class of ``n``
+        members; or the correlations between classes are too strong for
+        those within them, or for one another (the reduced matrix is not
+        positive definite).
+    
+    Raises
+    ------
+    ValueError
+        If ``classes`` is not square, is empty, has an entry that is not
+        finite or not in ``[-1, 1]``, a diagonal that is not 1 or is not
+        symmetric; if ``within`` is a sequence that does not hold one value
+        per class, or a value of it is not finite or not in ``[-1, 1]``; if
+        ``class_of`` is empty or holds an index below zero or at or above
+        the number of classes.
+    TypeError
+        If ``within`` is neither a number nor a sequence of numbers.
+    
+    Examples
+    --------
+    >>> from prospicio.risk import GaussianCopula, expand_correlation, nearest_correlation
+    >>> classes = [[1.0, 0.3], [0.3, 1.0]]
+    >>> expanded = expand_correlation(classes, [0, 0, 1], 0.5)
+    >>> expanded["matrix"].tolist()
+    [[1.0, 0.5, 0.3], [0.5, 1.0, 0.3], [0.3, 0.3, 1.0]]
+    >>> expanded["is_positive_definite"], expanded["defect"]
+    (True, None)
+    >>> GaussianCopula(expanded["matrix"]).dim
+    3
+    
+    Two classes of two members, with 0.1 within a class and 0.9 between the
+    classes, is not a correlation matrix. It is returned all the same, and
+    can be repaired:
+    
+    >>> bad = expand_correlation([[1.0, 0.9], [0.9, 1.0]], [0, 0, 1, 1], [0.1, 0.1])
+    >>> bad["is_positive_definite"], "reduced matrix" in bad["defect"]
+    (False, True)
+    >>> GaussianCopula(nearest_correlation(bad["matrix"])["matrix"]).dim
+    4
+    """
+
 def experience_ratio_modification(subject_loss_cost: Sequence[float], unreported_share: Sequence[float], year: Sequence[int], loss: Sequence[float], alae: Sequence[float], maximum_single_limit: float, expected_ratio: float, credibility: float, detrend_factor: Sequence[float] |None = None) -> dict:
     """
     The experience modification of the general liability experience ratio
