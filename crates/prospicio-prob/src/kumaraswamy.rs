@@ -297,13 +297,17 @@ impl Kumaraswamy {
         let whole = self.raw_moment(f64::from(j));
         let front = u.powi(j) * (q * ln_complement(z, y)).exp();
         // A part within rounding of the whole leaves a difference of
-        // either sign.
+        // either sign; a NaN stays one.
+        let rest = |part: f64| {
+            let rest = whole - part;
+            if rest < 0.0 { 0.0 } else { rest }
+        };
         if z < self.centre(j) {
             let limited = front * beta_fraction(p, q, z, y);
-            (limited, (whole - limited).max(0.0))
+            (limited, rest(limited))
         } else {
             let tail = front * (p / q) * beta_fraction(q, p, y, z);
-            ((whole - tail).max(0.0), tail)
+            (rest(tail), tail)
         }
     }
 }
@@ -853,6 +857,9 @@ mod tests {
         close(d.layer(0.24, 0.24), 0.24);
         close(d.layer_second_moment(0.24, 0.24), 0.24 * 0.24);
         assert!(d.layer_variance(0.24, 0.24).abs() < 1e-15);
+        for j in [1, 2] {
+            assert!(d.limited(j, f64::NAN).is_nan() && d.tail(j, f64::NAN).is_nan());
+        }
         close(Kumaraswamy::new(200.0, 3.0, 1.0).unwrap().lev(0.02), 0.02);
         close(Kumaraswamy::new(50.0, 2.0, 1.0).unwrap().lev(1e-7), 1e-7);
         // With `b = 1` on `[0, 1]`, `S = 1 - x^a`, so
