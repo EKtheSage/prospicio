@@ -67,7 +67,9 @@ design note.[^note]
   shapes 0.1 and `1e13` on `[0, 1e50]` the mean, the third and the fourth
   moment agree with it to `1e-11` and the skewness and the excess
   kurtosis to `1e-9`; at shapes `1e-3` and `1e3` on `[0, 1e300]` the mean,
-  the variance and the standard deviation to `1e-10`; at `a = 1`,
+  the variance and the standard deviation to `1e-10`, and a layer of 0.2%
+  of the pivot across it is the survival function there times its width
+  to `1e-5`; at `a = 1`,
   `b = 1e13` on `[0, 1e300]` the expected excess over `1e290` is
   `θ (1 - u/θ)^(b + 1) / (b + 1)` to `1e-11`; and the log density on
   `[0, 2^-997]` at a shape of `1e9` is its closed form to `1e-13`
@@ -113,9 +115,12 @@ design note.[^note]
   `1 - z = -exp_m1(a ln(x/θ))` where `z` is above a half, and
   `z` as a power below in the lower half of the support and as
   `exp(a ln(x/θ))` in the upper half, where `a` multiplies the rounding
-  of the ratio: a part in `2^20` below the top with `a = 1e6` and
-  `b = 1e3`, the survival function, the expected excess and the log
-  density on `[0, 2500]` are those on `[0, 1]` to `1e-12`
+  of the ratio: with `a = 1e6` and `b = 1e3`, a part in a million below
+  the top of `[0, 2500]`, `[0, 1e300]` and `[0, 1]`, the survival function
+  is `exp(b ln_1p(-z))` with `z` from the exact distance to the top, to
+  `1e-12`, and a part in `2^20` below it, where the scaling is exact, the
+  survival function, the expected excess and the log density on
+  `[0, 2500]` are those on `[0, 1]` to `1e-12`
   (`the_power_in_the_upper_half_does_not_take_the_rounded_ratio`). With
   `a = 1e3` and `x = 0.9 θ`, `z = 1.7e-46`: the
   distribution function is `b z` to `1e-12` for `b` of `1e-3`, 1 and `1e3`,

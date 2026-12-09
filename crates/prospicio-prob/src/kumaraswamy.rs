@@ -1249,6 +1249,15 @@ mod tests {
         close(d.variance(), moment(2), 1e-10, "variance");
         close(d.std_dev(), moment(2).sqrt(), 1e-10, "standard deviation");
         close(d.lev(1e299) + d.stop_loss(1e299), moment(1), 1e-10, "parts");
+        // A layer across the pivot is the mean less a limited and a tail
+        // moment of about half of it each: with the mean at zero it was
+        // `-2.4e-301`. Over a width of 0.2% of the pivot the survival
+        // function, which falls as `1/x` there, is its value at the pivot
+        // to a part in a million.
+        let pivot = d.pivot(1).unwrap();
+        let (attachment, limit) = (pivot * (1.0 - 1e-3), 2e-3 * pivot);
+        let across = d.layer(limit, attachment);
+        close(across, d.survival(pivot) * limit, 1e-5, "layer");
         // With `a = 1` the expected excess is
         // `θ (1 - u/θ)^(b + 1) / (b + 1)`. On `[0, 1e300]` with `b = 1e13`
         // and `u = 1e290`, `(1 - u/θ)^(b + 1) = e^-1000` underflows and the
@@ -1372,10 +1381,23 @@ mod tests {
 
     #[test]
     fn the_power_in_the_upper_half_does_not_take_the_rounded_ratio() {
-        // A part in `2^20` below the top, `x = θ (1 - 2^-20)` is exact on
-        // `[0, 2500]` as on `[0, 1]`, and with `a = 1e6`, `z = 0.385`. The
-        // ratio `x/θ` rounds on `[0, 2500]`, and `a` times that rounding
-        // left the survival function `4e-9` off the value on `[0, 1]`.
+        // In the upper half of the support the distance to the top is
+        // exact, so `ln(x/θ) = ln_1p(-(θ - x)/θ)`, `z` is the exponential of
+        // `a` times it and `S = exp(b ln_1p(-z))`. The ratio `x/θ` rounds
+        // unless the scale is a power of two, and `a` multiplies that
+        // rounding in its power: with `a = 1e6` and `b = 1e3`, a part in a
+        // million below the top, where `z = 0.37`, the survival function
+        // was `4e-9` off on `[0, 2500]` and `1.6e-8` on `[0, 1e300]`.
+        for (scale, x) in [(2500.0, 2499.9975), (1e300, 9.99999e299), (1.0, 0.999999)] {
+            let d = Kumaraswamy::new(1e6, 1e3, scale).unwrap();
+            let z = (1e6 * (-(scale - x) / scale).ln_1p()).exp();
+            assert!(z > 0.36 && z < 0.38, "{scale}: {z}");
+            let survival = (1e3 * (-z).ln_1p()).exp();
+            let got = d.survival(x);
+            assert!((got / survival - 1.0).abs() < 1e-12, "{scale}: {got}");
+        }
+        // Where the scaling is exact the functions on `[0, 2500]` are those
+        // on `[0, 1]`: a part in `2^20` below the top.
         let gap = 0.5f64.powi(20);
         let (unit, wide) = (
             Kumaraswamy::new(1e6, 1e3, 1.0).unwrap(),
@@ -1383,22 +1405,16 @@ mod tests {
         );
         let (x, scaled) = (1.0 - gap, 2500.0 - 2500.0 * gap);
         assert_eq!(scaled / 2500.0, x);
-        let z = (1e6 * (-gap).ln_1p()).exp();
-        assert!(z > 0.38 && z < 0.39);
-        let survival = (1e3 * (-z).ln_1p()).exp();
         let close = |got: f64, want: f64, what: &str| {
             assert!((got / want - 1.0).abs() < 1e-12, "{what}: {got} {want}");
         };
-        close(unit.survival(x), survival, "unit");
-        close(wide.survival(scaled), survival, "survival");
+        close(wide.survival(scaled), unit.survival(x), "survival");
         close(wide.stop_loss(scaled), 2500.0 * unit.stop_loss(x), "excess");
         close(
             wide.ln_pdf(scaled),
             unit.ln_pdf(x) - 2500f64.ln(),
             "log density",
         );
-        let below = 0.385f64.powf(1e-6);
-        close(wide.cdf(2500.0 * below), unit.cdf(below), "distribution");
     }
 
     #[test]
