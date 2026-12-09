@@ -51,7 +51,8 @@ fn ln_one_minus_exp(t: f64) -> f64 {
 }
 
 /// From this argument on the difference of two log-gammas is taken from
-/// Stirling's series, whose sixth term is below `1e-17` there.
+/// Stirling's series, whose sixth term is below `1e-17` there; a smaller
+/// argument is first taken up to it by the recurrence.
 const STIRLING_FROM: f64 = 20.0;
 
 /// `ln(Γ(1 + r) Γ(1 + b) / Γ(1 + r + b))`, the logarithm of `E[(X / θ)^k]`
@@ -66,18 +67,29 @@ const STIRLING_FROM: f64 = 20.0;
 /// `ln Γ(x) = (x - 1/2) ln x - x + ln(2π)/2 + 1/(12x) - 1/(360x³) + ...`:
 /// `-(x - 1/2) ln_1p(s/x) - s ln(x + s) + s` and the difference of the two
 /// tails, in which nothing is larger than `s ln(x + s)`.
+///
+/// Below it the two log-gammas are small, but so is their difference when
+/// `s` is: with `a = 1e6` and `b = 9` the logarithm of the mean is `-3e-6`
+/// and the log-gammas are near 13, which left the mean 19 units in the
+/// last place off, and the expected excess, a difference from the mean,
+/// `1e-8`. The recurrence `Γ(x + 1) = x Γ(x)` takes `x` up to the series
+/// first: `ln Γ(x) - ln Γ(x + s) = ln_1p(s/x) + ln Γ(x + 1) - ln Γ(x + 1 + s)`,
+/// in which no term is larger than `s`.
 fn ln_moment(r: f64, b: f64) -> f64 {
     let (s, larger) = if r < b { (r, b) } else { (b, r) };
-    let x = 1.0 + larger;
-    if x < STIRLING_FROM {
-        return ln_gamma(1.0 + r) + ln_gamma(1.0 + b) - ln_gamma(1.0 + r + b);
+    let mut x = 1.0 + larger;
+    let mut steps = 0.0;
+    while x < STIRLING_FROM {
+        steps += (s / x).ln_1p();
+        x += 1.0;
     }
     let tail = |x: f64| {
         let f = 1.0 / (x * x);
         let odd = -1.0 / 360.0 + f * (1.0 / 1260.0 + f * (-1.0 / 1680.0 + f / 1188.0));
         (1.0 / 12.0 + f * odd) / x
     };
-    ln_gamma(1.0 + s) - (x - 0.5) * (s / x).ln_1p() - s * (x + s).ln() + s + tail(x) - tail(x + s)
+    let series = -(x - 0.5) * (s / x).ln_1p() - s * (x + s).ln() + s + tail(x) - tail(x + s);
+    ln_gamma(1.0 + s) + steps + series
 }
 
 /// A step in `1/a` or in `b` below this is short: [`ln_second_ratio`] takes
@@ -180,7 +192,8 @@ impl Kumaraswamy {
     /// `ln(a b / θ) + (a - 1) ln(x / θ) + (b - 1) ln(1 - (x / θ)^a)`; `-inf`
     /// outside the support. At zero the density is infinite for `a < 1`
     /// and zero for `a > 1`, and at `θ` it is infinite for `b < 1` and zero
-    /// for `b > 1`.
+    /// for `b > 1`. The first term is the sum of three logarithms: the
+    /// ratio itself overflows on a small scale with large shapes.
     ///
     /// ```
     /// use prospicio_prob::Kumaraswamy;
@@ -194,7 +207,7 @@ impl Kumaraswamy {
             return f64::NEG_INFINITY;
         }
         let (a, b) = (self.a, self.b);
-        let front = (a * b / self.scale).ln();
+        let front = a.ln() + b.ln() - self.scale.ln();
         // At an end the other factor is 1, and the end's own is 1 as well
         // when its shape is 1.
         let end = |shape: f64| {
@@ -245,15 +258,19 @@ impl Kumaraswamy {
     /// `z = (x / θ)^a` and `1 - z` for `0 < x < θ`, each to its own digits:
     /// where `z` is above a half, `1 - z` is `-exp_m1(a ln(x / θ))`, which
     /// the difference from 1 would round. Below a half `z` is the power of
-    /// the ratio, or the exponential of its logarithm where the ratio is
-    /// below the smallest normal number ([`Kumaraswamy::ln_ratio`]).
+    /// the ratio in the lower half of the support, and the exponential of
+    /// `a` times the logarithm where that has digits the ratio has not
+    /// ([`Kumaraswamy::ln_ratio`]): where the ratio is below the smallest
+    /// normal number, and in the upper half of the support, where the
+    /// rounding of the ratio is multiplied by `a` (at `a = 1e6` on
+    /// `[0, 2500]` the power left the survival function `4e-9` off).
     fn powers(&self, x: f64) -> (f64, f64) {
         let t = self.a * self.ln_ratio(x);
         if t > -std::f64::consts::LN_2 {
             (t.exp(), -t.exp_m1())
         } else {
             let ratio = x / self.scale;
-            let z = if ratio < f64::MIN_POSITIVE {
+            let z = if ratio < f64::MIN_POSITIVE || x > 0.5 * self.scale {
                 t.exp()
             } else {
                 ratio.powf(self.a)
@@ -262,9 +279,49 @@ impl Kumaraswamy {
         }
     }
 
-    /// `E[X^k] = θ^k b B(1 + k/a, b) = θ^k Γ(1 + k/a) Γ(b + 1) / Γ(1 + k/a + b)`.
+    /// `θ^k e^l`, for a quantity of the dimension of `X^k` whose logarithm
+    /// on `[0, 1]` is `l`.
+    ///
+    /// Where the power of the scale or the exponential is not a normal
+    /// number (zero, subnormal or infinite) while their product may be
+    /// one, the product is the exponential of `k ln θ + l`: at shapes
+    /// `1e-3` and `1e3` on `[0, 1e300]` the mean is `4.9e-301` and the
+    /// mean on `[0, 1]` is `4.9e-601`. The exponent is then rounded at its
+    /// own size and not at the product's, which costs about `k |ln θ|`
+    /// units in the last place, `3e-13` for a fourth moment on a scale of
+    /// `1e300`.
+    fn scaled(&self, k: f64, ln_unit: f64) -> f64 {
+        let (power, unit) = (self.scale.powf(k), ln_unit.exp());
+        if power.is_normal() && unit.is_normal() {
+            power * unit
+        } else {
+            (k * self.scale.ln() + ln_unit).exp()
+        }
+    }
+
+    /// `E[X^k] = θ^k b B(1 + k/a, b) = θ^k Γ(1 + k/a) Γ(b + 1) / Γ(1 + k/a + b)`,
+    /// the product as [`Kumaraswamy::scaled`] forms it. NaN where `k/a`
+    /// overflows.
     fn raw_moment(&self, k: f64) -> f64 {
-        self.scale.powf(k) * ln_moment(k / self.a, self.b).exp()
+        self.scaled(k, ln_moment(k / self.a, self.b))
+    }
+
+    /// The logarithm of the standard deviation on `[0, 1]`,
+    /// `ln E[X] + ln(e^D - 1) / 2` with `D = ln E[X²] - 2 ln E[X]`
+    /// ([`ln_second_ratio`], or the difference itself where that does not
+    /// cancel), for a variance or a standard deviation whose factors leave
+    /// the floats' range. NaN where `D` is below the smallest normal
+    /// number, as the variance is.
+    fn ln_unit_std_dev(&self) -> f64 {
+        let r = 1.0 / self.a;
+        let d = match ln_second_ratio(r, self.b) {
+            Some(d) if d.is_finite() => d,
+            _ => ln_moment(2.0 * r, self.b) - 2.0 * ln_moment(r, self.b),
+        };
+        if d < f64::MIN_POSITIVE {
+            return f64::NAN;
+        }
+        ln_moment(r, self.b) + 0.5 * (d + ln_one_minus_exp(-d))
     }
 
     /// Where the incomplete beta function with shapes `p = j/a` and
@@ -291,22 +348,52 @@ impl Kumaraswamy {
     /// ([`Kumaraswamy::powers`]). A beta function as a difference of
     /// log-gammas would be off by `2^-52 b ln b`. Where `z` has underflowed
     /// to zero the first term is `u^j`, as it should be.
+    ///
+    /// The side is chosen by `z` against the centre where `z` is below a
+    /// half and by `1 - z` against the centre's complement,
+    /// `(q + 1) / (p + q + 2)`, above: with `a` below `1e-8` the centre is
+    /// within `2/p` of 1, and `z`, which resolves its distance to 1 to
+    /// `2^-53` only, sent a limit at the centre to the side whose
+    /// fraction has ended there, a NaN.
+    ///
+    /// The term is `u^j (1 - z)^q` times a factor, and where one of the
+    /// two powers or their product is not a normal number it is the
+    /// exponential of the sum of the three logarithms, as in
+    /// [`Kumaraswamy::scaled`] and at that cost: on `[0, 1e300]` with
+    /// `b = 1e13`, `(1 - z)^q` underflows where the expected excess is
+    /// `5e-148`.
     fn parts(&self, j: i32, u: f64) -> (f64, f64) {
         let (z, y) = self.powers(u);
         let (p, q) = (f64::from(j) / self.a, self.b + 1.0);
         let whole = self.raw_moment(f64::from(j));
-        let front = u.powi(j) * (q * ln_complement(z, y)).exp();
+        let ln_decay = q * ln_complement(z, y);
+        let term = |factor: f64| {
+            let (power, decay) = (u.powi(j), ln_decay.exp());
+            let front = power * decay;
+            if power.is_normal() && decay.is_normal() && front.is_normal() {
+                front * factor
+            } else {
+                (f64::from(j) * u.ln() + ln_decay + factor.ln()).exp()
+            }
+        };
         // A part within rounding of the whole leaves a difference of
         // either sign; a NaN stays one.
         let rest = |part: f64| {
             let rest = whole - part;
             if rest < 0.0 { 0.0 } else { rest }
         };
-        if z < self.centre(j) {
-            let limited = front * beta_fraction(p, q, z, y);
+        let below = if z > 0.5 {
+            y > 1.0 / (1.0 + (p + 1.0) / (q + 1.0))
+        } else {
+            z < self.centre(j)
+        };
+        if below {
+            let limited = term(beta_fraction(p, q, z, y));
             (limited, rest(limited))
         } else {
-            let tail = front * (p / q) * beta_fraction(q, p, y, z);
+            // The factor first: `u^j (1 - z)^q (p/q)` may be subnormal
+            // where the term is not.
+            let tail = term((p / q) * beta_fraction(q, p, y, z));
             (rest(tail), tail)
         }
     }
@@ -371,7 +458,7 @@ impl Moments for Kumaraswamy {
 severity_from_moments!(Kumaraswamy);
 
 impl Distribution for Kumaraswamy {
-    /// `θ b B(1 + 1/a, b)`.
+    /// `θ b B(1 + 1/a, b)`; NaN where `1/a` overflows.
     fn mean(&self) -> f64 {
         self.raw_moment(1.0)
     }
@@ -380,12 +467,36 @@ impl Distribution for Kumaraswamy {
     /// the mean times `exp_m1` of `ln E[X²] - 2 ln E[X]` where that
     /// difference cancels (`a` above 4 or `b` below a quarter). A logarithm
     /// that is not finite (`2/a` overflows) is left to the difference,
-    /// which is NaN there.
+    /// which is NaN there. A result that is not a normal number (a square
+    /// that left the floats' range, on a scale beyond about `1e-154` or
+    /// `1e154`) is formed again from the logarithm of the standard
+    /// deviation on `[0, 1]`. NaN where the logarithm of one more than the
+    /// squared coefficient of variation is below the smallest normal
+    /// number and has lost its digits (`a` above about `1e154`).
     fn variance(&self) -> f64 {
         let m = self.mean();
-        match ln_second_ratio(1.0 / self.a, self.b) {
+        let variance = match ln_second_ratio(1.0 / self.a, self.b) {
+            Some(d) if d < f64::MIN_POSITIVE => return f64::NAN,
             Some(d) if d.is_finite() => m * m * d.exp_m1(),
             _ => self.raw_moment(2.0) - m * m,
+        };
+        if variance.is_normal() {
+            variance
+        } else {
+            self.scaled(2.0, 2.0 * self.ln_unit_std_dev())
+        }
+    }
+
+    /// The square root of the variance, or the exponential of its own
+    /// logarithm where the variance is not a normal number and the
+    /// standard deviation may be: on `[0, 1e-300]` the variance of every
+    /// member is below the smallest number. NaN where the variance is.
+    fn std_dev(&self) -> f64 {
+        let variance = self.variance();
+        if variance.is_normal() {
+            variance.sqrt()
+        } else {
+            self.scaled(1.0, self.ln_unit_std_dev())
         }
     }
 
@@ -416,7 +527,9 @@ impl Distribution for Kumaraswamy {
     /// `θ (1 - (1 - p)^(1/b))^(1/a)`, in logarithms: with
     /// `s = ln_1p(-p) / b`, the logarithm of `1 - z`, it is
     /// `θ exp(ln(1 - e^s) / a)`, with `ln θ` inside the exponential where
-    /// the ratio to the scale is below the smallest normal number.
+    /// the ratio to the scale is below the smallest normal number. Where
+    /// `s` itself is below it (a small `p` over a large `b`), `1 - e^s` is
+    /// `-s` and its logarithm `ln(-ln_1p(-p)) - ln b`.
     fn quantile(&self, p: f64) -> Result<f64> {
         check_probability(p)?;
         if p == 0.0 {
@@ -426,7 +539,12 @@ impl Distribution for Kumaraswamy {
             return Ok(self.scale);
         }
         let s = (-p).ln_1p() / self.b;
-        let ln_ratio = ln_one_minus_exp(s) / self.a;
+        let ln_rest = if -s < f64::MIN_POSITIVE {
+            (-(-p).ln_1p()).ln() - self.b.ln()
+        } else {
+            ln_one_minus_exp(s)
+        };
+        let ln_ratio = ln_rest / self.a;
         let ratio = ln_ratio.exp();
         Ok(if ratio < f64::MIN_POSITIVE {
             (self.scale.ln() + ln_ratio).exp()
@@ -923,8 +1041,8 @@ mod tests {
         }
         // A step that is not an integer, by the recurrence in `b`: with
         // `r = k/a`, `E[X^k]` at `b + 1` is `(b + 1) / (b + 1 + r)` times
-        // that at `b`. From `b = 15.3`, where the log-gammas are taken
-        // directly, over the change to the series at 19 and on to
+        // that at `b`. From `b = 15.3`, which the recurrence takes up to
+        // the series, over the series' own start at 19 and on to
         // `1015.3`.
         let moment = |b: f64, k: f64| Kumaraswamy::new(2.0, b, 1.0).unwrap().raw_moment(k);
         for k in [1.0, 3.0] {
@@ -1035,6 +1153,7 @@ mod tests {
         let d = Kumaraswamy::new(1e-300, 3.0, 10.0).unwrap();
         assert_eq!(d.pivot(1), Some(10.0));
     }
+
     #[test]
     fn the_variance_does_not_cancel_at_a_large_a_or_a_small_b() {
         let close = |got: f64, want: f64, tol: f64, what: &str| {
@@ -1083,5 +1202,300 @@ mod tests {
         // variance is not minus the square of the mean.
         let v = Kumaraswamy::new(7e-309, 0.1, 1e300).unwrap().variance();
         assert!(v.is_nan() || v.is_sign_positive(), "{v}");
+    }
+
+    /// `ln E[(X / θ)^k]` where `r = k/a` is a whole number:
+    /// `Γ(1 + r) Γ(1 + b) / Γ(1 + r + b)` is the product of `i / (b + i)`
+    /// for `i` from 1 to `r`, summed in logarithms.
+    fn ln_whole_moment(r: u32, b: f64) -> f64 {
+        (1..=r)
+            .map(|i| (f64::from(i) / (b + f64::from(i))).ln())
+            .sum()
+    }
+
+    #[test]
+    fn a_factor_outside_the_floats_range_leaves_the_product() {
+        let close = |got: f64, want: f64, tol: f64, what: &str| {
+            assert!((got / want - 1.0).abs() < tol, "{what}: {got} {want}");
+        };
+        // Shapes 0.1 and `1e13` on `[0, 1e50]`: `E[X³] = 2.7e-208` with
+        // `θ³ = 1e150` and a moment on `[0, 1]` of `2.7e-358`, which
+        // underflows; the product was zero, and the skewness -0.007.
+        let d = Kumaraswamy::new(0.1, 1e13, 1e50).unwrap();
+        let moment = |k: u32| (f64::from(k) * 1e50f64.ln() + ln_whole_moment(10 * k, 1e13)).exp();
+        let (m1, m2, m3, m4) = (moment(1), moment(2), moment(3), moment(4));
+        close(d.mean(), m1, 1e-11, "mean");
+        close(d.third_moment().unwrap(), m3, 1e-11, "third");
+        close(d.fourth_moment().unwrap(), m4, 1e-11, "fourth");
+        assert!((m3 / 2.65e-208 - 1.0).abs() < 0.01 && (m4 / 8.16e-273 - 1.0).abs() < 0.01);
+        let mu2 = m2 - m1 * m1;
+        let mu3 = m3 - 3.0 * m1 * m2 + 2.0 * m1.powi(3);
+        let mu4 = m4 - 4.0 * m1 * m3 + 6.0 * m1 * m1 * m2 - 3.0 * m1.powi(4);
+        let any = Dist::from(d);
+        close(any.skewness(), mu3 / mu2.powf(1.5), 1e-9, "skewness");
+        close(
+            any.excess_kurtosis(),
+            mu4 / (mu2 * mu2) - 3.0,
+            1e-9,
+            "kurtosis",
+        );
+        // Shapes `1e-3` and `1e3` on `[0, 1e300]`: the mean is `4.9e-301`
+        // and was zero, `E[X²] = 3.2e-228` is the variance to 370 digits,
+        // and the variance was NaN.
+        let d = Kumaraswamy::new(1e-3, 1e3, 1e300).unwrap();
+        let moment = |k: u32| (f64::from(k) * 1e300f64.ln() + ln_whole_moment(1000 * k, 1e3)).exp();
+        assert!((moment(1) / 4.88e-301 - 1.0).abs() < 0.01);
+        close(d.mean(), moment(1), 1e-10, "mean");
+        close(d.variance(), moment(2), 1e-10, "variance");
+        close(d.std_dev(), moment(2).sqrt(), 1e-10, "standard deviation");
+        close(d.lev(1e299) + d.stop_loss(1e299), moment(1), 1e-10, "parts");
+        // With `a = 1` the expected excess is
+        // `θ (1 - u/θ)^(b + 1) / (b + 1)`. On `[0, 1e300]` with `b = 1e13`
+        // and `u = 1e290`, `(1 - u/θ)^(b + 1) = e^-1000` underflows and the
+        // excess is `5e-148`; it was zero.
+        let (scale, b, u) = (1e300f64, 1e13f64, 1e290f64);
+        let d = Kumaraswamy::new(1.0, b, scale).unwrap();
+        let stop = (scale.ln() + (b + 1.0) * (-u / scale).ln_1p() - (b + 1.0).ln()).exp();
+        assert!((stop / 5.076e-148 - 1.0).abs() < 1e-3);
+        close(d.stop_loss(u), stop, 1e-11, "excess");
+        close(d.layer(f64::INFINITY, u), stop, 1e-11, "layer");
+        // And the limited expected value is
+        // `θ (1 - (1 - u/θ)^(b + 1)) / (b + 1)`. On `[0, 1e-300]` with
+        // `b = 1e7` it is `9e-308` at `u = 2.3e-307`, above the smallest
+        // normal number by a factor of 4, and no factor of it may be
+        // formed below that: it was `4e-11` off.
+        let (scale, b, u) = (1e-300f64, 1e7f64, 2.3e-307f64);
+        let d = Kumaraswamy::new(1.0, b, scale).unwrap();
+        let lev = scale * -((b + 1.0) * (-u / scale).ln_1p()).exp_m1() / (b + 1.0);
+        close(d.lev(u), lev, 1e-13, "limited");
+        // The density's front factor `a b / θ` overflows on `[0, 1e-300]`
+        // from `a b = 1.8e8`. With `a = 1` the density is
+        // `(b / θ) (1 - x/θ)^(b - 1)` and with `b = 1` it is
+        // `(a / θ) (x/θ)^(a - 1)`; half way and a part in `2^30` below the
+        // top, where `ln(x/θ) = ln_1p(-2^-30)` on a scale that is a power
+        // of two, `2^-997 = 7.5e-301`.
+        let (scale, shape) = (0.5f64.powi(997), 1e9f64);
+        let d = Kumaraswamy::new(1.0, shape, scale).unwrap();
+        let want = shape.ln() - scale.ln() + (shape - 1.0) * (-0.5f64).ln_1p();
+        close(d.ln_pdf(0.5 * scale), want, 1e-14, "density at a = 1");
+        let d = Kumaraswamy::new(shape, 1.0, scale).unwrap();
+        let gap = 0.5f64.powi(30);
+        let want = shape.ln() - scale.ln() + (shape - 1.0) * (-gap).ln_1p();
+        close(
+            d.ln_pdf(scale * (1.0 - gap)),
+            want,
+            1e-13,
+            "density at b = 1",
+        );
+    }
+
+    #[test]
+    fn the_shape_statistics_are_nan_where_a_power_of_the_variance_is_subnormal() {
+        // Shapes 0.1 and `1e9`: `E[X^k]` is the product of `i / (b + i)` to
+        // `i = 10 k`, so the variance is `2.4e-162` and its square one unit
+        // of the subnormal range; the excess kurtosis came out as
+        // `1.65e11` for `1.38e11`. The power `3/2` is `3.8e-243`, and the
+        // skewness stands.
+        let moment = |k: u32| ln_whole_moment(10 * k, 1e9).exp();
+        let (m1, m2, m3) = (moment(1), moment(2), moment(3));
+        let mu2 = m2 - m1 * m1;
+        assert!(mu2 * mu2 < f64::MIN_POSITIVE && mu2.powf(1.5) > 1e-250);
+        let any = Dist::from(Kumaraswamy::new(0.1, 1e9, 1.0).unwrap());
+        assert!(any.excess_kurtosis().is_nan());
+        let skewness = (m3 - 3.0 * m1 * m2 + 2.0 * m1.powi(3)) / mu2.powf(1.5);
+        assert!((any.skewness() / skewness - 1.0).abs() < 1e-9);
+        // The uniform on `[0, 1e-80]` has a fourth moment of `2e-321`: an
+        // excess kurtosis of -1.286 for -1.2. On `[0, 1e-75]` it is right.
+        let uniform = |scale: f64| Dist::from(Kumaraswamy::new(1.0, 1.0, scale).unwrap());
+        assert!(uniform(1e-80).excess_kurtosis().is_nan());
+        assert!(uniform(1e-78).excess_kurtosis().is_nan());
+        assert!(uniform(1e-80).skewness().abs() < 1e-9);
+        assert!((uniform(1e-75).excess_kurtosis() + 1.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_limit_at_the_centre_has_its_parts_at_a_tiny_a() {
+        // With `b = 1`, `E[min(X, u)] = u (a + 1 - u^a) / (a + 1)`,
+        // `E[X] = a / (a + 1)` and `E[X²] = a / (a + 2)`. With `a` below
+        // `1e-8` the centre of the incomplete beta integral is within
+        // `2 a` of `z = 1`, nearer than `z` resolves: the side was chosen
+        // wrongly around it and both parts were NaN, as was every layer
+        // across the pivot, the whole second moment among them.
+        for a in [1e-8, 1e-9, 1e-12, 1e-15] {
+            let d = Kumaraswamy::new(a, 1.0, 1.0).unwrap();
+            let pivot = d.pivot(1).unwrap();
+            assert!(pivot > 0.04 && pivot < 0.06, "{a}: {pivot}");
+            for factor in [0.5, 0.9, 1.0 - 1e-8, 1.0, 1.0 + 1e-8, 1.1, 2.0] {
+                let u = pivot * factor;
+                let lev = u * (a - (a * u.ln()).exp_m1()) / (a + 1.0);
+                let got = d.lev(u);
+                assert!((got / lev - 1.0).abs() < 1e-13, "{a} {factor}: {got}");
+                let total = got + d.stop_loss(u);
+                assert!((total / d.mean() - 1.0).abs() < 1e-13, "{a} {factor}");
+            }
+            let whole = d.layer(f64::INFINITY, 0.0);
+            assert!((whole * (a + 1.0) / a - 1.0).abs() < 1e-13, "{a}: {whole}");
+            let second = d.layer_second_moment(f64::INFINITY, 0.0);
+            assert!(
+                (second * (a + 2.0) / a - 1.0).abs() < 1e-13,
+                "{a}: {second}"
+            );
+            // The power distribution is the beta with shapes `a` and 1,
+            // whose skewness is `2 (1 - a) sqrt(a + 2) / ((a + 3) sqrt(a))`.
+            let skewness = 2.0 * (1.0 - a) * (a + 2.0).sqrt() / ((a + 3.0) * a.sqrt());
+            let got = Dist::from(d).skewness();
+            assert!((got / skewness - 1.0).abs() < 1e-9, "{a}: {got}");
+        }
+    }
+
+    #[test]
+    fn the_mean_keeps_its_last_digits_at_a_large_a_and_a_small_b() {
+        // With a whole `b`, `E[X] = Γ(1 + r) Γ(1 + b) / Γ(1 + r + b)` is the
+        // product of `1 / (1 + r/i)` for `i` from 1 to `b`, with `r = 1/a`.
+        // The three log-gammas, near 13 at `b = 9`, left it 19 units in the
+        // last place off at `a = 1e6`, and 32 at `b = 18`, `a = 1e5`.
+        for (a, b) in [(1e5, 9), (1e6, 9), (2.65e6, 18), (1e5, 18), (40.0, 3)] {
+            let d = Kumaraswamy::new(a, f64::from(b), 1.0).unwrap();
+            let sum: f64 = (1..=b).map(|i| (1.0 / (a * f64::from(i))).ln_1p()).sum();
+            let got = d.mean();
+            assert!((got / (-sum).exp() - 1.0).abs() < 1e-15, "{a} {b}: {got}");
+        }
+        // The expected excess over the median is the mean less the limited
+        // expected value, `3e-7` of the mean at `a = 1e6`, `b = 9`: it was
+        // `1.6e-8` off, and keeps what `2^-52` of the mean is of it.
+        let d = Kumaraswamy::new(1e6, 9.0, 1.0).unwrap();
+        let median = d.quantile(0.5).unwrap();
+        let numeric = integral(&|x| d.survival(x), median, 1.0);
+        let got = d.stop_loss(median);
+        assert!((got / numeric - 1.0).abs() < 5e-9, "{got} {numeric}");
+    }
+
+    #[test]
+    fn the_power_in_the_upper_half_does_not_take_the_rounded_ratio() {
+        // A part in `2^20` below the top, `x = θ (1 - 2^-20)` is exact on
+        // `[0, 2500]` as on `[0, 1]`, and with `a = 1e6`, `z = 0.385`. The
+        // ratio `x/θ` rounds on `[0, 2500]`, and `a` times that rounding
+        // left the survival function `4e-9` off the value on `[0, 1]`.
+        let gap = 0.5f64.powi(20);
+        let (unit, wide) = (
+            Kumaraswamy::new(1e6, 1e3, 1.0).unwrap(),
+            Kumaraswamy::new(1e6, 1e3, 2500.0).unwrap(),
+        );
+        let (x, scaled) = (1.0 - gap, 2500.0 - 2500.0 * gap);
+        assert_eq!(scaled / 2500.0, x);
+        let z = (1e6 * (-gap).ln_1p()).exp();
+        assert!(z > 0.38 && z < 0.39);
+        let survival = (1e3 * (-z).ln_1p()).exp();
+        let close = |got: f64, want: f64, what: &str| {
+            assert!((got / want - 1.0).abs() < 1e-12, "{what}: {got} {want}");
+        };
+        close(unit.survival(x), survival, "unit");
+        close(wide.survival(scaled), survival, "survival");
+        close(wide.stop_loss(scaled), 2500.0 * unit.stop_loss(x), "excess");
+        close(
+            wide.ln_pdf(scaled),
+            unit.ln_pdf(x) - 2500f64.ln(),
+            "log density",
+        );
+        let below = 0.385f64.powf(1e-6);
+        close(wide.cdf(2500.0 * below), unit.cdf(below), "distribution");
+    }
+
+    #[test]
+    fn the_quantile_of_a_small_probability_over_a_large_b() {
+        // As `p / b` falls to zero, `1 - (1 - p)^(1/b)` is `p / b` to a part
+        // in `p`, and the quantile `θ (p / b)^(1/a)`. Where `ln_1p(-p) / b`
+        // is below the smallest number the quantile was zero, and where it
+        // is subnormal it had lost digits (`1e-11` at `p = 1e-300`,
+        // `b = 1e13`).
+        let close = |got: f64, want: f64| assert!((got / want - 1.0).abs() < 1e-13, "{got} {want}");
+        let quantile = |a: f64, b: f64, scale: f64, p: f64| {
+            let d = Kumaraswamy::new(a, b, scale).unwrap();
+            d.quantile(p).unwrap()
+        };
+        close(quantile(1e3, 1e13, 1.0, 1e-312), 10f64.powf(-0.325));
+        close(quantile(1e3, 1e25, 1.0, 1e-300), 10f64.powf(-0.325));
+        close(quantile(1e3, 1e300, 1.0, 1e-30), 10f64.powf(-0.33));
+        close(quantile(1.0, 1e13, 1e300, 1e-300), 1e-13);
+        close(quantile(15.0, 1e13, 1.0, 1e-300), 10f64.powf(-313.0 / 15.0));
+        // Either side of the change the quantile is the same function.
+        let (lower, upper) = (
+            quantile(2.0, 1e10, 1.0, 2e-298),
+            quantile(2.0, 1e10, 1.0, 3e-298),
+        );
+        close(lower, 2e-308f64.sqrt());
+        close(upper, 3e-308f64.sqrt());
+    }
+
+    #[test]
+    fn the_standard_deviation_where_the_variance_leaves_the_range() {
+        let close = |got: f64, want: f64, what: &str| {
+            assert!((got / want - 1.0).abs() < 1e-13, "{what}: {got} {want}");
+        };
+        // The uniform on `[0, θ]` has a standard deviation of `θ / sqrt(12)`;
+        // on `[0, 1e-300]` its variance is below the smallest number, and
+        // the square root of that was zero.
+        let d = Kumaraswamy::new(1.0, 1.0, 1e-300).unwrap();
+        assert_eq!(d.variance(), 0.0);
+        close(d.std_dev(), 1e-300 / 12f64.sqrt(), "uniform");
+        close(
+            Dist::from(d).std_dev(),
+            1e-300 / 12f64.sqrt(),
+            "through Dist",
+        );
+        // On `[0, 1e200]` the variance is infinite (it was the NaN of a
+        // difference of two infinities) and the standard deviation is
+        // `1e200` times that on `[0, 1]`.
+        for (a, b) in [(2.0, 3.0), (40.0, 0.1), (0.5, 1e3)] {
+            let (unit, wide) = (
+                Kumaraswamy::new(a, b, 1.0).unwrap(),
+                Kumaraswamy::new(a, b, 1e200).unwrap(),
+            );
+            assert_eq!(wide.variance(), f64::INFINITY, "{a} {b}");
+            close(wide.std_dev(), 1e200 * unit.std_dev(), "wide");
+            let narrow = Kumaraswamy::new(a, b, 1e-200).unwrap();
+            close(narrow.std_dev(), 1e-200 * unit.std_dev(), "narrow");
+        }
+        // The power distribution has a standard deviation of
+        // `sqrt(a / ((a + 1)² (a + 2)))`, `1 / a` at a large `a`. From `a`
+        // near `1e154` the logarithm of one more than its squared
+        // coefficient of variation, `1 / a²`, is below the smallest normal
+        // number: the variance and the standard deviation are NaN, where
+        // they were `3.5e-3` off at `1e155` and zero for `1e-162`.
+        close(
+            Kumaraswamy::new(1e150, 1.0, 1.0).unwrap().std_dev(),
+            1e-150,
+            "power",
+        );
+        for a in [1e155, 1e162] {
+            let d = Kumaraswamy::new(a, 1.0, 1.0).unwrap();
+            assert!(d.variance().is_nan() && d.std_dev().is_nan(), "{a}");
+        }
+    }
+
+    #[test]
+    fn the_quantile_is_monotone_to_the_rounding_of_its_logarithm() {
+        // `Q = θ exp(l / a)` with `l = ln(1 - (1 - p)^(1/b))`, so a rounding
+        // of `l / a` by a part in `2^53` moves `Q` by `|ln(Q/θ)|` units in
+        // the last place: at `a = 1e-3` and `p = 0.5`, where `Q` is
+        // `9e-302`, by up to 700, `1.5e-13`. Over consecutive floats the
+        // quantile may step back by that much and no more.
+        for (a, b, p) in [
+            (1e-3, 1.0, 0.5),
+            (1e-3, 1.0, 0.6),
+            (0.1, 1.0, 0.5),
+            (15.0, 1e3, 1e-4),
+        ] {
+            let d = Kumaraswamy::new(a, b, 1.0).unwrap();
+            let mut p: f64 = p;
+            let mut last = d.quantile(p).unwrap();
+            let bound = 4.0 * f64::EPSILON * (1.0 + last.ln().abs());
+            for _ in 0..2000 {
+                p = f64::from_bits(p.to_bits() + 1);
+                let q = d.quantile(p).unwrap();
+                assert!(q >= last * (1.0 - bound), "{a} {b} {p}: {q} {last}");
+                last = q;
+            }
+        }
     }
 }

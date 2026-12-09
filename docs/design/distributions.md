@@ -82,7 +82,22 @@ conversion reports the error it introduces.
     Where `x/θ` itself is below the smallest normal number, its logarithm
     is `ln x - ln θ`, `z` the exponential of `a` times it and the quantile
     takes `ln θ` inside its exponential: with `a = 1e-3` on `[0, 1e300]`,
-    `z` at `1e-30` is 0.47 and not zero.
+    `z` at `1e-30` is 0.47 and not zero. Below a half, `z` is the power of
+    the ratio in the lower half of the support only: in the upper half the
+    rounding of the ratio is multiplied by `a`, which at `a = 1e6` on
+    `[0, 2500]` left `S` `4e-9` off its value on `[0, 1]`, so `z` is
+    `exp(a ln(x/θ))` from the exact difference there. Where `s` is below
+    the smallest normal number (a small `p` over a large `b`), `1 - e^s` is
+    `-s` and its logarithm `ln(-ln_1p(-p)) - ln b`: the quantile was zero
+    for 0.47 at `p = 1e-312`, `b = 1e13`, `a = 1e3`. The log density's first
+    term is `ln a + ln b - ln θ`, since `a b / θ` overflows on `[0, 1e-300]`
+    from `a b = 1.8e8`. The quantile is the exponential of a logarithm of
+    size `|ln(Q/θ)|`, whose rounding moves it by that many units in the
+    last place, so it is monotone in `p` to that and no further: over
+    consecutive floats of `p` it steps back by up to `2e-13` where `Q/θ`
+    is `1e-301` (`a = 1e-3`) and by a few units in the last place where it
+    is of order 1, and so are the draws in the uniform. A unit test holds
+    the steps back to four times that rounding.
   - **Moments.** `E[X^k] = θ^k b B(1 + k/a, b)`
     `= θ^k Γ(1 + r) Γ(1 + b) / Γ(1 + r + b)` with `r = k/a`, symmetric in
     `r` and `b`. With `x` one more than the larger of the two and `s` the
@@ -94,16 +109,41 @@ conversion reports the error it introduces.
     is written out from Stirling's series,
     `-(x - 1/2) ln_1p(s/x) - s ln(x + s) + s` and the difference of the two
     tails `1/(12x) - ...`, in which no term is larger than `s ln(x + s)`.
+    Below `x = 20` the recurrence `Γ(x + 1) = x Γ(x)` takes `x` up to the
+    series first, `ln Γ(x) - ln Γ(x + s) = ln_1p(s/x) + ln Γ(x + 1) - ln Γ(x + 1 + s)`,
+    in which no term is larger than `s`: taken directly, the three
+    log-gammas (near 13 at `b = 9`) left the mean 19 units in the last
+    place off at `a = 1e6`, where its logarithm is `-3e-6`, and a unit
+    test now holds it to `1e-15` against the product of `1 / (1 + r/i)` at a
+    whole `b`. Where `θ^k` or the moment on `[0, 1]` is not a normal number
+    and their product may be one, the product is `exp(k ln θ + ln E[(X/θ)^k])`,
+    at a cost of about `k |ln θ|` units in the last place: as a product,
+    the third moment at shapes 0.1 and `1e13` on `[0, 1e50]` was zero for
+    `2.7e-208` and the skewness -0.007 for 69,900, and the mean at shapes
+    `1e-3` and `1e3` on `[0, 1e300]` zero for `4.9e-301`. A moment is NaN
+    where `k/a` overflows.
     The unit tests hold the four moments to `1e-13` against
     `k! / ((b + 1) ... (b + k))` at `a = 1` for `b` up to `1e15` and against
     `a / (a + k)` at `b = 1` for `a` down to `1e-15`. The third and the
     fourth are closed too, so `Dist::skewness()` and `excess_kurtosis()`
     take the general route of `prospicio_prob::shape` with closed moments
     about zero, under that route's allowance of `1e-11` for a moment (NaN
-    below a coefficient of variation of about 4% and 11%); with the
-    moments right to `1e-13` it needs no allowance of the family's own,
-    and at `a = 1` both statistics agree with the beta's closed forms to
-    `1e-9` for `b` from `1e7` to `1e15`.
+    below a coefficient of variation of about 4% and 11%). The moments
+    are right to about `2^-52` of the terms of their logarithm: measured
+    against mpmath at a few points each, within `4e-16` where a moment
+    is of order 1, `3e-13`
+    for a third moment of `3.9e-304` (`a = 0.01`, `b = 1e3`) and `1e-12`
+    for the mean of `4.9e-301` above. That is below the route's allowance,
+    so it needs none of the family's own, and at `a = 1` both statistics
+    agree with the beta's closed forms to `1e-9` for `b` from `1e7` to
+    `1e15`. The route itself, `shape::central`, now returns NaN for a
+    statistic whose divisor, the power `3/2` or the square of the
+    variance, is below the smallest normal number, for every family that
+    takes it: a subnormal number carries an error of up to its own size,
+    which the allowance does not count, and the excess kurtosis came out
+    as `1.65e11` for `1.38e11` at shapes 0.1 and `1e9`, and as -1.286 for
+    -1.2 for the uniform on `[0, 1e-80]` (the beta and the Weibull
+    alike).
   - **Variance.** `E[X²] - E[X]²` cancels where the coefficient of
     variation is small, which is at a large `a` (of order `1/a`: `1e-6`
     off at `a = 1e5`, a tenth at `1e8`) and at a small `b` (of order
@@ -117,7 +157,17 @@ conversion reports the error it introduces.
     private `ψ''`; with both steps long the direct difference stays. The
     unit tests hold it to `1e-13` against `a / ((a + 1)² (a + 2))` at `b = 1`
     for `a` up to `1e12` and against `b / ((b + 1)² (b + 2))` at `a = 1` for
-    `b` down to `1e-12`.
+    `b` down to `1e-12`. A variance that is not a normal number (a square
+    that left the floats' range: the NaN of two infinities on
+    `[0, 1e200]`) is formed again from the logarithm of the standard
+    deviation on `[0, 1]`, `ln E[X] + ln(e^D - 1) / 2`, and `std_dev()` is
+    the family's own: the square root of the variance, or that
+    exponential times `θ` where the variance has left the range and the
+    standard deviation has not (`θ / sqrt(12)` for the uniform on
+    `[0, 1e-300]`, whose variance is zero and whose standard deviation
+    was). `Dist::std_dev()` forwards to it. Both are NaN where `D` is
+    below the smallest normal number and has lost its digits, from `a`
+    near `1e154`.
   - **Limited moments without a beta function.** Substituting `w = (x/θ)^a`
     in `j ∫ x^(j-1) S(x) dx` gives an incomplete beta integral with shapes
     `p = j/a` and `q = b + 1` whose whole is `E[X^j] = θ^j p B(p, q)`, so
@@ -132,7 +182,18 @@ conversion reports the error it introduces.
     the fraction `beta_inc` sums starts with the rounded difference
     `1 - (a + b) x / (a + 1)`). `z` and `1 - z` each go in with their own
     digits. Below the centre `(p + 1) / (p + q + 2)` the first is the term
-    and the tail moment is `E[X^j]` less it, above it the other way. Formed
+    and the tail moment is `E[X^j]` less it, above it the other way. The
+    side is chosen by `z` where `z` is below a half and by `1 - z` against
+    the centre's complement `(q + 1) / (p + q + 2)` above: with `a` below
+    `1e-8` the centre is nearer to 1 than `z` resolves, and a limit at the
+    pivot went to the side whose fraction has ended there, a NaN, as did
+    the whole mean and second moment by the layer route, which passes the
+    pivot. The term's factors `u^j` and `(1 - z)^q` go in logarithms where
+    one of them is not a normal number, as the moments do (an expected
+    excess of zero for `5e-148` at `a = 1`, `b = 1e13` on `[0, 1e300]`).
+    The fraction is given 10,000 terms and takes about `5.5 a^(1/3)` just
+    below the centre at equal shapes, so both parts are NaN near the
+    centre when `j/a` and `b` are both above about `7e9`. Formed
     as `E[X^j]` times the ratio, both were wrong in two places: where `z`
     underflows the ratio was zero (a limited expected value of 0 for 0.4
     at `a = 1e3`, where it is now `u^j`), and at a large `b` the ratio took
@@ -147,11 +208,28 @@ conversion reports the error it introduces.
     `θ (1 - u/θ)^(b+1) / (b + 1)` to `1e-12`, where `Beta` keeps ten
     digits. The limit that remains: with `j/a` far below 1 the limited
     moment below the centre is most of `E[X^j]`, and the tail moment, the
-    difference, keeps about `2^-52 E[X^j]` in absolute terms. Measured at
-    `b = 1`, the expected excess 0.1% below the top is right to `2e-13` at
-    `a = 1e4` and that 0.001% below it to `4e-12` at `a = 1e6`; at
-    `a = 1e5` and `b = 9` the expected excess over the median, `4e-6` of
-    the mean, is right to `2e-9`.
+    difference, keeps a few units of `2^-52 E[X^j]` in absolute terms.
+    Measured against mpmath over shapes `a` from `1e-3` to `1e6` and `b`
+    from `1e-3` to `1e3` at six quantiles each, the limited expected value
+    is within `7e-15` and the expected excess within `1e-12` up to
+    `a = 1e3`; at `a = 1e6` the expected excess over the median is right
+    to `1.4e-9` at `b = 9`, where it is `3e-7` of the mean, and to
+    `2.3e-9` at `b = 1e3`; at `a = 1e5` and `b = 9` that over the median,
+    `4e-6` of the mean, to `7e-11`.
+  - **Open: the shared quadrature.** Two limits are those of
+    `severity::survival_moment`, which every family's third layer moment
+    and narrow layers go through, and the beta returns the same values.
+    `layer_third_moment` at a large `a`, where the survival function
+    falls within `θ/a` of the top, is off by about `1.4 / a` for a
+    ground-up or wide layer (`1.4e-5` at `a = 1e5`, `b = 9`, up to the
+    median, against the `1e-10` the method states); the third moment
+    itself is closed and not affected. A layer narrow against its
+    attachment that reaches the top of the support with `b` below 1,
+    where the survival function ends in a fractional power, is right to
+    about `1e-5`: at shapes 1 and 0.5 the second moment of the layer
+    above 0.999999 is `9.9e-6` off `(8/15) 1e-15`. Open, in the lane's
+    Next list: a closed third layer moment from the same two terms at
+    order 3, and a quadrature that resolves both.
   - **The layer split.** `Moments::pivot`, where a layer integral changes
     from limited to tail moments, is the `u` at which `z` is that centre,
     for each order, so each side uses its one term. It was the mean, which

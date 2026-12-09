@@ -160,7 +160,10 @@ pub fn beta_inc(a: f64, b: f64, x: f64) -> f64 {
 /// that it comes with its own digits when `x` is near 1. NaN for a shape
 /// that is not positive, an argument outside `[0, 1]` and from
 /// `x = (a + 1) / (a + b)`, where the first denominator is no longer
-/// positive.
+/// positive. Between the end of the domain and that point a value comes
+/// back that is not held to any accuracy (the fraction converges slowly
+/// there and may stop early), and `y` is not checked against `1 - x`: both
+/// are the caller's to keep.
 ///
 /// Where the front factor cancels against another factor, the product
 /// needs no beta function: `B(a, b)` as a difference of log-gammas is off
@@ -174,8 +177,12 @@ pub fn beta_inc(a: f64, b: f64, x: f64) -> f64 {
 /// so a shape of `1e13` with `x` within `1e-12` of 1 keeps its digits,
 /// where the other's first step, `1 - (a + b) x / (a + 1)`, is a rounded
 /// difference. It settles in a few terms away from the end of its domain
-/// and in about 50 at shapes of `1e8` each just below it; NaN if it has
-/// not settled within 10,000.
+/// (in 2 to 18 at a tenth below it, for equal shapes from 10 to `1e13`).
+/// Just below the end it takes about `5.5 a^(1/3)` terms at equal shapes
+/// `a`: 56 at `1e3`, 257 at `1e5`, 2,548 at `1e8` and 9,695 at `6e9`. NaN if
+/// it has not settled within 10,000, which is there from shapes of about
+/// `7e9` each, and NaN where a convergent leaves the floats' range, from
+/// a shape near `1e154`.
 ///
 /// ```
 /// use prospicio_math::special::beta_fraction;
@@ -224,6 +231,11 @@ pub fn beta_fraction(a: f64, b: f64, x: f64, y: f64) -> f64 {
         (bn, bnp1) = (bnp1, next);
         let before = r;
         r = anp1 / bnp1;
+        // The fraction is at least 1, so `r` is at least `1 / a`: a zero,
+        // an infinity or a NaN is a convergent that left the floats' range.
+        if !(r.is_finite() && r > 0.0) {
+            return f64::NAN;
+        }
         if (r - before).abs() <= 2.0 * f64::EPSILON * r {
             return a * r;
         }
@@ -1392,6 +1404,17 @@ mod tests {
         assert!(beta_fraction(1.0, 3.0, f64::NAN, 0.9).is_nan());
         assert!(beta_fraction(1.0, 3.0, 0.1, f64::NAN).is_nan());
         assert!(beta_fraction(1.0, 3.0, 1.0, 0.0).is_nan());
+        // Equal shapes one float below the centre, where `I_x(a, a)` is a
+        // half and the fraction `a B(a, a) 4^a / 2`, which is `sqrt(π a)`
+        // to a part in `8 a`. It takes about `5.5 a^(1/3)` terms there:
+        // 2,548 at `1e8`, and more than the 10,000 it is given at `1e10`.
+        let x = f64::from_bits(0.5f64.to_bits() - 1);
+        let got = beta_fraction(1e8, 1e8, x, 1.0 - x);
+        assert!((got / (PI * 1e8).sqrt() - 1.0).abs() < 1e-7, "{got}");
+        assert!(beta_fraction(1e10, 1e10, x, 1.0 - x).is_nan());
+        // A convergent that leaves the floats' range, from a shape near
+        // `1e154`: zero came back where the fraction is 2.
+        assert!(beta_fraction(1e300, 2.0, 0.5, 0.5).is_nan());
     }
 
     #[test]

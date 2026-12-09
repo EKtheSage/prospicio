@@ -18,4 +18,12 @@
   fraction of the incomplete beta function without its front factor
   (DiDonato and Morris 1992), for a product in which the beta function
   cancels: built from `x` and `y = 1 - x`, it keeps its digits at a shape
-  of `1e13` (#1337).
+  of `1e13` away from the end of its domain. Just below that end it
+  takes about `5.5 a^(1/3)` terms at equal shapes `a` and is NaN past its
+  10,000, from shapes of about `7e9` each (#1337).
+- `Dist::skewness()` and `Dist::excess_kurtosis()` are NaN, for every
+  family that takes them from its moments, where the power of the
+  variance they divide by is below the smallest normal number (a
+  standard deviation below about `1e-103` and `1e-77`): a subnormal
+  divisor gave an excess kurtosis of -1.286 for the uniform on
+  `[0, 1e-80]`, where it is -1.2 (#1337).

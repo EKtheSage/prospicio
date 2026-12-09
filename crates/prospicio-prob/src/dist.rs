@@ -180,6 +180,15 @@ impl Distribution for Dist {
         each!(self, d => d.variance())
     }
 
+    /// The square root of the variance, and the Kumaraswamy's own, which
+    /// holds where its variance has left the floats' range.
+    fn std_dev(&self) -> f64 {
+        match self {
+            Self::Kumaraswamy(d) => d.std_dev(),
+            _ => self.variance().sqrt(),
+        }
+    }
+
     fn cdf(&self, x: f64) -> f64 {
         each!(self, d => d.cdf(x))
     }
