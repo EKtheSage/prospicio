@@ -563,8 +563,7 @@ statistics use too.
   An `Affine` without its inner points was `6e-6` off in the layer third
   moment of two Paretos mixed from different thresholds, and an `Ogive`
   with a band that is nearly an atom `1.2e-4` off in a limited third
-  moment; on the piecewise Paretos tried, the quadrature was right to
-  `1e-13` across the thresholds too.
+  moment.
 - **Two routes to the shape statistics.** The body families (lognormal,
   gamma, Weibull, exponential, Burr with the Lomax, loglogistic) keep the
   closed forms and the rounding bound that `fit_targets` had: the code
@@ -967,9 +966,13 @@ with no wrappers and returns what it did, bit for bit. Decided:
   three were reported at 13 s, 384 s and 310 s before the quadratures
   stopped at the window's rounding, on a machine under another load).
   What is left under the narrow window is the search and not
-  the candidates: about 500,000 of them at 0.3 ms, every start running to
-  its limit of iterations, since the skewness of a loss on a window a
-  tenth as wide as its lower end hardly tells two members apart.
+  the candidates: it went through about 500,000 of them at 0.3 ms each
+  and returned a converged fit `3.6e-4` off in `sdlog` with an objective
+  of `8e-22`, the skewness of a loss on a window a tenth as wide as its
+  lower end hardly telling two members apart. On the piecewise Paretos
+  tried by hand (eight, with indices from 0 to 2000 on pieces from 1
+  wide) no moment moved without the thresholds in `breaks()`, so their
+  list is asserted as a list.
 - **Starts.** The built starts take the targets as the family's own,
   which is rough under a wrapper; under a truncation or policy limits the
   mean guess is also tried at 1.5 and at 3 times its value, since a cap or

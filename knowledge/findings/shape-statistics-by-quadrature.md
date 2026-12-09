@@ -23,10 +23,9 @@ sources:
 Every fact here is asserted by a unit test of `prospicio-prob` that CI
 runs (`shape::tests`, `severity::tests`, `truncated::tests`,
 `target_fit::wrapped_tests`, and the tests of `affine`, `ogive`,
-`piecewise_pareto`, `size_of_loss` and `mixture`), except the timings,
-which were measured by hand in a release build and are marked so. Why
-the split is needed (what the adaptive
-rule does with a jump inside a panel) is in
+`piecewise_pareto`, `size_of_loss` and `mixture`). Why the split is
+needed (what the adaptive rule does with a jump inside a panel), how far
+off each result was without it, and the timings measured by hand are in
 `docs/design/distributions.md`.
 
 * The third moment of a Pareto(100, 2) under limits of 150 and 300 by
@@ -39,20 +38,14 @@ rule does with a jump inside a panel) is in
   `Mixture`'s components, the thresholds of a `PiecewisePareto`, the
   boundaries of an `Ogive`, and a wrapped severity's own points and ends
   through `Truncated`, `Affine` and `PolicyLimits`. Each list is asserted,
-  and so is a moment that needs it: a five-band size-of-loss table in the
-  window `(100, 19000]` has the third and fourth moments of its four
-  points inside to `1e-12` (the third was `0.66%` low across the atoms);
-  `2 X + 100` over two Paretos mixed from 100 and 300 has its closed layer
-  third moment from its lower end to `1e-12` (`6e-6` off without the
-  inner points); an ogive with 18% of its claims between 1000 and 1001
-  has its closed limited third moment at 3000 to `1e-12` (`1.2e-4` off
-  without the boundaries). A piecewise Pareto's third moment by pieces
-  holds to `1e-12` too, but there the quadrature was also right across
-  the thresholds on the eight cases tried by hand (indices from 0 to 2000
-  on pieces from 1 wide): its list is asserted, and its effect on a
-  moment was not found. A
-  `Grid` lists nothing (thousands of steps) and is integrated across
-  under a wrapper. `survival_moment` integrates piece by piece between
+  with a moment over it: a five-band size-of-loss table in the window
+  `(100, 19000]` has the third and fourth moments of its four points
+  inside to `1e-12`; `2 X + 100` over two Paretos mixed from 100 and 300
+  has its closed layer third moment from its lower end to `1e-12`; an
+  ogive with 18% of its claims between 1000 and 1001 has its closed
+  limited third moment at 3000 to `1e-12`; a piecewise Pareto has its
+  third moment by pieces to `1e-12`. A `Grid` lists nothing and is
+  integrated across under a wrapper. `survival_moment` integrates piece by piece between
   them and the ends of the support, and so do the first two moments of a
   `Truncated` on a window narrower than its lower end, which are
   integrated from the median: an exponential with mean 40 under two
@@ -106,8 +99,8 @@ rule does with a jump inside a panel) is in
   window inside a window has the inner window's error over its own
   probability on top of its own: the window from 1000 to 1000.000001 is
   refused as one truncation and as two (inside the window from 1000 to
-  1100), where the larger of the two bounds, `2.8e-14`, let through a
-  standard deviation `2.8e-6` off.
+  1100), and a window `1e-8` wide inside that one keeps its standard
+  deviation, its width over `sqrt(12)`, to the rounding it states.
 * The survival function on a window, `(S(x) - S(upper)) / p`, has an
   error of about four units in the last place of `S(lower)` over `p`
   wherever the window lies (`Severity::survival_rounding`, zero for a
@@ -115,8 +108,8 @@ rule does with a jump inside a panel) is in
   `Affine`, `PolicyLimits`, `Mixture`, `Box` and `SeverityDist`). Below
   the inner median that is far more than the error of the distribution
   function, so the quantiles there are bisected on the distribution
-  function: on `(0, 0.1]` under a lognormal(7, 1.2) the 90% quantile was
-  `5e-4` off, and they now invert it to `1e-12`.
+  function: on `(0, 1]` down to `(0, 0.05]` under a lognormal(7, 1.2)
+  the quantiles from 10% to 99.9% invert it to `1e-12`.
 * `survival_moment` stops at that error, as the first two moments stop at
   `rounding()`: told an error of `4e-7` on a uniform loss whose survival
   function is `1e-7` off from point to point, the third moment takes less
@@ -127,8 +120,6 @@ rule does with a jump inside a panel) is in
   `1e4` to `3e8`) on `(1000, 1100]` and `(200, 5000]` are within `1e-9`
   plus twice the rounding of their closed values
   `(b^k - a^k) / (k ln(b / a))`, and the statistics within `1e-6` or NaN.
-  By hand: one skewness and excess kurtosis at an `sdlog` of `1e4` on
-  `(1000, 1100]` took 150 ms and takes 0.3 ms.
 * The shape statistics allow for twice that error in each moment, under
   any wrapper: a window `1e-6` wide at 1000 has no skewness alone, as the
   one component of a mixture, as one of two boxed components, or under a
@@ -136,15 +127,8 @@ rule does with a jump inside a panel) is in
 * `PolicyLimits` takes its variance as `E[X²] - E[X]²` about zero and
   loses about `2e-16 / cv²`. Over a window of width `w` at 1000 with half
   the policies capped at the middle, the loss is uniform to `1e-8` and
-  its standard deviation is `w sqrt(15) / 16`; the computed one was
-  `6.4e-6` off at `w = 0.01` and `3.3e-3` off at `1e-4`. A target fit
+  its standard deviation is `w sqrt(15) / 16`. A target fit
   takes the standard deviation and the coefficient of variation under
   policy limits as NaN when `2 eps (1.5 + 1 / cv²)` is above `1e-6`, with
   `cv` read at the limits (a shift over them changes the outer one), for
   every family: NaN from `w = 0.01` down, right to `1e-6` at `w = 1`.
-* By hand, not asserted: a lognormal fitted to the mean and the skewness
-  of its truth under `(1000, 1100]` takes 170 s, in about 500,000
-  candidates at 0.3 ms, every start running to its limit of iterations;
-  under `(1000, 2000]` it takes 2.7 s, and with the excess kurtosis under
-  `(200, 5000]` 1.4 s. Before the quadratures stopped at the rounding the
-  three were reported at 384 s, 13 s and 310 s under another load.
