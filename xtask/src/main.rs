@@ -1888,12 +1888,16 @@ Zed$a <- function(y) .Call(wrap__Zed__a, self, y)
     }
 
     /// The committed file wraps every fallible native function as the
-    /// generator would, so a new one is caught without installing R.
+    /// generator would, so a new one is caught without installing R. A
+    /// checkout under `core.autocrlf` holds the file with CRLF, which the
+    /// generator never writes.
     #[test]
     fn committed_wrappers_raise_rust_errors() {
         let root = super::root();
         let fallible = super::fallible_natives(&root.join("crates/prospicio-r/src")).unwrap();
-        let text = std::fs::read_to_string(root.join("R/prospicio/R/extendr-wrappers.R")).unwrap();
+        let text = std::fs::read_to_string(root.join("R/prospicio/R/extendr-wrappers.R"))
+            .unwrap()
+            .replace("\r\n", "\n");
         assert_eq!(
             extendr_wrappers(&text, &fallible).unwrap(),
             text,

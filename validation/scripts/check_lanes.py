@@ -146,6 +146,28 @@ def pruned(path):
     return "".join(kept), len(gone)
 
 
+def import_errors(root, files):
+    """Every lane file is imported by AGENTS.md, and every lane import names
+    a lane file. Checked only for the repository's own docs/lanes."""
+    agents = root.resolve().parent.parent / "AGENTS.md"
+    if root.resolve().parts[-2:] != ("docs", "lanes") or not agents.is_file():
+        return []
+    prefix = "@docs/lanes/"
+    lines = agents.read_bytes().decode("utf-8").splitlines()
+    imported = {line.strip()[len(prefix):] for line in lines if line.strip().startswith(prefix)}
+    names = {f.name for f in files}
+    errors = [
+        f"AGENTS.md: no import line for docs/lanes/{n}; add '{prefix}{n}' beside the other "
+        "lane imports, so every session loads the lane's Next list"
+        for n in sorted(names - imported)
+    ]
+    errors += [
+        f"AGENTS.md: imports docs/lanes/{n}, which is not a lane file; delete the line"
+        for n in sorted(imported - names)
+    ]
+    return errors
+
+
 def main(argv):
     args = [a for a in argv[1:] if a != "--prune"]
     prune = len(args) < len(argv) - 1
@@ -157,6 +179,7 @@ def main(argv):
     errors = []
     for f in files:
         errors.extend(check_lane(f))
+    errors.extend(import_errors(root, files))
     for e in errors:
         print(e)
     if errors:
