@@ -114,6 +114,11 @@ impl Severity for Lognormal {
         Some((3.0 * self.meanlog + 4.5 * self.sdlog * self.sdlog).exp())
     }
 
+    /// `exp(4μ + 8σ²)`.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some((4.0 * self.meanlog + 8.0 * self.sdlog * self.sdlog).exp())
+    }
+
     /// `E[min(X, d)] = e^(mu + s^2/2) Phi((ln d - mu - s^2) / s) + d (1 - Phi((ln d - mu) / s))`.
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {

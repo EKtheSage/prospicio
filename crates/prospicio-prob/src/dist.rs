@@ -387,6 +387,21 @@ impl Severity for SeverityDist {
     fn third_moment(&self) -> Option<f64> {
         each_severity!(self, d => d.third_moment())
     }
+
+    fn fourth_moment(&self) -> Option<f64> {
+        each_severity!(self, d => d.fourth_moment())
+    }
+
+    fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        each_severity!(self, d => d.layer_third_moment(limit, attachment))
+    }
+
+    fn tvar(&self, p: f64) -> Result<f64> {
+        each_severity!(self, d => d.tvar(p))
+    }
 }
 
 impl From<Mixture> for Dist {

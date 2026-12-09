@@ -187,6 +187,15 @@ impl Severity for Mixture {
             .sum()
     }
 
+    /// `Σ w_i E[X_i^4]`; `None` if a component has no closed form.
+    fn fourth_moment(&self) -> Option<f64> {
+        self.weights
+            .iter()
+            .zip(&self.components)
+            .map(|(w, c)| c.fourth_moment().map(|m| w * m))
+            .sum()
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;

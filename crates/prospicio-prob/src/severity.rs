@@ -112,6 +112,13 @@ pub trait Severity: Distribution {
         None
     }
 
+    /// The fourth raw moment `E[X^4]` (not central): `Some(f64::INFINITY)`
+    /// when it diverges, `None` when the family has no closed form for it.
+    /// The excess kurtosis needs it ([`crate::Dist::excess_kurtosis`]).
+    fn fourth_moment(&self) -> Option<f64> {
+        None
+    }
+
     /// Tail value at risk at level `p` in `[0, 1)`, the mean of the worst
     /// `1 − p` of outcomes: `VaR(p) + E[(X − VaR(p))+] / (1 − p)`, with
     /// `VaR(p)` the lower quantile. The formula holds with atoms as well,
@@ -164,6 +171,10 @@ impl<T: Severity + ?Sized> Severity for Box<T> {
 
     fn third_moment(&self) -> Option<f64> {
         (**self).third_moment()
+    }
+
+    fn fourth_moment(&self) -> Option<f64> {
+        (**self).fourth_moment()
     }
 
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
@@ -303,6 +314,34 @@ pub(crate) fn survival_moment<D: Distribution + ?Sized>(
         }
     };
     decaying(&g, w, step / 4.0, &cuts)
+}
+
+/// The limited fourth moment `E[min(X, limit)^4]`, as
+/// [`Severity::layer_third_moment`] gives the third from the ground up: the
+/// closed raw moment at an infinite limit when the family has one, and
+/// `4 ∫_0^limit x³ S(x) dx` by quadrature otherwise. Infinite when the
+/// moment is.
+pub(crate) fn limited_fourth<D: Severity + ?Sized>(d: &D, limit: f64) -> f64 {
+    if limit.is_nan() {
+        return f64::NAN;
+    }
+    if limit <= 0.0 {
+        return 0.0;
+    }
+    if limit == f64::INFINITY {
+        let fourth = d.fourth_moment();
+        if fourth == Some(f64::INFINITY) || d.mean().is_infinite() {
+            return f64::INFINITY;
+        }
+        if let Some(raw) = fourth
+            && raw.is_finite()
+            && d.quantile(0.0).is_ok_and(|lower| lower >= 0.0)
+        {
+            return raw;
+        }
+    }
+    let upper = d.quantile(1.0).unwrap_or(f64::INFINITY);
+    survival_moment(d, 4, 0.0, limit.min(upper), Some(d.mean()))
 }
 
 /// The `j`-th moment of the layer `limit` xs `a` when the layer is narrow
@@ -456,6 +495,12 @@ pub(crate) trait Moments: Distribution {
     /// `E[X^3]`, infinite when it diverges ([`Severity::third_moment`]).
     fn third(&self) -> f64;
 
+    /// `E[X^4]`, infinite when it diverges, or `None` without a closed form
+    /// ([`Severity::fourth_moment`]).
+    fn fourth(&self) -> Option<f64> {
+        None
+    }
+
     /// `∫_a^b x^(j-1) S(x) dx` for `0 <= a <= b <= ∞`.
     fn partial(&self, j: i32, a: f64, b: f64) -> f64 {
         if b <= a {
@@ -549,6 +594,10 @@ macro_rules! severity_from_moments {
 
             fn third_moment(&self) -> Option<f64> {
                 Some($crate::severity::Moments::third(self))
+            }
+
+            fn fourth_moment(&self) -> Option<f64> {
+                $crate::severity::Moments::fourth(self)
             }
         }
     };

@@ -408,6 +408,20 @@ impl Severity for Gpd {
         Some(u.powi(3) + 3.0 * u * u * m1 + 3.0 * u * m2 + m3)
     }
 
+    /// From the same excess moments; infinite for `ξ ≥ 1/4`.
+    fn fourth_moment(&self) -> Option<f64> {
+        let (xi, b, u) = (self.xi, self.beta, self.location);
+        if xi >= 0.25 {
+            return Some(f64::INFINITY);
+        }
+        let m1 = b / (1.0 - xi);
+        let m2 = 2.0 * b * b / ((1.0 - xi) * (1.0 - 2.0 * xi));
+        let m3 = 6.0 * b.powi(3) / ((1.0 - xi) * (1.0 - 2.0 * xi) * (1.0 - 3.0 * xi));
+        let m4 = 24.0 * b.powi(4)
+            / ((1.0 - xi) * (1.0 - 2.0 * xi) * (1.0 - 3.0 * xi) * (1.0 - 4.0 * xi));
+        Some(u.powi(4) + 4.0 * u.powi(3) * m1 + 6.0 * u * u * m2 + 4.0 * u * m3 + m4)
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;

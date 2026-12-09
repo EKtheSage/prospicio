@@ -199,6 +199,22 @@ impl Severity for Affine {
         let m2 = self.inner.variance() + m1 * m1;
         Some(s.powi(3) * m3 + 3.0 * s * s * b * m2 + 3.0 * s * b * b * m1 + b.powi(3))
     }
+
+    /// `E[(sX + b)⁴] = s⁴ m₄ + 4 s³ b m₃ + 6 s² b² m₂ + 4 s b³ m₁ + b⁴`.
+    fn fourth_moment(&self) -> Option<f64> {
+        let m4 = self.inner.fourth_moment()?;
+        let m3 = self.inner.third_moment()?;
+        let (s, b) = (self.scale, self.shift);
+        let m1 = self.inner.mean();
+        let m2 = self.inner.variance() + m1 * m1;
+        Some(
+            s.powi(4) * m4
+                + 4.0 * s.powi(3) * b * m3
+                + 6.0 * s * s * b * b * m2
+                + 4.0 * s * b.powi(3) * m1
+                + b.powi(4),
+        )
+    }
 }
 
 #[cfg(test)]

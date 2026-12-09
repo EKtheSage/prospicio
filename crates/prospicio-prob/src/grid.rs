@@ -408,7 +408,8 @@ impl Grid {
         Ok((Self::new(self.step, probs)?, exact))
     }
 
-    fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+    /// The grid points with their masses, `(x, p)`.
+    pub(crate) fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.probs.iter().enumerate().map(|(j, &p)| (self.x(j), p))
     }
 }
@@ -496,6 +497,11 @@ impl Severity for Grid {
     /// `Σ x³ p` over the grid points.
     fn third_moment(&self) -> Option<f64> {
         Some(self.points().map(|(x, p)| x * x * x * p).sum())
+    }
+
+    /// `Σ x⁴ p` over the grid points.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(self.points().map(|(x, p)| x.powi(4) * p).sum())
     }
 
     fn lev(&self, limit: f64) -> f64 {

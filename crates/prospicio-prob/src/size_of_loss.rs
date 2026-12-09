@@ -138,7 +138,7 @@ impl SizeOfLoss {
         self.counts.iter().sum()
     }
 
-    fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+    pub(crate) fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.values.iter().copied().zip(self.probs.iter().copied())
     }
 }
@@ -242,6 +242,10 @@ impl Severity for SizeOfLoss {
 
     fn third_moment(&self) -> Option<f64> {
         Some(self.points().map(|(x, p)| x * x * x * p).sum())
+    }
+
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(self.points().map(|(x, p)| x.powi(4) * p).sum())
     }
 }
 

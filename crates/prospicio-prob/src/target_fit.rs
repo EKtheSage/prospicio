@@ -4,19 +4,26 @@
 //! summary figures and no data (`docs/design/distributions.md`).
 //!
 //! The fit minimises `Σ w ((fitted − target) / target)²` over the family's
-//! parameters. The skewness and the excess kurtosis come from closed forms
-//! private to this module, for the seven body families of
-//! [`Family`]; a moment that does not exist at a candidate makes its
-//! statistic NaN and the candidate infeasible, and so does a statistic in
-//! which rounding may leave an error above `1e-6` ([`TargetFit::statistic`]).
+//! parameters. The family may stand under fixed wrappers (a truncation to a
+//! window, a scale and a shift, policy limits), whose terms the caller
+//! gives: the targets are then statistics of the wrapped loss
+//! ([`fit_targets_wrapped`]). The skewness and the excess kurtosis are
+//! [`Dist::skewness`] and [`Dist::excess_kurtosis`]; a moment that does not
+//! exist at a candidate makes its statistic NaN and the candidate
+//! infeasible, and so does a statistic in which rounding may leave an error
+//! above `1e-6` ([`TargetFit::statistic`]).
+
+use std::cell::Cell;
 
 use prospicio_core::{Error, Result};
 use prospicio_math::special::{ln_gamma, norm_quantile};
 
-use crate::dist::Dist;
+use crate::dist::{Dist, SeverityDist};
 use crate::distribution::Distribution;
 use crate::grouped_fit::minimize;
 use crate::severity_fit::Family;
+use crate::shape::{moment_noise, reliable, shape_statistics};
+use crate::{Affine, Loglogistic, PolicyLimits, Truncated};
 
 /// A statistic of a distribution that a target fit can match.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -111,11 +118,85 @@ impl Target {
     }
 }
 
+/// A fixed wrapper applied to the fitted family, in the order given: the
+/// caller gives its terms and the fit leaves them as they are.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Wrapper {
+    /// Conditional on `lower < X <= upper` ([`Truncated::new`]).
+    Truncated {
+        /// The lower end of the window, excluded.
+        lower: f64,
+        /// The upper end of the window, included; may be infinite.
+        upper: f64,
+    },
+    /// `scale * X + shift` ([`Affine::new`]).
+    Affine {
+        /// The scale, positive.
+        scale: f64,
+        /// The shift, not negative.
+        shift: f64,
+    },
+    /// `min(X, L)` with the limit `L` drawn by weight
+    /// ([`PolicyLimits::new`]).
+    PolicyLimits {
+        /// The limits, positive; infinity for no limit.
+        limits: Vec<f64>,
+        /// The weight of each limit.
+        weights: Vec<f64>,
+    },
+}
+
+impl Wrapper {
+    /// The wrapper's name: `"truncated"`, `"affine"` or `"policy_limits"`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Truncated { .. } => "truncated",
+            Self::Affine { .. } => "affine",
+            Self::PolicyLimits { .. } => "policy_limits",
+        }
+    }
+
+    /// `dist` under this wrapper, by the wrapper's own constructor.
+    fn apply(&self, dist: Dist) -> Result<Dist> {
+        let severity = SeverityDist::try_from(dist)
+            .map_err(|_| Error::Data("a sampled distribution cannot be wrapped".into()))?;
+        Ok(match self {
+            Self::Truncated { lower, upper } => Truncated::new(severity, *lower, *upper)?.into(),
+            Self::Affine { scale, shift } => Affine::new(severity, *scale, *shift)?.into(),
+            Self::PolicyLimits { limits, weights } => {
+                PolicyLimits::new(severity, limits.clone(), weights.clone())?.into()
+            }
+        })
+    }
+}
+
+/// `inner` under `wrappers`, applied in their order.
+fn wrap(inner: &Dist, wrappers: &[Wrapper]) -> Result<Dist> {
+    wrappers
+        .iter()
+        .try_fold(inner.clone(), |dist, wrapper| wrapper.apply(dist))
+}
+
+/// Refuses wrappers that no member of a family can stand under, by
+/// building them over a placeholder: a loglogistic with shape 0.1, whose
+/// density is positive on the whole half line and whose two tails are
+/// power laws, so that it gives every window a member could reach a
+/// positive probability. What fails is then the wrappers' own terms (a
+/// scale that is not positive, weights that do not match the limits) or
+/// their order (a window below an earlier shift or above an earlier cap).
+fn validate_wrappers(wrappers: &[Wrapper]) -> Result<()> {
+    let placeholder = Dist::from(Loglogistic::new(0.1, 1.0)?);
+    wrap(&placeholder, wrappers).map(|_| ())
+}
+
 /// A severity fitted to target statistics.
 #[derive(Debug, Clone)]
 pub struct TargetFit {
     family: Family,
     dist: Dist,
+    inner: Dist,
+    wrappers: Vec<Wrapper>,
     parameters: Vec<f64>,
     targets: Vec<Target>,
     fitted: Vec<f64>,
@@ -129,12 +210,25 @@ impl TargetFit {
         self.family
     }
 
-    /// The fitted distribution.
+    /// The fitted distribution, whose statistics the targets are: the
+    /// fitted member of the family under the wrappers, or that member
+    /// itself when there are none.
     pub fn dist(&self) -> &Dist {
         &self.dist
     }
 
-    /// The parameters, named by [`Family::parameter_names`].
+    /// The fitted member of the family, before the wrappers.
+    pub fn inner(&self) -> &Dist {
+        &self.inner
+    }
+
+    /// The wrappers, as given; empty for [`fit_targets`].
+    pub fn wrappers(&self) -> &[Wrapper] {
+        &self.wrappers
+    }
+
+    /// The parameters of the fitted member of the family, named by
+    /// [`Family::parameter_names`].
     pub fn parameters(&self) -> &[f64] {
         &self.parameters
     }
@@ -177,8 +271,22 @@ impl TargetFit {
     /// happens to any moment of a Burr or a Lomax whose `alpha` is above
     /// about `1e8`, its Weibull or exponential limit to more digits than its
     /// log-gammas keep.
+    ///
+    /// Under wrappers the mean, the standard deviation, the coefficient of
+    /// variation and the quantiles are the wrapped distribution's own, and
+    /// the skewness and the excess kurtosis are [`Dist::skewness`] and
+    /// [`Dist::excess_kurtosis`] of it, which under a truncation or policy
+    /// limits integrate the survival function and are NaN where that may
+    /// leave an error above `1e-6`. The rounding bound of the fitted member
+    /// carries over: a moment of a wrapped Burr or Lomax whose `alpha` is
+    /// above about `1e8` is NaN too.
     pub fn statistic(&self, statistic: Statistic) -> f64 {
-        statistic_of(&self.dist, statistic)
+        self.candidate().statistic(statistic)
+    }
+
+    /// The fitted distribution as a candidate of the search.
+    fn candidate(&self) -> Candidate<'_> {
+        Candidate::new(&self.dist, &self.inner, !self.wrappers.is_empty())
     }
 
     /// Whether the simplex met its tolerance, which says that the search
@@ -192,172 +300,90 @@ impl TargetFit {
     }
 }
 
-/// `E[X^k]` of a body family's distribution, infinite or NaN where it does
-/// not exist; `None` for any other distribution.
-fn raw_moment(dist: &Dist, k: u32) -> Option<f64> {
-    let kf = f64::from(k);
-    let m = match dist {
-        Dist::Lognormal(d) => (kf * d.meanlog() + 0.5 * kf * kf * d.sdlog() * d.sdlog()).exp(),
-        Dist::Gamma(d) => {
-            d.scale().powf(kf) * (ln_gamma(d.shape() + kf) - ln_gamma(d.shape())).exp()
-        }
-        Dist::Weibull(d) => d.scale().powf(kf) * ln_gamma(1.0 + kf / d.shape()).exp(),
-        Dist::Exponential(d) => {
-            let factorial: f64 = (1..=k).map(f64::from).product();
-            factorial * d.mean_param().powf(kf)
-        }
-        Dist::Burr(d) => {
-            let r = kf / d.gamma();
-            if r >= d.alpha() {
-                return Some(f64::NAN);
-            }
-            d.scale().powf(kf)
-                * (ln_gamma(1.0 + r) + ln_gamma(d.alpha() - r) - ln_gamma(d.alpha())).exp()
-        }
-        Dist::Loglogistic(d) => {
-            if kf >= d.shape() {
-                return Some(f64::NAN);
-            }
-            let r = std::f64::consts::PI * kf / d.shape();
-            d.scale().powf(kf) * r / r.sin()
-        }
-        _ => return None,
-    };
-    Some(m)
+/// A distribution whose statistics are compared with the targets: a member
+/// of the family, or that member under the wrappers.
+struct Candidate<'a> {
+    dist: &'a Dist,
+    /// The bound on the relative rounding error of a moment of the member
+    /// of the family ([`moment_noise`]).
+    noise: f64,
+    /// Whether `dist` is the member under wrappers.
+    wrapped: bool,
+    /// The skewness and the excess kurtosis, computed once: under a
+    /// truncation or policy limits they cost two quadratures.
+    shape: Cell<Option<(f64, f64)>>,
 }
 
-/// The accuracy asked of a statistic: one whose rounding error may be above
-/// this is NaN. The error is relative for a mean, a standard deviation and
-/// a coefficient of variation, and relative to the larger of the statistic
-/// and 1 for a skewness and an excess kurtosis, which can be near zero.
-const TOLERANCE: f64 = 1e-6;
-
-/// A bound on the relative rounding error of a moment of `dist`, from
-/// [`raw_moment`] or from the distribution itself: two units in the last
-/// place, and for the Burr those of `ln Γ(alpha)` too, since its moments
-/// take the difference of two log-gammas of that size. It is zero for the
-/// lognormal and the gamma, whose statistics here are closed forms that do
-/// not cancel.
-fn moment_noise(dist: &Dist) -> f64 {
-    let ulps = match dist {
-        Dist::Lognormal(_) | Dist::Gamma(_) => 0.0,
-        Dist::Burr(d) => 2.0 + 2.0 * ln_gamma(d.alpha()).abs(),
-        _ => 2.0,
-    };
-    ulps * f64::EPSILON
-}
-
-/// `value`, or NaN if the bound `error` on its rounding error, in the units
-/// of [`TOLERANCE`], is above the tolerance or is itself NaN.
-fn reliable(value: f64, error: f64) -> f64 {
-    if error <= TOLERANCE { value } else { f64::NAN }
-}
-
-/// The skewness and the excess kurtosis of a body family's distribution;
-/// NaN where the moment does not exist, where the raw moments cancel too
-/// far to give it, or where the family is not a body family.
-fn shape_statistics(dist: &Dist) -> (f64, f64) {
-    match dist {
-        Dist::Lognormal(d) => {
-            let excess = (d.sdlog() * d.sdlog()).exp_m1();
-            let w = 1.0 + excess;
-            return (
-                (w + 2.0) * excess.sqrt(),
-                excess * (w.powi(3) + 3.0 * w * w + 6.0 * w + 6.0),
-            );
+impl<'a> Candidate<'a> {
+    /// `dist`, which is `inner` itself or `inner` under wrappers.
+    fn new(dist: &'a Dist, inner: &Dist, wrapped: bool) -> Self {
+        Self {
+            dist,
+            noise: moment_noise(inner),
+            wrapped,
+            shape: Cell::new(None),
         }
-        Dist::Gamma(d) => return (2.0 / d.shape().sqrt(), 6.0 / d.shape()),
-        _ => {}
     }
-    let raw: Option<Vec<f64>> = (1..=4).map(|k| raw_moment(dist, k)).collect();
-    let Some(m) = raw else {
-        return (f64::NAN, f64::NAN);
-    };
-    let noise = moment_noise(dist);
-    if m.iter().any(|v| !v.is_finite()) {
-        let third = m[..3].iter().all(|v| v.is_finite());
-        let skew = if third {
-            central(&m, noise).0
-        } else {
-            f64::NAN
+
+    /// The skewness and the excess kurtosis. Under wrappers they are NaN
+    /// where the member's own moments are past the tolerance, which the
+    /// member's closed forms see to themselves when there are none.
+    fn shape(&self) -> (f64, f64) {
+        if let Some(shape) = self.shape.get() {
+            return shape;
+        }
+        let (skewness, kurtosis) = shape_statistics(self.dist);
+        let noise = if self.wrapped { self.noise } else { 0.0 };
+        let shape = (reliable(skewness, noise), reliable(kurtosis, noise));
+        self.shape.set(Some(shape));
+        shape
+    }
+
+    /// A statistic of the distribution, NaN where it does not exist or
+    /// where its rounding error may be above the tolerance.
+    fn statistic(&self, statistic: Statistic) -> f64 {
+        let (dist, noise) = (self.dist, self.noise);
+        let v = match statistic {
+            Statistic::Mean => reliable(dist.mean(), noise),
+            Statistic::StdDev | Statistic::Cv => {
+                let sd = dist.std_dev();
+                let cv = sd / dist.mean();
+                // The variance `m2 - m1^2` is `1 / (1 + 2 / cv^2)` of its terms'
+                // sizes; the square root halves the error and the mean adds its
+                // own.
+                let lost = if noise > 0.0 {
+                    noise * (1.5 + 1.0 / (cv * cv))
+                } else {
+                    0.0
+                };
+                reliable(if statistic == Statistic::Cv { cv } else { sd }, lost)
+            }
+            Statistic::Skewness => self.shape().0,
+            Statistic::ExcessKurtosis => self.shape().1,
+            Statistic::Quantile(p) => dist.quantile(p).unwrap_or(f64::NAN),
         };
-        return (skew, f64::NAN);
+        if v.is_finite() { v } else { f64::NAN }
     }
-    central(&m, noise)
-}
 
-/// The skewness and the excess kurtosis from the raw moments `m[0..]` of
-/// orders 1 to 3 or 4 (the kurtosis NaN without the fourth), each with a
-/// relative rounding error of at most `noise`.
-///
-/// A central moment is a sum of products of raw moments that cancels when
-/// the coefficient of variation is small, and its rounding error is at most
-/// `noise` times the sum of its terms' sizes. A statistic whose error bound
-/// is above [`TOLERANCE`] is NaN.
-fn central(m: &[f64], noise: f64) -> (f64, f64) {
-    let (m1, m2, m3) = (m[0], m[1], m[2]);
-    let mu2 = m2 - m1 * m1;
-    if mu2.is_nan() || mu2 <= 0.0 {
-        return (f64::NAN, f64::NAN);
-    }
-    let lost2 = noise * (m2 + m1 * m1) / mu2;
-    let mu3 = m3 - 3.0 * m1 * m2 + 2.0 * m1.powi(3);
-    let skew = mu3 / mu2.powf(1.5);
-    let lost3 = noise * (m3 + 3.0 * m1 * m2 + 2.0 * m1.powi(3)) / mu2.powf(1.5);
-    let error = lost3 + 1.5 * skew.abs() * lost2;
-    let skew = reliable(skew, error / skew.abs().max(1.0));
-    let kurt = match m.get(3) {
-        Some(m4) => {
-            let mu4 = m4 - 4.0 * m1 * m3 + 6.0 * m1 * m1 * m2 - 3.0 * m1.powi(4);
-            let ratio = mu4 / (mu2 * mu2);
-            let terms = m4 + 4.0 * m1 * m3 + 6.0 * m1 * m1 * m2 + 3.0 * m1.powi(4);
-            let lost4 = noise * terms / (mu2 * mu2);
-            let error = lost4 + 2.0 * ratio.abs() * lost2;
-            reliable(ratio - 3.0, error / (ratio - 3.0).abs().max(1.0))
+    /// `Σ w ((fitted − target) / target)²` over the targets with a positive
+    /// weight; NaN if any of those statistics does not exist.
+    fn objective(&self, targets: &[Target]) -> f64 {
+        let mut sum = 0.0;
+        for t in targets.iter().filter(|t| t.weight > 0.0) {
+            let f = self.statistic(t.statistic);
+            if f.is_nan() {
+                return f64::NAN;
+            }
+            sum += t.weight * ((f - t.value) / t.value).powi(2);
         }
-        None => f64::NAN,
-    };
-    (skew, kurt)
+        sum
+    }
 }
 
-/// A statistic of `dist`, NaN where it does not exist or where its rounding
-/// error may be above [`TOLERANCE`].
+/// A statistic of `dist`, a member of a family with no wrappers.
+#[cfg(test)]
 fn statistic_of(dist: &Dist, statistic: Statistic) -> f64 {
-    let noise = moment_noise(dist);
-    let v = match statistic {
-        Statistic::Mean => reliable(dist.mean(), noise),
-        Statistic::StdDev | Statistic::Cv => {
-            let sd = dist.std_dev();
-            let cv = sd / dist.mean();
-            // The variance `m2 - m1^2` is `1 / (1 + 2 / cv^2)` of its terms'
-            // sizes; the square root halves the error and the mean adds its
-            // own.
-            let lost = if noise > 0.0 {
-                noise * (1.5 + 1.0 / (cv * cv))
-            } else {
-                0.0
-            };
-            reliable(if statistic == Statistic::Cv { cv } else { sd }, lost)
-        }
-        Statistic::Skewness => shape_statistics(dist).0,
-        Statistic::ExcessKurtosis => shape_statistics(dist).1,
-        Statistic::Quantile(p) => dist.quantile(p).unwrap_or(f64::NAN),
-    };
-    if v.is_finite() { v } else { f64::NAN }
-}
-
-/// `Σ w ((fitted − target) / target)²` over the targets with a positive
-/// weight; NaN if any of those statistics does not exist.
-fn objective_of(dist: &Dist, targets: &[Target]) -> f64 {
-    let mut sum = 0.0;
-    for t in targets.iter().filter(|t| t.weight > 0.0) {
-        let f = statistic_of(dist, t.statistic);
-        if f.is_nan() {
-            return f64::NAN;
-        }
-        sum += t.weight * ((f - t.value) / t.value).powi(2);
-    }
-    sum
+    Candidate::new(dist, dist, false).statistic(statistic)
 }
 
 /// Bisects a decreasing `f` for `f(x) = target` on `[lo, hi]` in the
@@ -451,7 +477,8 @@ fn from_mean_cv(family: Family, mean: f64, cv: f64, order: u32, burr_alpha: f64)
 /// A target is a [`Statistic`], a non-zero value (the error is relative)
 /// and a weight; a mean, a standard deviation, a coefficient of variation
 /// or a quantile must be positive. The skewness and the excess kurtosis
-/// exist in closed form for the body families only. A fit needs at least as
+/// are [`Dist::skewness`] and [`Dist::excess_kurtosis`], which are closed
+/// forms for the body families. A fit needs at least as
 /// many targets with a positive weight as the family has parameters, and
 /// one of them a mean, a standard deviation or a quantile, which fix the
 /// scale. Parameters at which a targeted moment does not exist are not a
@@ -476,8 +503,70 @@ fn from_mean_cv(family: Family, mean: f64, cv: f64, order: u32, burr_alpha: f64)
 /// assert!((fit.statistic(Statistic::Skewness) - 4.0).abs() < 1e-6);
 /// ```
 pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) -> Result<TargetFit> {
+    fit_targets_wrapped(family, &[], targets, start)
+}
+
+/// Fits `family` under fixed `wrappers` to `targets`, which are statistics
+/// of the wrapped loss: the caller gives the wrappers' terms (the window of
+/// a truncation, a scale and a shift, the policy limits and their weights)
+/// and the fit estimates the parameters of the family inside them, as
+/// [`fit_targets`] does with no wrappers.
+///
+/// The wrappers apply in the order given, each by its own constructor, and
+/// an invalid one is an error before any fitting: its own terms, or a
+/// window that an earlier wrapper leaves no probability in. A candidate
+/// that gives a window no probability is not a fit. The targets' rules are
+/// those of [`fit_targets`], with the parameters counted in the family: a
+/// wrapper's own term is not estimated. The mean, the standard deviation,
+/// the coefficient of variation and the quantiles are the wrapped
+/// distribution's own; its skewness and excess kurtosis are
+/// [`Dist::skewness`] and [`Dist::excess_kurtosis`], which under a
+/// truncation or policy limits integrate the survival function at every
+/// candidate. A quantile target inside the atom of a policy limit does not
+/// move with the parameters and fixes nothing.
+///
+/// The built starts take the targets as the family's own, which is rough
+/// under a wrapper. Under a truncation or policy limits the mean guess is
+/// also tried at 1.5 and at 3 times its value, since a cap or an upper
+/// bound lowers the mean.
+///
+/// ```
+/// use prospicio_prob::severity_fit::Family;
+/// use prospicio_prob::target_fit::{Statistic, Target, Wrapper, fit_targets_wrapped};
+///
+/// // Losses capped at 250: an exponential whose capped mean is 100 has
+/// // theta (1 - exp(-250 / theta)) = 100.
+/// let cap = [Wrapper::PolicyLimits {
+///     limits: vec![250.0],
+///     weights: vec![1.0],
+/// }];
+/// let targets = [Target::new(Statistic::Mean, 100.0)];
+/// let fit = fit_targets_wrapped(Family::Exponential, &cap, &targets, None).unwrap();
+/// let theta = fit.parameters()[0];
+/// assert!((theta * (1.0 - (-250.0 / theta).exp()) - 100.0).abs() < 1e-6);
+/// assert!(theta > 100.0);
+/// ```
+pub fn fit_targets_wrapped(
+    family: Family,
+    wrappers: &[Wrapper],
+    targets: &[Target],
+    start: Option<&[f64]>,
+) -> Result<TargetFit> {
     family.body_only("fit_targets")?;
     validate(family, targets, start)?;
+    validate_wrappers(wrappers)?;
+    let wrapped = !wrappers.is_empty();
+    // The objective at a member of the family; NaN where a wrapper refuses
+    // it (a window with no probability there).
+    let objective = |inner: &Dist| {
+        if !wrapped {
+            return Candidate::new(inner, inner, false).objective(targets);
+        }
+        match wrap(inner, wrappers) {
+            Ok(dist) => Candidate::new(&dist, inner, true).objective(targets),
+            Err(_) => f64::NAN,
+        }
+    };
     let live: Vec<&Target> = targets.iter().filter(|t| t.weight > 0.0).collect();
     let order = live
         .iter()
@@ -495,15 +584,21 @@ pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) ->
     } else {
         &[0.0]
     };
-    for factor in [1.0, 0.5, 2.0] {
-        for &a in alphas {
-            let s = from_mean_cv(family, mean, cv * factor, order, a);
-            let finite = family
-                .dist(&s)
-                .map(|d| objective_of(&d, targets).is_finite())
-                .unwrap_or(false);
-            if finite {
-                starts.push(s);
+    let bounded = wrappers
+        .iter()
+        .any(|w| !matches!(w, Wrapper::Affine { .. }));
+    let scales: &[f64] = if bounded { &[1.0, 1.5, 3.0] } else { &[1.0] };
+    for &scale in scales {
+        for factor in [1.0, 0.5, 2.0] {
+            for &a in alphas {
+                let s = from_mean_cv(family, mean * scale, cv * factor, order, a);
+                let finite = family
+                    .dist(&s)
+                    .map(|d| objective(&d).is_finite())
+                    .unwrap_or(false);
+                if finite {
+                    starts.push(s);
+                }
             }
         }
     }
@@ -514,21 +609,25 @@ pub fn fit_targets(family: Family, targets: &[Target], start: Option<&[f64]>) ->
         )));
     }
     let (parameters, objective, converged) =
-        minimize(family, &starts, |d| objective_of(d, targets)).map_err(|_| {
+        minimize(family, &starts, objective).map_err(|_| {
             Error::Data(format!(
                 "no {} fits these targets: the objective is not finite at any point tried; \
                  pass a start",
                 family.name()
             ))
         })?;
-    let dist = family.dist(&parameters)?;
+    let inner = family.dist(&parameters)?;
+    let dist = wrap(&inner, wrappers)?;
+    let candidate = Candidate::new(&dist, &inner, wrapped);
     let fitted = targets
         .iter()
-        .map(|t| statistic_of(&dist, t.statistic))
+        .map(|t| candidate.statistic(t.statistic))
         .collect();
     Ok(TargetFit {
         family,
         dist,
+        inner,
+        wrappers: wrappers.to_vec(),
         parameters,
         targets: targets.to_vec(),
         fitted,
@@ -642,6 +741,7 @@ fn validate(family: Family, targets: &[Target], start: Option<&[f64]>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shape::{central, raw_moment};
     use crate::{Burr, Exponential, Gamma, Loglogistic, Lognormal, Weibull};
 
     fn near(a: f64, b: f64, rel: f64) -> bool {
@@ -1124,5 +1224,274 @@ mod tests {
         let fit = fit_targets(Family::Loglogistic, &targets, Some(&[2.0, 10.0])).unwrap();
         assert!(near(fit.parameters()[0], 8.0, 1e-5));
         assert!(near(fit.parameters()[1], 10.0, 1e-5));
+    }
+}
+
+#[cfg(test)]
+mod wrapped_tests {
+    use super::*;
+
+    fn near(a: f64, b: f64, rel: f64) -> bool {
+        (a - b).abs() <= rel * a.abs().max(b.abs()).max(1e-300)
+    }
+
+    /// The statistics of `dist` as targets, each with weight 1.
+    fn targets_of(dist: &Dist, statistics: &[Statistic]) -> Vec<Target> {
+        let candidate = Candidate::new(dist, dist, false);
+        statistics
+            .iter()
+            .map(|&s| Target::new(s, candidate.statistic(s)))
+            .collect()
+    }
+
+    fn truncated(lower: f64, upper: f64) -> Wrapper {
+        Wrapper::Truncated { lower, upper }
+    }
+
+    fn capped(limit: f64) -> Wrapper {
+        Wrapper::PolicyLimits {
+            limits: vec![limit],
+            weights: vec![1.0],
+        }
+    }
+
+    #[test]
+    fn the_body_families_shape_statistics_are_the_distributions_own() {
+        // One implementation: `TargetFit::statistic` and `Dist::skewness`
+        // agree bit for bit, where the guard gives NaN too.
+        let cases = [
+            (Family::Lognormal, vec![1.0, 0.6]),
+            (Family::Lognormal, vec![0.0, 1e-4]),
+            (Family::Gamma, vec![2.5, 40.0]),
+            (Family::Gamma, vec![1e8, 3.0]),
+            (Family::Weibull, vec![1.7, 30.0]),
+            (Family::Weibull, vec![1e4, 4.0]),
+            (Family::Burr, vec![4.0, 1.8, 50.0]),
+            (Family::Burr, vec![2.0, 1.0, 1.0]),
+            (Family::Lomax, vec![6.0, 100.0]),
+            (Family::Lomax, vec![1e10, 3.0]),
+            (Family::Loglogistic, vec![6.0, 20.0]),
+            (Family::Loglogistic, vec![3.5, 1.0]),
+            (Family::Loglogistic, vec![1e4, 4.0]),
+            (Family::Exponential, vec![50.0]),
+        ];
+        let (mut finite, mut nan) = (0, 0);
+        for (family, parameters) in cases {
+            let dist = family.dist(&parameters).unwrap();
+            let fit = TargetFit {
+                family,
+                dist: dist.clone(),
+                inner: dist.clone(),
+                wrappers: vec![],
+                parameters,
+                targets: vec![],
+                fitted: vec![],
+                objective: 0.0,
+                converged: true,
+            };
+            for (got, own) in [
+                (fit.statistic(Statistic::Skewness), dist.skewness()),
+                (
+                    fit.statistic(Statistic::ExcessKurtosis),
+                    dist.excess_kurtosis(),
+                ),
+            ] {
+                assert_eq!(got.to_bits(), own.to_bits(), "{family:?}: {got} {own}");
+                if got.is_nan() {
+                    nan += 1;
+                } else {
+                    finite += 1;
+                }
+            }
+        }
+        assert!(finite >= 14 && nan >= 6, "{finite} finite, {nan} NaN");
+    }
+
+    #[test]
+    fn no_wrappers_is_the_plain_fit_bit_for_bit() {
+        let cases: [(Family, Vec<Target>); 3] = [
+            (
+                Family::Lognormal,
+                vec![
+                    Target::new(Statistic::Mean, 250.0),
+                    Target::new(Statistic::Cv, 1.7),
+                ],
+            ),
+            (
+                Family::Weibull,
+                vec![
+                    Target::new(Statistic::Quantile(0.5), 1000.0),
+                    Target::new(Statistic::Quantile(0.99), 9000.0),
+                ],
+            ),
+            (
+                Family::Lomax,
+                vec![
+                    Target::new(Statistic::Mean, 36.5145),
+                    Target::new(Statistic::Cv, 0.4902),
+                    Target::new(Statistic::Skewness, 3.7686),
+                ],
+            ),
+        ];
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (family, targets) in cases {
+            let plain = fit_targets(family, &targets, None).unwrap();
+            let wrapped = fit_targets_wrapped(family, &[], &targets, None).unwrap();
+            assert_eq!(bits(plain.parameters()), bits(wrapped.parameters()));
+            assert_eq!(bits(plain.fitted()), bits(wrapped.fitted()));
+            assert_eq!(plain.objective().to_bits(), wrapped.objective().to_bits());
+            assert_eq!(plain.converged(), wrapped.converged());
+            assert!(plain.wrappers().is_empty());
+            // With no wrappers the distribution is the member itself.
+            for p in [0.1, 0.5, 0.9] {
+                let (outer, inner) = (plain.dist().quantile(p), plain.inner().quantile(p));
+                assert_eq!(outer.unwrap().to_bits(), inner.unwrap().to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn a_truncated_and_capped_lognormal_is_recovered() {
+        // Losses above 1000, capped at 50,000: the median is below the cap,
+        // where it moves with the parameters.
+        let wrappers = [truncated(1000.0, f64::INFINITY), capped(50_000.0)];
+        let truth = [7.5, 1.1];
+        let inner = Family::Lognormal.dist(&truth).unwrap();
+        let dist = wrap(&inner, &wrappers).unwrap();
+        let statistics = [Statistic::Mean, Statistic::Cv, Statistic::Quantile(0.5)];
+        let targets = targets_of(&dist, &statistics);
+        assert!(targets[2].value() < 50_000.0);
+        let fit = fit_targets_wrapped(Family::Lognormal, &wrappers, &targets, None).unwrap();
+        for (got, want) in fit.parameters().iter().zip(truth) {
+            assert!(near(*got, want, 1e-5), "{got} against {want}");
+        }
+        assert!(fit.objective() < 1e-14, "{}", fit.objective());
+        assert_eq!(fit.wrappers(), &wrappers);
+        assert_eq!(fit.dist().family(), "policy_limits");
+        assert_eq!(fit.inner().family(), "lognormal");
+        // The fitted statistics are the wrapped loss's, not the member's.
+        assert!(near(fit.fitted()[0], dist.mean(), 1e-7));
+        assert!(fit.inner().mean() < 0.9 * dist.mean());
+        assert!(near(
+            fit.statistic(Statistic::Skewness),
+            dist.skewness(),
+            1e-6
+        ));
+    }
+
+    #[test]
+    fn a_scaled_and_shifted_gamma_is_recovered() {
+        let wrappers = [Wrapper::Affine {
+            scale: 2.0,
+            shift: 100.0,
+        }];
+        let truth = [2.5, 400.0];
+        let inner = Family::Gamma.dist(&truth).unwrap();
+        let dist = wrap(&inner, &wrappers).unwrap();
+        let statistics = [Statistic::Mean, Statistic::Cv, Statistic::Quantile(0.9)];
+        let targets = targets_of(&dist, &statistics);
+        let fit = fit_targets_wrapped(Family::Gamma, &wrappers, &targets, None).unwrap();
+        for (got, want) in fit.parameters().iter().zip(truth) {
+            assert!(near(*got, want, 1e-5), "{got} against {want}");
+        }
+        // The shape statistics are the gamma's own under a scale and a shift.
+        let skewness = fit.statistic(Statistic::Skewness);
+        assert_eq!(skewness.to_bits(), fit.inner().skewness().to_bits());
+        assert!(near(skewness, 2.0 / 2.5_f64.sqrt(), 1e-5));
+    }
+
+    #[test]
+    fn a_capped_lognormal_is_recovered_from_its_shape() {
+        // Three targets for two parameters, all met by the truth: a mean, a
+        // skewness and an excess kurtosis, the last two by quadrature at
+        // every candidate. The quadrature's own error (1e-11 in a moment)
+        // leaves the parameters right to 1e-6.
+        let wrappers = [capped(10_000.0)];
+        let truth = [7.0, 0.8];
+        let dist = wrap(&Family::Lognormal.dist(&truth).unwrap(), &wrappers).unwrap();
+        let statistics = [
+            Statistic::Mean,
+            Statistic::Skewness,
+            Statistic::ExcessKurtosis,
+        ];
+        let targets = targets_of(&dist, &statistics);
+        let fit = fit_targets_wrapped(Family::Lognormal, &wrappers, &targets, None).unwrap();
+        for (got, want) in fit.parameters().iter().zip(truth) {
+            assert!(near(*got, want, 1e-6), "{got} against {want}");
+        }
+        assert!(fit.objective() < 1e-16, "{}", fit.objective());
+    }
+
+    #[test]
+    fn an_invalid_wrapper_is_refused_before_fitting() {
+        let targets = [
+            Target::new(Statistic::Mean, 100.0),
+            Target::new(Statistic::Cv, 1.0),
+        ];
+        let refused = |wrappers: &[Wrapper]| {
+            fit_targets_wrapped(Family::Lognormal, wrappers, &targets, None).unwrap_err()
+        };
+        let named = |error: Error, want: &str| match error {
+            Error::InvalidParameter { name, .. } => assert_eq!(name, want),
+            other => panic!("{other:?}"),
+        };
+        // The wrappers' own terms.
+        named(refused(&[truncated(500.0, 500.0)]), "upper");
+        named(refused(&[truncated(-1.0, 500.0)]), "lower");
+        let scale = Wrapper::Affine {
+            scale: 0.0,
+            shift: 1.0,
+        };
+        named(refused(&[scale]), "scale");
+        let unmatched = Wrapper::PolicyLimits {
+            limits: vec![100.0, 200.0],
+            weights: vec![1.0],
+        };
+        named(refused(&[unmatched]), "weights");
+        // A window with no probability, whatever the member: above an
+        // earlier cap, or below an earlier shift.
+        named(
+            refused(&[capped(5000.0), truncated(6000.0, f64::INFINITY)]),
+            "upper",
+        );
+        let shift = Wrapper::Affine {
+            scale: 1.0,
+            shift: 100.0,
+        };
+        named(refused(&[shift, truncated(0.0, 50.0)]), "upper");
+        // A far window that members of the family do reach is not refused.
+        let far = [truncated(1e9, 1e12)];
+        let placed = [
+            Target::new(Statistic::Mean, 3e9),
+            Target::new(Statistic::Cv, 1.0),
+        ];
+        assert!(fit_targets_wrapped(Family::Lognormal, &far, &placed, Some(&[21.0, 1.0])).is_ok());
+    }
+
+    #[test]
+    fn a_wrapped_lomax_keeps_the_members_rounding_bound() {
+        // A Lomax with alpha 1e10 has no reliable moment of its own, and
+        // none under a wrapper either.
+        let inner = Family::Lomax.dist(&[1e10, 3.0]).unwrap();
+        for wrappers in [
+            vec![capped(1e-9)],
+            vec![Wrapper::Affine {
+                scale: 2.0,
+                shift: 1.0,
+            }],
+        ] {
+            let dist = wrap(&inner, &wrappers).unwrap();
+            let candidate = Candidate::new(&dist, &inner, true);
+            for statistic in [
+                Statistic::Mean,
+                Statistic::StdDev,
+                Statistic::Cv,
+                Statistic::Skewness,
+                Statistic::ExcessKurtosis,
+            ] {
+                assert!(candidate.statistic(statistic).is_nan(), "{statistic:?}");
+            }
+            assert!(candidate.statistic(Statistic::Quantile(0.5)).is_finite());
+        }
     }
 }

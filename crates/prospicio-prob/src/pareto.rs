@@ -225,6 +225,25 @@ impl Severity for Pareto {
         }
     }
 
+    /// `α t⁴ / (α − 4)` untruncated (infinite for `α ≤ 4`); below a
+    /// truncation `T`, `α t^α (T^(4−α) − t^(4−α)) / ((4 − α) F(T))`.
+    fn fourth_moment(&self) -> Option<f64> {
+        let (t, a) = (self.t, self.alpha);
+        match self.truncation {
+            None if a > 4.0 => Some(a * t.powi(4) / (a - 4.0)),
+            None => Some(f64::INFINITY),
+            Some(tr) => {
+                let mass = 1.0 - (t / tr).powf(a);
+                let integral = if (a - 4.0).abs() < 1e-12 {
+                    a * t.powi(4) * (tr / t).ln()
+                } else {
+                    a * t.powf(a) * (tr.powf(4.0 - a) - t.powf(4.0 - a)) / (4.0 - a)
+                };
+                Some(integral / mass)
+            }
+        }
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;

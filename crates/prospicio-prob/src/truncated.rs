@@ -288,9 +288,67 @@ impl Severity for Truncated {
         }
         self.layer_moments(limit, attachment).1
     }
+
+    /// `E[X³]` of the loss in the window ([`Truncated::raw_moment`]).
+    fn third_moment(&self) -> Option<f64> {
+        Some(self.raw_moment(3))
+    }
+
+    /// `E[X⁴]` of the loss in the window ([`Truncated::raw_moment`]).
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(self.raw_moment(4))
+    }
 }
 
 impl Truncated {
+    /// `E[X^k]` for `k` of 3 or 4, infinite when it diverges, which only an
+    /// infinite `upper` allows.
+    ///
+    /// The window `(0, ∞)` leaves the inner severity's moment, over the
+    /// probability of a positive loss, when the inner severity has it in
+    /// closed form. Otherwise the moment is `Σ C(k, i) lower^(k - i) E[Y^i]`
+    /// with `Y = X - lower`, a sum of terms that are not negative: `E[Y]`
+    /// and `E[Y²]` are the layer moments above `lower`, and the higher ones
+    /// are `i ∫ u^(i-1) S(lower + u) du` by quadrature of this
+    /// distribution's own survival function
+    /// ([`crate::severity::survival_moment`], relative accuracy about
+    /// `1e-10`). The inner severity's layer moments less the rectangle under
+    /// `S(upper)` would cancel on a window far from zero.
+    fn raw_moment(&self, k: i32) -> f64 {
+        let inner = if k == 3 {
+            self.inner.third_moment()
+        } else {
+            self.inner.fourth_moment()
+        };
+        if self.upper == f64::INFINITY
+            && let Some(m) = inner
+        {
+            if m == f64::INFINITY {
+                return m;
+            }
+            if self.lower == 0.0 {
+                return m / self.p;
+            }
+        }
+        let a = self.lower;
+        let first = self.stop_loss(a);
+        if a == 0.0 {
+            return crate::severity::survival_moment(self, k, 0.0, self.upper, Some(first));
+        }
+        let mut total = 0.0;
+        let mut binomial = 1.0;
+        for i in (1..=k).rev() {
+            // `binomial` is `C(k, i)`.
+            let moment = match i {
+                1 => first,
+                2 => self.layer_second_moment(f64::INFINITY, a),
+                _ => crate::severity::survival_moment(self, i, a, self.upper - a, Some(first)),
+            };
+            total += binomial * a.powi(k - i) * moment;
+            binomial *= f64::from(i) / f64::from(k - i + 1);
+        }
+        total + a.powi(k)
+    }
     /// The mean and the variance of the loss `c + Z` to the layer `limit`
     /// xs `attachment`, where `c = (min(b, lower) - a)⁺` is the part below
     /// the window, which every loss reaches, and `Z = clamp(X, a', b') - a'`

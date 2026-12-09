@@ -954,11 +954,17 @@ fn third_moments_diverge_combine_and_forward() {
     assert_eq!(boxed.third_moment(), Some(mg));
     let d = SeverityDist::try_from(Dist::from(ln)).unwrap();
     assert_eq!(d.third_moment(), Some(ml));
-    // A mixture is the weighted sum; a truncation has no closed form.
+    // A mixture is the weighted sum; a truncation integrates its own
+    // survival function (#1339). A gamma of shape 2 and scale 10 cut at
+    // 50 has E[X^3 | X <= 50] = 10^3 γ(5, 5) / γ(2, 5), with
+    // γ(k, t) = (k - 1)! (1 - e^(-t) Σ_{i<k} t^i / i!).
     let mix = Mixture::new(vec![(0.25, Box::new(g)), (0.75, Box::new(ln))]).unwrap();
     assert!((mix.third_moment().unwrap() / (0.25 * mg + 0.75 * ml) - 1.0).abs() < 1e-15);
     let cut = Truncated::new(SeverityDist::try_from(Dist::from(g)).unwrap(), 0.0, 50.0).unwrap();
-    assert_eq!(cut.third_moment(), None);
+    let e5 = (-5.0f64).exp();
+    let series = 1.0 + 5.0 + 12.5 + 125.0 / 6.0 + 625.0 / 24.0;
+    let want = 1000.0 * 24.0 * (1.0 - e5 * series) / (1.0 - 6.0 * e5);
+    assert!((cut.third_moment().unwrap() / want - 1.0).abs() < 1e-10);
 
     // Counts: a gamma-mixed Poisson is a negative binomial, through the
     // default pmf sum; a zero-truncated Poisson scales the moment.

@@ -200,6 +200,11 @@ impl Severity for Loglogistic {
         Some(self.raw_moment(3.0))
     }
 
+    /// `θ⁴ (4π/β) / sin(4π/β)`; infinite for `β ≤ 4`.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(self.raw_moment(4.0))
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;
