@@ -537,9 +537,14 @@ frame).
     `Σ_c L_c p_c(t) / Σ_c L_c`. That is exact, not an approximation,
     because payments are linear in the losses: the deal run by
     `run_with_patterns` on its total loss pays in every month what the
-    classes pay by their own patterns, and with collateral at the
-    outstanding loss its investor flows are the classes' flows added
-    (both checked to 1e-12). The engine itself is unchanged.
+    classes pay by their own patterns, under any rules (checked to
+    1e-12). The investor's flows are not linear in the losses in general
+    (a floor, a limit switch, funding dates, a buffer or a fee can break
+    it), so the deal's flows are the classes' flows added only under
+    rules that keep them linear: the test has collateral at the
+    outstanding loss, funded and released every month, with no interest,
+    buffer or fee, where they agree to 1e-12. The engine itself is
+    unchanged.
     - *Only the paid pattern varies by class.* `PatternDraws` (decision
       33) is the one pattern of the terms that can differ by simulation;
       written and earned stay the terms' single patterns. Written and
@@ -676,7 +681,9 @@ Positive rescaling preserves IRR. The scan, range extension and bisection compar
   under fallback weights 3 and 1, `[0.425, 1]`, by hand; a deal of two
   classes run by `run_with_patterns` on the blend pays in every month what
   the two classes pay run apart on their own patterns, and its investor
-  flows under collateral at the outstanding loss are theirs added, to
-  1e-12; a blend never falls and patterns ending at 1 blend to exactly 1;
+  flows are theirs added under the default rules with collateral at the
+  outstanding loss (funded and released every month, no interest, buffer
+  or fee), to 1e-12; a blend never falls and patterns ending at 1 blend to
+  exactly 1;
   the patterns are matched by name; the errors. Python and R repeat the
   hand calculation and the deal.

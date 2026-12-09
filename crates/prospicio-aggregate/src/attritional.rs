@@ -353,6 +353,54 @@ mod tests {
     }
 
     #[test]
+    fn an_identity_gaussian_copula_is_independent_with_other_bits() {
+        // Without a copula a class takes its uniform as drawn; a Gaussian
+        // copula with the identity matrix takes it through a normal
+        // quantile and back, which is the same uniform to rounding only.
+        let classes = three();
+        let identity =
+            GaussianCopula::new(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], 3).unwrap();
+        let plain = attritional_losses(&classes, None, 500, 5).unwrap();
+        let gaussian = attritional_losses(&classes, Some(&identity), 500, 5).unwrap();
+        assert_ne!(plain.draw_matrix(), gaussian.draw_matrix());
+        for (a, b) in plain.draw_matrix().iter().zip(gaussian.draw_matrix()) {
+            assert!((a - b).abs() < 1e-9 * a, "{a} against {b}");
+        }
+    }
+
+    #[test]
+    fn a_custom_loss_ratio_is_named_by_its_family_and_keeps_its_thread() {
+        // An exponential loss ratio with mean 0.6 given by its functions,
+        // which must stay on the calling thread: the draws are those of
+        // the same functions allowed on any thread.
+        let custom = |parallel_safe: bool| {
+            let cdf: prospicio_prob::custom::Callback =
+                std::sync::Arc::new(|x: f64| Ok((1.0 - (-x / 0.6).exp()).max(0.0)));
+            let quantile: prospicio_prob::custom::Callback =
+                std::sync::Arc::new(|p: f64| Ok(-0.6 * (1.0 - p).ln()));
+            let d = prospicio_prob::Custom::new("exponential", cdf, Some(quantile), parallel_safe);
+            SeverityDist::try_from(Dist::from(d.unwrap())).unwrap()
+        };
+        let run = |parallel_safe: bool| {
+            let class = AttritionalClass::new("motor", 500.0, custom(parallel_safe)).unwrap();
+            attritional_losses(&[class], None, 2_000, 13).unwrap()
+        };
+        let (serial, parallel) = (run(false), run(true));
+        assert_eq!(serial.draw_matrix(), parallel.draw_matrix());
+        // Mean 500 × 0.6 = 300 and the same standard deviation: within
+        // five standard errors, 5 × 300 / sqrt(2,000) = 33.5.
+        assert!((serial.mean() - 300.0).abs() < 33.5, "{}", serial.mean());
+        // No document, so the record has the family's name.
+        assert_eq!(
+            serial.provenance().parameters[0],
+            (
+                "class:motor".to_string(),
+                "premium 500, loss ratio custom".to_string()
+            )
+        );
+    }
+
+    #[test]
     fn bad_inputs_are_refused() {
         let classes = three();
         assert!(attritional_losses(&[], None, 10, 1).is_err());

@@ -1913,8 +1913,10 @@ Decisions:
   goes through the same `copula::simulate`, so one class alone is the
   scaled loss ratio sampled by inverse transform on stream `i` of the
   random number seed. No independence copula is added to `prospicio-prob`:
-  a Gaussian copula with the identity matrix is independent too, and gives
-  other draws (`Φ(Φ⁻¹(u))` is not `u` in floating point).
+  a Gaussian copula with the identity matrix is independent too, and
+  takes each uniform through a normal quantile and back, so its draws
+  agree with these to rounding and not bit for bit (a unit test has both:
+  other bits, the same losses to 1e-9).
 - (c) *A premium is finite and positive, a name not empty and not
   repeated*, since the name is the class's label; the copula needs one
   dimension per class. A class with no premium is left out by the caller.
@@ -1942,15 +1944,19 @@ Not built: a whole-deal assembly (classes, large losses and a tower in
 one call), inuring between classes, and switching classes on and off; the
 written and earned patterns by class (`time-value.md`, decision 39).
 
-Tests: unit tests in the module, and
+Tests. Unit tests in the module: one class without a copula equals the
+inverse transform of the scaled loss ratio on the simulation's stream,
+bit for bit, with its mean within five standard errors of
+`premium × E[ratio]`; three classes under a copula equal `copula::simulate`
+on the scaled marginals; the provenance and what moves the input hash; a
+`Custom` loss ratio that must stay on its thread draws what the same
+functions draw on any thread and is recorded by its family; the errors.
 `validation/tests/aggregate_attritional_classes.rs`: three classes under
 a Gaussian copula equal `copula::simulate` on the three `Affine` marginals
-bit for bit, with the labels, the provenance and the input hash; one class
-without a copula equals the inverse transform of the scaled loss ratio on
-the simulation's stream, with its mean within five standard errors of
-`premium × E[ratio]`; the result is taken as an event set's aggregate
-part. Python and R repeat the copula comparison against their own
-`simulate` and `copula_simulate()`.
+bit for bit, with the labels, each class's mean within five standard
+errors, the provenance and the input hash; the result is taken as an
+event set's aggregate part. Python and R repeat the copula comparison
+against their own `simulate` and `copula_simulate()`.
 
 ## Validation
 
