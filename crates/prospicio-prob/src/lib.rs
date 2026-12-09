@@ -58,6 +58,7 @@ pub mod sampled;
 pub mod serial;
 pub mod severity;
 pub mod severity_fit;
+mod shape;
 pub mod size_of_loss;
 pub mod stable;
 pub mod statistics;

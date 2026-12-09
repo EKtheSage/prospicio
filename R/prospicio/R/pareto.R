@@ -1644,6 +1644,20 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
 #' (a Lomax has a coefficient of variation above 1) end with a large
 #' objective, converged or not.
 #'
+#' With `wrappers` the family stands under a truncation to a window, a
+#' scale and a shift or policy limits, whose terms are given and stay as
+#' they are: the targets are then statistics of the wrapped loss (the mean
+#' and a percentile of losses above a deductible and capped at a limit,
+#' say) and the fit estimates the family's parameters inside the wrappers.
+#' Under a truncation or policy limits the skewness and the excess kurtosis
+#' are [skewness()] and [excess_kurtosis()] of the wrapped loss, which
+#' integrate its survival function at every candidate. An invalid wrapper
+#' (a window that has no probability, weights that do not match the limits)
+#' is an error before any fitting. A candidate under which a truncation's
+#' window holds less than about 1e-8 of the probability on its side of the
+#' candidate's median keeps too few digits and is not a fit; the fit fails
+#' if every start is one, and the narrower the window, the longer the fit.
+#'
 #' @param family `"lognormal"`, `"gamma"`, `"weibull"`, `"burr"`, `"lomax"`,
 #'   `"loglogistic"` or `"exponential"`.
 #' @param mean,std_dev,cv Optional positive targets: the mean, the standard
@@ -1660,8 +1674,21 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
 #'   each of `probs`.
 #' @param start Optional starting parameters in the family's order, tried
 #'   before the starts built from the targets.
-#' @returns A list with `family`, `distribution`, named `parameters`,
-#'   `objective` (the minimized sum), `converged`, `table` and `statistics`.
+#' @param wrappers Optional fixed wrappers, applied to the family in the
+#'   order given: a list of named lists, each with `kind` and that kind's
+#'   two terms. `list(kind = "truncated", lower = , upper = )` is the loss
+#'   given `lower < X <= upper`, as [truncated_distribution()] (`upper` may
+#'   be `Inf`); `list(kind = "affine", scale = , shift = )` is
+#'   `scale * X + shift`, as [affine_distribution()];
+#'   `list(kind = "policy_limits", limits = , weights = )` is `min(X, L)`
+#'   with the limit drawn by weight, as [policy_limits_distribution()].
+#' @returns A list with `family`, `distribution`, `inner`, `wrappers`, named
+#'   `parameters`, `objective` (the minimized sum), `converged`, `table` and
+#'   `statistics`. `distribution` is the fitted distribution, whose
+#'   statistics the targets are: the fitted member of the family under the
+#'   wrappers. `inner` is that member itself, whose `parameters` these are,
+#'   and `wrappers` the wrappers as they went to the fit; with no wrappers
+#'   `inner` is the same distribution and `wrappers` an empty list.
 #'   `table` is a data frame with one row per target, in the order of the
 #'   arguments and the quantiles by increasing probability: `statistic`,
 #'   `probability` (`NA` unless a quantile), `target`, `fitted`,
@@ -1681,9 +1708,16 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
 #' fit <- target_fit("lognormal", mean = 100, cv = 1)
 #' fit$statistics[["skewness"]]
 #' target_fit("weibull", probs = c(0.5, 0.99), quantiles = c(1000, 9000))$table
+#' # Losses capped at 250 with a mean of 100 after the cap: the exponential
+#' # before the cap has a larger mean.
+#' cap <- list(kind = "policy_limits", limits = 250, weights = 1)
+#' fit <- target_fit("exponential", mean = 100, wrappers = list(cap))
+#' mean(fit$distribution)
+#' mean(fit$inner)
 target_fit <- function(family, mean = NULL, std_dev = NULL, cv = NULL, skewness = NULL,
                        excess_kurtosis = NULL, probs = NULL, quantiles = NULL, weights = NULL,
-                       quantile_weights = NULL, start = NULL) {
+                       quantile_weights = NULL, start = NULL, wrappers = NULL) {
+  wrappers <- target_fit_wrappers(wrappers)
   moments <- list(mean = mean, std_dev = std_dev, cv = cv, skewness = skewness,
                   excess_kurtosis = excess_kurtosis)
   statistics <- names(moments)
@@ -1735,11 +1769,15 @@ target_fit <- function(family, mean = NULL, std_dev = NULL, cv = NULL, skewness 
     c(rep(NaN, length(moments)), probs[rising]),
     c(unname(target), quantiles[rising]),
     c(weight, quantile_weights[rising]),
-    optional_arg(start)
+    optional_arg(start),
+    vapply(wrappers, function(w) w$kind, ""),
+    lapply(wrappers, function(w) w[[2]]),
+    lapply(wrappers, function(w) w[[3]])
   ))
   missing_as_na <- function(x) replace(x, is.nan(x), NA_real_)
   list(
     family = r$family, distribution = wrap_dist(r$dist_family, r$ptr),
+    inner = wrap_dist(r$inner_family, r$inner_ptr), wrappers = wrappers,
     parameters = r$parameters, objective = r$objective, converged = r$converged,
     table = data.frame(
       statistic = r$statistic, probability = missing_as_na(r$probability), target = r$target,
@@ -1748,6 +1786,36 @@ target_fit <- function(family, mean = NULL, std_dev = NULL, cv = NULL, skewness 
     ),
     statistics = missing_as_na(r$statistics)
   )
+}
+
+# The wrappers of target_fit() as a list of `list(kind, <term>, <term>)`,
+# the two terms numeric and in the order the kind takes them.
+target_fit_wrappers <- function(wrappers) {
+  if (is.null(wrappers)) return(list())
+  if (!is.list(wrappers) || is.data.frame(wrappers) || !is.null(wrappers$kind)) {
+    stop("wrappers must be a list of named lists, each with kind", call. = FALSE)
+  }
+  terms <- list(truncated = c("lower", "upper"), affine = c("scale", "shift"),
+                policy_limits = c("limits", "weights"))
+  lapply(unname(wrappers), function(w) {
+    kind <- if (is.list(w)) w$kind else NULL
+    if (!is.character(kind) || length(kind) != 1L || !kind %in% names(terms)) {
+      stop("a wrapper's kind must be \"truncated\", \"affine\" or \"policy_limits\"",
+           call. = FALSE)
+    }
+    wanted <- terms[[kind]]
+    absent <- setdiff(wanted, names(w))
+    if (length(absent) > 0) {
+      stop(sprintf("a wrapper of kind \"%s\" needs %s", kind, absent[[1]]), call. = FALSE)
+    }
+    unknown <- setdiff(names(w), c("kind", wanted))
+    if (length(unknown) > 0 || length(w) != 3L) {
+      stop(sprintf("a wrapper of kind \"%s\" takes %s and %s, not %s", kind, wanted[[1]], wanted[[2]],
+                   if (length(unknown) > 0) unknown[[1]] else "an unnamed term"),
+           call. = FALSE)
+    }
+    c(list(kind = kind), lapply(w[wanted], as.double))
+  })
 }
 
 # A square matrix from Rust with `names` on both of its dimensions.

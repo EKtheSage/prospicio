@@ -110,7 +110,9 @@ what it is aiming for by v1.0.
     distance (`grouped_fit`; Bahnemann's printed fits).
   - A severity fitted to target statistics (`fit_targets`, #1315): a mean,
     standard deviation, coefficient of variation, skewness, excess kurtosis
-    or quantiles, each weighted, for the body families.
+    or quantiles, each weighted, for the body families, also under a fixed
+    truncation, scale and shift or policy limits (`fit_targets_wrapped`,
+    #1339), with the skewness and the excess kurtosis of any severity.
   - A severity from a size-of-loss table (`SizeOfLoss`, #338).
   - The loglogistic and exponential fits and the Pareto families scored on
     the body likelihood, for one AIC ranking (#800).

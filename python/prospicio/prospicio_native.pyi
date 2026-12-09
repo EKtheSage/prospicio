@@ -46,6 +46,18 @@ class Affine:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -170,6 +182,39 @@ class Affine:
     def shift(self, /) -> float:
         """
         The shift.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -4861,6 +4906,18 @@ class Beta:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -4975,6 +5032,39 @@ class Beta:
     def scale(self, /) -> float:
         """
         Scale, the top of the support.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -5933,6 +6023,18 @@ class Burr:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @property
     def gamma(self, /) -> float:
         """
@@ -6052,6 +6154,39 @@ class Burr:
     def scale(self, /) -> float:
         """
         Scale ``theta``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -12122,6 +12257,18 @@ class Custom:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @property
     def has_quantile(self, /) -> bool:
         """
@@ -12246,6 +12393,39 @@ class Custom:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -17732,6 +17912,18 @@ class Exponential:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -17846,6 +18038,39 @@ class Exponential:
     def scale(self, /) -> float:
         """
         The scale ``theta``, the mean (the rate is ``1 / theta``).
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -18569,6 +18794,18 @@ class Gamma:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def from_mean_cv(mean: float, cv: float) -> Gamma:
         """
@@ -18729,6 +18966,39 @@ class Gamma:
     def shape(self, /) -> float:
         """
         Shape ``alpha``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -18989,6 +19259,18 @@ class GeneralizedPareto:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def fit_riegel(losses: Sequence[float], t: float, reporting_thresholds: Sequence[float] |None = None, censored: Sequence[bool] |None = None, weights: Sequence[float] |None = None) -> GeneralizedPareto:
         """
@@ -19138,6 +19420,39 @@ class GeneralizedPareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -19971,6 +20286,16 @@ class Grid:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, from the sums of
+        ``(x - mean)**k * p`` over the grid points; ``nan`` when all the mass
+        is on one point.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -20140,6 +20465,15 @@ class Grid:
         ------
         ValueError
             If ``step`` is not positive or ``points`` is 0.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, from the sums of ``(x - mean)**k * p``
+        over the grid points; ``nan`` when all the mass is on one point.
+        
+        Returns
+        -------
+        float
         """
     @property
     def step(self, /) -> float:
@@ -22689,6 +23023,18 @@ class InverseGamma:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def from_mean_cv(mean: float, cv: float) -> InverseGamma:
         """
@@ -22824,6 +23170,39 @@ class InverseGamma:
         """
         Shape ``alpha``.
         """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
     def std(self, /) -> float:
         """
         Standard deviation of the distribution.
@@ -22924,6 +23303,18 @@ class InverseGaussian:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -23058,6 +23449,39 @@ class InverseGaussian:
     def shape(self, /) -> float:
         """
         Shape ``lam``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -25538,6 +25962,18 @@ class LogAffinePareto:
         """
         ``delta = alpha0 * gamma * ln 2``.
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def from_delta(t: float, alpha0: float, delta: float) -> LogAffinePareto:
         """
@@ -25680,6 +26116,39 @@ class LogAffinePareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -26103,6 +26572,18 @@ class Loglogistic:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -26223,6 +26704,39 @@ class Loglogistic:
         """
         Shape ``alpha``.
         """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
     def std(self, /) -> float:
         """
         Standard deviation of the distribution.
@@ -26324,6 +26838,15 @@ class Lognormal:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution,
+        ``w**4 + 2 * w**3 + 3 * w**2 - 6`` with ``w = exp(sdlog**2)``.
         
         Returns
         -------
@@ -26466,6 +26989,21 @@ class Lognormal:
     def sdlog(self, /) -> float:
         """
         Standard deviation of ``ln X``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``(w + 2) * sqrt(w - 1)`` with
+        ``w = exp(sdlog**2)``.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Lognormal
+        >>> round(Lognormal.from_mean_cv(100.0, 1.0).skewness(), 6)  # w = 2
+        4.0
         """
     def std(self, /) -> float:
         """
@@ -29425,6 +29963,18 @@ class Mixture:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -29534,6 +30084,39 @@ class Mixture:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     @staticmethod
     def splice(components: Sequence[tuple[float, Any]], breaks: Sequence[float]) -> Mixture:
@@ -33691,6 +34274,18 @@ class Pareto:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def fit(losses: Sequence[float], t: float, reporting_thresholds: Sequence[float] |None = None, censored: Sequence[bool] |None = None, weights: Sequence[float] |None = None, truncation: float |None = None) -> Pareto:
         """
@@ -33848,6 +34443,39 @@ class Pareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -34677,6 +35305,18 @@ class PiecewisePareto:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def fit(losses: Sequence[float], t: Sequence[float], reporting_thresholds: Sequence[float] |None = None, censored: Sequence[bool] |None = None, weights: Sequence[float] |None = None, truncation: float |None = None, truncation_type: str = "lp") -> PiecewisePareto:
         """
@@ -34824,6 +35464,39 @@ class PiecewisePareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -35051,6 +35724,18 @@ class PolicyLimits:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -35170,6 +35855,39 @@ class PolicyLimits:
     def severity(self, /) -> Any:
         """
         The severity before the limits.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -38479,6 +39197,15 @@ class Sampled:
         """
         The draws, in simulation order.
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the draws, ``mean((x - mean)**4) / std**4 - 3``
+        (dividing by ``n``); ``nan`` when the draws are all equal.
+        
+        Returns
+        -------
+        float
+        """
     def mean(self, /) -> float:
         """
         Mean of the draws.
@@ -38503,6 +39230,15 @@ class Sampled:
         ------
         ValueError
             If ``p`` is outside ``[0, 1]``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the draws, ``mean((x - mean)**3) / std**3`` (dividing by
+        ``n``); ``nan`` when the draws are all equal.
+        
+        Returns
+        -------
+        float
         """
     def tvar(self, /, p: float, method: str = "exact") -> float:
         """
@@ -39561,6 +40297,18 @@ class SizeOfLoss:
         """
         The claim counts by band.
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -39675,6 +40423,39 @@ class SizeOfLoss:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -41096,12 +41877,20 @@ class TargetFit:
     @property
     def distribution(self, /) -> Any:
         """
-        The fitted distribution.
+        The fitted distribution, whose statistics the targets are: the
+        fitted member of the family under the wrappers, or that member
+        itself when there are none.
         """
     @property
     def family(self, /) -> str:
         """
         The family's name.
+        """
+    @property
+    def inner(self, /) -> Any:
+        """
+        The fitted member of the family, before the wrappers: the same as
+        ``distribution`` when there are none.
         """
     @property
     def objective(self, /) -> float:
@@ -41111,7 +41900,7 @@ class TargetFit:
     @property
     def parameters(self, /) -> dict[str, float]:
         """
-        The parameters by name.
+        The parameters of the fitted member of the family, by name.
         """
     @property
     def rows(self, /) -> list:
@@ -41129,7 +41918,10 @@ class TargetFit:
         where rounding may leave an error above 1e-6 in it: for a Weibull,
         Burr, Lomax or loglogistic, an excess kurtosis below a coefficient
         of variation of about 0.8%, a skewness below about 0.1%, and any
-        moment of a Burr or Lomax whose ``alpha`` is above about 1e8.
+        moment of a Burr or Lomax whose ``alpha`` is above about 1e8. Under
+        wrappers it is the statistic of the wrapped loss, the skewness and
+        the excess kurtosis as the distribution's ``skewness()`` and
+        ``excess_kurtosis()`` give them.
         
         Parameters
         ----------
@@ -41140,6 +41932,13 @@ class TargetFit:
         Returns
         -------
         float
+        """
+    @property
+    def wrappers(self, /) -> list:
+        """
+        The wrappers as they went to the fit, in their order: a list of
+        dicts with ``kind`` and that kind's terms. Empty when there are
+        none.
         """
 
 @final
@@ -43486,6 +44285,18 @@ class Truncated:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -43610,6 +44421,39 @@ class Truncated:
     def severity(self, /) -> Any:
         """
         The severity before conditioning.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -43737,6 +44581,18 @@ class Tweedie:
     def dispersion(self, /) -> float:
         """
         Dispersion ``phi``.
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
         """
     @staticmethod
     def from_compound(frequency: float, severity_mean: float, severity_cv: float) -> Tweedie:
@@ -43979,6 +44835,39 @@ class Tweedie:
     def severity_mean(self, /) -> float:
         """
         Mean of each gamma loss, ``mu / lambda_``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -45159,6 +46048,18 @@ class Weibull:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -45278,6 +46179,39 @@ class Weibull:
     def shape(self, /) -> float:
         """
         Shape ``k``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -48002,7 +48936,7 @@ def fit_severity(family: str, losses: Sequence[float], reporting_thresholds: Seq
     True
     """
 
-def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None = None, cv: float |None = None, skewness: float |None = None, excess_kurtosis: float |None = None, quantiles: dict |None = None, weights: dict |None = None, start: Sequence[float] |None = None) -> TargetFit:
+def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None = None, cv: float |None = None, skewness: float |None = None, excess_kurtosis: float |None = None, quantiles: dict |None = None, weights: dict |None = None, start: Sequence[float] |None = None, wrappers: list |None = None) -> TargetFit:
     """
     Fit of a lognormal, gamma, Weibull, Burr, Lomax, loglogistic or
     exponential severity to target statistics, by minimizing
@@ -48019,6 +48953,18 @@ def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None =
     targeted statistic (``TargetFit.statistic``). The fit that is returned
     need not meet the targets: read ``TargetFit.objective`` and
     ``TargetFit.rows``.
+    
+    With ``wrappers`` the family stands under a truncation to a window, a
+    scale and a shift or policy limits, whose terms are given and stay as
+    they are: the targets are then statistics of the wrapped loss (the mean
+    and a percentile of losses above a deductible and capped at a limit,
+    say) and the fit estimates the family's parameters inside the wrappers.
+    Under a truncation or policy limits the skewness and the excess
+    kurtosis integrate the survival function at every candidate. A candidate
+    under which a truncation's window holds less than about 1e-8 of the
+    probability on its side of the candidate's median keeps too few digits
+    and is not a fit; the fit fails if every start is one, and the narrower
+    the window, the longer the fit.
     
     Parameters
     ----------
@@ -48038,10 +48984,26 @@ def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None =
     start : list of float, optional
         Starting parameters in the family's order, tried before the starts
         built from the targets.
+    wrappers : list of dict, optional
+        Fixed wrappers, applied to the family in the order given. Each is a
+        dict with ``"kind"`` and that kind's terms:
+        ``{"kind": "truncated", "lower": ..., "upper": ...}`` (the loss
+        given ``lower < X <= upper``, as ``Truncated``; ``upper`` may be
+        ``inf``), ``{"kind": "affine", "scale": ..., "shift": ...}``
+        (``scale * X + shift``, as ``Affine``) and
+        ``{"kind": "policy_limits", "limits": [...], "weights": [...]}``
+        (``min(X, L)`` with the limit drawn by weight, as ``PolicyLimits``).
     
     Returns
     -------
     TargetFit
+    
+    Raises
+    ------
+    ValueError
+        For an invalid target or wrapper (a window that has no probability,
+        weights that do not match the limits), before any fitting, and when
+        no start has a finite objective.
     
     Examples
     --------
@@ -48051,6 +49013,17 @@ def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None =
     >>> fit = fit_targets("lognormal", mean=100.0, cv=1.0)
     >>> round(fit.statistic("skewness"), 6)
     4.0
+    
+    Losses capped at 250 with a mean of 100 after the cap: the exponential
+    before the cap has a larger mean, and the fitted distribution is the
+    capped one.
+    
+    >>> cap = {"kind": "policy_limits", "limits": [250.0], "weights": [1.0]}
+    >>> fit = fit_targets("exponential", mean=100.0, wrappers=[cap])
+    >>> round(fit.distribution.mean(), 6)
+    100.0
+    >>> fit.inner.mean() > 100.0
+    True
     """
 
 def fit_vine(data: Sequence[Sequence[float]], matrix: Sequence[Sequence[int]], families: Sequence[str] |None = None, criterion: str = "aic", independence_test: float |None = None, trunc_level: int |None = None) -> VineFit:

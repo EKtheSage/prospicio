@@ -269,7 +269,9 @@ conversion reports the error it introduces.
   and never forms `mean − lev`. The distribution function has an atom
   `w_j S(L_j)` at each finite limit. The quantile bisects and then takes
   the smallest limit whose cdf reaches `p`, so a `p` inside an atom
-  returns the limit itself. It has no third moment. Tested: layer moments
+  returns the limit itself. Its third and fourth moments are the weighted
+  sums of the base severity's limited ones (#1339, "Fourth moments,
+  skewness and excess kurtosis" below). Tested: layer moments
   against midpoint integration of the survival, the atoms' quantiles, a
   single infinite limit equal to the base severity, a JSON round trip, and
   `Grid` discretizations in Python and R.
@@ -465,8 +467,9 @@ Decided 2026-10-12:
 - **Families:** gamma, lognormal, Weibull, loglogistic, inverse gamma,
   Burr, scaled beta, inverse Gaussian, Pareto (truncated or not), GPD,
   Tweedie (from its cumulants), `Grid` (`Σ x³ p`) and `Mixture` (the
-  weighted sum, `None` if a component has none). `Truncated`, `Custom`,
-  `PiecewisePareto` and `LogAffinePareto` give `None` for now.
+  weighted sum, `None` if a component has none). `Custom`,
+  `PiecewisePareto` and `LogAffinePareto` give `None` for now; `Truncated`
+  and `PolicyLimits` integrate since #1339 (next section).
 - **Counts:** `Counting::third_moment() -> f64`, by default the sum of
   `k³ P(N = k)` until the probabilities past the mean run out; Poisson,
   negative binomial and binomial from their cumulants, a zero-modified
@@ -480,6 +483,195 @@ Decided 2026-10-12:
   through.
 - In the bindings through the compound moments: Python
   `compound_moments`, R `compound_moments()`.
+
+### Fourth moments, skewness and excess kurtosis
+
+Done (#1339): any severity reports a skewness and an excess kurtosis
+(`Dist::skewness()` and `Dist::excess_kurtosis()`, also on `SeverityDist`),
+from one private module, `prospicio_prob::shape`, which the fits to target
+statistics use too.
+
+- **A fourth raw moment beside the third.**
+  `Severity::fourth_moment() -> Option<f64>` follows `third_moment`: `None`
+  by default, a closed form where the family has one at little cost, and
+  `Some(∞)` where it diverges. Closed: lognormal (`exp(4μ + 8σ²)`), gamma,
+  exponential, Weibull, Burr and loglogistic (their raw moment at 4),
+  `Affine` (from the inner raw moments), `Mixture` (by weights) and
+  `Grid` and `SizeOfLoss` (`Σ x⁴ p`). The inverse gamma, the Pareto
+  (truncated or not) and the GPD have it too, so that their existence
+  conditions (`α ≤ 4`, `ξ ≥ 1/4`) are the family's own and not a
+  quadrature's. Forwarded by `Box` and `SeverityDist`; `SeverityDist` now
+  forwards `layer_third_moment` and `tvar` as well, which it had left to
+  the trait's defaults, so an override (the exponential's closed layer
+  third moment) is no longer lost behind a `Dist`.
+- **`Truncated` and `PolicyLimits` have a third and a fourth moment**, so
+  the decision of 2026-10-12 above ("a closed form or nothing") now has
+  these two exceptions, which integrate. `PolicyLimits` sums the base
+  severity's limited moments by weight, as its first two moments do
+  (`layer_third_moment` is overridden the same way); the limited fourth
+  moment is the base's closed fourth moment under an infinite limit and
+  `4 ∫ x³ S(x) dx` otherwise. `Truncated` leaves the inner moment on the window `(0, ∞)`,
+  and otherwise takes `Σ C(k, i) lower^(k-i) E[Y^i]` with `Y = X - lower`,
+  a sum of terms that are not negative, the moments of `Y` above the
+  second by quadrature of its own survival function in distance from
+  `lower`. The inner layer moments less the rectangle under `S(upper)`
+  were not used: they cancel on a window far from zero. An infinite moment
+  is infinite: the inner severity's own condition passes through a window
+  that is open above and through a band with no limit, and a finite bound
+  gives every moment. `compound_moments` (Aggregate lane) therefore takes
+  a truncated or a capped severity, which it refused for want of a third
+  moment. An `Affine` whose inner third or fourth moment is infinite
+  returns infinity (with a zero shift the lower moments enter with a
+  factor of zero, and zero times an infinite moment was NaN), and the
+  truncated Pareto's third and fourth moments write the difference of the
+  two powers as `t^(k-α) expm1((k - α) ln(T / t))`, which keeps its digits
+  as `α` nears `k` (the difference kept six at `α = 4 + 1e-11`).
+- **A quadrature is split where the survival function jumps or bends.**
+  `Severity::breaks() -> Vec<f64>` lists the points inside the support at
+  which `S` has a jump or a bend: the finite limits of a `PolicyLimits`
+  (atoms), the band averages of a `SizeOfLoss` (atoms, one for each band
+  with claims), the ends of a `Mixture`'s components, the thresholds of a
+  `PiecewisePareto`, the boundaries of an `Ogive`, and, through a
+  `Truncated`, an `Affine` or policy limits, the wrapped severity's own
+  points and ends, mapped through the wrapper. It is empty by default and
+  is forwarded by `Box` and `SeverityDist`. Every quadrature of a survival
+  function for a moment (`layer_third_moment`, the limited fourth moment,
+  the moments of a `Truncated`, the shape statistics) integrates piece by
+  piece between these points and the two ends of the support
+  (`quantile(0)` and `quantile(1)`), each piece with panels of its own
+  scale. The reason is the adaptive rule: it accepts a panel when the
+  8-point rule on the whole and on its two halves agree, and they agree on
+  a panel with an atom beyond its outermost nodes. Lognormal losses above
+  1000 under three limits had an excess kurtosis of 21.2459 for 21.1818,
+  with a converged target fit 0.18 away from the true `meanlog`; a mixture
+  of two Paretos from different thresholds, a window that opens below a
+  Pareto's threshold and limits over a steep Pareto were wrong in the same
+  way, by `1e-7` to `1e-2` in most cases. Passing the points as `cuts` to the panels was
+  not enough, since a cut within a sixteenth of a panel's span from its
+  edge is dropped there. The first two moments of a `Truncated` on a
+  window narrower than its lower end, which are integrated from the median
+  of the window, are split in the same way: an exponential with mean 40 in
+  the window from 1000 to 1100, capped at 1061 for 30% of the policies,
+  had a mean above 1000 that was off by `2.5e-4` and a variance off by
+  `7.9e-4`. A range without such a point is one piece and is
+  integrated as before, to the last bit. Not listed, and so integrated
+  across: the steps of a `Grid` under another wrapper (thousands of
+  pieces; the grid itself sums over its points), and whatever a `Custom`
+  severity's survival function does. A `SizeOfLoss` was integrated across
+  too until its band averages were listed: a truncation of a five-band
+  table had a third moment `0.66%` low and a skewness of 1.539 for 1.577.
+  An `Affine` without its inner points was `6e-6` off in the layer third
+  moment of two Paretos mixed from different thresholds, and an `Ogive`
+  with a band that is nearly an atom `1.2e-4` off in a limited third
+  moment.
+- **Two routes to the shape statistics.** The body families (lognormal,
+  gamma, Weibull, exponential, Burr with the Lomax, loglogistic) keep the
+  closed forms and the rounding bound that `fit_targets` had: the code
+  moved to `shape` unchanged, and `TargetFit::statistic` and
+  `Dist::skewness` agree bit for bit, NaN included. An `Affine` returns
+  the statistics of the severity it scales and shifts, which are free of
+  location and scale, so it is exact at any shift. A `Grid`, a
+  `SizeOfLoss` and a `Sampled` sum the powers of the distance to the mean
+  over their points. Every other severity goes by the first four moments
+  of `Y = X - a`, with `a` the lower end of the support: `quantile(0)`
+  (for a `Truncated`, the larger of the window's lower end and the inner
+  severity's, since a window may open below it), checked in probability,
+  `F` just below it being exactly zero, and zero when that fails, as under
+  a policy limit below the base's lower end. A check in money
+  (`E[(X - a)+] = E[X] - a` to `1e-9` of the mean) let through one policy
+  in `10^10` with a limit of 1 under losses near 1000, which moves the
+  excess kurtosis by 2. `E[Y]` and `E[Y²]` are the
+  severity's own layer moments above `a`, `E[Y³]` and `E[Y⁴]` the closed
+  raw moments when `a = 0` and the family has them, and a quadrature of
+  the survival function otherwise. Taking the moments about the lower end
+  and not about zero is what keeps a truncation to a window far from zero,
+  or a Pareto with a high threshold, from cancelling.
+- **NaN, not a wrong number, on this route too.** The central moments
+  come from the same function as the body families', with the moments'
+  relative error taken as `1e-11` (the quadrature halves its panels until
+  two levels agree to `1e-12`, and the unit tests find the third and
+  fourth moments of capped and truncated exponentials within `1e-12` of
+  their closed forms and hold those of the sampled profiles below to
+  `1e-11`), plus twice the rounding error that the severity states for
+  its survival function, `Severity::survival_rounding()`: zero by default,
+  and for a `Truncated` four units in the last place times `S(lower) / p`,
+  since its survival function is a difference of the inner one's values
+  (a lognormal on a window `1e-5` wide at 1000 is NaN for that reason
+  alone, and one on a window `0.01` wide is given). An `Affine`,
+  `PolicyLimits`, a `Mixture` (the largest of its components'), `Box` and
+  `SeverityDist` pass it on, and a window inside a window divides the
+  inner one's by its own probability, so the allowance holds under any
+  wrapper: read at the outermost `Truncated` alone, as it first was, a
+  window `1e-6` wide as the one component of a mixture had an excess
+  kurtosis `2.3e-5` off. It is counted twice, once for the values and
+  once for the quadrature, which stops there (below).
+  A statistic in which that may leave more
+  than `1e-6` is NaN: a skewness when the coefficient of variation of `Y`
+  is below about 4%, an excess kurtosis below about 11%. In the tests the
+  route agrees to `1e-9` with the closed forms of exponentials capped at
+  1.5, 4 and 30 means and truncated to three windows, of lognormal losses
+  above 1000 under three limits (the wrappers in either order), of a
+  Pareto under two to four limits, of two Paretos mixed from different
+  thresholds and of a Pareto with index 10.5 in a window that opens below
+  its threshold, with the lognormal's and the gamma's own through a window
+  `(0, ∞)` and a single infinite limit, and with the Pareto's. Over 120
+  profiles drawn at a fixed random number seed (lognormal losses above a
+  threshold under one to four limits, a Pareto under one to four limits,
+  two Paretos mixed) it agrees to `1e-7`, which is what those closed forms
+  keep themselves, their central moments being taken about zero. An
+  inverse Gaussian, whose skewness is
+  `3 cv` and excess kurtosis `15 cv²`, is within `1e-6` or NaN from a
+  coefficient of variation of 1 down to 1%; and the skewness of a
+  truncated and capped lognormal is within four standard errors (about
+  `4.4e-3`) of 4,000,000 draws at a fixed random number seed. Not covered by
+  the bound: a survival function with a jump or a bend that the severity
+  does not list in `breaks()`, which is a `Grid` under another wrapper
+  and a `Custom` severity that has one.
+- **The higher moments of a window stop at its rounding.** The
+  quadratures of the survival function (`survival_moment`, behind
+  `layer_third_moment`, the limited fourth moment and the moments of a
+  `Truncated`) take `survival_rounding()` as the floor below which a
+  panel is not halved, as the first two moments take `rounding()`
+  (next). Without it a window with little of the probability above its
+  lower end took every panel to its depth limit: one skewness and excess
+  kurtosis of a lognormal with an `sdlog` of `1e4` on the window from
+  1000 to 1100 took 150 ms and takes 0.3 ms, and on the window from 200
+  to 5000 under a lognormal(16, 1.2), which ends in NaN, 450 ms and
+  0.8 ms (release build, measured by hand). The floor is the stated
+  error times the integral so far, which is the error's own size for a
+  loss spread over the window; the third and fourth moments of the
+  density `1 / x` on those two windows are within `1e-9` plus twice the
+  rounding for windows holding `8e-6` to `8e-9` of the probability. The
+  shape statistics also no longer read the closed raw moments of a loss
+  that is bounded above and starts above zero, which they used only to
+  test for infinity and which for a `Truncated` are quadratures
+  themselves.
+- **The first two moments of a `Truncated` know their rounding.** On a
+  finite window that holds little of the inner probability, the mean and
+  the variance integrate a distribution function that is a difference of
+  two nearly equal values. Its error, `Truncated::rounding()` (crate
+  private), is four units in the last place of those values (`F` for a
+  window below the inner median, `S` above it, either across it), plus
+  the smallest positive number for values that have underflowed, plus
+  twice the same error of a window under it (a window from 1000 to
+  1000.00000001 inside the window from 1000 to 1100 stated `2.8e-14` and
+  had a standard deviation `2.8e-6` off), over the window's probability.
+  A window below the inner median bisects every quantile on the
+  distribution function, since its survival function there is a
+  difference of two values near 1: the 90% quantile of a lognormal(7, 1.2)
+  on the window up to 0.1 was `5e-4` off. The quadrature now takes that as its floor
+  (`decaying_noisy`) and no longer halves every panel to its depth limit
+  to resolve it: with a stated error of `1e-7` the same integral takes
+  less than a fiftieth of the evaluations, and a lognormal with an `sdlog`
+  of `1e4` to `3e7` on the window from 1000 to 1100 keeps the mean and the
+  standard deviation of the density `1 / x` to that rounding. One
+  evaluation there took 50 to 90 ms and takes about 0.1 ms (measured by
+  hand).
+- **Bindings.** Python: `skewness()` and `excess_kurtosis()` are methods
+  of every distribution class that has `mean()` and `variance()` (the
+  severities, `Grid` and `Sampled`). R: `skewness(dist)` and
+  `excess_kurtosis(dist)` are plain functions, as `layer_third_moment()`
+  is, and return `NA` where Rust returns NaN.
 
 ## Proposed trait layout
 
@@ -654,10 +846,12 @@ Nelder-Mead helper of `fit_lev_distance`. The error is relative, so a
 zero target is refused, and so is a target set that leaves the scale open
 (a coefficient of variation, a skewness and a kurtosis alone) or has fewer
 targets with a positive weight than the family has parameters. The
-skewness and the excess kurtosis are closed forms private to the module:
+skewness and the excess kurtosis are closed forms for the body families
+(since #1339 in the private module `shape`, behind `Dist::skewness` and
+`Dist::excess_kurtosis`, where #1315 had them private to the fit):
 the lognormal's from `exp(sdlog^2) - 1`, the gamma's `2 / sqrt(shape)` and
 `6 / shape`, and the other body families' from their raw moments; the
-crate has no public fourth moment and the Pareto families, which need a
+Pareto families, which need a
 threshold, are refused. A candidate at which a targeted moment does not
 exist (a Burr with `alpha * gamma <= 3` has no skewness) has no objective
 and the search moves away from it. So does a candidate at which rounding
@@ -681,7 +875,8 @@ relative error flattens as a statistic tends to 0; a warning or a flag for
 that is not part of #1315. A target with a weight of zero is reported with
 a NaN fitted value where its statistic does not exist. The wrapped
 families (truncated, shifted, capped), whose moments
-have no closed form, are out of scope. Python `distributions.fit_targets`
+have no closed form, were out of scope of #1315 and are the next
+paragraph. Python `distributions.fit_targets`
 returns a `TargetFit` with the fitted value and relative error of each
 target. R `target_fit()` (#1325) takes the same targets, the quantiles as
 two parallel vectors `probs` and `quantiles` (R has no dictionary keyed by
@@ -694,6 +889,114 @@ skewness and excess kurtosis of the fitted distribution, in place of
 Python's `TargetFit.statistic`; a quantile of the fit is `quantile()` of
 the distribution). A statistic that does not exist is `NA` in R, in
 `statistics` and in the table.
+
+Done: fits under fixed wrappers (#1339).
+`fit_targets_wrapped(family, wrappers, targets, start)` fits a body family
+that stands under a truncation to a window, a scale and a shift or policy
+limits (`Wrapper::Truncated`, `Affine` and `PolicyLimits`, applied in the
+order given): the targets are statistics of the wrapped loss, and the
+fit estimates the family's parameters. `fit_targets` is the same function
+with no wrappers and returns what it did, bit for bit. Decided:
+
+- **The wrappers' terms are fixed, and only the family is fitted.** The
+  caller gives the window, the limits and their weights, the scale and
+  the shift. Estimating a wrapper's own term is not part of this: a
+  truncation point is not identified by moments alone (the statistics of
+  the loss in a window say little about where the window ends), and a
+  fitted shift first needs the meaning of a negative shift settled, which
+  is #1340. The count rule and the scale rule are unchanged and count the
+  family's parameters.
+- **Validation before any fitting.** Each wrapper is built by its own
+  constructor, so its rules are `Truncated::new`'s, `Affine::new`'s and
+  `PolicyLimits::new`'s. Since a constructor needs a severity, the
+  wrappers are first built over a placeholder, a loglogistic with shape
+  0.1, whose density is positive on the whole half line with power-law
+  tails both ways: what fails there is the wrappers' own terms or their
+  order (a window above an earlier cap or below an earlier shift), not a
+  window that members of the family reach. During the search a candidate
+  that gives a window no probability is not a fit.
+- **Statistics of a candidate.** The mean, the standard deviation, the
+  coefficient of variation and the quantiles are the wrapped
+  distribution's own; the skewness and the excess kurtosis are
+  `Dist::skewness` and `Dist::excess_kurtosis` of it, computed once per
+  candidate (two quadratures under a truncation or policy limits, none
+  under a scale and a shift alone). The rounding bound of the fitted
+  member carries over to the wrapped moments, so a Lomax whose `alpha`
+  runs past `1e8` has no statistic under a wrapper either, and the search
+  cannot make up a fit there. Policy limits add a bound of their own to
+  the standard deviation and the coefficient of variation, whatever the
+  family: `PolicyLimits` takes its variance as `E[X²] - E[X]²` about
+  zero, which loses `2 ε / cv²` with `cv` the capped loss's coefficient
+  of variation, read at the limits themselves since a shift over them
+  changes the outer one. A lognormal or a gamma, whose own bound is zero,
+  under limits over a window of width 0.01 at 1000 had a standard
+  deviation `6.4e-6` off, and `3.3e-3` off at a width of `1e-4`; both are
+  now NaN (a coefficient of variation below about 0.002%). The variance
+  of `PolicyLimits` itself is as it was, and is zero in the public API
+  for such a window: taking it about the lower end of the base is left
+  for later. A quantile target inside the atom of a
+  policy limit does not move with the parameters and fixes nothing.
+- **A window that keeps too few digits is no fit.** A candidate under
+  which a truncation's `rounding()` is above `1e-7` (the window holds less
+  than about `1e-8` of the probability on its side of the candidate's
+  median) has no statistic, so it is infeasible, and the fit fails with
+  the usual error when every start is one. The mean and the quantiles
+  are refused with the rest, though a window that narrow fixes them by
+  itself: they tell no member from another there, and giving them would
+  send a search on them alone along the candidates this rule keeps it
+  from. A window inside a window counts as the one window both leave.
+  Without this and the floor
+  above, the search under a narrow window ran along candidates that fit
+  the targets nearly as well with almost no probability in the window (a
+  lognormal with an `sdlog` of `3e7` under the window from 1000 to 1100),
+  each a third of a second: that fit of a mean and a coefficient of
+  variation took 216 s and takes 0.4 s, and a window of `1e-7` at 1000,
+  which was stopped after ten minutes without a result, is refused at
+  once. The window from
+  1000 to 1001 takes about 6 s (2,300 candidates; all measured by hand in
+  a test build). A fit to a skewness or an excess kurtosis under a
+  truncation or policy limits costs two quadratures at every candidate: a
+  Burr above 1000 under two limits, fitted to its mean, coefficient of
+  variation and skewness from up to 18 starts, took 21 s. Under a
+  truncation such a fit is as slow as the window is narrow. A lognormal
+  fitted to the mean and the skewness of its truth takes 2.7 s under the
+  window from 1000 to 2000 and 170 s under the one from 1000 to 1100,
+  and to the mean, the skewness and the excess kurtosis under the window
+  from 200 to 5000 it takes 1.4 s (release build, measured by hand; the
+  three were reported at 13 s, 384 s and 310 s before the quadratures
+  stopped at the window's rounding, on a machine under another load).
+  What is left under the narrow window is the search and not
+  the candidates: it went through about 500,000 of them at 0.3 ms each
+  and returned a converged fit `3.6e-4` off in `sdlog` with an objective
+  of `8e-22`, the skewness of a loss on a window a tenth as wide as its
+  lower end hardly telling two members apart. On the piecewise Paretos
+  tried by hand (eight, with indices from 0 to 2000 on pieces from 1
+  wide) no moment moved without the thresholds in `breaks()`, so their
+  list is asserted as a list.
+- **Starts.** The built starts take the targets as the family's own,
+  which is rough under a wrapper; under a truncation or policy limits the
+  mean guess is also tried at 1.5 and at 3 times its value, since a cap or
+  an upper bound lowers the mean. The caller's start comes first. In the
+  tests a lognormal truncated to losses above 1000 and capped at 50,000 is
+  recovered to `1e-5` from its mean, coefficient of variation and median,
+  a gamma under `2 X + 100` from its mean, coefficient of variation and
+  90th percentile, and a capped lognormal to `1e-6` from its mean,
+  skewness and excess kurtosis. None of these needs the scaled starts, and
+  no case was found that does: 120 fits of a mean and a coefficient of
+  variation, tried by hand (ten members of six families under a cap, under
+  an upper bound, and above a deductible with a cap, each placed at the
+  5%, 20%, 40% and 70% points of the member), were recovered to `1e-5`
+  with and without them. They stay as a precaution and no test depends on
+  them.
+- **The result.** `TargetFit::dist()` is the wrapped distribution,
+  `inner()` the fitted member of the family, `wrappers()` the wrappers as
+  given, and `parameters()` the family's. Python
+  `fit_targets(..., wrappers=[...])` takes a list of dicts in application
+  order, each with `"kind"` (`"truncated"`, `"affine"`, `"policy_limits"`)
+  and that kind's terms under the Rust field names, and `TargetFit` gains
+  `inner` and `wrappers`. R `target_fit(..., wrappers = list(...))` takes
+  a list of named lists with the same names and returns `inner` and
+  `wrappers` in its list.
 
 ## Sampling
 

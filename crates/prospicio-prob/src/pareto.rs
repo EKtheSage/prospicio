@@ -154,6 +154,25 @@ pub(crate) fn raw_integral(k: i32, t: f64, alpha: f64, a: f64, b: f64) -> f64 {
     below + above
 }
 
+impl Pareto {
+    /// `E[X^k]` below the truncation `T`:
+    /// `α t^α (T^(k−α) − t^(k−α)) / ((k − α) F(T))`, with the difference
+    /// written `t^(k−α) expm1((k − α) ln(T / t))`, which does not cancel
+    /// as `α` nears `k` (the limit there is `α t^k ln(T / t) / F(T)`).
+    fn truncated_moment(&self, k: i32, tr: f64) -> f64 {
+        let (t, a) = (self.t, self.alpha);
+        let mass = 1.0 - (t / tr).powf(a);
+        let log = (tr / t).ln();
+        let e = f64::from(k) - a;
+        let integral = if e == 0.0 {
+            a * t.powi(k) * log
+        } else {
+            a * t.powi(k) * (e * log).exp_m1() / e
+        };
+        integral / mass
+    }
+}
+
 impl Distribution for Pareto {
     /// `α t / (α − 1)` untruncated; infinite for `α ≤ 1`.
     fn mean(&self) -> f64 {
@@ -213,15 +232,18 @@ impl Severity for Pareto {
         match self.truncation {
             None if a > 3.0 => Some(a * t.powi(3) / (a - 3.0)),
             None => Some(f64::INFINITY),
-            Some(tr) => {
-                let mass = 1.0 - (t / tr).powf(a);
-                let integral = if (a - 3.0).abs() < 1e-12 {
-                    a * t.powi(3) * (tr / t).ln()
-                } else {
-                    a * t.powf(a) * (tr.powf(3.0 - a) - t.powf(3.0 - a)) / (3.0 - a)
-                };
-                Some(integral / mass)
-            }
+            Some(tr) => Some(self.truncated_moment(3, tr)),
+        }
+    }
+
+    /// `α t⁴ / (α − 4)` untruncated (infinite for `α ≤ 4`); below a
+    /// truncation `T`, `α t^α (T^(4−α) − t^(4−α)) / ((4 − α) F(T))`.
+    fn fourth_moment(&self) -> Option<f64> {
+        let (t, a) = (self.t, self.alpha);
+        match self.truncation {
+            None if a > 4.0 => Some(a * t.powi(4) / (a - 4.0)),
+            None => Some(f64::INFINITY),
+            Some(tr) => Some(self.truncated_moment(4, tr)),
         }
     }
 
@@ -409,6 +431,41 @@ mod tests {
         let t = Pareto::new(1.0, 2.0).unwrap().truncated(10.0).unwrap();
         assert!(close(t.quantile(1.0).unwrap(), 10.0, 1e-15));
         assert_eq!(t.survival(10.0), 0.0);
+    }
+
+    #[test]
+    fn truncated_moments_keep_their_digits_as_alpha_nears_the_order() {
+        // E[X^k] = alpha t^k L (e^x - 1) / (x F(T)) with L = ln(T / t) and
+        // x = (k - alpha) L. For |x| of 1e-9 or less (e^x - 1) / x is
+        // 1 + x / 2 + x² / 6 to 1e-27, which is the reference; the
+        // difference of the two powers kept 6 digits at k - alpha of 1e-11.
+        let (t, top) = (100.0_f64, 900.0_f64);
+        let log = (top / t).ln();
+        for k in [3, 4] {
+            for gap in [0.0, 1e-13, -1e-13, 1e-11, -1e-11, 1e-10, 2e-10] {
+                let alpha = f64::from(k) + gap;
+                let x = (f64::from(k) - alpha) * log;
+                let mass = 1.0 - (t / top).powf(alpha);
+                let want = alpha * t.powi(k) * log * (1.0 + x / 2.0 + x * x / 6.0) / mass;
+                let p = Pareto::new(t, alpha).unwrap().truncated(top).unwrap();
+                let got = if k == 3 {
+                    p.third_moment()
+                } else {
+                    p.fourth_moment()
+                };
+                assert!(close(got.unwrap(), want, 1e-14), "{k} {gap}: {got:?}");
+            }
+        }
+        // Away from the order, the difference of the powers itself:
+        // alpha t^alpha (T^(k - alpha) - t^(k - alpha)) / ((k - alpha) F(T)).
+        let alpha = 2.5_f64;
+        let p = Pareto::new(t, alpha).unwrap().truncated(top).unwrap();
+        let mass = 1.0 - (t / top).powf(alpha);
+        let want = |k: f64| {
+            alpha * t.powf(alpha) * (top.powf(k - alpha) - t.powf(k - alpha)) / ((k - alpha) * mass)
+        };
+        assert!(close(p.third_moment().unwrap(), want(3.0), 1e-13));
+        assert!(close(p.fourth_moment().unwrap(), want(4.0), 1e-13));
     }
 
     #[test]

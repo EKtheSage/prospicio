@@ -163,6 +163,10 @@ impl Distribution for Mixture {
         if p == 1.0 {
             return Ok(hi);
         }
+        // The lower end is the smallest of the components', with no search.
+        if p == 0.0 {
+            return Ok(lo);
+        }
         if lo == hi {
             return Ok(lo);
         }
@@ -178,12 +182,38 @@ impl Distribution for Mixture {
 }
 
 impl Severity for Mixture {
+    /// Every component's points and ends: the mixture's survival function
+    /// bends where a component starts or stops.
+    fn breaks(&self) -> Vec<f64> {
+        self.components
+            .iter()
+            .flat_map(|c| crate::severity::breaks_and_ends(c.as_ref()))
+            .collect()
+    }
+
+    /// The largest of the components', which bounds their weighted sum.
+    fn survival_rounding(&self) -> f64 {
+        self.components
+            .iter()
+            .map(|c| c.survival_rounding())
+            .fold(0.0, f64::max)
+    }
+
     /// `Σ w_i E[X_i^3]`; `None` if a component has no closed form.
     fn third_moment(&self) -> Option<f64> {
         self.weights
             .iter()
             .zip(&self.components)
             .map(|(w, c)| c.third_moment().map(|m| w * m))
+            .sum()
+    }
+
+    /// `Σ w_i E[X_i^4]`; `None` if a component has no closed form.
+    fn fourth_moment(&self) -> Option<f64> {
+        self.weights
+            .iter()
+            .zip(&self.components)
+            .map(|(w, c)| c.fourth_moment().map(|m| w * m))
             .sum()
     }
 
@@ -262,5 +292,23 @@ mod tests {
             assert!(err.abs() < 1e-9, "{p} {err}");
         }
         assert!(Mixture::new(vec![(0.5, Box::new(g) as Box<dyn Severity + Send + Sync>)]).is_err());
+    }
+
+    #[test]
+    fn the_lower_end_is_the_smallest_of_the_components() {
+        use crate::Pareto;
+        // `quantile(0)` is read by every quadrature of the survival
+        // function: it is the smallest lower end itself, not a bisection
+        // towards it, which ends one unit in the last place above it for
+        // some thresholds.
+        for low in [100.0, 123.456, 1e-3, 7e9, 0.3] {
+            let parts: Vec<(f64, Box<dyn Severity + Send + Sync>)> = vec![
+                (0.4, Box::new(Pareto::new(3.0 * low, 2.5).unwrap())),
+                (0.6, Box::new(Pareto::new(low, 4.5).unwrap())),
+            ];
+            let m = Mixture::new(parts).unwrap();
+            assert_eq!(m.quantile(0.0).unwrap(), low);
+            assert_eq!(m.quantile(1.0).unwrap(), f64::INFINITY);
+        }
     }
 }

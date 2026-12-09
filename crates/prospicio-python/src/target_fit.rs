@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use prospicio_prob::severity_fit::Family;
-use prospicio_prob::target_fit::{Statistic, Target, TargetFit, fit_targets as fit_targets_rs};
+use prospicio_prob::target_fit::{
+    Statistic, Target, TargetFit, Wrapper, fit_targets as fit_targets_rs, fit_targets_wrapped,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -37,6 +39,72 @@ fn statistic_by_name(name: &str, probability: Option<f64>) -> PyResult<Statistic
         })
 }
 
+/// One term of a wrapper, or an error that names the wrapper's kind.
+fn term<'py>(wrapper: &Bound<'py, PyDict>, kind: &str, name: &str) -> PyResult<Bound<'py, PyAny>> {
+    wrapper
+        .get_item(name)?
+        .ok_or_else(|| PyValueError::new_err(format!("a wrapper of kind {kind:?} needs {name:?}")))
+}
+
+/// The wrappers of ``fit_targets``: a list of dicts, each with ``"kind"``
+/// and that kind's terms.
+fn wrappers_from_py(wrappers: Option<&Bound<'_, PyList>>) -> PyResult<Vec<Wrapper>> {
+    let Some(wrappers) = wrappers else {
+        return Ok(vec![]);
+    };
+    wrappers
+        .iter()
+        .map(|item| {
+            let wrapper = item.cast::<PyDict>().map_err(|_| {
+                PyValueError::new_err("wrappers must be a list of dicts, each with \"kind\"")
+            })?;
+            let kind: String = wrapper
+                .get_item("kind")?
+                .ok_or_else(|| PyValueError::new_err("a wrapper needs \"kind\""))?
+                .extract()?;
+            let (built, terms): (Wrapper, [&str; 2]) = match kind.as_str() {
+                "truncated" => (
+                    Wrapper::Truncated {
+                        lower: term(wrapper, &kind, "lower")?.extract()?,
+                        upper: term(wrapper, &kind, "upper")?.extract()?,
+                    },
+                    ["lower", "upper"],
+                ),
+                "affine" => (
+                    Wrapper::Affine {
+                        scale: term(wrapper, &kind, "scale")?.extract()?,
+                        shift: term(wrapper, &kind, "shift")?.extract()?,
+                    },
+                    ["scale", "shift"],
+                ),
+                "policy_limits" => (
+                    Wrapper::PolicyLimits {
+                        limits: term(wrapper, &kind, "limits")?.extract()?,
+                        weights: term(wrapper, &kind, "weights")?.extract()?,
+                    },
+                    ["limits", "weights"],
+                ),
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "a wrapper's kind must be \"truncated\", \"affine\" or \
+                         \"policy_limits\", got {other:?}"
+                    )));
+                }
+            };
+            for key in wrapper.keys() {
+                let key: String = key.extract()?;
+                if key != "kind" && !terms.contains(&key.as_str()) {
+                    return Err(PyValueError::new_err(format!(
+                        "a wrapper of kind {kind:?} takes {:?} and {:?}, not {key:?}",
+                        terms[0], terms[1]
+                    )));
+                }
+            }
+            Ok(built)
+        })
+        .collect()
+}
+
 /// A severity fitted to target statistics, from ``fit_targets``: the
 /// distribution, its parameters and, for each target, the fitted value
 /// and its relative error.
@@ -53,13 +121,51 @@ impl PyTargetFit {
         self.inner.family().name()
     }
 
-    /// The fitted distribution.
+    /// The fitted distribution, whose statistics the targets are: the
+    /// fitted member of the family under the wrappers, or that member
+    /// itself when there are none.
     #[getter]
     fn distribution(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         crate::distributions::dist_to_py(py, self.inner.dist().clone())
     }
 
-    /// The parameters by name.
+    /// The fitted member of the family, before the wrappers: the same as
+    /// ``distribution`` when there are none.
+    #[getter]
+    fn inner(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::distributions::dist_to_py(py, self.inner.inner().clone())
+    }
+
+    /// The wrappers as they went to the fit, in their order: a list of
+    /// dicts with ``kind`` and that kind's terms. Empty when there are
+    /// none.
+    #[getter]
+    fn wrappers<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let wrappers = PyList::empty(py);
+        for wrapper in self.inner.wrappers() {
+            let item = PyDict::new(py);
+            item.set_item("kind", wrapper.kind())?;
+            match wrapper {
+                Wrapper::Truncated { lower, upper } => {
+                    item.set_item("lower", lower)?;
+                    item.set_item("upper", upper)?;
+                }
+                Wrapper::Affine { scale, shift } => {
+                    item.set_item("scale", scale)?;
+                    item.set_item("shift", shift)?;
+                }
+                Wrapper::PolicyLimits { limits, weights } => {
+                    item.set_item("limits", limits.clone())?;
+                    item.set_item("weights", weights.clone())?;
+                }
+                _ => {}
+            }
+            wrappers.append(item)?;
+        }
+        Ok(wrappers)
+    }
+
+    /// The parameters of the fitted member of the family, by name.
     #[getter]
     fn parameters(&self) -> BTreeMap<&'static str, f64> {
         self.inner
@@ -124,7 +230,10 @@ impl PyTargetFit {
     /// where rounding may leave an error above 1e-6 in it: for a Weibull,
     /// Burr, Lomax or loglogistic, an excess kurtosis below a coefficient
     /// of variation of about 0.8%, a skewness below about 0.1%, and any
-    /// moment of a Burr or Lomax whose ``alpha`` is above about 1e8.
+    /// moment of a Burr or Lomax whose ``alpha`` is above about 1e8. Under
+    /// wrappers it is the statistic of the wrapped loss, the skewness and
+    /// the excess kurtosis as the distribution's ``skewness()`` and
+    /// ``excess_kurtosis()`` give them.
     ///
     /// Parameters
     /// ----------
@@ -166,6 +275,18 @@ impl PyTargetFit {
 /// need not meet the targets: read ``TargetFit.objective`` and
 /// ``TargetFit.rows``.
 ///
+/// With ``wrappers`` the family stands under a truncation to a window, a
+/// scale and a shift or policy limits, whose terms are given and stay as
+/// they are: the targets are then statistics of the wrapped loss (the mean
+/// and a percentile of losses above a deductible and capped at a limit,
+/// say) and the fit estimates the family's parameters inside the wrappers.
+/// Under a truncation or policy limits the skewness and the excess
+/// kurtosis integrate the survival function at every candidate. A candidate
+/// under which a truncation's window holds less than about 1e-8 of the
+/// probability on its side of the candidate's median keeps too few digits
+/// and is not a fit; the fit fails if every start is one, and the narrower
+/// the window, the longer the fit.
+///
 /// Parameters
 /// ----------
 /// family : {"lognormal", "gamma", "weibull", "burr", "lomax", "loglogistic", "exponential"}
@@ -184,10 +305,26 @@ impl PyTargetFit {
 /// start : list of float, optional
 ///     Starting parameters in the family's order, tried before the starts
 ///     built from the targets.
+/// wrappers : list of dict, optional
+///     Fixed wrappers, applied to the family in the order given. Each is a
+///     dict with ``"kind"`` and that kind's terms:
+///     ``{"kind": "truncated", "lower": ..., "upper": ...}`` (the loss
+///     given ``lower < X <= upper``, as ``Truncated``; ``upper`` may be
+///     ``inf``), ``{"kind": "affine", "scale": ..., "shift": ...}``
+///     (``scale * X + shift``, as ``Affine``) and
+///     ``{"kind": "policy_limits", "limits": [...], "weights": [...]}``
+///     (``min(X, L)`` with the limit drawn by weight, as ``PolicyLimits``).
 ///
 /// Returns
 /// -------
 /// TargetFit
+///
+/// Raises
+/// ------
+/// ValueError
+///     For an invalid target or wrapper (a window that has no probability,
+///     weights that do not match the limits), before any fitting, and when
+///     no start has a finite objective.
 ///
 /// Examples
 /// --------
@@ -197,9 +334,20 @@ impl PyTargetFit {
 /// >>> fit = fit_targets("lognormal", mean=100.0, cv=1.0)
 /// >>> round(fit.statistic("skewness"), 6)
 /// 4.0
+///
+/// Losses capped at 250 with a mean of 100 after the cap: the exponential
+/// before the cap has a larger mean, and the fitted distribution is the
+/// capped one.
+///
+/// >>> cap = {"kind": "policy_limits", "limits": [250.0], "weights": [1.0]}
+/// >>> fit = fit_targets("exponential", mean=100.0, wrappers=[cap])
+/// >>> round(fit.distribution.mean(), 6)
+/// 100.0
+/// >>> fit.inner.mean() > 100.0
+/// True
 #[pyfunction]
 #[pyo3(signature = (family, *, mean = None, std_dev = None, cv = None, skewness = None,
-    excess_kurtosis = None, quantiles = None, weights = None, start = None))]
+    excess_kurtosis = None, quantiles = None, weights = None, start = None, wrappers = None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_targets(
     py: Python<'_>,
@@ -212,7 +360,9 @@ pub(crate) fn fit_targets(
     quantiles: Option<&Bound<'_, PyDict>>,
     weights: Option<&Bound<'_, PyDict>>,
     start: Option<Vec<f64>>,
+    wrappers: Option<&Bound<'_, PyList>>,
 ) -> PyResult<PyTargetFit> {
+    let wrappers = wrappers_from_py(wrappers)?;
     let family = Family::from_name(family).map_err(to_py)?;
     let mut targets: Vec<Target> = [
         (Statistic::Mean, mean),
@@ -259,7 +409,13 @@ pub(crate) fn fit_targets(
         }
     }
     let inner = py
-        .detach(|| fit_targets_rs(family, &targets, start.as_deref()))
+        .detach(|| {
+            if wrappers.is_empty() {
+                fit_targets_rs(family, &targets, start.as_deref())
+            } else {
+                fit_targets_wrapped(family, &wrappers, &targets, start.as_deref())
+            }
+        })
         .map_err(to_py)?;
     Ok(PyTargetFit { inner })
 }

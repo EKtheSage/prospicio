@@ -643,6 +643,56 @@ layer_third_moment <- function(dist, limit, attachment = 0) {
   rust_result(layer_third_moment_rust(dist@ptr, as.double(limit), as.double(attachment)))
 }
 
+#' Skewness and excess kurtosis of a distribution
+#'
+#' `skewness(dist)` is `E[(X - mean)^3] / sd^3` and `excess_kurtosis(dist)`
+#' is `E[(X - mean)^4] / sd^4 - 3`, for any severity and for a sampled
+#' distribution.
+#'
+#' A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+#' closed form, with a bound on its rounding error. An
+#' [affine_distribution()] has the skewness and the excess kurtosis of the
+#' severity it scales and shifts. A grid, a size-of-loss table and a sampled
+#' distribution sum the powers of the distance to the mean over their
+#' points. Any other severity (truncated, capped by policy limits, a
+#' mixture, a Pareto) goes by the first four moments of the loss above the
+#' lower end of its support, the third and the fourth from the family's
+#' closed form or from a quadrature of the survival function. The
+#' quadrature is split where the survival function jumps or bends (at
+#' policy limits, at the band averages of a size-of-loss table, at the
+#' ends of a mixture's components and of a wrapped severity). A
+#' [custom_distribution()] with such a point, and a grid under a wrapper,
+#' are integrated across it, which the 1e-6 below does not cover.
+#'
+#' @param dist A distribution.
+#' @returns A single number; `NA` where the statistic does not exist (an
+#'   infinite third or fourth moment, a variance that is infinite or zero)
+#'   or cannot be given to 1e-6. The closed forms give `NA` for a Weibull, a
+#'   Burr or a loglogistic whose coefficient of variation is below about
+#'   0.1% (the skewness) or 0.8% (the excess kurtosis), and the quadrature
+#'   for a severity whose loss above the lower end of its support has a
+#'   coefficient of variation below about 4% or 11%.
+#' @seealso [variance()], [layer_third_moment()] and [target_fit()], which
+#'   fits a family to a skewness or an excess kurtosis.
+#' @export
+#' @examples
+#' # A gamma has skewness 2 / sqrt(shape) and excess kurtosis 6 / shape.
+#' skewness(gamma_distribution(4, 25))
+#' excess_kurtosis(gamma_distribution(4, 25))
+#' # Capping the losses at 150 shortens the tail.
+#' skewness(policy_limits_distribution(gamma_distribution(4, 25), 150, 1))
+skewness <- function(dist) {
+  value <- rust_result(skewness_rust(dist@ptr))
+  if (is.nan(value)) NA_real_ else value
+}
+
+#' @rdname skewness
+#' @export
+excess_kurtosis <- function(dist) {
+  value <- rust_result(excess_kurtosis_rust(dist@ptr))
+  if (is.nan(value)) NA_real_ else value
+}
+
 #' Level at which TVaR reaches VaR
 #'
 #' The level `t` with `TVaR(t) = VaR(p)`, the lower VaR, as `aggregate`'s

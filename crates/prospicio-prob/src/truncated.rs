@@ -156,12 +156,56 @@ impl Truncated {
         self.p
     }
 
+    /// A bound on the rounding error of the distribution function on the
+    /// window, as a probability: it is a difference of two of the inner
+    /// severity's values over `p`, each right to about one unit in its last
+    /// place (and to the smallest positive number, for a value that has
+    /// underflowed). The values are `F` when the window lies below the
+    /// inner median, `S` when it lies above it, and either across it. A
+    /// window that holds little of them keeps few digits: the moments by
+    /// quadrature stop at this error ([`Truncated::censored`]), and a fit to
+    /// target statistics takes a candidate past `1e-7` as no fit.
+    ///
+    /// Over a severity that is itself on a window ([`window_rounding`]),
+    /// the two values carry that window's error too, which this window
+    /// divides by its own probability: a window inside a window keeps as
+    /// few digits as the one window that both leave.
+    pub(crate) fn rounding(&self) -> f64 {
+        let terms = if self.s_upper >= 0.5 {
+            self.f_lower + self.p
+        } else if self.f_lower >= 0.5 {
+            self.s_lower
+        } else {
+            1.0
+        };
+        let own = 4.0 * (f64::EPSILON * terms + f64::from_bits(1));
+        (own + 2.0 * window_rounding(self.inner.dist())) / self.p
+    }
+
     /// `[a', b']`: `[a, b]` clamped to the window.
     fn clamp(&self, a: f64, b: f64) -> (f64, f64) {
         (
             a.clamp(self.lower, self.upper),
             b.clamp(self.lower, self.upper),
         )
+    }
+}
+
+/// A bound on the rounding error of the distribution function of `dist`
+/// that the truncations in it leave ([`Truncated::rounding`]), as a
+/// probability: a scale and a shift and policy limits pass on that of the
+/// severity under them, and a mixture has at most the largest of its
+/// components'. Zero for a distribution with no truncation in it.
+pub(crate) fn window_rounding(dist: &Dist) -> f64 {
+    match dist {
+        Dist::Truncated(d) => d.rounding(),
+        Dist::Affine(d) => window_rounding(d.inner().dist()),
+        Dist::PolicyLimits(d) => window_rounding(d.base().dist()),
+        Dist::Mixture(d) => d.dists().map_or(0.0, |parts| {
+            let each = parts.iter().map(|part| window_rounding(part.dist()));
+            each.fold(0.0, f64::max)
+        }),
+        _ => 0.0,
     }
 }
 
@@ -222,13 +266,23 @@ impl Distribution for Truncated {
                 .max(self.inner.quantile(0.5)?)
                 .max(1e-300)
         };
+        // Below the inner median the survival function is a difference of
+        // two values near 1, and the distribution function one of values of
+        // the window's own size: every quantile is bisected on that one.
+        let below_median = self.s_upper >= 0.5;
         Ok(bisect_quantile(
             p,
             self.lower,
             start,
             self.upper,
             |x| self.cdf(x),
-            |x| self.survival(x),
+            |x| {
+                if below_median {
+                    1.0 - self.cdf(x)
+                } else {
+                    self.survival(x)
+                }
+            },
         ))
     }
 
@@ -288,9 +342,90 @@ impl Severity for Truncated {
         }
         self.layer_moments(limit, attachment).1
     }
+
+    /// The inner severity's points and ends that lie inside the window.
+    fn breaks(&self) -> Vec<f64> {
+        let mut points = crate::severity::breaks_and_ends(&self.inner);
+        points.retain(|&x| x > self.lower && x < self.upper);
+        points
+    }
+
+    /// Four units in the last place of `S(lower)` over the probability of
+    /// the window: the survival function is `(S(x) - S(upper)) / p`, a
+    /// difference of two values that are at most `S(lower)`, each right to
+    /// about a unit in its last place and to the inner severity's own
+    /// error.
+    fn survival_rounding(&self) -> f64 {
+        let own = 4.0 * f64::EPSILON * self.s_lower;
+        (own + 2.0 * self.inner.survival_rounding()) / self.p
+    }
+
+    /// `E[X³]` of the loss in the window: the inner severity's on the
+    /// window `(0, ∞)`, and otherwise from the moments of `X - lower`, the
+    /// third by quadrature of this distribution's survival function.
+    /// Infinite when it diverges, which only an infinite `upper` allows.
+    fn third_moment(&self) -> Option<f64> {
+        Some(self.raw_moment(3))
+    }
+
+    /// `E[X⁴]` of the loss in the window, as the third moment.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(self.raw_moment(4))
+    }
 }
 
 impl Truncated {
+    /// `E[X^k]` for `k` of 3 or 4, infinite when it diverges, which only an
+    /// infinite `upper` allows.
+    ///
+    /// The window `(0, ∞)` leaves the inner severity's moment, over the
+    /// probability of a positive loss, when the inner severity has it in
+    /// closed form. Otherwise the moment is `Σ C(k, i) lower^(k - i) E[Y^i]`
+    /// with `Y = X - lower`, a sum of terms that are not negative: `E[Y]`
+    /// and `E[Y²]` are the layer moments above `lower`, and the higher ones
+    /// are `i ∫ u^(i-1) S(lower + u) du` by quadrature of this
+    /// distribution's own survival function
+    /// ([`crate::severity::survival_moment`], relative accuracy about
+    /// `1e-10`, except across a jump that the inner severity does not list
+    /// in [`Severity::breaks`]: a [`crate::Grid`]'s steps, a
+    /// [`crate::Custom`] severity's). The inner severity's layer moments
+    /// less the rectangle under `S(upper)` would cancel on a window far
+    /// from zero.
+    fn raw_moment(&self, k: i32) -> f64 {
+        let inner = if k == 3 {
+            self.inner.third_moment()
+        } else {
+            self.inner.fourth_moment()
+        };
+        if self.upper == f64::INFINITY
+            && let Some(m) = inner
+        {
+            if m == f64::INFINITY {
+                return m;
+            }
+            if self.lower == 0.0 {
+                return m / self.p;
+            }
+        }
+        let a = self.lower;
+        let first = self.stop_loss(a);
+        if a == 0.0 {
+            return crate::severity::survival_moment(self, k, 0.0, self.upper, Some(first));
+        }
+        let mut total = 0.0;
+        let mut binomial = 1.0;
+        for i in (1..=k).rev() {
+            // `binomial` is `C(k, i)`.
+            let moment = match i {
+                1 => first,
+                2 => self.layer_second_moment(f64::INFINITY, a),
+                _ => crate::severity::survival_moment(self, i, a, self.upper - a, Some(first)),
+            };
+            total += binomial * a.powi(k - i) * moment;
+            binomial *= f64::from(i) / f64::from(k - i + 1);
+        }
+        total + a.powi(k)
+    }
     /// The mean and the variance of the loss `c + Z` to the layer `limit`
     /// xs `attachment`, where `c = (min(b, lower) - a)⁺` is the part below
     /// the window, which every loss reaches, and `Z = clamp(X, a', b') - a'`
@@ -344,11 +479,17 @@ impl Truncated {
     /// of the clamped loss, the squared mean displacement is at most the
     /// variance, so `E[(Y - m)²] - (E[Y] - m)²` is well-conditioned; the
     /// two tails are integrated in distance from `m`, on panels at the
-    /// distances to quantiles of the window that double from there.
+    /// distances to quantiles of the window that double from there, piece
+    /// by piece between the points where the inner severity's survival
+    /// function jumps or bends ([`Severity::breaks`]): a panel with a
+    /// policy limit's atom inside it is wrong by an amount its rule does
+    /// not see.
     fn censored(&self, lo: f64, hi: f64) -> (f64, f64) {
         let quantile = |p: f64| self.quantile(p).expect("a valid probability").clamp(lo, hi);
         let center = quantile(0.5);
-        let side = |extent: f64, levels: &[f64], tail: &dyn Fn(f64) -> f64| {
+        let (breaks, noise) = (self.breaks(), self.rounding());
+        // `toward` is the side's direction: -1 below the median, 1 above.
+        let side = |extent: f64, levels: &[f64], toward: f64, tail: &dyn Fn(f64) -> f64| {
             let cuts: Vec<f64> = levels
                 .iter()
                 .map(|&p| (quantile(p) - center).abs())
@@ -358,9 +499,25 @@ impl Truncated {
                 .copied()
                 .filter(|&d| d > 0.0)
                 .fold(extent, f64::min);
-            let first = crate::severity::decaying(tail, extent, step / 4.0, &cuts);
-            let second =
-                crate::severity::decaying(&|d| 2.0 * d * tail(d), extent, step / 4.0, &cuts);
+            let mut ends: Vec<f64> = breaks
+                .iter()
+                .map(|&x| toward * (x - center))
+                .filter(|&d| d > 0.0 && d < extent)
+                .collect();
+            ends.sort_by(f64::total_cmp);
+            ends.dedup();
+            ends.push(extent);
+            let (mut first, mut second, mut from) = (0.0, 0.0, 0.0);
+            for to in ends {
+                let width = to - from;
+                let step = (step / 4.0).min(width);
+                let cuts: Vec<f64> = cuts.iter().map(|c| c - from).collect();
+                let moved = |v: f64| tail(from + v);
+                first += crate::severity::decaying_noisy(&moved, width, step, &cuts, noise);
+                let weighted = |v: f64| 2.0 * (from + v) * tail(from + v);
+                second += crate::severity::decaying_noisy(&weighted, width, step, &cuts, noise);
+                from = to;
+            }
             (first, second)
         };
         let lows: Vec<f64> = [2, 4, 8, 12, 16, 24, 32]
@@ -368,8 +525,8 @@ impl Truncated {
             .map(|&k| 0.5f64.powi(k))
             .collect();
         let highs: Vec<f64> = lows.iter().map(|p| 1.0 - p).collect();
-        let (left, left2) = side(center - lo, &lows, &|d| self.cdf(center - d));
-        let (right, right2) = side(hi - center, &highs, &|d| {
+        let (left, left2) = side(center - lo, &lows, -1.0, &|d| self.cdf(center - d));
+        let (right, right2) = side(hi - center, &highs, 1.0, &|d| {
             if self.s_upper >= 0.5 {
                 1.0 - self.cdf(center + d)
             } else {
@@ -452,5 +609,130 @@ mod tests {
         assert!(Truncated::new(g.clone(), -1.0, 10.0).is_err());
         let p = sev(Pareto::new(100.0, 2.0).unwrap());
         assert!(Truncated::new(p, 0.0, 50.0).is_err());
+    }
+
+    #[test]
+    fn a_narrow_window_over_a_jump_or_a_bend_keeps_its_first_two_moments() {
+        use crate::{Exponential, PolicyLimits};
+        // A window narrower than its lower end integrates its first two
+        // moments from the median, in both directions.
+        //
+        // A Pareto from 100 with index 10.5 in the window (60, 110], which
+        // opens below the threshold: the loss is the Pareto cut at 110, with
+        // E[X^k] = alpha t^k ((T / t)^(k - alpha) - 1) / ((k - alpha) (1 - (t / T)^alpha)).
+        // The variance of the closed form keeps 1e-12 (it is 1e-3 of the
+        // second moment).
+        let (t, top, alpha) = (100.0_f64, 110.0_f64, 10.5_f64);
+        let raw = [1, 2].map(|k| {
+            let kf = f64::from(k);
+            alpha * t.powi(k) * ((top / t).powf(kf - alpha) - 1.0)
+                / ((kf - alpha) * (1.0 - (t / top).powf(alpha)))
+        });
+        let window = Truncated::new(sev(Pareto::new(t, alpha).unwrap()), 60.0, top).unwrap();
+        assert!((window.mean() / raw[0] - 1.0).abs() < 1e-14);
+        let variance = raw[1] - raw[0] * raw[0];
+        assert!((window.variance() / variance - 1.0).abs() < 1e-11);
+
+        // An exponential with mean θ = 40 under two limits, in the window
+        // (1000, 1100]. With no memory, Y = X - 1000 given X > 1000 is the
+        // exponential again. A band with a limit L <= 1100 is in the window
+        // whenever X > 1000, and its loss above 1000 is Y capped at
+        // c = L - 1000: with u = c / θ, E = θ (1 - e^-u) and
+        // E² = 2 θ² (1 - e^-u (1 + u)). A band with a higher limit is in
+        // the window when Y <= 100, with probability 1 - e^-u for u = 100 / θ,
+        // and there ∫_0^100 y^k e^(-y / θ) / θ dy is θ (1 - e^-u (1 + u)) and
+        // θ² (2 - e^-u (u² + 2 u + 2)). The bands mix by their weights and
+        // the whole is divided by the probability of the window. The atom
+        // of a limit lies inside the range of an integral wherever no
+        // quantile of the levels the panels are cut at falls in it: with a
+        // limit of 1061 for 30% of the policies and none for the rest, the
+        // mean above 1000 was off by 2.5e-4 and the variance by 7.9e-4.
+        let theta = 40.0_f64;
+        let band = |limit: f64| -> ([f64; 2], f64) {
+            if limit <= 1100.0 {
+                let u = (limit - 1000.0) / theta;
+                let first = theta * -(-u).exp_m1();
+                let second = 2.0 * theta * theta * (1.0 - (-u).exp() * (1.0 + u));
+                ([first, second], 1.0)
+            } else {
+                let u = 100.0 / theta;
+                let first = theta * (1.0 - (-u).exp() * (1.0 + u));
+                let second = theta * theta * (2.0 - (-u).exp() * (u * u + 2.0 * u + 2.0));
+                ([first, second], -(-u).exp_m1())
+            }
+        };
+        for low in [1003.0, 1005.0, 1013.0, 1020.0, 1037.0, 1061.0, 1088.0] {
+            for w in [0.003, 0.01, 0.05, 0.1, 0.3, 0.7] {
+                for high in [1050.0, 1095.0, f64::INFINITY] {
+                    let ((a, pa), (b, pb)) = (band(low), band(high));
+                    let inside = w * pa + (1.0 - w) * pb;
+                    let first = (w * a[0] + (1.0 - w) * b[0]) / inside;
+                    let second = (w * a[1] + (1.0 - w) * b[1]) / inside;
+                    let base = sev(Exponential::new(theta).unwrap());
+                    let capped = PolicyLimits::new(base, vec![low, high], vec![w, 1.0 - w]);
+                    let window = Truncated::new(sev(capped.unwrap()), 1000.0, 1100.0).unwrap();
+                    let mean = window.mean() - 1000.0;
+                    assert!((mean / first - 1.0).abs() < 1e-12, "{low} {w} {high}");
+                    let variance = window.variance() / (second - first * first);
+                    assert!((variance - 1.0).abs() < 1e-12, "{low} {w} {high}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_with_little_of_the_probability_keeps_what_its_rounding_allows() {
+        // A lognormal with a very large sdlog has a density proportional to
+        // 1 / x on a window far narrower than its spread (the exponent
+        // changes by 1e-8 or less across this one), so the loss in (a, b]
+        // has mean (b - a) / ln(b / a) and second moment
+        // (b² - a²) / (2 ln(b / a)). The window holds 4e-6 to 1e-9 of the
+        // probability, and the distribution function on it, a difference of
+        // two values near a half, keeps that many digits fewer: the moments
+        // are right to that, without the quadrature halving its panels to
+        // resolve the rounding.
+        let (a, b) = (1000.0_f64, 1100.0_f64);
+        let log = (b / a).ln();
+        let mean = (b - a) / log;
+        let sd = ((b * b - a * a) / (2.0 * log) - mean * mean).sqrt();
+        for sdlog in [1e4, 1e6, 3e7] {
+            let inner = sev(Lognormal::new(-2.485, sdlog).unwrap());
+            let t = Truncated::new(inner, a, b).unwrap();
+            let rounding = t.rounding();
+            assert!(rounding > 1e-11 && rounding < 1e-6, "{sdlog}: {rounding}");
+            assert!((t.mean() / mean - 1.0).abs() < 1e-9 + rounding, "{sdlog}");
+            let got = t.variance().sqrt();
+            assert!(
+                (got / sd - 1.0).abs() < 1e-8 + 10.0 * rounding,
+                "{sdlog}: {got}"
+            );
+        }
+        // A window in a tail keeps its digits however little it holds: the
+        // values subtracted are of the window's own size.
+        let tail = Truncated::new(sev(Lognormal::new(0.0, 1.0).unwrap()), 1e6, 2e6).unwrap();
+        assert!(tail.probability() < 1e-40 && tail.rounding() < 1e-14);
+        // Below the smallest normal number the values have lost digits.
+        let lost = Truncated::new(sev(Lognormal::new(8.054, 0.0275).unwrap()), a, b).unwrap();
+        assert!(lost.probability() < 1e-300 && lost.rounding() > 1e-7);
+    }
+
+    #[test]
+    fn the_quantiles_of_a_window_below_the_median_invert_its_distribution_function() {
+        // A window far below the inner median holds a small part of the
+        // probability, and its distribution function is a difference of
+        // the inner one's values, which are of the window's own size. The
+        // survival function there is a difference of two values near 1 and
+        // keeps few digits: bisected on it, the 90% quantile on (0, 0.1]
+        // was off by 5e-4 and that on (0, 0.05] was zero.
+        let inner = sev(Lognormal::new(7.0, 1.2).unwrap());
+        for upper in [1.0, 0.3, 0.1, 0.05] {
+            let t = Truncated::new(inner.clone(), 0.0, upper).unwrap();
+            assert!(t.rounding() < 1e-14);
+            for p in [0.1, 0.5, 0.6, 0.9, 0.999] {
+                let x = t.quantile(p).unwrap();
+                assert!(x > 0.0 && x < upper, "{upper} {p}: {x}");
+                assert!((t.cdf(x) / p - 1.0).abs() < 1e-12, "{upper} {p}: {x}");
+            }
+        }
     }
 }
