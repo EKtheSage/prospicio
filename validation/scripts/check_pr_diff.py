@@ -1,4 +1,4 @@
-"""Check a pull request's diff against three rules that AGENTS.md used to
+"""Check a pull request's diff against four rules that AGENTS.md used to
 state only in prose.
 
     python validation/scripts/check_pr_diff.py [BASE]    # default origin/main
@@ -9,28 +9,39 @@ branch is GITHUB_HEAD_REF when set, otherwise the current branch. On an event
 other than a pull request (GITHUB_EVENT_NAME set to push, schedule and so on)
 there is nothing to check and the script passes. PR_FROM_FORK=true (set by
 ci.yml) skips the fragment-name rule, since a fork's branch name is the
-contributor's own.
+contributor's own, and the Done bullet rule with it.
 
 - Shared logs: knowledge/log.md changes only in a fold. The '## Unreleased'
   section of CHANGELOG.md gains lines only in a fold; a release may move it
   under its heading, and a correction below the first release heading is
   allowed. A fold deletes every fragment that exists at the base under
-  changes/knowledge/ and changes/changelog/ and adds none (changes/README.md).
+  changes/knowledge/, changes/changelog/ and changes/waivers/ and adds none
+  (changes/README.md).
 - Lane files are append-only: the bullets of '## Next' in docs/lanes/*.md and
   of '## Done' in docs/lanes/done/*.md are never removed or edited. The one
   exception is a Next bullet that a Done bullet at the base already repeats
   by id, in any lane's done file, which the fold deletes (check_lanes.py).
   Header, title and prose lines may change.
 - Fragment names: a fragment the diff adds is named for its branch, with each
-  "/" turned into "-": changes/knowledge/<YYYY-MM-DD>-<slug>.md and
-  changes/changelog/<slug>.md. A stacked pull request carries its parent's
-  fragments: one named for another branch that is merged into HEAD passes.
+  "/" turned into "-": changes/knowledge/<YYYY-MM-DD>-<slug>.md,
+  changes/changelog/<slug>.md and changes/waivers/<slug>.md. A stacked pull
+  request carries its parent's fragments: one named for another branch that
+  is merged into HEAD passes.
+- Done bullet: a diff that changes a file under crates/<crate>/src/ (added,
+  modified, deleted, or either side of a rename; in the working tree also an
+  untracked file that is not ignored) appends at least one bullet to '## Done'
+  in a docs/lanes/done/*.md file, or adds a waiver: a file
+  changes/waivers/<slug>.md that holds a line 'done-bullet: <reason>'
+  (changes/README.md). A fold is exempt.
 
 Known limits: a fold is known by its shape, so what it writes to the logs is
 not compared with the fragments it deletes; a revert of a pull request that
 appended a Done bullet, a renamed or retired lane and a bullet moved between
 lanes fail and need the rule lifted by hand; the position of a new Done
-bullet is not checked.
+bullet is not checked, nor that it is in the done file of the lane that owns
+the changed crate; any waiver file the diff adds lifts the Done bullet rule,
+so a stacked pull request read against main is waived by its parent's waiver;
+a malformed waiver file is reported by fold_changes.py, not here.
 """
 
 import collections
@@ -49,8 +60,13 @@ KNOWLEDGE_LOG = "knowledge/log.md"
 CHANGELOG = "CHANGELOG.md"
 # The folders fold_changes.load reads; a fragment is any file in them that is
 # not in fold_changes.KEEP, as the fold deletes it.
-FRAGMENT_DIRS = ("changes/knowledge/", "changes/changelog/")
+WAIVER_DIR = "changes/waivers/"
+FRAGMENT_DIRS = ("changes/knowledge/", "changes/changelog/", WAIVER_DIR)
+# The folders a snapshot lists.
+LISTED = ("docs/lanes", *(d.rstrip("/") for d in FRAGMENT_DIRS))
 LANE_FILE = re.compile(r"^docs/lanes/(done/)?[^/]+\.md$")
+# Library code: a path that the Done bullet rule counts.
+SRC_FILE = re.compile(r"^crates/[^/]+/src/")
 STALE_BASE = (
     "If the files listed are not from this branch, your origin/main is stale: "
     "run git fetch origin and merge main, then run this check again"
@@ -72,41 +88,67 @@ def is_fragment(path):
 
 def snapshot(repo, ref):
     """What the rules read of one side: {'files': {path: text} for the lane
-    files and the two logs, 'fragments': set of fragment paths}. ref None is
-    the working tree."""
+    files and the two logs, 'fragments': set of fragment paths, 'waivers':
+    {path: text} for the waiver files among them}. ref None is the working
+    tree. A folder that this side does not have (changes/waivers/ at a base
+    from before the folder existed) lists nothing."""
     repo = pathlib.Path(repo)
     if ref is None:
         names = [
             p.relative_to(repo).as_posix()
-            for top in ("docs/lanes", "changes/knowledge", "changes/changelog")
+            for top in LISTED
+            if (repo / top).is_dir()
             for p in (repo / top).rglob("*")
             if p.is_file()
         ]
     else:
-        names = git(
-            repo, "ls-tree", "-r", "--name-only", ref, "--",
-            "docs/lanes", "changes/knowledge", "changes/changelog",
-        ).splitlines()
-    files = {}
-    for path in [p for p in names if LANE_FILE.match(p)] + [KNOWLEDGE_LOG, CHANGELOG]:
+        names = git(repo, "ls-tree", "-r", "--name-only", ref, "--", *LISTED).splitlines()
+
+    def read(path):
         if ref is None:
             f = repo / path
-            text = f.read_bytes().decode("utf-8") if f.is_file() else None
-        else:
-            shown = subprocess.run(
-                ["git", "show", f"{ref}:{path}"], cwd=repo, capture_output=True
-            )
-            text = shown.stdout.decode("utf-8") if shown.returncode == 0 else None
-        if text is not None:
-            files[path] = text.replace("\r\n", "\n")
-    return {"files": files, "fragments": {p for p in names if is_fragment(p)}}
+            return f.read_bytes() if f.is_file() else None
+        shown = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=repo, capture_output=True)
+        return shown.stdout if shown.returncode == 0 else None
+
+    files = {}
+    for path in [p for p in names if LANE_FILE.match(p)] + [KNOWLEDGE_LOG, CHANGELOG]:
+        data = read(path)
+        if data is not None:
+            files[path] = data.decode("utf-8").replace("\r\n", "\n")
+    fragments = {p for p in names if is_fragment(p)}
+    waivers = {}
+    for path in sorted(p for p in fragments if p.startswith(WAIVER_DIR)):
+        data = read(path)
+        if data is None:
+            continue
+        try:
+            waivers[path] = data.decode("utf-8").replace("\r\n", "\n")
+        except UnicodeDecodeError:
+            # fold_changes.py reports the file; here it waives nothing.
+            waivers[path] = ""
+    return {"files": files, "fragments": fragments, "waivers": waivers}
+
+
+def changed_paths(repo, start, head=None):
+    """The paths that differ between the commit `start` and `head`: added,
+    modified and deleted files, a rename counting as its old path deleted and
+    its new path added. When head is None the other side is the working tree,
+    with its untracked files that are not ignored."""
+    out = git(repo, "diff", "--name-only", "--no-renames", "-z", start, *([head] if head else []))
+    if head is None:
+        out += git(repo, "ls-files", "--others", "--exclude-standard", "-z")
+    return {p for p in out.split("\0") if p}
 
 
 def read_diff(repo, base, head=None):
     """(base snapshot, head snapshot) of merge-base(base, head or HEAD) and
-    head (the working tree when head is None)."""
+    head (the working tree when head is None). The head snapshot also carries
+    'changed', the set of paths that differ between the two sides."""
     start = git(repo, "merge-base", base, head or "HEAD").strip()
-    return snapshot(repo, start), snapshot(repo, head)
+    base_side, head_side = snapshot(repo, start), snapshot(repo, head)
+    head_side["changed"] = changed_paths(repo, start, head)
+    return base_side, head_side
 
 
 def bullets(text, section):
@@ -136,9 +178,9 @@ def problems(base, head, branch, fork=False, stacked=()):
     bf, hf = base["files"], head["files"]
     fold = bool(base["fragments"]) and not head["fragments"]
     is_fold = (
-        "a fold is a diff that deletes every fragment under changes/knowledge/ and "
-        "changes/changelog/ and adds none (a fold that main has outrun merges main and "
-        "folds again)"
+        "a fold is a diff that deletes every fragment under changes/knowledge/, "
+        "changes/changelog/ and changes/waivers/ and adds none (a fold that main has outrun "
+        "merges main and folds again)"
     )
     revert_says = (
         "Revert your edit and add a fragment instead (changes/README.md): "
@@ -197,19 +239,22 @@ def problems(base, head, branch, fork=False, stacked=()):
                 "Next bullet once a Done bullet repeats its id (AGENTS.md, 'Lane status files')"
             )
 
+    added = sorted(head["fragments"] - base["fragments"])
     if branch and not fork:
         slug = branch.replace("/", "-")
         slugs = {slug, *stacked}
-        for path in sorted(head["fragments"] - base["fragments"]):
+        for path in added:
             name = path.rsplit("/", 1)[-1]
             if path.startswith("changes/knowledge/"):
                 m = fold_changes.KNOWLEDGE_NAME.match(name)
                 fits = m and m.group(2) in slugs
                 want = f"changes/knowledge/<YYYY-MM-DD>-{slug}.md"
             else:
+                # A changelog fragment and a waiver file share one name pattern.
+                folder = WAIVER_DIR if path.startswith(WAIVER_DIR) else "changes/changelog/"
                 m = fold_changes.CHANGELOG_NAME.match(name)
                 fits = m and m.group(1) in slugs
-                want = f"changes/changelog/{slug}.md"
+                want = f"{folder}{slug}.md"
             if not fits:
                 errors.append(
                     f"{path}: rule 'fragment names': a fragment is named for its branch '{branch}' "
@@ -217,6 +262,52 @@ def problems(base, head, branch, fork=False, stacked=()):
                     "branch this one is stacked on, fetch that branch, or target it with the "
                     "pull request"
                 )
+
+    src = sorted(p for p in head.get("changed", ()) if SRC_FILE.match(p))
+    if src and not fold and not fork:
+        head_done = [
+            d for p, t in hf.items() if p.startswith("docs/lanes/done/") for d in bullets(t, "Done")
+        ]
+        appended = collections.Counter(head_done) - collections.Counter(base_done)
+        new_waivers = [p for p in added if p in head.get("waivers", {})]
+        waived = any(
+            fold_changes.DONE_BULLET in fold_changes.waiver_lines(head["waivers"][p])[0]
+            for p in new_waivers
+        )
+        if not appended and not waived:
+            named = ", ".join(src[:3])
+            if len(src) > 3:
+                named += f" and {len(src) - 3} more"
+            line = f"'{fold_changes.DONE_BULLET}: <why>'"
+            if branch:
+                slug = branch.replace("/", "-")
+                where = (
+                    f"add the file {WAIVER_DIR}{slug}.md with the line {line} instead; "
+                    f"{slug} is this branch '{branch}' with each / turned into -"
+                )
+            else:
+                where = (
+                    f"add the file {WAIVER_DIR}<slug>.md with the line {line} instead, "
+                    "where <slug> is this branch with each / turned into -"
+                )
+            error = (
+                "rule 'done bullet': a diff that changes a file under crates/<crate>/src/ appends "
+                f"a Done bullet or carries a waiver. This diff changes library code ({named}) and "
+                "does neither. Append one line at the end of '## Done' in "
+                "docs/lanes/done/<lane>.md for the lane that owns the code (the lane whose "
+                "'**Owns:**' line in docs/lanes/<lane>.md names the crate; AGENTS.md, 'Work "
+                "lanes'), repeating the id (#N or [slug]) of the Next bullet or issue it "
+                "finishes. If the diff finishes no item (a mechanical change across lanes, a "
+                "revert, the lower pull request of a stack whose Done bullet is in the pull "
+                f"request above), {where}"
+            )
+            if new_waivers:
+                error += (
+                    f". No waiver file this diff adds ({', '.join(new_waivers)}) holds a line "
+                    f"{line} with a reason, so the rule stands; fold_changes.py --check reports "
+                    "each malformed line of a waiver file"
+                )
+            errors.append(error)
     return errors
 
 
@@ -253,7 +344,10 @@ def main(argv):
         if base == "origin/main":
             print(STALE_BASE)
         return 1
-    print(f"ok: the diff against {base} keeps the shared logs, the lane files and the fragment names")
+    print(
+        f"ok: the diff against {base} keeps the shared logs, the lane files, the fragment names "
+        "and the Done bullet rule"
+    )
     return 0
 
 

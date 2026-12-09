@@ -1,5 +1,6 @@
 """Validate and fold change fragments into knowledge/log.md and CHANGELOG.md,
-and prune finished Next bullets from the lane status files.
+delete the waiver files, and prune finished Next bullets from the lane status
+files.
 
     python validation/scripts/fold_changes.py --check      # validate, summarise
     python validation/scripts/fold_changes.py              # fold and delete
@@ -11,8 +12,10 @@ Every PR adds its own small files under `changes/` instead of editing the
 two shared files, which conflicted whenever two PRs ran at once. See
 `changes/README.md` for the formats. For the same reason a PR that finishes
 a lane's item only appends its Done bullet, and the fold deletes the Next
-bullets whose id a Done bullet repeats (`check_lanes.py`, #853). Standard
-library only.
+bullets whose id a Done bullet repeats (`check_lanes.py`, #853). A waiver
+file under `changes/waivers/` lifts one rule of `check_pr_diff.py` for the
+pull request that adds it; the fold validates it, folds it into nothing and
+deletes it. Standard library only.
 """
 
 import argparse
@@ -37,15 +40,21 @@ LINK = re.compile(r"\]\(([^)\s]*)\)")
 EXTERNAL = re.compile(r"^https?://")
 DATE_HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})\s*$")
 KEEP = {".gitkeep"}
+# The rules of check_pr_diff.py that a waiver file can lift. A new rule that
+# takes a waiver adds its name here and nowhere else.
+DONE_BULLET = "done-bullet"
+WAIVER_RULES = (DONE_BULLET,)
+WAIVER_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*):(?:\s+(.*))?$")
 
 
 class Fragment:
     def __init__(self, path, kind):
         self.path = path
-        self.kind = kind  # "knowledge" or "changelog"
+        self.kind = kind  # "knowledge", "changelog" or "waiver"
         self.date = None
         self.lines = []  # knowledge: bullet lines
         self.sections = []  # changelog: [(name, [lines])]
+        self.waived = {}  # waiver: {rule: reason}
 
 
 def read_text(path):
@@ -133,13 +142,48 @@ def parse_changelog(frag, text, errors):
     frag.sections = sections
 
 
+def waiver_lines(text):
+    """Read a waiver file's text: ({rule: reason} of its valid lines, the
+    messages for its other lines). A valid line is `<rule>: <reason>` with a
+    rule of WAIVER_RULES and a reason that is not empty. check_pr_diff.py
+    reads a waiver through this function too, so the two scripts agree on
+    what waives a rule."""
+    waived, messages = {}, []
+    for line in text.split("\n"):
+        line = line.rstrip()
+        if not line:
+            continue
+        m = WAIVER_LINE.match(line)
+        if not m:
+            messages.append(f"line is not `<rule>: <reason>`: {line[:60]!r}")
+        elif m.group(1) not in WAIVER_RULES:
+            messages.append(
+                f"unknown rule {m.group(1)!r}; the known rules are: {', '.join(WAIVER_RULES)}"
+            )
+        elif not (m.group(2) or "").strip():
+            messages.append(f"rule {m.group(1)!r} has an empty reason; say why the rule is waived")
+        else:
+            waived[m.group(1)] = m.group(2).strip()
+    return waived, messages
+
+
+def parse_waiver(frag, text, errors):
+    waived, messages = waiver_lines(text)
+    if not waived and not messages:
+        messages.append("is empty")
+    errors.extend(f"{frag.path}: {msg}" for msg in messages)
+    frag.waived = waived
+
+
 def load(root, errors):
-    """Read and validate every fragment; returns (knowledge, changelog)."""
+    """Read and validate every fragment; returns (knowledge, changelog,
+    waivers)."""
     base = root / "changes"
-    knowledge, changelog = [], []
+    knowledge, changelog, waivers = [], [], []
     for sub, kind, pattern, out in (
         ("knowledge", "knowledge", KNOWLEDGE_NAME, knowledge),
         ("changelog", "changelog", CHANGELOG_NAME, changelog),
+        ("waivers", "waiver", CHANGELOG_NAME, waivers),
     ):
         folder = base / sub
         if not folder.is_dir():
@@ -173,12 +217,15 @@ def load(root, errors):
                 errors.append(f"{path}: contains an em dash (U+2014)")
             if kind == "knowledge":
                 parse_knowledge(frag, text, root, errors)
-            else:
+            elif kind == "changelog":
                 parse_changelog(frag, text, errors)
+            else:
+                parse_waiver(frag, text, errors)
             out.append(frag)
     knowledge.sort(key=lambda f: f.path.name)
     changelog.sort(key=lambda f: f.path.name)
-    return knowledge, changelog
+    waivers.sort(key=lambda f: f.path.name)
+    return knowledge, changelog, waivers
 
 
 def fold_log(text, knowledge):
@@ -252,10 +299,18 @@ def fold_changelog(text, changelog):
 
 def plan(root, errors):
     """Compute the folded texts without writing. Returns a dict of changes."""
-    knowledge, changelog = load(root, errors)
+    knowledge, changelog, waivers = load(root, errors)
     if errors:
         return None
-    result = {"knowledge": knowledge, "changelog": changelog, "files": {}, "new_sections": []}
+    # A waiver folds into nothing: it is in no entry of "files", and the fold
+    # only deletes it.
+    result = {
+        "knowledge": knowledge,
+        "changelog": changelog,
+        "waivers": waivers,
+        "files": {},
+        "new_sections": [],
+    }
     if knowledge:
         path = root / "knowledge" / "log.md"
         old, crlf = read_text(path) if path.exists() else ("", False)
@@ -286,6 +341,7 @@ def summary(result):
     parts = [
         f"{len(result['knowledge'])} knowledge fragment(s)",
         f"{len(result['changelog'])} changelog fragment(s)",
+        f"{len(result['waivers'])} waiver file(s)",
     ]
     parts.append(f"{result['pruned']} finished lane Next bullet(s)")
     text = ", ".join(parts)
@@ -314,7 +370,7 @@ def run(root, check, dry_run):
         return
     for path, (_, new, crlf) in result["files"].items():
         write_text(path, new, crlf)
-    for frag in result["knowledge"] + result["changelog"]:
+    for frag in result["knowledge"] + result["changelog"] + result["waivers"]:
         frag.path.unlink()
     print(f"folded into {', '.join(p.name for p in result['files']) or 'nothing'}")
 
@@ -362,9 +418,13 @@ def self_test():
         (root / "CHANGELOG.md").write_text(FIXTURE_CHANGELOG)
         k = root / "changes" / "knowledge"
         c = root / "changes" / "changelog"
+        w = root / "changes" / "waivers"
         k.mkdir(parents=True)
         c.mkdir(parents=True)
+        w.mkdir(parents=True)
         (k / ".gitkeep").write_text("")
+        (w / ".gitkeep").write_text("")
+        (w / "a-branch.md").write_text("\ndone-bullet: a mechanical rename across every lane.\n")
         (root / "changes" / "README.md").write_text("readme\n")
         (k / "2026-10-13-b-branch.md").write_text("* **Update**: [x](/findings/x.md#a), [s](https://example.org), second.\n")
         (k / "2026-10-13-a-branch.md").write_text("* **Creation**: [x](/findings/x.md), first.\n  continued.\n")
@@ -382,6 +442,11 @@ def self_test():
         assert not errors, errors
         assert result["new_sections"] == ["Brand new"], result["new_sections"]
         assert result["pruned"] == 1, result["pruned"]
+        assert [f.waived for f in result["waivers"]] == [
+            {"done-bullet": "a mechanical rename across every lane."}
+        ], [f.waived for f in result["waivers"]]
+        assert "1 waiver file(s)" in summary(result), summary(result)
+        assert not any(p.parent == w for p in result["files"]), "a waiver folds into nothing"
         run(root, check=False, dry_run=False)
 
         expected_log = """# Bundle history
@@ -436,11 +501,19 @@ Intro.
         assert (root / "CHANGELOG.md").read_text() == expected_changelog, (root / "CHANGELOG.md").read_text()
         assert sorted(p.name for p in k.iterdir()) == [".gitkeep"]
         assert list(c.iterdir()) == []
+        assert sorted(p.name for p in w.iterdir()) == [".gitkeep"], "a fold deletes the waiver files"
         assert (root / "changes" / "README.md").exists()
         assert (lanes / "test.md").read_text() == "# Test\n\n## Next\n\n- [open] open\n", (lanes / "test.md").read_text()
         errors = []
         again = plan(root, errors)
         assert not errors and not again["files"], "second fold must change nothing"
+        assert not again["waivers"]
+        w.joinpath(".gitkeep").unlink()
+        w.rmdir()
+        errors = []
+        plan(root, errors)
+        assert not errors, ("a repository without changes/waivers/ must load", errors)
+        w.mkdir()
 
         bad = {
             (k, "2026-10-13-bad.md", "* Creation: no bold\n"): "Kind",
@@ -458,6 +531,16 @@ Intro.
             (c, "nohead.md", "- x\n"): "### Section",
             (c, "nobullet.md", "### A\n"): "no bullets",
             (c, "h2.md", "## A\n\n- x\n"): "###",
+            (w, "Bad Name.md", "done-bullet: x\n"): "file name",
+            (w, "unknown.md", "no-such-rule: x\n"): "the known rules are: done-bullet",
+            (w, "reason.md", "done-bullet:   \n"): "empty reason",
+            (w, "bare.md", "done-bullet:\n"): "empty reason",
+            (w, "shape.md", "this pull request finishes no item\n"): "<rule>: <reason>",
+            (w, "nospace.md", "done-bullet:x\n"): "<rule>: <reason>",
+            (w, "one-bad-line.md", "done-bullet: fine\nnot a line\n"): "<rule>: <reason>",
+            (w, "blank.md", "\n\n"): "empty",
+            (w, "latin1.md", "done-bullet: caf\xe9\n".encode("latin-1")): "UTF-8",
+            (w, "dash.md", f"done-bullet: has {EM_DASH} dash\n"): "em dash",
         }
         for (folder, name, text), needle in bad.items():
             path = folder / name

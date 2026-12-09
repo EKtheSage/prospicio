@@ -29,6 +29,9 @@ BASE = {
     "docs/lanes/done/lane.md": "# Lane\n\n## Done\n\n- Did the first one (#5).\n",
     "docs/lanes/other.md": "# Other\n\n## Next\n\n- [other-item] other item\n",
     "docs/lanes/done/other.md": "# Other\n\n## Done\n\n- Did a thing from another lane (#7).\n",
+    # Library code for the Done bullet rule. The base has no changes/waivers/
+    # folder, as a base from before the folder existed.
+    "crates/x/src/lib.rs": "pub fn x() {}\n",
 }
 
 
@@ -44,8 +47,11 @@ def write(repo, files):
         path = repo / name
         if text is None:
             path.unlink()
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(text, bytes):
+            path.write_bytes(text)
         else:
-            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -86,6 +92,30 @@ def expect_clean(errors, case):
     return 0
 
 
+def expect_one(errors, fragments, case):
+    """One error, which contains every one of `fragments`."""
+    if len(errors) != 1 or not all(f in errors[0] for f in fragments):
+        print(f"FAIL {case}: expected one error containing each of {fragments!r}, got {errors}")
+        return 1
+    return 0
+
+
+def call_main(repo):
+    """(exit code, printed lines) of check_pr_diff.main run in `repo` against
+    origin/main, as a local run outside CI."""
+    old = os.getcwd()
+    os.chdir(repo)
+    for name in ("GITHUB_EVENT_NAME", "GITHUB_HEAD_REF", "PR_FROM_FORK"):
+        os.environ.pop(name, None)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            code = check_pr_diff.main(["check_pr_diff.py"])
+    finally:
+        os.chdir(old)
+    return code, buf.getvalue().strip().splitlines()
+
+
 def stale_base_line():
     """A failure against origin/main ends with the line about git fetch."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -96,21 +126,36 @@ def stale_base_line():
         write(repo, {"knowledge/log.md": "# Log\n\nhand edit\n"})
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "work")
-        old = os.getcwd()
-        os.chdir(repo)
-        os.environ.pop("GITHUB_EVENT_NAME", None)
-        os.environ.pop("GITHUB_HEAD_REF", None)
-        buf = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(buf):
-                code = check_pr_diff.main(["check_pr_diff.py"])
-        finally:
-            os.chdir(old)
-    last = buf.getvalue().strip().splitlines()[-1]
+        code, lines = call_main(repo)
+    last = lines[-1]
     if code != 1 or "git fetch origin" not in last:
         print(f"FAIL stale base: exit {code}, last line {last!r}")
         return 1
     return 0
+
+
+def done_bullet_from_main():
+    """The whole script on a working tree: a new file under a crate's src/
+    that git does not track yet fails with the branch's own waiver path, and
+    that waiver file, also untracked, lets the diff pass."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = pathlib.Path(tmp)
+        make_base(repo)
+        git(repo, "branch", "origin/main")
+        git(repo, "checkout", "-q", "-b", "feature/x")
+        write(repo, {"crates/x/src/new.rs": "pub fn y() {}\n"})
+        code, lines = call_main(repo)
+        text = "\n".join(lines)
+        if code != 1 or "rule 'done bullet'" not in text or "changes/waivers/feature-x.md" not in text:
+            print(f"FAIL done bullet from main: exit {code}, printed {lines}")
+            failures += 1
+        write(repo, {"changes/waivers/feature-x.md": "done-bullet: a file moved, nothing finished.\n"})
+        code, lines = call_main(repo)
+        if code != 0 or not lines[-1].startswith("ok:") or "Done bullet" not in lines[-1]:
+            print(f"FAIL waiver from main: exit {code}, printed {lines}")
+            failures += 1
+    return failures
 
 
 def main():
@@ -291,8 +336,171 @@ def main():
         "a release that also adds an Unreleased line",
     )
 
+    # The Done bullet rule: a diff that changes a crate's src/ appends a Done
+    # bullet or adds a waiver.
+    src = {"crates/x/src/lib.rs": "pub fn x() -> u8 {\n    1\n}\n"}
+    appended = {"docs/lanes/done/lane.md": done + "- Another (#6).\n"}
+    waiver = {"changes/waivers/feature-x.md": "done-bullet: a mechanical rename across lanes.\n"}
+    failures += expect(run(src), "done bullet", "src changed, no Done bullet")
+    failures += expect_clean(run({**src, **appended}), "src changed, a Done bullet appended")
+    failures += expect_clean(
+        run({**src, "docs/lanes/done/other.md": BASE["docs/lanes/done/other.md"] + "- More (#8).\n"}),
+        "src changed, a Done bullet appended in another lane's done file",
+    )
+    failures += expect_clean(run({**src, **waiver}), "src changed, a waiver")
+    failures += expect_clean(
+        run({**src, "changes/waivers/feature-x.md": "\ndone-bullet: a revert.\n\n"}),
+        "src changed, a waiver with blank lines",
+    )
+    failures += expect_clean(run(waiver), "a waiver that nothing needs")
+    # A malformed waiver file waives nothing. This script only says so in the
+    # Done bullet error; fold_changes.py --check is the one that reports the
+    # malformed file and its lines (its own self-test covers them).
+    for case, text in (
+        ("an unknown rule", "no-such-rule: a reason.\n"),
+        ("an empty reason", "done-bullet:\n"),
+        ("a blank reason", "done-bullet:   \n"),
+        ("no rule line", "this pull request finishes no item\n"),
+        ("only blank lines", "\n\n"),
+        ("bytes that are not UTF-8", "done-bullet: caf\xe9\n".encode("latin-1")),
+    ):
+        failures += expect_one(
+            run({**src, "changes/waivers/feature-x.md": text}),
+            ["done bullet", "changes/waivers/feature-x.md) holds a line", "fold_changes.py --check"],
+            f"src changed, a waiver with {case}",
+        )
+
+    # The working tree counts, with the files git does not track yet.
+    failures += expect(run(src, uncommitted=True), "done bullet", "src changed, uncommitted")
+    failures += expect(
+        run({"crates/x/src/new.rs": "pub fn y() {}\n"}, uncommitted=True),
+        "done bullet",
+        "a new src file not yet added to git",
+    )
+    failures += expect_clean(
+        run(
+            {"crates/x/src/generated.rs": "pub fn g() {}\n"},
+            uncommitted=True,
+            base={**BASE, ".gitignore": "generated.rs\n"},
+        ),
+        "a new src file that git ignores",
+    )
+    failures += expect_clean(
+        run({**src, **appended}, uncommitted=True), "src changed and a Done bullet, uncommitted"
+    )
+    failures += expect_clean(
+        run({"crates/x/src/new.rs": "pub fn y() {}\n", **waiver}, uncommitted=True),
+        "a new src file and a waiver, neither added to git",
+    )
+
+    # What counts as library code: crates/<crate>/src/ and nothing else.
+    failures += expect_clean(run({"README.md": "# Readme\n"}), "no src change, no Done bullet")
+    failures += expect_clean(
+        run(
+            {
+                "crates/x/tests/t.rs": "#[test]\nfn t() {}\n",
+                "crates/x/benches/b.rs": "fn main() {}\n",
+                "crates/x/tests/src/helper.rs": "pub fn h() {}\n",
+                "crates/x/Cargo.toml": "[package]\nname = \"x\"\n",
+                "crates/x/build.rs": "fn main() {}\n",
+                "xtask/src/main.rs": "fn main() {}\n",
+                "validation/tests/x.rs": "#[test]\nfn t() {}\n",
+            }
+        ),
+        "tests, benches, a manifest and code outside crates/",
+    )
+    failures += expect(run({"crates/y/src/deep/mod.rs": "pub fn z() {}\n"}), "done bullet", "a src file added")
+    failures += expect(run({"crates/x/src/lib.rs": None}), "done bullet", "a src file deleted")
+    failures += expect(
+        run({"crates/x/src/lib.rs": None, "crates/x/tests/lib.rs": BASE["crates/x/src/lib.rs"]}),
+        "done bullet",
+        "a file renamed out of src",
+    )
+    failures += expect(
+        run(
+            {"crates/x/tests/t.rs": None, "crates/x/src/t.rs": "#[test]\nfn t() {}\n"},
+            base={**BASE, "crates/x/tests/t.rs": "#[test]\nfn t() {}\n"},
+        ),
+        "done bullet",
+        "a file renamed into src",
+    )
+
+    # One error for the diff, which says how to fix it.
+    many = {f"crates/x/src/m{i}.rs": f"pub fn m{i}() {{}}\n" for i in range(5)}
+    failures += expect_one(
+        run(many),
+        [
+            "rule 'done bullet'",
+            "(crates/x/src/m0.rs, crates/x/src/m1.rs, crates/x/src/m2.rs and 2 more)",
+            "at the end of '## Done' in docs/lanes/done/<lane>.md",
+            "the lane whose '**Owns:**' line in docs/lanes/<lane>.md names the crate",
+            "(#N or [slug])",
+            "changes/waivers/feature-x.md with the line 'done-bullet: <why>'",
+            "this branch 'feature/x' with each / turned into -",
+        ],
+        "the Done bullet error",
+    )
+    failures += expect_one(
+        run(src, branch=""),
+        ["rule 'done bullet'", "(crates/x/src/lib.rs)", "changes/waivers/<slug>.md"],
+        "the Done bullet error on a detached HEAD",
+    )
+
+    # A fork and a fold are exempt.
+    failures += expect_clean(run(src, fork=True), "src changed in a fork")
+    failures += expect_clean(run({**fold, **src}, branch="fold"), "a fold that changes src")
+
+    # A waiver file is a fragment: named for its branch, deleted by a fold,
+    # and it waives only the diff that adds it.
+    failures += expect_one(
+        run({**src, "changes/waivers/other.md": "done-bullet: a revert.\n"}),
+        ["fragment names", "Rename it to changes/waivers/feature-x.md"],
+        "a waiver named for another branch",
+    )
+    failures += expect(
+        run({**src, "changes/waivers/other.md": "done-bullet: a revert.\n"}, uncommitted=True),
+        "fragment names",
+        "a waiver named for another branch, not yet added to git",
+    )
+    parents_waiver = {"changes/waivers/claude-parent.md": "done-bullet: the bullet is in the pull request above.\n"}
+    failures += expect_clean(
+        run({**src, **parents_waiver}, stacked={"claude-parent"}), "a stacked parent's waiver"
+    )
+    failures += expect_clean(run({**src, "changes/waivers/other.md": "done-bullet: x.\n"}, fork=True), "a waiver from a fork")
+    old_waiver = {**BASE, "changes/waivers/old-branch.md": "done-bullet: a revert.\n"}
+    failures += expect_one(
+        run(src, base=old_waiver), ["done bullet", "does neither. Append"], "a waiver already at the base"
+    )
+    failures += expect_one(
+        run({**src, "changes/waivers/old-branch.md": "done-bullet: a revert, reworded.\n"}, base=old_waiver),
+        ["done bullet"],
+        "a waiver at the base, edited",
+    )
+    failures += expect_clean(
+        run({**fold, "changes/waivers/old-branch.md": None}, branch="fold", base=old_waiver),
+        "a fold that deletes a waiver",
+    )
+    failures += expect(
+        run(fold, branch="fold", base=old_waiver), "shared logs", "a fold that leaves a waiver"
+    )
+    failures += expect(
+        run({**fold, **waiver}, branch="feature/x"), "shared logs", "a log edit with a waiver added"
+    )
+
+    # A base without the changes/ and docs/lanes/ folders, on both sides.
+    bare = {"README.md": "# Readme\n", "crates/x/src/lib.rs": BASE["crates/x/src/lib.rs"]}
+    failures += expect_clean(run({"README.md": "# Readme, edited\n"}, base=bare), "a bare base")
+    failures += expect_clean(
+        run({"README.md": "# Readme, edited\n"}, base=bare, uncommitted=True), "a bare working tree"
+    )
+    failures += expect(run(src, base=bare, uncommitted=True), "done bullet", "src changed on a bare base")
+    failures += expect_clean(run({**src, **waiver}, base=bare), "a waiver on a base without the folder")
+
     # A stale origin/main.
     failures += stale_base_line()
+
+    # The Done bullet rule through main(), on files git does not track yet.
+    failures += done_bullet_from_main()
 
     if failures:
         print(f"{failures} self-test case(s) failed")
