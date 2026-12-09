@@ -11,7 +11,9 @@
   TVaRs; a table without them is unchanged. The bootstrap's standard
   errors, the items read at a driver's ranks (the reading less the table's
   own mean) and a deal book's distribution (each deal less its own mean, so
-  the deals add up to the book's) carry the cells too. Python
+  the deals add up to the book read at the same ranks less its mean, which
+  is the book's own cell where the grid's method selects the same
+  simulations) carry the cells too. Python
   `Sampled.var_excess`, `Sampled.tvar_excess`, the same on
   `PredictiveDistribution`, and the keywords `var_excess_levels` and
   `tvar_excess_levels` of `risk.statistics`, `risk.co_statistics`,

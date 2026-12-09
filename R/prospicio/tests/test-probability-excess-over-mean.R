@@ -106,21 +106,23 @@ stopifnot(identical(names(co_tab), c("kind", "Mean", "Percentile 50", "Percentil
 
 # The bootstrap has the cells; the cells it had keep their errors. A shift
 # moves the percentile and the mean together, so the excess keeps its error,
-# and a doubled item has twice the error.
+# and a doubled item has twice the error. The two arguments take different
+# levels, so that a swap of them shows.
 x <- (seq_len(1000) * 37) %% 1000
 se_plain <- bootstrap_se(x, c(50, 99), replicates = 50, seed = 7, tvar_levels = 99, sd_multiples = 1)
 se <- bootstrap_se(x, c(50, 99), replicates = 50, seed = 7, tvar_levels = 99, sd_multiples = 1,
-                   var_excess_levels = 99, tvar_excess_levels = 99)
+                   var_excess_levels = 99, tvar_excess_levels = 90)
 stopifnot(identical(names(se),
                     c("Mean", "SD", "CoV", "Min", "Max", "Variance", "Percentile 50",
-                      "Percentile 99", "Percentile 99 - Mean", "TVaR 99", "TVaR 99 - Mean",
+                      "Percentile 99", "Percentile 99 - Mean", "TVaR 99", "TVaR 90 - Mean",
                       "Mean + 1 SD", "Mean - 1 SD")),
           identical(se[names(se_plain)], se_plain),
-          se[["Percentile 99 - Mean"]] > 0, se[["TVaR 99 - Mean"]] > 0)
+          se[["Percentile 99 - Mean"]] > 0, se[["TVaR 90 - Mean"]] > 0)
 by <- bootstrap_se(list(a = x, b = 2 * x + 5), double(), replicates = 50, seed = 7,
                    tvar_levels = 99, sd_multiples = 1,
-                   var_excess_levels = 99, tvar_excess_levels = 99)
-for (cell in c("Percentile 99 - Mean", "TVaR 99 - Mean")) {
+                   var_excess_levels = 99, tvar_excess_levels = 90)
+stopifnot(identical(names(by)[8:10], c("Percentile 99 - Mean", "TVaR 99", "TVaR 90 - Mean")))
+for (cell in c("Percentile 99 - Mean", "TVaR 90 - Mean")) {
   stopifnot(by[[cell]][1] == se[[cell]])
   near(by[[cell]][2], 2 * by[[cell]][1], 1e-12)
 }

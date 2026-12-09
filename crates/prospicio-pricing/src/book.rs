@@ -341,8 +341,10 @@ pub enum Tail {
     /// value the item falls below with probability 1% and `"TVaR 99"` the
     /// mean of the lowest 1%. An excess over the mean
     /// (`"Percentile 99 - Mean"`, `"TVaR 99 - Mean"`) is turned back with
-    /// them: it is still that cell less `"Mean"`, the shortfall of the low
-    /// tail below the mean as a number at or below 0.
+    /// them: it is still that cell less `"Mean"`. Under the exact TVaR the
+    /// book's `"TVaR 99 - Mean"` is the shortfall of the low tail below the
+    /// mean as a number at or below 0; a percentile's cell and a deal's
+    /// cell can have either sign.
     Lower,
 }
 
@@ -356,7 +358,12 @@ pub struct DealContribution {
     /// book's total, and its mean over each TVaR's tail of the book. Over
     /// the deals these add up to the book's total. An excess over the mean
     /// (`"Percentile <q> - Mean"`, `"TVaR <q> - Mean"`) is that reading
-    /// less the deal's own mean, so the excesses add up too.
+    /// less the deal's own mean, so the excesses add up to the book read at
+    /// the same ranks less its mean. That is the book's own cell where the
+    /// grid's method selects the same simulations as the ranks do: the
+    /// exact TVaR at a level `p` with `(1 - p) n` whole, a percentile
+    /// where the index nearest to `p (n - 1)` is the one the quantile
+    /// method reads. Under a linear method it is not in general.
     pub contribution: Statistics,
     /// The book's statistic less the book's without this deal, for the same
     /// cells. They need not add up to the book's.

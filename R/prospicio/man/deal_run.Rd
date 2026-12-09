@@ -147,9 +147,14 @@ for a margin.}
 \item{var_excess_levels, tvar_excess_levels}{The levels, in percent, of
 the excesses over the mean, as \code{\link[=statistics]{statistics()}}: a deal's
 \code{"Percentile <q> - Mean"} or \code{"TVaR <q> - Mean"} is its reading at the
-book's rank less its own mean, so the deals add up to the book's, and
-under \code{tail = "lower"} it is the shortfall of the low tail below the
-mean, a number at or below 0.}
+book's rank less its own mean, so the deals add up to the book read at
+the same ranks less its mean. That is the book's own cell where the
+grid's method selects the same simulations (the exact TVaR at a level
+\code{p} with \verb{(1 - p) n} whole, a percentile where the index nearest to
+\code{p (n - 1)} is the one the quantile method reads), and in general not
+under \code{"linear"}. Under \code{tail = "lower"} a cell is still the lower-tail
+reading less the mean: at or below 0 for the book's exact TVaR, of
+either sign for a percentile's cell or a deal's.}
 
 \item{rate}{The annual rate the NPV discounts at, to month 0.}
 

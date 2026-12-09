@@ -12470,8 +12470,14 @@ class DealBook:
         does. With ``var_excess_levels`` or ``tvar_excess_levels``, a deal's
         ``"Percentile <q> - Mean"`` or ``"TVaR <q> - Mean"`` is its reading
         at the book's rank less its own mean, so the deals add up to the
-        book's; under ``tail="lower"`` it is the shortfall of the low tail
-        below the mean, a number at or below 0.
+        book read at the same ranks less its mean. That is the book's own
+        cell where the grid's method selects the same simulations (the
+        exact TVaR at a level ``p`` with ``(1 - p) n`` whole, a percentile
+        where the index nearest to ``p (n - 1)`` is the one the quantile
+        method reads), and in general not under ``"linear"``. Under
+        ``tail="lower"`` a cell is still the lower-tail reading less the
+        mean: at or below 0 for the book's exact TVaR, of either sign for a
+        percentile's cell or a deal's.
         
         >>> from prospicio.pricing import DealBook, DealRun
         >>> a = DealRun("a", [10.0] * 4, [1.0, 2.0, 3.0, 9.0])

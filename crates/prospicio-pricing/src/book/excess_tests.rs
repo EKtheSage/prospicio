@@ -3,6 +3,7 @@
 
 use super::*;
 use prospicio_prob::Empirical;
+use prospicio_prob::statistics::TvarMethod;
 
 fn close(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol * (1.0 + b.abs())
@@ -219,4 +220,100 @@ fn a_grid_without_excess_levels_gives_the_table_it_gave() {
             same(&b.marginal, &a.marginal);
         }
     }
+}
+
+#[test]
+fn the_deals_excesses_add_up_to_the_book_read_at_its_own_ranks() {
+    // Book losses 5, 3, 5, 12 and 12 in stable ascending order are the
+    // simulations 1, 0, 2, 3 and 4. The contributions select by rank
+    // (h = p (n - 1), the nearest index for a percentile and ceil(h) for a
+    // TVaR's tail), the book's own cells by the grid's methods.
+    let grid = StatisticsGrid::new(vec![20.0])
+        .unwrap()
+        .var_excess_levels(vec![20.0])
+        .unwrap()
+        .tvar_levels(vec![50.0])
+        .unwrap()
+        .tvar_excess_levels(vec![50.0])
+        .unwrap();
+    let d = book().distribution("loss", &grid, Tail::Upper).unwrap();
+    let sum = |d: &Distribution, cell: &str| -> f64 {
+        d.deals
+            .iter()
+            .map(|c| c.contribution.get(cell).unwrap())
+            .sum()
+    };
+    // Percentile 20: h = 0.8 picks index 1, simulation 0, where the book
+    // loses 5 (deals 1 and 4); the inverted distribution function reads the
+    // smallest loss, 3.
+    assert_eq!(d.total.get("Percentile 20 - Mean"), Some(3.0 - 7.4));
+    assert!(close(sum(&d, "Percentile 20 - Mean"), 5.0 - 7.4, 1e-14));
+    // TVaR 50: h = 2, so the tail is the three largest (5, 12 and 12, mean
+    // 29 / 3); the exact TVaR is the mean of the worst two and a half,
+    // (12 + 12 + 5 / 2) / 2.5 = 10.6.
+    assert!(close(
+        d.total.get("TVaR 50 - Mean").unwrap(),
+        10.6 - 7.4,
+        1e-14
+    ));
+    assert!(close(sum(&d, "TVaR 50 - Mean"), 29.0 / 3.0 - 7.4, 1e-14));
+    // Each base cell differs by as much: the excesses add up to the book
+    // read at the ranks less the book's mean.
+    for (excess, of) in [
+        ("Percentile 20 - Mean", "Percentile 20"),
+        ("TVaR 50 - Mean", "TVaR 50"),
+    ] {
+        assert!(close(sum(&d, excess), sum(&d, of) - 7.4, 1e-14), "{excess}");
+    }
+    // Under the linear TVaR even a level whose tail is a whole number of
+    // simulations differs: on 3, 5, 5, 12, 12 the quantile function is 7.8
+    // at h = 2.4, and its mean from there to the end is
+    // (0.6 (7.8 + 12) / 2 + 12) / 1.6 = 11.2125, where the two simulations
+    // of the tail average 12.
+    let linear = StatisticsGrid::new(vec![])
+        .unwrap()
+        .tvar_excess_levels(vec![60.0])
+        .unwrap()
+        .tvar_method(TvarMethod::Linear);
+    let d = book().distribution("loss", &linear, Tail::Upper).unwrap();
+    assert!(close(
+        d.total.get("TVaR 60 - Mean").unwrap(),
+        11.2125 - 7.4,
+        1e-14
+    ));
+    assert!(close(sum(&d, "TVaR 60 - Mean"), 12.0 - 7.4, 1e-14));
+}
+
+#[test]
+fn a_lower_tails_excess_can_have_either_sign() {
+    // 199 losses of 10 and one of 0 (mean 9.95), low values read as the
+    // risk: the loss falls below 10 with probability 0.5%, so the value it
+    // falls below with probability 1% is 10, above the mean. The mean of
+    // the lowest 1% (the 0 and one 10) is 5, below it, as an exact TVaR
+    // always is.
+    let mut loss = vec![10.0; 200];
+    loss[17] = 0.0;
+    let deal = DealRun::new("a", vec![20.0; 200], loss).unwrap();
+    let book = DealBook::new(vec![deal]).unwrap();
+    let grid = StatisticsGrid::new(vec![99.0])
+        .unwrap()
+        .var_excess_levels(vec![99.0])
+        .unwrap()
+        .tvar_excess_levels(vec![99.0])
+        .unwrap();
+    let d = book.distribution("loss", &grid, Tail::Lower).unwrap();
+    assert_eq!(d.total.get("Percentile 99"), Some(10.0));
+    let mean = d.total.get("Mean").unwrap();
+    assert!(close(mean, 9.95, 1e-14));
+    assert!(close(
+        d.total.get("Percentile 99 - Mean").unwrap(),
+        0.05,
+        1e-12
+    ));
+    assert!(d.total.get("Percentile 99 - Mean").unwrap() > 0.0);
+    assert!(close(
+        d.total.get("TVaR 99 - Mean").unwrap(),
+        5.0 - 9.95,
+        1e-13
+    ));
 }

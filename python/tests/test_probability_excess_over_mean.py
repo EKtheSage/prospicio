@@ -145,20 +145,22 @@ def test_bootstrap_se_has_the_excess_cells():
     x = [float((i * 37) % 1000) for i in range(1000)]
     kwargs = dict(replicates=50, seed=7, tvar_levels=[99], sd_multiples=[1])
     plain = bootstrap_se(x, [50, 99], **kwargs)
-    se = bootstrap_se(x, [50, 99], var_excess_levels=[99], tvar_excess_levels=[99], **kwargs)
+    # Different levels for the two, so that a swap of the arguments shows.
+    se = bootstrap_se(x, [50, 99], var_excess_levels=[99], tvar_excess_levels=[90], **kwargs)
     assert list(se) == [
         "Mean", "SD", "CoV", "Min", "Max", "Variance", "Percentile 50", "Percentile 99",
-        "Percentile 99 - Mean", "TVaR 99", "TVaR 99 - Mean", "Mean + 1 SD", "Mean - 1 SD",
+        "Percentile 99 - Mean", "TVaR 99", "TVaR 90 - Mean", "Mean + 1 SD", "Mean - 1 SD",
     ]
     assert {k: se[k] for k in plain} == plain
-    assert se["Percentile 99 - Mean"] > 0 and se["TVaR 99 - Mean"] > 0
+    assert se["Percentile 99 - Mean"] > 0 and se["TVaR 90 - Mean"] > 0
     # A shift moves the percentile and the mean together: the excess keeps
     # its error, and a doubled item has twice the error.
     by = bootstrap_se(
         {"a": x, "b": [2 * v + 5 for v in x]}, [], var_excess_levels=[99],
-        tvar_excess_levels=[99], **kwargs,
+        tvar_excess_levels=[90], **kwargs,
     )
-    for cell in ["Percentile 99 - Mean", "TVaR 99 - Mean"]:
+    assert list(by["a"])[6:9] == ["Percentile 99 - Mean", "TVaR 99", "TVaR 90 - Mean"]
+    for cell in ["Percentile 99 - Mean", "TVaR 90 - Mean"]:
         assert by["a"][cell] == se[cell]
         assert by["b"][cell] == pytest.approx(2 * by["a"][cell], rel=1e-12)
 
