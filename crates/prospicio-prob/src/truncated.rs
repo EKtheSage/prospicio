@@ -242,13 +242,23 @@ impl Distribution for Truncated {
                 .max(self.inner.quantile(0.5)?)
                 .max(1e-300)
         };
+        // Below the inner median the survival function is a difference of
+        // two values near 1, and the distribution function one of values of
+        // the window's own size: every quantile is bisected on that one.
+        let below_median = self.s_upper >= 0.5;
         Ok(bisect_quantile(
             p,
             self.lower,
             start,
             self.upper,
             |x| self.cdf(x),
-            |x| self.survival(x),
+            |x| {
+                if below_median {
+                    1.0 - self.cdf(x)
+                } else {
+                    self.survival(x)
+                }
+            },
         ))
     }
 
@@ -342,8 +352,11 @@ impl Truncated {
     /// are `i ∫ u^(i-1) S(lower + u) du` by quadrature of this
     /// distribution's own survival function
     /// ([`crate::severity::survival_moment`], relative accuracy about
-    /// `1e-10`). The inner severity's layer moments less the rectangle under
-    /// `S(upper)` would cancel on a window far from zero.
+    /// `1e-10`, except across a jump that the inner severity does not list
+    /// in [`Severity::breaks`]: a [`crate::Grid`]'s steps, a
+    /// [`crate::Custom`] severity's). The inner severity's layer moments
+    /// less the rectangle under `S(upper)` would cancel on a window far
+    /// from zero.
     fn raw_moment(&self, k: i32) -> f64 {
         let inner = if k == 3 {
             self.inner.third_moment()
@@ -667,5 +680,25 @@ mod tests {
         // Below the smallest normal number the values have lost digits.
         let lost = Truncated::new(sev(Lognormal::new(8.054, 0.0275).unwrap()), a, b).unwrap();
         assert!(lost.probability() < 1e-300 && lost.rounding() > 1e-7);
+    }
+
+    #[test]
+    fn the_quantiles_of_a_window_below_the_median_invert_its_distribution_function() {
+        // A window far below the inner median holds a small part of the
+        // probability, and its distribution function is a difference of
+        // the inner one's values, which are of the window's own size. The
+        // survival function there is a difference of two values near 1 and
+        // keeps few digits: bisected on it, the 90% quantile on (0, 0.1]
+        // was off by 5e-4 and that on (0, 0.05] was zero.
+        let inner = sev(Lognormal::new(7.0, 1.2).unwrap());
+        for upper in [1.0, 0.3, 0.1, 0.05] {
+            let t = Truncated::new(inner.clone(), 0.0, upper).unwrap();
+            assert!(t.rounding() < 1e-14);
+            for p in [0.1, 0.5, 0.6, 0.9, 0.999] {
+                let x = t.quantile(p).unwrap();
+                assert!(x > 0.0 && x < upper, "{upper} {p}: {x}");
+                assert!((t.cdf(x) / p - 1.0).abs() < 1e-12, "{upper} {p}: {x}");
+            }
+        }
     }
 }

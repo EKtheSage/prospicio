@@ -163,6 +163,10 @@ impl Distribution for Mixture {
         if p == 1.0 {
             return Ok(hi);
         }
+        // The lower end is the smallest of the components', with no search.
+        if p == 0.0 {
+            return Ok(lo);
+        }
         if lo == hi {
             return Ok(lo);
         }
@@ -280,5 +284,23 @@ mod tests {
             assert!(err.abs() < 1e-9, "{p} {err}");
         }
         assert!(Mixture::new(vec![(0.5, Box::new(g) as Box<dyn Severity + Send + Sync>)]).is_err());
+    }
+
+    #[test]
+    fn the_lower_end_is_the_smallest_of_the_components() {
+        use crate::Pareto;
+        // `quantile(0)` is read by every quadrature of the survival
+        // function: it is the smallest lower end itself, not a bisection
+        // towards it, which ends one unit in the last place above it for
+        // some thresholds.
+        for low in [100.0, 123.456, 1e-3, 7e9, 0.3] {
+            let parts: Vec<(f64, Box<dyn Severity + Send + Sync>)> = vec![
+                (0.4, Box::new(Pareto::new(3.0 * low, 2.5).unwrap())),
+                (0.6, Box::new(Pareto::new(low, 4.5).unwrap())),
+            ];
+            let m = Mixture::new(parts).unwrap();
+            assert_eq!(m.quantile(0.0).unwrap(), low);
+            assert_eq!(m.quantile(1.0).unwrap(), f64::INFINITY);
+        }
     }
 }

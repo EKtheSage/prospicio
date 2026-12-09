@@ -59,7 +59,11 @@ pub trait Severity: Distribution {
     /// (relative accuracy about `1e-10`), on panels that start at the scale
     /// of the loss above `a` and double, so that a finite limit far wider
     /// than that scale keeps its accuracy, piece by piece between the
-    /// points of [`Severity::breaks`]. NaN in either argument gives NaN.
+    /// points of [`Severity::breaks`]. The accuracy does not hold across a
+    /// jump that the severity does not list there: the steps of a
+    /// [`crate::Grid`] under a wrapper (the grid itself sums over its
+    /// points) and whatever a [`crate::Custom`] severity's survival
+    /// function does. NaN in either argument gives NaN.
     /// `limit = +inf` gives the unlimited layer, infinite when the third
     /// moment is; `layer_third_moment(u, 0)`
     /// is the limited third moment `E[min(X, u)^3]`.
@@ -121,8 +125,9 @@ pub trait Severity: Distribution {
     }
 
     /// The points inside the support at which the survival function jumps
-    /// or bends: the atoms at policy limits, the lower ends of a mixture's
-    /// later components, the thresholds of a piecewise Pareto. Empty for a
+    /// or bends: the atoms at policy limits and at the band averages of a
+    /// size-of-loss table, the lower ends of a mixture's later components,
+    /// the thresholds of a piecewise Pareto. Empty for a
     /// severity whose survival function is smooth between the ends of its
     /// support, which is the default. The ends themselves (`quantile(0)`
     /// and `quantile(1)`) need not be listed.
@@ -131,8 +136,9 @@ pub trait Severity: Distribution {
     /// points and at the ends ([`Severity::layer_third_moment`]), so that no
     /// panel holds one: a rule that takes the integrand as smooth is wrong
     /// across a jump by an amount it cannot see. A severity with a jump or
-    /// a bend that it does not list here (a [`crate::Custom`] one, a
-    /// discretized one under a wrapper) is integrated across it.
+    /// a bend that it does not list here is integrated across it: a
+    /// [`crate::Custom`] one, and a [`crate::Grid`] under a wrapper, whose
+    /// steps would be thousands of pieces.
     ///
     /// ```
     /// use prospicio_prob::{Dist, Pareto, PolicyLimits, Severity, SeverityDist};

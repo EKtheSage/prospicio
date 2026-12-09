@@ -240,6 +240,12 @@ impl Severity for SizeOfLoss {
             .sum()
     }
 
+    /// The band averages, each an atom: a wrapper that integrates the
+    /// survival function (a truncation's third moment) splits there.
+    fn breaks(&self) -> Vec<f64> {
+        self.values.clone()
+    }
+
     fn third_moment(&self) -> Option<f64> {
         Some(self.points().map(|(x, p)| x * x * x * p).sum())
     }
@@ -286,6 +292,49 @@ mod tests {
         assert_eq!(t.mean(), 20.0);
         assert_eq!(t.quantile(0.9).unwrap(), 50.0);
         assert_eq!(t.quantile(0.5).unwrap(), 5.0);
+    }
+
+    #[test]
+    fn a_wrapper_integrates_between_the_band_averages() {
+        use crate::{Affine, Dist, SeverityDist, Truncated};
+        // Five bands with whole averages. A window from 100 to 19,000
+        // keeps the first four, so the loss in it is on four points with
+        // the probabilities 40, 30, 15 and 10 in 95, and every moment is a
+        // sum over them. The quadrature of the window's survival function
+        // across the atoms left the third moment 0.66% low and the
+        // skewness at 1.539 for 1.577.
+        let averages = [981.0, 1593.0, 3307.0, 5895.0, 19501.0];
+        let counts = [40.0, 30.0, 15.0, 10.0, 5.0];
+        let losses: Vec<f64> = counts.iter().zip(averages).map(|(n, x)| n * x).collect();
+        let bounds = [0.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0];
+        let table = SizeOfLoss::new(&bounds, &counts, &losses).unwrap();
+        let atoms = table.breaks();
+        let inside = || averages.iter().zip(counts).take(4);
+        let raw = |k: i32| inside().map(|(x, n)| n * x.powi(k)).sum::<f64>() / 95.0;
+        let severity = SeverityDist::try_from(Dist::from(table)).unwrap();
+        let window = Truncated::new(severity, 100.0, 19_000.0).unwrap();
+        let third = window.third_moment().unwrap();
+        let fourth = window.fourth_moment().unwrap();
+        assert!((third / raw(3) - 1.0).abs() < 1e-12, "{third}");
+        assert!((fourth / raw(4) - 1.0).abs() < 1e-12, "{fourth}");
+        let mean = raw(1);
+        let central = |k: i32| inside().map(|(x, n)| n * (x - mean).powi(k)).sum::<f64>() / 95.0;
+        let skewness = central(3) / central(2).powf(1.5);
+        let kurtosis = central(4) / central(2).powi(2) - 3.0;
+        let dist = Dist::from(window.clone());
+        assert!((dist.skewness() - skewness).abs() < 1e-9, "{skewness}");
+        assert!(
+            (dist.excess_kurtosis() - kurtosis).abs() < 1e-9,
+            "{kurtosis}"
+        );
+        // Scaled and shifted, the atoms move with the loss: the layer from
+        // 1000 is 2 X + 100 - 1000 on the points above 450.
+        let scaled = Affine::new(SeverityDist::try_from(dist).unwrap(), 2.0, 100.0).unwrap();
+        let above = |x: f64| (2.0 * x - 900.0).max(0.0);
+        let layer = inside().map(|(&x, n)| n * above(x).powi(3)).sum::<f64>() / 95.0;
+        let got = scaled.layer_third_moment(f64::INFINITY, 1000.0);
+        assert!((got / layer - 1.0).abs() < 1e-12, "{got}");
+        assert_eq!(atoms, averages);
     }
 
     #[test]
