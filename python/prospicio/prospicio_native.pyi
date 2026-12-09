@@ -898,6 +898,23 @@ class ArchimedeanCopula:
         """
         Copula parameter.
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+        >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
 
 @final
 class AsIf:
@@ -18893,6 +18910,23 @@ class GaussianCopula:
         >>> sorted(int(row[0] * 1024) for row in u) == list(range(1024))
         True
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import GaussianCopula, copula_from_json
+        >>> c = GaussianCopula([[1.0, 0.5], [0.5, 1.0]])
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
 
 @final
 class GeneralizedPareto:
@@ -30744,6 +30778,23 @@ class NestedArchimedeanCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import NestedArchimedeanCopula, copula_from_json
+        >>> c = NestedArchimedeanCopula("gumbel", (1.5, [0, (3.0, [1, 2])]))
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
     @property
     def tree(self, /) -> Any:
         """
@@ -40243,6 +40294,23 @@ class StudentTCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import StudentTCopula, copula_from_json
+        >>> c = StudentTCopula([[1.0, 0.5], [0.5, 1.0]], 4.0)
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
 
 @final
 class Superimposed:
@@ -46346,6 +46414,37 @@ def confusion_matrix(y: Sequence[float], score: Sequence[float], threshold: floa
     dict
         ``true_positive``, ``false_positive``, ``true_negative``,
         ``false_negative``, ``sensitivity`` and ``specificity``.
+    """
+
+def copula_from_json(text: str) -> Any:
+    """
+    A copula from a document written by a copula's ``to_json``, as the class
+    a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
+    ``ArchimedeanCopula`` or ``NestedArchimedeanCopula``. A document written
+    by hand or by another program may give a ``correlation`` matrix in place
+    of the Cholesky ``factor`` (#1317).
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    GaussianCopula, StudentTCopula, ArchimedeanCopula or NestedArchimedeanCopula
+    
+    Raises
+    ------
+    ValueError
+        If the document is malformed, of another format or a newer
+        version, or its parameters are out of range.
+    
+    Examples
+    --------
+    >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+    >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+    >>> back = copula_from_json(c.to_json())
+    >>> type(back).__name__, back.sample(2, seed=1) == c.sample(2, seed=1)
+    ('ArchimedeanCopula', True)
     """
 
 def count_from_json(text: str) -> Any:

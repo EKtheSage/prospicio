@@ -68,6 +68,27 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   `NestedArchimedeanCopula(family, (theta, [members]))` with members
   dimensions or nodes; R `nested_archimedean_copula(family, nac_node(theta,
   leaves, children))` with 1-based leaves.
+- The copulas' saved document (#1317, `prospicio_prob::copula_serial`).
+  `format: "risk_rs.copula"`, `format_version: 1` (checked as the severity
+  and count documents are) and a `family`: `gaussian` (`dim`, `factor`),
+  `student_t` (`dim`, `factor`, `nu`), `archimedean` (`generator`, `theta`,
+  `dim`) and `nested_archimedean` (`generator` and a `root` node of `theta`,
+  `leaves` and `children`, nested to any depth). The elliptical copulas
+  save the Cholesky factor, row-major, and not the correlation matrix: only
+  the factor is stored, and `L Lᵀ` followed by a new factorisation gave a
+  different factor in 288 of 600 random matrices tried
+  (`knowledge/findings/cholesky-factor-round-trip.md`), so only the factor
+  reloads bit for bit, through `from_factor`. A document with `correlation`
+  (row-major) and no `factor`, for one written by hand or by another
+  program, is read through `new` with its validation; both keys, or
+  neither, is an error. A reader does not know the family in advance, so
+  the module adds `AnyCopula`, a `#[non_exhaustive]` enum over the four
+  types with `From` for each, the `Copula` trait by dispatch, `to_json` and
+  `from_json`; each type also has its own `to_json`. Every object is
+  rebuilt through its validated constructor. Python `to_json()` on each
+  class and `risk.copula_from_json(text)`, which returns the class of the
+  document's family; the R binding is #1325. Vine copulas have no document
+  yet (#1318).
 - `prospicio_prob::vine` (decided 2026-10-14): `PairCopula` (independence,
   Gaussian, Student t (#568), Clayton, Gumbel, Frank, Joe; Clayton, Gumbel
   and Joe rotated by 90, 180 or 270 degrees) with its cdf, density, `h₂(u | v) = ∂C/∂v`,

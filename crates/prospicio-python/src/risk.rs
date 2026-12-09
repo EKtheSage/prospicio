@@ -1998,6 +1998,47 @@ impl AnyCopula {
     }
 }
 
+/// A copula from a document written by a copula's ``to_json``, as the class
+/// a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
+/// ``ArchimedeanCopula`` or ``NestedArchimedeanCopula``. A document written
+/// by hand or by another program may give a ``correlation`` matrix in place
+/// of the Cholesky ``factor`` (#1317).
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// GaussianCopula, StudentTCopula, ArchimedeanCopula or NestedArchimedeanCopula
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the document is malformed, of another format or a newer
+///     version, or its parameters are out of range.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+/// >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+/// >>> back = copula_from_json(c.to_json())
+/// >>> type(back).__name__, back.sample(2, seed=1) == c.sample(2, seed=1)
+/// ('ArchimedeanCopula', True)
+#[pyfunction]
+pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
+    use prospicio_prob::copula_serial::AnyCopula as Saved;
+    Ok(match Saved::from_json(text).map_err(to_py)? {
+        Saved::Gaussian(inner) => Py::new(py, PyGaussianCopula { inner })?.into_any(),
+        Saved::StudentT(inner) => Py::new(py, PyStudentTCopula { inner })?.into_any(),
+        Saved::Archimedean(inner) => Py::new(py, PyArchimedeanCopula { inner })?.into_any(),
+        Saved::NestedArchimedean(inner) => {
+            Py::new(py, PyNestedArchimedeanCopula { inner })?.into_any()
+        }
+        _ => return Err(PyValueError::new_err("an unsupported copula family")),
+    })
+}
+
 /// ``n`` draws of uniforms; draw ``i`` uses stream ``i`` of ``seed``.
 fn sample_rows(c: &dyn Copula, n: usize, seed: u64) -> Vec<Vec<f64>> {
     (0..n)
@@ -2059,6 +2100,24 @@ impl PyGaussianCopula {
         let inner = &slf.get().inner;
         let args = (inner.factor().to_vec(), inner.dim()).into_pyobject(slf.py())?;
         Ok((slf.get_type().getattr("_from_factor")?, args))
+    }
+
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import GaussianCopula, copula_from_json
+    /// >>> c = GaussianCopula([[1.0, 0.5], [0.5, 1.0]])
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     #[new]
@@ -2393,6 +2452,24 @@ impl PyStudentTCopula {
         Ok((slf.get_type().getattr("_from_factor")?, args))
     }
 
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import StudentTCopula, copula_from_json
+    /// >>> c = StudentTCopula([[1.0, 0.5], [0.5, 1.0]], 4.0)
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
     #[new]
     fn new(correlation: Vec<Vec<f64>>, nu: f64) -> PyResult<Self> {
         let (r, d) = flatten_square(correlation)?;
@@ -2486,6 +2563,24 @@ impl PyArchimedeanCopula {
         let this = slf.get();
         let args = (this.family(), this.theta(), this.dim()).into_pyobject(py)?;
         Ok((slf.get_type().into_any(), args))
+    }
+
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+    /// >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     #[new]
@@ -2624,6 +2719,24 @@ impl PyNestedArchimedeanCopula {
         let this = slf.get();
         let args = (this.family(), this.tree(py)?).into_pyobject(py)?;
         Ok((slf.get_type().into_any(), args))
+    }
+
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import NestedArchimedeanCopula, copula_from_json
+    /// >>> c = NestedArchimedeanCopula("gumbel", (1.5, [0, (3.0, [1, 2])]))
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     #[new]

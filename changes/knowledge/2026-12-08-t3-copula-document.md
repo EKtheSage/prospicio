@@ -1,0 +1,1 @@
+* **Creation**: [A Cholesky factor does not survive L Lᵀ and a new factorisation bit for bit](/findings/cholesky-factor-round-trip.md), from the copula document (#1317, branch t3/copula-document): 288 of 600 random correlation matrices of 4 to 6 dimensions gave a different factor after the round trip, so the document saves the factor.

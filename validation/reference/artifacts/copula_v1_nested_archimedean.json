@@ -1,0 +1,30 @@
+{
+  "family": "nested_archimedean",
+  "format": "risk_rs.copula",
+  "format_version": 1,
+  "generator": "gumbel",
+  "root": {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [],
+            "leaves": [
+              2,
+              3
+            ],
+            "theta": 4.0
+          }
+        ],
+        "leaves": [
+          1
+        ],
+        "theta": 2.5
+      }
+    ],
+    "leaves": [
+      0
+    ],
+    "theta": 1.5
+  }
+}
