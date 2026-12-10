@@ -173,10 +173,9 @@ fn a_count_from_one_uniform_already_leaves_the_shared_losses_as_they_were() {
     // Every rate doubled: the row picks read `u Λ` against the cumulative
     // rates, both doubled exactly, so each event picks the same row.
     let rates = [0.4, 1.1, 0.7];
-    let table = |scale: f64| {
-        let r: Vec<f64> = rates.iter().map(|x| x * scale).collect();
+    let table_with = |r: &[f64]| {
         EventLossTable::new(
-            &r,
+            r,
             &[10.0, 50.0, 25.0],
             &[3.0, 20.0, 10.0],
             &[1.0, 5.0, 2.0],
@@ -184,8 +183,19 @@ fn a_count_from_one_uniform_already_leaves_the_shared_losses_as_they_were() {
         )
         .unwrap()
     };
+    let table = |scale: f64| table_with(&rates.map(|x| x * scale));
     let (a, _) = table(1.0).simulate(2_000, 17).unwrap();
     let (b, _) = table(2.0).simulate(2_000, 17).unwrap();
     let (compared, different) = shared_losses_agree(&a, &b, "EventLossTable::simulate");
     assert!(compared > 3_000 && different > 1_000);
+    // One row's rate changed: the cumulative rates move by different
+    // factors, so some events pick another row and their losses differ.
+    let (c, _) = table_with(&[0.8, 1.1, 0.7]).simulate(2_000, 17).unwrap();
+    let differing_years = (0..a.n_sims())
+        .filter(|&y| {
+            let (x, z) = (a.events(y), c.events(y));
+            x.iter().zip(z).any(|(p, q)| p.to_bits() != q.to_bits())
+        })
+        .count();
+    assert!(differing_years > 100, "{differing_years}");
 }

@@ -35,16 +35,17 @@ sub-streams as such.[^rng]
   doubled, every shared loss was equal bit for bit.[^test] For an event
   loss table that holds only when every rate is scaled together: a change
   of one row's rate moves the row picks of the events, whose uniforms are
-  read against the cumulative rates.
+  read against the cumulative rates: with the first row's rate doubled,
+  some years' shared losses differ.[^test]
 * `Hawkes::event_set` drew its losses after the year's times on the same
   stream, and the times take a random number of uniforms (a Poisson count
   of immigrants with one time each, then a Poisson count of children for
   each event). With the baseline at 2 and at 3.5 and the random number
   seed 17, most years had a shared loss that differed (1,561 of 2,000
-  with no burn-in, 1,660 with half a year; measured on the commit before
-  the change, which no test keeps). Since 2026-12-10 the
-  losses come from sub-stream 1 of the year's stream and every shared loss
-  agrees; the times stay on sub-stream 0, the stream's start, so they and
+  with no burn-in, 1,660 with half a year: counts measured once on the
+  commit before the change, outside what the tests verify). Since
+  2026-12-10 the losses come from sub-stream 1 of the year's stream and
+  every shared loss agrees; the times stay on sub-stream 0, the stream's start, so they and
   `annual_counts` kept their bits.[^hawkes][^test]
 
 Still variable in width, and so not stable under a parameter change:
@@ -53,6 +54,6 @@ rate's exact step (a Poisson mixture and Gamma rejection) and the reinsurer
 panels' t or Clayton factor (a Gamma variate by rejection). `rng.md` names
 them as known.[^rng]
 
-[^test]: validation/tests/aggregate_hawkes_substreams.rs, `a_change_of_baseline_leaves_the_shared_losses_bit_for_bit` and `a_count_from_one_uniform_already_leaves_the_shared_losses_as_they_were`
+[^test]: validation/tests/aggregate_hawkes_substreams.rs, `a_change_of_baseline_leaves_the_shared_losses_bit_for_bit` and `a_count_from_one_uniform_already_leaves_the_shared_losses_as_they_were` (with the one-row change)
 [^hawkes]: crates/prospicio-aggregate/src/hawkes.rs, `Hawkes::event_set`
 [^rng]: docs/design/rng.md, stream allocation item 3 and the stability log
