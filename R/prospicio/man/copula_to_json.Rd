@@ -11,7 +11,8 @@ copula_from_json(text)
 }
 \arguments{
 \item{copula}{A \link{copula} from \code{\link[=gaussian_copula]{gaussian_copula()}}, \code{\link[=t_copula]{t_copula()}},
-\code{\link[=archimedean_copula]{archimedean_copula()}} or \code{\link[=nested_archimedean_copula]{nested_archimedean_copula()}}.}
+\code{\link[=archimedean_copula]{archimedean_copula()}}, \code{\link[=nested_archimedean_copula]{nested_archimedean_copula()}}, \code{\link[=vine_copula]{vine_copula()}}
+or \code{\link[=rvine_copula]{rvine_copula()}}.}
 
 \item{text}{A document written by \code{copula_to_json()}.}
 }
@@ -20,8 +21,8 @@ copula_from_json(text)
 \link{copula}.
 }
 \description{
-\code{copula_to_json()} writes a Gaussian, Student t, Archimedean or nested
-Archimedean copula as a versioned JSON document: its family and
+\code{copula_to_json()} writes a Gaussian, Student t, Archimedean, nested
+Archimedean or vine copula as a versioned JSON document: its family and
 parameters, numbers bit for bit. \code{copula_from_json()} reads it back as an
 equal copula, which draws the same numbers from the same random number
 seed.
@@ -33,11 +34,23 @@ document written by hand or by another program may give the matrix
 itself, \code{correlation}, in place of the factor. A nested Archimedean tree
 is saved to 63 levels (the nodes from the root to the deepest node), the
 depth the reader takes: \code{copula_to_json()} stops with an error for a
-deeper one. Vine copulas have no document yet, and \code{copula_to_json()}
-stops with an error for one.
+deeper one.
+
+A C- or D-vine from \code{\link[=vine_copula]{vine_copula()}} is saved as family \code{vine} with its
+\code{kind} (\code{"canonical"} or \code{"drawable"}), its \code{order} (0-based, so one
+less than the \code{order} given to \code{\link[=vine_copula]{vine_copula()}}), \code{trunc_level}, the
+number of trees kept, and its pair copulas by tree; an R-vine from
+\code{\link[=rvine_copula]{rvine_copula()}} as family \code{r_vine} with its R-vine \code{matrix} (1-based,
+as \code{\link[=rvine_structure]{rvine_structure()}} gives it, 0 in the rows of the trees not kept),
+\code{trunc_level} and its pair copulas. A C- or D-vine reloads as itself,
+not as an R-vine.
 }
 \examples{
 c3 <- archimedean_copula("clayton", 2, dim = 3)
 back <- copula_from_json(copula_to_json(c3))
 identical(copula_sample(back, 2, seed = 1), copula_sample(c3, 2, seed = 1))
+v <- vine_copula("c", 1:3, list(list(pair_copula("student", 0.5, nu = 4),
+                                     pair_copula("clayton", 1.5, 180))))
+identical(copula_sample(copula_from_json(copula_to_json(v)), 2, seed = 1),
+          copula_sample(v, 2, seed = 1))
 }
