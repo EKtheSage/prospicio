@@ -1033,9 +1033,10 @@ impl Distribution for Kappa {
 impl Severity for Kappa {
     /// `E[min(X, limit)] = limit - ∫_lower^limit F(x) dx`, the limit itself
     /// at or below the lower end, and the mean at or above the upper end.
-    /// The integral of `F` is taken down from the limit
-    /// ([`Mirrored`]): `lower + ∫ S` cancels where the lower end lies far
-    /// below the losses (a small positive `h`, or a small negative `k`).
+    /// The integral of `F` is taken down from the limit, as the survival
+    /// function of the mirrored distribution: `lower + ∫ S` cancels where
+    /// the lower end lies far below the losses (a small positive `h`, or a
+    /// small negative `k`).
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() || !self.is_severity() {
             return f64::NAN;
