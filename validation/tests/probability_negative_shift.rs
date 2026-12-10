@@ -183,7 +183,8 @@ fn a_layer_attaches_at_zero_or_above() {
     let positive = y.layer(f64::INFINITY, 0.0);
     assert!(close(positive, y.mean() - y.lev(0.0), 1e-13));
     assert!(positive > y.mean());
-    // A negative attachment is read as zero, as for every severity.
+    // A negative attachment is read as zero, as at a shift that is not
+    // negative.
     for attachment in [-1.0, -50.0, -100.0, -150.0, f64::NEG_INFINITY] {
         for limit in [40.0, f64::INFINITY] {
             assert_eq!(y.layer(limit, attachment), y.layer(limit, 0.0));

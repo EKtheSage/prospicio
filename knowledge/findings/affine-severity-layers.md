@@ -29,7 +29,7 @@ sources:
   gives the same draws as the inner severity, transformed.
 * Since #1340 `b` may be negative. At an attachment that is not negative
   the layer formulas are the same with no part below the shift (`c = 0`,
-  `lo = a`), a negative attachment is read as zero as for every severity,
+  `lo = a`), a negative attachment is read as zero as at any shift,
   and `lev` and `stop_loss` are of the loss as it is:
   `lev(l) = b + s · lev_X((l − b) / s)`
   ([negative-severity-entry-points](negative-severity-entry-points.md)).

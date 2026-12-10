@@ -12,14 +12,18 @@ use crate::distribution::Distribution;
 /// zero ([`Distribution::lower_bound`]): an [`Affine`](crate::Affine) with
 /// a negative shift and a generalised Pareto from a negative location
 /// ([`Gpd::shifted`](crate::evt::Gpd::shifted)), and a mixture that holds
-/// one. For those too, `lev` and `stop_loss` are of the loss as it is and
-/// the layer methods read a negative attachment as zero, so a layer from
-/// zero pays the positive part of the loss. What needs a loss from zero up
-/// refuses them ([`Distribution::require_non_negative`]).
+/// one. For those too, `lev` and `stop_loss` are of the loss as it is, and
+/// a layer from zero pays the positive part of the loss. What needs a loss
+/// from zero up refuses them ([`Distribution::require_non_negative`]).
 ///
 /// The first three methods are related by `lev(d) + stop_loss(d) = mean()`
 /// and, for an attachment that is not negative,
-/// `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. Implementations should
+/// `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. A layer attaches at
+/// zero or above. At a negative attachment the families differ: those with
+/// closed limited moments, the generalised Pareto, `Affine`, `Truncated`
+/// and policy limits read it as zero in every layer method, while the
+/// lognormal, a size-of-loss table, a grid, an ogive and a custom severity
+/// take the first layer moment from the attachment given. Implementations should
 /// compute `stop_loss` directly rather than as `mean() - lev(d)`, which
 /// loses all precision for retentions far in the tail.
 pub trait Severity: Distribution {
@@ -40,8 +44,8 @@ pub trait Severity: Distribution {
     }
 
     /// Expected loss to the layer `limit` xs `attachment`,
-    /// `E[min(max(X - attachment, 0), limit)]`. A negative attachment is
-    /// read as zero, in this method and in the other layer methods.
+    /// `E[min(max(X - attachment, 0), limit)]`, for an attachment that is
+    /// not negative (the trait's doc says what a negative one gives).
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;

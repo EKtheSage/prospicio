@@ -7,9 +7,9 @@
   are those of the loss as it is, and so are `lev` and `stop_loss` at any
   argument (`lev(l)` is `l` at or below the lower end of the support, and
   `lev(l) + stop_loss(l)` is the mean), so `tvar` holds where the quantile
-  is negative. A layer attaches at zero or above, as for every severity: a
-  negative attachment is read as zero and the layer from zero pays the
-  positive part of the loss. The saved document reads a negative shift
+  is negative. A layer attaches at zero or above: a negative attachment is
+  read as zero, as an `Affine` always read it, and the layer from zero
+  pays the positive part of the loss. The saved document reads a negative shift
   back, and `fit_targets_wrapped` takes a fixed one in `Wrapper::Affine`
   (the shift itself is not estimated). A shift that is not negative gives
   what it did (#1340).

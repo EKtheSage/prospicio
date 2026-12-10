@@ -642,23 +642,31 @@ conversion reports the error it introduces.
     negative. The skewness and the excess kurtosis of an `Affine` are its
     inner severity's, and those of a generalised Pareto from a negative
     location are those of the same law from zero.
-  - **A layer attaches at zero or above.** Every family reads a negative
-    attachment as zero (`layer(inf, -1)` of a Tweedie is its mean, pinned
-    in `validation/tests/distributions_tweedie_layer_boundaries.rs`), and
-    the generalised Pareto from a negative location already paid, in its
-    layer from zero, the positive part of the loss (the same file). An
-    `Affine` with a negative shift follows that convention and makes no
-    second one: `layer`, `layer_second_moment`, `layer_third_moment` and
+  - **A layer attaches at zero or above.** An `Affine` has always read a
+    negative attachment as zero, and so do the generalised Pareto, whose
+    layer from zero already paid the positive part of a loss from a
+    negative location, and the families with closed limited moments
+    (`layer(inf, -1)` of a Tweedie is its mean; both are pinned in
+    `validation/tests/distributions_tweedie_layer_boundaries.rs`). An
+    `Affine` with a negative shift keeps that reading and makes no other:
+    `layer`, `layer_second_moment`, `layer_third_moment` and
     `layer_variance` at an attachment `a >= 0` are exact
     (`layer(l, a) = lev(a + l) − lev(a)`, with `lev(0)` negative), and at
     `a < 0` they are the layer from zero. The relation
     `layer(l, a) = stop_loss(a) − stop_loss(a + l)` therefore holds for
     `a >= 0`. The alternative, a layer from any attachment down to the
-    lower end, was not taken: it changes what every family returns for a
-    negative attachment or makes the rule depend on the sign of the lower
-    end, a mixture of components with different lower ends would need new
-    formulas for its second and third layer moments, and the default
-    `layer_third_moment` would change. At a shift that is not negative
+    lower end, was not taken: it would change what an `Affine` returns for
+    a negative attachment at a shift that is not negative, or make the
+    rule depend on the sign of the lower end; a mixture of components with
+    different lower ends would need new formulas for its second and third
+    layer moments; and the default `layer_third_moment` would change. A
+    negative attachment is not read the same way by every family, which
+    this item found and left: the lognormal, a `SizeOfLoss`, a `Custom`
+    severity, a `Grid` and an `Ogive` take `layer` as
+    `stop_loss(a) − stop_loss(a + l)` from the attachment given (a
+    lognormal's `layer(inf, -1)` is its mean plus 1), the first three with
+    a second moment that reads it as zero, and a `Mixture` sums whatever
+    its components return. At a shift that is not negative
     nothing changed: the values of `10 L + 20` and `0.5 G + 800` are those
     of the commit before, bit for bit where they were compared.
   - **The precedent was brought to the same rule.** The generalised

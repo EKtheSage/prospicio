@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Which entry points assume a loss from zero up, and what a severity with a negative origin gets from each
-description: "A severity can start below zero in two ways: an Affine with a negative shift and a generalised Pareto from a negative location (a mixture may hold either). Its mean, variance, raw moments, distribution function, quantiles, lev and stop_loss are of the loss as it is; every layer method reads a negative attachment as zero, so the layer from zero is of the positive part. The functions that read a loss from zero up refuse such a severity through Distribution::require_non_negative, whose error names the argument and gives the lower end of the support: the three wrappers, the three grid builders, tail_moments at a negative threshold, the grid sizing and audit functions, an attritional class, the program views of the occurrence PML, the exposure curve of a severity, the increased limit factor, the loss elimination ratio and the insurance charge. The functions that read only layers from zero or above, differences of limited values, the survival function, the quantile or the signed raw moments are right as they are."
+description: "A severity can start below zero in two ways: an Affine with a negative shift and a generalised Pareto from a negative location (a mixture may hold either). Its mean, variance, raw moments, distribution function, quantiles, lev and stop_loss are of the loss as it is; their layer methods read a negative attachment as zero, so the layer from zero is of the positive part. The functions that read a loss from zero up refuse such a severity through Distribution::require_non_negative, whose error names the argument and gives the lower end of the support: the three wrappers, the three grid builders, tail_moments at a negative threshold, the grid sizing and audit functions, an attritional class, the program views of the occurrence PML, the exposure curve of a severity, the increased limit factor, the loss elimination ratio and the insurance charge. compound_moments (signed raw moments), the collective model's layer methods and a layer's coefficient of variation (layers from zero or above) are right as they are."
 tags: [prospicio-prob, prospicio-aggregate, prospicio-pricing, severity, affine, generalized-pareto, negative-shift, layers, guards]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-09T22:00:00Z }
@@ -89,5 +89,7 @@ the loss as it is, which those formulas do not expect.
 
 `docs/design/distributions.md`, "Decisions for `Severity`": the shift is
 allowed and refused only where a method needs a loss that is not negative,
-and a layer keeps the one convention every family had (an attachment below
-zero is zero).
+and a layer of an `Affine` keeps the reading it had (an attachment below
+zero is zero, as for the generalised Pareto). The families do not all read
+a negative attachment that way: the note lists those that take the first
+layer moment from the attachment given.

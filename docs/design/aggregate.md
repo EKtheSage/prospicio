@@ -682,23 +682,11 @@ bucket. Signed and offset windows (a grid not starting at 0) are not
 carried; the P&L ledger needs none (`pnl.md`: its rows are signed
 functions of a non-negative source, on an irregular support).
 
-A severity that can be negative (an `Affine` with a negative shift, a
-generalised Pareto from a negative location; `distributions.md`,
-"Decisions for `Severity`") is refused by the functions here that read a
-loss from zero up, each with the error of
-`Distribution::require_non_negative`, which names the argument and gives
-the lower end of the support: `recommend_grid`, `fft_auto`,
-`recommend_portfolio_grid`, `audit_grid`, `validate_grid` and
-`audit_portfolio_grid` (and the grid builders `Grid::local_moment`,
-`Grid::rounding` and `Grid::lower` under them, so Panjer's recursion, the
-FFT and the ruin functions never see one), `AttritionalClass::new` for
-its loss ratio, and `program_occurrence_exceedance` and the ceded and net
-views of `program_occurrence_pml`, which bisect a program's function of
-an occurrence from zero. `CollectiveModel::mean` and `variance` are of
-the losses as they are (`E[N] E[X]`, where the unlimited layer from zero
-would give the positive part), `compound_moments` reads the signed raw
-moments, and the layer methods are of a layer that attaches at zero or
-above; the simulations pass a draw on as drawn.
+The grid sizing and audit functions, the grid builders under them and the
+other entry points that read a loss from zero up refuse a severity that
+can be negative, with the lower end of its support in the error
+(`distributions.md`, "Decisions for `Severity`"; the list is
+`knowledge/findings/negative-severity-entry-points.md`).
 
 `recommend_portfolio_grid` sizes one grid for a sum of independent units,
 as `aggregate` sizes a `Portfolio`: the moment extent at the total's mean

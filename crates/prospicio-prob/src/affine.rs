@@ -26,8 +26,9 @@ use crate::severity::Severity;
 /// `lev(l) = shift + scale · lev_X((l − shift) / scale)`, which is `l`
 /// below the support, and `lev(l) + stop_loss(l) = mean()`, so the tail
 /// value at risk holds where the quantile is negative. A layer attaches at
-/// zero or above, as for every severity: a negative attachment is read as
-/// zero, the layer from zero pays the positive part of `Y`, and
+/// zero or above: a negative attachment is read as zero, as it always was
+/// here and as the generalised Pareto reads it, the layer from zero pays
+/// the positive part of `Y`, and
 /// `layer(l, a) = lev(a + l) − lev(a)` for `a >= 0` (`lev(0)` is then
 /// negative). What needs a loss from zero up refuses such a severity
 /// ([`Distribution::require_non_negative`]): a truncation, policy limits,
