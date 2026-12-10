@@ -45,7 +45,7 @@ fn every_pair() -> Vec<PairCopula> {
 }
 
 fn c_or_d_vine(kind: VineKind, trees: usize) -> VineCopula {
-    let all = vec![
+    let all = [
         vec![
             pair(PairFamily::Gumbel, 1.7, 180),
             PairCopula::student(0.35, 5.0).unwrap(),
@@ -60,7 +60,7 @@ fn c_or_d_vine(kind: VineKind, trees: usize) -> VineCopula {
 /// A 5-dimensional R-vine whose first tree is 1-2, 2-3, 2-4, 4-5.
 fn r_vine(trees: usize) -> RVineCopula {
     let g = |r| pair(PairFamily::Gaussian, r, 0);
-    let all = vec![
+    let all = [
         vec![g(0.5), g(0.4), pair(PairFamily::Clayton, 1.1, 90), g(-0.2)],
         vec![g(0.3), PairCopula::student(0.2, 4.0).unwrap(), g(0.1)],
         vec![pair(PairFamily::Gumbel, 1.2, 0), g(0.15)],

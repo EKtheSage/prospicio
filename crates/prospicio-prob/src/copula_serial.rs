@@ -719,7 +719,7 @@ mod tests {
 
     fn r_vine(trees: usize) -> RVineCopula {
         let t = PairCopula::student(0.3, 6.0).unwrap();
-        let all = vec![
+        let all = [
             vec![
                 pair(PairFamily::Gumbel, 1.6, 0),
                 t,
@@ -741,7 +741,7 @@ mod tests {
     }
 
     fn c_or_d_vine(kind: VineKind, trees: usize) -> VineCopula {
-        let all = vec![
+        let all = [
             vec![
                 PairCopula::student(0.5, 4.0).unwrap(),
                 pair(PairFamily::Clayton, 1.2, 180),
