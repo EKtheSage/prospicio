@@ -46597,6 +46597,68 @@ def alpha_between_layers(a: tuple[float, float, float], b: tuple[float, float, f
     float
     """
 
+def attritional_losses(names: Sequence[str], premiums: Sequence[float], loss_ratios: Sequence[Any], n_sims: int, seed: int, *, copula: Any |None = None) -> PredictiveDistribution:
+    """
+    Simulated attritional losses by class of business (#1344): each class's
+    loss is its premium times a loss ratio with the given distribution, one
+    column per class, labelled by the class names on the dimension
+    ``"class"``.
+    
+    Simulation ``i`` draws its uniforms from ``copula`` with stream ``i`` of
+    ``seed`` and sets each class's loss to the quantile of its loss ratio
+    scaled by its premium (``Affine(loss_ratio, premium)``): the draws are
+    those of ``prospicio.risk.simulate`` on those marginals, bit for bit.
+    Without a copula the classes are independent, one uniform per class in
+    order from the simulation's stream.
+    
+    The result is what ``EventSet.with_aggregate_part`` takes, and what
+    ``prospicio.pricing.paid_patterns_by_class`` turns into each
+    simulation's paid pattern. Its provenance records each class's premium
+    and loss ratio (``class:<name>``), the copula (``"independent"``, or its
+    JSON document as ``to_json`` gives it), the random number seed and a
+    hash of the classes and the copula. A vine copula has no document: it
+    is recorded as ``"dimension d"``, and its parameters are not in the
+    record or the hash.
+    
+    Parameters
+    ----------
+    names : list of str
+        The class names, not empty and all different.
+    premiums : list of float
+        One per class, finite and positive.
+    loss_ratios : list of severities
+        The distribution of each class's loss ratio.
+    n_sims : int
+    seed : int
+        The random number seed.
+    copula : GaussianCopula, StudentTCopula, ArchimedeanCopula or another copula, optional
+        One dimension per class.
+    
+    Returns
+    -------
+    PredictiveDistribution
+    
+    Raises
+    ------
+    ValueError
+        If there is no class, the lists differ in length, a name is empty
+        or repeated, a premium is not finite and positive, or the copula
+        does not have one dimension per class.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import attritional_losses
+    >>> from prospicio.distributions import Lognormal
+    >>> from prospicio.risk import GaussianCopula
+    >>> ratios = [Lognormal.from_mean_cv(0.6, 0.1), Lognormal.from_mean_cv(0.5, 0.3)]
+    >>> losses = attritional_losses(["motor", "property"], [500.0, 200.0], ratios, 10_000, 42,
+    ...                             copula=GaussianCopula([[1.0, 0.4], [0.4, 1.0]]))
+    >>> losses.dims, losses.components()
+    (['class'], [('motor',), ('property',)])
+    >>> abs(losses.mean() - 400.0) < 4.0
+    True
+    """
+
 def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8) -> GridAudit:
     """
     Audits an FFT grid as ``aggregate`` 1.2.0's ``sharpen`` does: builds
@@ -50715,6 +50777,66 @@ def occurrence_source(frequency: Any, severity: Grid, occurrence: Tower, points:
     >>> (gross, ceded, probs), _ = occurrence_source(Poisson(2.0), sev, cover, (64, 32))
     >>> round(sum(c * p for c, p in zip(ceded, probs)), 12)
     0.8
+    """
+
+def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class") -> list[list[float]]:
+    """
+    The paid pattern of each simulation when each class of business pays
+    its losses by its own pattern (#1344): the average of the class
+    patterns weighted by each class's share of the simulation's loss.
+    
+    If class ``c`` has loss ``L_c`` in a simulation and has paid the share
+    ``p_c(t)`` by the end of month ``t``, the simulation has paid
+    ``sum(L_c p_c(t))``, so its pattern is ``sum(L_c p_c(t)) / sum(L_c)``.
+    That is exact, since payments are linear in the losses. The result is
+    the ``paid_patterns`` of ``CashflowTerms.run``, one row a simulation,
+    whose ``u`` must then be each simulation's total loss over the classes
+    divided by the terms' premium.
+    
+    Parameters
+    ----------
+    losses : PredictiveDistribution
+        One simulation a row, as ``prospicio.aggregate.attritional_losses``
+        gives them. The columns that share a label on ``dim`` are one class
+        and are added. A class whose columns cancel has no loss in the
+        simulation: one with several columns whose total is within
+        ``n * eps`` times the sum of the columns' sizes of zero, on either
+        side (``n`` its number of columns, ``eps`` 2.2e-16). Columns of
+        0.3, -0.1 and -0.2 add to -2.8e-17 in floating point and are no
+        loss, not a negative one; a true net loss of that size is taken
+        as no loss too.
+    patterns : dict
+        Each class's monthly cumulative paid pattern by the class's label,
+        all of one length, non-decreasing and ending at the same share.
+    fallback_weights : list of float
+        One per class in the order of ``patterns``, for a simulation whose
+        total loss is zero, which has no pattern by the formula: the
+        premiums, say. Finite, not negative and not all zero.
+    dim : str, default "class"
+        The dimension of ``losses`` that holds the class.
+    
+    Returns
+    -------
+    list of list of float
+        One paid pattern a simulation, in the simulations' order.
+    
+    Raises
+    ------
+    ValueError
+        If ``losses`` has no dimension ``dim``, a class of the losses has no
+        pattern, a pattern names no class of the losses, a class's loss is
+        negative in a simulation by more than the bound for columns that
+        cancel, or the patterns or the weights are not as described.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import PredictiveDistribution
+    >>> from prospicio.pricing import paid_patterns_by_class
+    >>> losses = PredictiveDistribution(["class"], [("motor",), ("liability",)],
+    ...                                 [[100.0, 0.0], [100.0, 100.0], [0.0, 0.0]])
+    >>> patterns = {"motor": [0.5, 1.0], "liability": [0.2, 1.0]}
+    >>> paid_patterns_by_class(losses, patterns, [3.0, 1.0])
+    [[0.5, 1.0], [0.35, 1.0], [0.425, 1.0]]
     """
 
 def panjer(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundReport]:

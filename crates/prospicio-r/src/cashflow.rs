@@ -177,6 +177,40 @@ fn cashflow_condition_on_paid(
     Ok(list!(kept = kept, ultimate = c.ultimate))
 }
 
+/// Each simulation's paid pattern from patterns by class (#1344), a row a
+/// simulation: `paid` holds the class patterns row-major, a row a class in
+/// the order of `names`. `R/cashflow.R`'s `paid_patterns_by_class()`
+/// documents the arguments.
+#[extendr]
+fn cashflow_paid_patterns_by_class(
+    losses: Robj,
+    dim: &str,
+    names: Vec<String>,
+    paid: &[f64],
+    weights: &[f64],
+) -> Result<RMatrix<f64>> {
+    let losses = <&crate::distributions::PredictiveDistribution>::try_from(&losses)
+        .map_err(|_| Error::Other("losses must be a predictive_distribution".into()))?;
+    let k = names.len();
+    if k == 0 || paid.is_empty() || !paid.len().is_multiple_of(k) {
+        return Err(Error::Other(format!(
+            "{} paid values do not split into {k} class patterns",
+            paid.len()
+        )));
+    }
+    let months = paid.len() / k;
+    let classes: Vec<(&str, &[f64])> = names
+        .iter()
+        .map(String::as_str)
+        .zip(paid.chunks(months))
+        .collect();
+    let draws = PatternDraws::from_classes(&losses.inner, dim, &classes, weights).map_err(to_r)?;
+    let rows: Vec<f64> = (0..draws.len())
+        .flat_map(|j| draws.pattern(j).iter().copied())
+        .collect();
+    Ok(row_major(&rows, months))
+}
+
 fn timing(kind: &str, values: &[f64], name: &str) -> Result<Timing> {
     match kind {
         "monthly" => Ok(Timing::Monthly),
@@ -553,5 +587,6 @@ impl Cashflow {
 extendr_module! {
     mod cashflow;
     fn cashflow_condition_on_paid;
+    fn cashflow_paid_patterns_by_class;
     impl Cashflow;
 }

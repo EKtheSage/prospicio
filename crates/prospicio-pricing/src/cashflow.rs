@@ -46,6 +46,8 @@ use prospicio_prob::statistics::QuantileMethod;
 
 use crate::returns::{Irr, IrrOptions, TieredFee, TimeUnit, irr_rows, moic, npv_rows};
 
+mod class_patterns;
+
 /// Monthly cumulative shares of the premium written and earned and of the
 /// ultimate loss paid, each at the end of month `t = 0, 1, ...` from
 /// inception. All three have the same length, which must reach the

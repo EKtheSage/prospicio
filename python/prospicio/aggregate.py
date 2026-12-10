@@ -12,8 +12,9 @@ a book and its annual covers, and occurrence_source the joint gross and ceded lo
 its occurrence covers are walked over; pnl_program prices a book and its covers from
 target combined ratios), and a term of accident months shared by its underwriting
 years (Timeline, Exposure), and self-exciting (Hawkes) event times for
-clustered catastrophe years (Hawkes, HawkesFit). Layers and towers are in
-``prospicio.reinsurance``."""
+clustered catastrophe years (Hawkes, HawkesFit), and attritional losses by class
+from a premium and a loss ratio distribution each (attritional_losses). Layers and
+towers are in ``prospicio.reinsurance``."""
 
 import math
 
@@ -43,6 +44,7 @@ from .prospicio_native import (
     RenewalRuin,
     Ruin,
     Timeline,
+    attritional_losses,
     audit_grid,
     Validation,
     validate_grid,
@@ -101,6 +103,7 @@ __all__ = [
     "CompoundReport",
     "simulate_events",
     "simulate_events_weighted",
+    "attritional_losses",
     "EventSet",
     "Hawkes",
     "HawkesFit",

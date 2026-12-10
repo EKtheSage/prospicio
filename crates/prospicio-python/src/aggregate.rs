@@ -1923,6 +1923,102 @@ pub(crate) fn simulate_events(
     Ok(PyEventSet { inner })
 }
 
+/// Simulated attritional losses by class of business (#1344): each class's
+/// loss is its premium times a loss ratio with the given distribution, one
+/// column per class, labelled by the class names on the dimension
+/// ``"class"``.
+///
+/// Simulation ``i`` draws its uniforms from ``copula`` with stream ``i`` of
+/// ``seed`` and sets each class's loss to the quantile of its loss ratio
+/// scaled by its premium (``Affine(loss_ratio, premium)``): the draws are
+/// those of ``prospicio.risk.simulate`` on those marginals, bit for bit.
+/// Without a copula the classes are independent, one uniform per class in
+/// order from the simulation's stream.
+///
+/// The result is what ``EventSet.with_aggregate_part`` takes, and what
+/// ``prospicio.pricing.paid_patterns_by_class`` turns into each
+/// simulation's paid pattern. Its provenance records each class's premium
+/// and loss ratio (``class:<name>``), the copula (``"independent"``, or its
+/// JSON document as ``to_json`` gives it), the random number seed and a
+/// hash of the classes and the copula. A vine copula has no document: it
+/// is recorded as ``"dimension d"``, and its parameters are not in the
+/// record or the hash.
+///
+/// Parameters
+/// ----------
+/// names : list of str
+///     The class names, not empty and all different.
+/// premiums : list of float
+///     One per class, finite and positive.
+/// loss_ratios : list of severities
+///     The distribution of each class's loss ratio.
+/// n_sims : int
+/// seed : int
+///     The random number seed.
+/// copula : GaussianCopula, StudentTCopula, ArchimedeanCopula or another copula, optional
+///     One dimension per class.
+///
+/// Returns
+/// -------
+/// PredictiveDistribution
+///
+/// Raises
+/// ------
+/// ValueError
+///     If there is no class, the lists differ in length, a name is empty
+///     or repeated, a premium is not finite and positive, or the copula
+///     does not have one dimension per class.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.aggregate import attritional_losses
+/// >>> from prospicio.distributions import Lognormal
+/// >>> from prospicio.risk import GaussianCopula
+/// >>> ratios = [Lognormal.from_mean_cv(0.6, 0.1), Lognormal.from_mean_cv(0.5, 0.3)]
+/// >>> losses = attritional_losses(["motor", "property"], [500.0, 200.0], ratios, 10_000, 42,
+/// ...                             copula=GaussianCopula([[1.0, 0.4], [0.4, 1.0]]))
+/// >>> losses.dims, losses.components()
+/// (['class'], [('motor',), ('property',)])
+/// >>> abs(losses.mean() - 400.0) < 4.0
+/// True
+#[pyfunction]
+#[pyo3(signature = (names, premiums, loss_ratios, n_sims, seed, *, copula = None))]
+pub(crate) fn attritional_losses(
+    py: Python<'_>,
+    names: Vec<String>,
+    premiums: Vec<f64>,
+    loss_ratios: Vec<Bound<'_, PyAny>>,
+    n_sims: usize,
+    seed: u64,
+    copula: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyPredictiveDistribution> {
+    if premiums.len() != names.len() || loss_ratios.len() != names.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{} names, {} premiums and {} loss ratios; one of each per class",
+            names.len(),
+            premiums.len(),
+            loss_ratios.len()
+        )));
+    }
+    let classes = names
+        .into_iter()
+        .zip(premiums)
+        .zip(&loss_ratios)
+        .map(|((name, premium), ratio)| {
+            let ratio = extract_severity(ratio)?;
+            prospicio_aggregate::AttritionalClass::new(name, premium, ratio).map_err(to_py)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let copula = copula.map(crate::risk::AnyCopula::extract).transpose()?;
+    let inner = py
+        .detach(|| {
+            let copula = copula.as_ref().map(crate::risk::AnyCopula::as_copula);
+            prospicio_aggregate::attritional_losses(&classes, copula, n_sims, seed)
+        })
+        .map_err(to_py)?;
+    Ok(PyPredictiveDistribution { inner })
+}
+
 /// The chance that the year's largest occurrence exceeds ``x``,
 /// ``1 - G_N(F(x))`` with ``G_N`` the count's generating function: the
 /// occurrence exceedance (OEP) curve.
