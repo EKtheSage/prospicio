@@ -83,7 +83,7 @@ inside the simulation's own stream, so the scheme did not change. Because
 every seeded record lists the whole table, that entry also made
 `replays_same_draws` stop matching records saved by earlier builds for
 every model, not only Hawkes ones; such records still share streams, so
-`join` still refuses them next to a part on the same seed.
+`join` still refuses them next to a part on the same random number seed.
 
 `Provenance::shares_streams` compares seed and scheme and is what `join`
 uses; `Provenance::replays_same_draws` also compares the samplers. Parts on

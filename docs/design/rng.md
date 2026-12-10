@@ -105,8 +105,12 @@ implementation can regenerate a stream for audit.
      default draws. The variable width is the sampler's, not a count's;
      known, left for later.
    - The attritional classes, the DFA's copula and cycle draws and the
-     year loss table's draw take a fixed number of uniforms; nothing to
-     move.
+     year loss table's draw have no random count before another
+     component. A t or Clayton copula's sample takes a variable number of
+     uniforms (its Gamma variate by rejection), so in the DFA, which draws
+     a year's copula samples one after another on one stream, a change of
+     the copula's parameters moves the later samples; the attritional
+     classes draw one sample a simulation, so nothing follows it.
 4. **Independent model components** (two lines simulated separately) use
    different seeds derived from the user seed with a documented label hash,
    never offsets of stream ids, so their stream ranges cannot collide.

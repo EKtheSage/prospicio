@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Which simulations keep their losses when only the frequency changes
-description: A simulation that draws the count from one uniform and then a fixed number of uniforms for each loss (simulate_events, simulate_events_weighted, EventLossTable::simulate) already keeps loss j of a year bit for bit when the frequency changes; Hawkes event sets, whose times take a random number of uniforms, did not until their losses moved to sub-stream 1 (2026-12-10).
+description: A simulation that draws the count from one uniform and then a fixed number of uniforms for each loss (simulate_events, simulate_events_weighted, EventLossTable::simulate, the last tested with every rate scaled together) already keeps loss j of a year bit for bit when the frequency changes; Hawkes event sets, whose times take a random number of uniforms, did not until their losses moved to sub-stream 1 (2026-12-10).
 tags: [probability, aggregate, rng, substreams, common-random-numbers, hawkes]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-10T12:00:00-08:00 }
@@ -32,7 +32,10 @@ sub-streams as such.[^rng]
   mixture or for a table's row pick and loss). Loss `j` reads the same
   uniforms whatever the frequency: over 2,000 years at two Poisson means,
   a Poisson against a negative binomial, and a table with every rate
-  doubled, every shared loss was equal bit for bit.[^test]
+  doubled, every shared loss was equal bit for bit.[^test] For an event
+  loss table that holds only when every rate is scaled together: a change
+  of one row's rate moves the row picks of the events, whose uniforms are
+  read against the cumulative rates.
 * `Hawkes::event_set` drew its losses after the year's times on the same
   stream, and the times take a random number of uniforms (a Poisson count
   of immigrants with one time each, then a Poisson count of children for
