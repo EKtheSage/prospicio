@@ -337,7 +337,10 @@ pub struct GridSize {
 ///    the bulk (`aggregate` refuses such books without an explicit step).
 ///
 /// Fails when the mean is not finite and positive (an infinite mean needs
-/// a step chosen by hand) or `log2` is not in `1..=30`.
+/// a step chosen by hand) or `log2` is not in `1..=30`, and for a severity
+/// that can be negative: the grid starts at zero
+/// ([`Distribution::require_non_negative`]), as in every function of this
+/// module that takes a severity.
 ///
 /// ```
 /// use prospicio_aggregate::{Sizing, SizingMethod, recommend_grid};
@@ -355,6 +358,7 @@ where
     X: Severity + ?Sized,
 {
     check_sizing(sizing)?;
+    severity.require_non_negative("severity")?;
     let en = frequency.mean();
     let mx = severity.mean();
     let mean = en * mx;
@@ -503,6 +507,7 @@ pub fn recommend_portfolio_grid(
     check_sizing(sizing)?;
     let (mut mean, mut variance) = (0.0, 0.0);
     for (n, x) in units {
+        x.require_non_negative("severity")?;
         let (en, mx) = (n.mean(), x.mean());
         mean += en * mx;
         variance += en * x.variance() + n.variance() * mx * mx;
@@ -861,6 +866,7 @@ where
     N: Counting + ?Sized,
     X: Severity,
 {
+    severity.require_non_negative("severity")?;
     let exact_sev = exact_raw(severity);
     let m = compound_moments_from(frequency, exact_sev);
     let eps = settings.eps;
@@ -1003,6 +1009,7 @@ where
             reason: "must be finite and positive",
         });
     }
+    severity.require_non_negative("severity")?;
     let exact_sev = exact_raw(severity);
     let m = compound_moments_from(frequency, exact_sev);
     let (sev, _) = Grid::rounding(severity, step, points)?;
@@ -1087,6 +1094,9 @@ pub fn audit_portfolio_grid(
 ) -> Result<GridAudit> {
     if units.is_empty() {
         return Err(Error::Data("a portfolio needs at least one unit".into()));
+    }
+    for (_, x) in units {
+        x.require_non_negative("severity")?;
     }
     let eps = settings.eps;
     let exact: Vec<(f64, f64, f64)> = units.iter().map(|(_, x)| exact_raw(*x)).collect();

@@ -469,6 +469,14 @@ mod tests {
             )
             .unwrap()
             .into(),
+            // A negative shift, the origin below zero (#1340).
+            Affine::new(
+                SeverityDist::try_from(Dist::from(Gamma::new(2.0, 500.0).unwrap())).unwrap(),
+                1.5,
+                -250.0,
+            )
+            .unwrap()
+            .into(),
             SizeOfLoss::new(
                 &[0.0, 100.0, 250.0, f64::INFINITY],
                 &[3.0, 2.0, 1.0],

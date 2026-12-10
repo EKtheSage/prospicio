@@ -212,6 +212,10 @@ impl Distribution for Dist {
     fn is_parallel_safe(&self) -> bool {
         each!(self, d => d.is_parallel_safe())
     }
+
+    fn lower_bound(&self) -> f64 {
+        each!(self, d => d.lower_bound())
+    }
 }
 
 macro_rules! from_family {
@@ -364,6 +368,10 @@ impl Distribution for SeverityDist {
 
     fn is_parallel_safe(&self) -> bool {
         self.0.is_parallel_safe()
+    }
+
+    fn lower_bound(&self) -> f64 {
+        self.0.lower_bound()
     }
 }
 

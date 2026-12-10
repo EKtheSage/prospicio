@@ -6,20 +6,36 @@
 
 use crate::distribution::Distribution;
 
-/// A non-negative loss severity with exact limited moments.
+/// A loss severity with exact limited moments.
+///
+/// A loss is not negative, with two exceptions whose support starts below
+/// zero ([`Distribution::lower_bound`]): an [`Affine`](crate::Affine) with
+/// a negative shift and a generalised Pareto from a negative location
+/// ([`Gpd::shifted`](crate::evt::Gpd::shifted)), and a mixture that holds
+/// one. For those too, `lev` and `stop_loss` are of the loss as it is, and
+/// a layer from zero pays the positive part of the loss. What needs a loss
+/// from zero up refuses them ([`Distribution::require_non_negative`]).
 ///
 /// The first three methods are related by `lev(d) + stop_loss(d) = mean()`
-/// and `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. Implementations should
+/// and, for an attachment that is not negative,
+/// `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. A layer attaches at
+/// zero or above. At a negative attachment the families differ: those with
+/// closed limited moments, the generalised Pareto, `Affine`, `Truncated`
+/// and policy limits read it as zero in every layer method, while the
+/// lognormal, a size-of-loss table, a grid, an ogive and a custom severity
+/// take the first layer moment from the attachment given. Implementations should
 /// compute `stop_loss` directly rather than as `mean() - lev(d)`, which
 /// loses all precision for retentions far in the tail.
 pub trait Severity: Distribution {
     /// Limited expected value `E[min(X, limit)]`.
     ///
-    /// `limit <= 0` gives `limit` (the loss is never below 0) and
+    /// A limit at or below the lower end of the support gives the limit
+    /// itself (`limit <= 0` for a loss that is never below 0), and
     /// `limit = +inf` gives the mean.
     fn lev(&self, limit: f64) -> f64;
 
-    /// Expected excess over a retention, `E[max(X - retention, 0)]`.
+    /// Expected excess over a retention, `E[max(X - retention, 0)]`:
+    /// `mean() - retention` at or below the lower end of the support.
     fn stop_loss(&self, retention: f64) -> f64 {
         if retention.is_nan() {
             return f64::NAN;
@@ -28,7 +44,8 @@ pub trait Severity: Distribution {
     }
 
     /// Expected loss to the layer `limit` xs `attachment`,
-    /// `E[min(max(X - attachment, 0), limit)]`.
+    /// `E[min(max(X - attachment, 0), limit)]`, for an attachment that is
+    /// not negative (the trait's doc says what a negative one gives).
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
@@ -93,10 +110,14 @@ pub trait Severity: Distribution {
                 return f64::INFINITY;
             }
             // A ground-up layer pays the positive part of a shifted loss.
+            // `quantile(0)` is not the lower end of every support (policy
+            // limits below their base's give the base's), so the lower
+            // bound is asked as well.
             if a == 0.0
                 && let Some(raw) = third
                 && raw.is_finite()
                 && self.quantile(0.0).is_ok_and(|lower| lower >= 0.0)
+                && self.lower_bound() >= 0.0
             {
                 return raw;
             }

@@ -845,11 +845,23 @@ truncated_distribution <- S7::new_class(
 #' severity's. Properties: `d@scale`, `d@shift`, `d@family` (the inner
 #' severity's).
 #'
+#' A negative `shift` puts the origin of the severity below zero (a
+#' lognormal or a gamma with three parameters), so the loss can be negative.
+#' Its moments, distribution function, quantiles and draws are those of the
+#' loss as it is, and so are `lev()` and `stop_loss()` at any argument:
+#' `lev(d, l)` is `l` below the support, and `lev(d, l) + stop_loss(d, l)`
+#' is the mean. A layer attaches at zero or above (a negative attachment is
+#' read as zero), so the layer from zero pays the positive part of the loss.
+#' What needs a loss from zero up refuses such a severity: [truncated_distribution()],
+#' [policy_limits_distribution()], another `affine_distribution()` over it, a
+#' discretisation onto a grid, an exposure curve, an increased limit factor.
+#'
 #' Supports the same operations as [pareto].
 #'
-#' @param severity Any severity but a [sampled] distribution.
+#' @param severity Any severity but a [sampled] distribution, and one that
+#'   cannot be negative.
 #' @param scale Positive.
-#' @param shift Non-negative, so that the result is a loss.
+#' @param shift Finite, of either sign.
 #' @param ptr Internal: an existing object to wrap.
 #' @returns An `affine_distribution`, which inherits from [distribution].
 #' @export
@@ -857,6 +869,10 @@ truncated_distribution <- S7::new_class(
 #' y <- affine_distribution(lognormal(0, 1), scale = 10, shift = 20)
 #' mean(y)
 #' cdf(y, 20)
+#' # A lognormal whose origin is at -100.
+#' z <- affine_distribution(lognormal(5, 0.5), shift = -100)
+#' lev(z, -150)
+#' lev(z, -50) + stop_loss(z, -50) - mean(z)
 affine_distribution <- S7::new_class(
   "affine_distribution",
   parent = distribution,
@@ -1726,7 +1742,8 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
 #'   two terms. `list(kind = "truncated", lower = , upper = )` is the loss
 #'   given `lower < X <= upper`, as [truncated_distribution()] (`upper` may
 #'   be `Inf`); `list(kind = "affine", scale = , shift = )` is
-#'   `scale * X + shift`, as [affine_distribution()];
+#'   `scale * X + shift`, as [affine_distribution()] (the shift may be
+#'   negative, and the mean and quantile targets stay positive under it);
 #'   `list(kind = "policy_limits", limits = , weights = )` is `min(X, L)`
 #'   with the limit drawn by weight, as [policy_limits_distribution()].
 #' @returns A list with `family`, `distribution`, `inner`, `wrappers`, named

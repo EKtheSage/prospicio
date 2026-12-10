@@ -1313,19 +1313,32 @@ severity_class!(PyTruncated {
 /// A severity scaled and shifted, ``scale * X + shift``: ``aggregate``'s
 /// ``10 * lognorm 1 + 20``, keeping the severity's exact layer moments.
 ///
+/// A negative ``shift`` puts the origin of the severity below zero (a
+/// lognormal or a gamma with three parameters), so the loss can be
+/// negative. Its moments, distribution function, quantiles and draws are
+/// those of the loss as it is, and so are ``lev`` and ``stop_loss`` at any
+/// argument: ``lev(l)`` is ``l`` below the support, and
+/// ``lev(l) + stop_loss(l)`` is the mean. A layer attaches at zero or
+/// above (a negative attachment is read as zero), so the layer from zero
+/// pays the positive part of the loss. What needs a loss from zero up
+/// refuses such a severity: ``Truncated``, ``PolicyLimits``, another
+/// ``Affine`` over it, a discretisation onto a grid, an exposure curve, an
+/// increased limit factor.
+///
 /// Parameters
 /// ----------
 /// severity : severity
-///     Any severity but ``Sampled``.
+///     Any severity but ``Sampled``, and one that cannot be negative.
 /// scale : float, default 1.0
 ///     Positive.
 /// shift : float, default 0.0
-///     Non-negative, so that the result is a loss.
+///     Finite, of either sign.
 ///
 /// Raises
 /// ------
 /// ValueError
-///     If ``scale`` is not positive or ``shift`` is negative.
+///     If ``scale`` is not positive, ``shift`` is not finite or
+///     ``severity`` can be negative.
 ///
 /// Examples
 /// --------
@@ -1334,6 +1347,12 @@ severity_class!(PyTruncated {
 /// >>> y = Affine(x, scale=10.0, shift=20.0)
 /// >>> round(y.mean() - (10 * x.mean() + 20), 9), y.cdf(20.0)
 /// (0.0, 0.0)
+///
+/// A lognormal whose origin is at -100:
+///
+/// >>> z = Affine(Lognormal(5.0, 0.5), shift=-100.0)
+/// >>> z.lev(-150.0), abs(z.lev(-50.0) + z.stop_loss(-50.0) - z.mean()) < 1e-9
+/// (-150.0, True)
 #[pyclass(name = "Affine", module = "prospicio.distributions", frozen)]
 pub(crate) struct PyAffine {
     pub(crate) inner: std::sync::Arc<prospicio_prob::Affine>,
