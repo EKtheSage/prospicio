@@ -32,10 +32,12 @@ sources:
   the end. The part of each integral beyond a `y = 1 + xi c / beta'` of
   `2^-52` is of the order of `2^-52` of the whole or less.
 * **How it was found:** a unit test of the kappa distribution compares it
-  at `h = 1` with `Gpd`'s closed forms at quantiles of the kappa. The
-  quantile at `k = 0.7`, `p = 0.5` differs by a unit in the last place
-  between Windows' and Linux's `libm`, and only the Linux value hit the
-  failing side. A scan of 4000 equal steps of the support, each with its
+  at `h = 1` with `Gpd`'s closed forms at quantiles of the kappa. At
+  `k = 0.7`, `p = 0.5` the test passed on Windows and `Gpd::stop_loss`
+  was NaN on Linux in CI. The Linux quantile was not printed: that it
+  differs from Windows' by a unit in the last place (another `libm`) and
+  lands on the failing side is the likely reason, not a measured one. A
+  scan of 4000 equal steps of the support, each with its
   two neighbouring floats, for seven `xi < 0` and three scales, failed at
   its first step on Windows before the fix and passes after it, to
   `1e-12` of `S(r) (beta + xi r) / (1 - xi)`.

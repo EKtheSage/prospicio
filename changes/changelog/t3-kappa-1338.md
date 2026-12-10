@@ -37,6 +37,6 @@
 - Fixed: the expected excess (`stop_loss`) of a bounded generalised
   Pareto (`Gpd` with `xi < 0`), and its layers from an attachment above
   the location that reach the end of the support, were NaN from many
-  retentions inside the support (`Gpd::new(-0.7, 1.0)` at `0.0035714285714285718`, for one),
-  where the width left to the end of the support rounded one unit short
+  retentions inside the support (`Gpd::new(-0.7, 1.0)` at
+  `0.0035714285714285718`, for one), where the width left to the end of the support rounded one unit short
   of the end of the excess's own support (#1360).
