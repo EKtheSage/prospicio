@@ -1742,7 +1742,8 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
 #'   two terms. `list(kind = "truncated", lower = , upper = )` is the loss
 #'   given `lower < X <= upper`, as [truncated_distribution()] (`upper` may
 #'   be `Inf`); `list(kind = "affine", scale = , shift = )` is
-#'   `scale * X + shift`, as [affine_distribution()];
+#'   `scale * X + shift`, as [affine_distribution()] (the shift may be
+#'   negative, and the mean and quantile targets stay positive under it);
 #'   `list(kind = "policy_limits", limits = , weights = )` is `min(X, L)`
 #'   with the limit drawn by weight, as [policy_limits_distribution()].
 #' @returns A list with `family`, `distribution`, `inner`, `wrappers`, named

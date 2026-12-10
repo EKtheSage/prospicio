@@ -137,7 +137,9 @@ pub enum Wrapper {
         scale: f64,
         /// The shift, of either sign: a negative one puts the origin of
         /// the family below zero. No other wrapper stands over a loss that
-        /// can then be negative.
+        /// can then be negative, and a mean or a quantile target stays
+        /// positive as under any wrapper, though the wrapped loss may have
+        /// a mean or a quantile at or below zero.
         shift: f64,
     },
     /// `min(X, L)` with the limit `L` drawn by weight
@@ -287,7 +289,10 @@ impl TargetFit {
     /// when the capped loss has a coefficient of variation below about
     /// 0.002%, as policy limits over a window far narrower than its
     /// distance from zero do: their variance is a difference of moments
-    /// about zero.
+    /// about zero. Under a negative shift the mean and the coefficient of
+    /// variation are NaN for any family when the shift leaves less than
+    /// about one part in `10^9` of the mean above it: the mean is then a
+    /// difference that keeps fewer than six digits.
     pub fn statistic(&self, statistic: Statistic) -> f64 {
         self.candidate().statistic(statistic)
     }
@@ -362,11 +367,18 @@ impl<'a> Candidate<'a> {
         }
         let (dist, noise) = (self.dist, self.noise);
         // A negative shift takes the mean towards zero and leaves the
-        // rounding error of the member's own mean as it was.
+        // rounding error of the member's own mean as it was. A closed mean
+        // (a lognormal's, a gamma's: no bound of its own) is right to a
+        // unit in the last place, which the shift magnifies as well.
         let shifted = negative_shift(dist);
+        let closed = if shifted == 1.0 {
+            0.0
+        } else {
+            f64::EPSILON * shifted
+        };
         let v = match statistic {
             Statistic::Mean if noise > 0.0 => reliable(dist.mean(), noise * shifted),
-            Statistic::Mean => dist.mean(),
+            Statistic::Mean => reliable(dist.mean(), closed),
             Statistic::StdDev | Statistic::Cv => {
                 let sd = dist.std_dev();
                 let cv = sd / dist.mean();
@@ -378,6 +390,9 @@ impl<'a> Candidate<'a> {
                 let lost = if noise > 0.0 {
                     let above = cv / shifted;
                     noise * (0.5 + shifted + 1.0 / (above * above))
+                } else if statistic == Statistic::Cv {
+                    // The closed standard deviation over the shifted mean.
+                    closed
                 } else {
                     0.0
                 };
@@ -1744,6 +1759,53 @@ mod wrapped_tests {
         for outer in [scaled, capped(5000.0)] {
             let under = wrap(&inner, &[one[0].clone(), outer]).unwrap();
             assert_eq!(window_rounding(&under), alone);
+        }
+    }
+
+    #[test]
+    fn a_negative_shift_that_cancels_the_mean_leaves_no_statistic() {
+        // A mean of 1000 left at 5 by the shift carries 200 times the
+        // rounding error of the member's mean, and left at 1e-7 it carries
+        // 1e10 times (886 and 8.9e9 for the Weibull): 2 units in the last
+        // place become 4e-6, above the tolerance, and a unit of a closed
+        // mean 2e-6.
+        let weibull = Dist::from(crate::Weibull::new(2.0, 1000.0).unwrap());
+        let gamma = Dist::from(crate::Gamma::new(4.0, 250.0).unwrap());
+        let lognormal = Dist::from(crate::Lognormal::from_mean_cv(1000.0, 0.5).unwrap());
+        for inner in [weibull, gamma, lognormal] {
+            let mean = inner.mean();
+            let under = |left: f64| {
+                let shift = left - mean;
+                wrap(&inner, &[Wrapper::Affine { scale: 1.0, shift }]).unwrap()
+            };
+            let family = inner.family();
+            let near_zero = under(1e-7);
+            let magnified = negative_shift(&near_zero);
+            assert!(near(magnified, mean / 1e-7, 1e-3), "{family}: {magnified}");
+            let candidate = Candidate::new(&near_zero, &inner, true);
+            assert!(candidate.statistic(Statistic::Mean).is_nan(), "{family}");
+            assert!(candidate.statistic(Statistic::Cv).is_nan(), "{family}");
+            let kept = under(5.0);
+            let candidate = Candidate::new(&kept, &inner, true);
+            let got = candidate.statistic(Statistic::Mean);
+            assert!(near(got, 5.0, 1e-9), "{family}: {got}");
+            let cv = candidate.statistic(Statistic::Cv);
+            assert!(near(cv, inner.std_dev() / 5.0, 1e-9), "{family}: {cv}");
+            // The standard deviation is the member's own at any shift.
+            let sd = candidate.statistic(Statistic::StdDev);
+            assert!(near(sd, inner.std_dev(), 1e-12), "{family}: {sd}");
+            // A shift that is not negative magnifies nothing.
+            let up = wrap(
+                &inner,
+                &[Wrapper::Affine {
+                    scale: 1.0,
+                    shift: 1e12,
+                }],
+            )
+            .unwrap();
+            assert_eq!(negative_shift(&up), 1.0);
+            let candidate = Candidate::new(&up, &inner, true);
+            assert_eq!(candidate.statistic(Statistic::Mean), up.mean());
         }
     }
 }

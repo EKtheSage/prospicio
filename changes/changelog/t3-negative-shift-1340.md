@@ -11,20 +11,25 @@
   read as zero, as an `Affine` always read it, and the layer from zero
   pays the positive part of the loss. The saved document reads a negative shift
   back, and `fit_targets_wrapped` takes a fixed one in `Wrapper::Affine`
-  (the shift itself is not estimated). A shift that is not negative gives
-  what it did (#1340).
+  (the shift itself is not estimated, and a mean or a quantile target
+  stays positive). A shift that is not negative gives what it did (#1340).
 - `Distribution::lower_bound()` gives the lower end of a distribution's
   support and `Distribution::require_non_negative(name)` fails for one
   that can be negative, with an error that names the argument and gives
-  the lower end. Breaking: `Truncated::new`, `PolicyLimits::new`,
-  `Affine::new` (for its inner severity), `Grid::local_moment`,
+  the lower end. Policy limits start at their lowest limit when it lies
+  below the base severity's lower end. Breaking: `Truncated::new`,
+  `PolicyLimits::new`, `Affine::new` (for its inner severity),
+  `Grid::local_moment`,
   `Grid::rounding` and `Grid::lower` now refuse a distribution that can be
   negative, which is an `Affine` with a negative shift, a generalised
   Pareto from a negative location, a mixture that holds one, and for the
   two grid builders that take any distribution a normal or draws with a
   negative value. Until now the two wrappers and the grids took a
   generalised Pareto from a negative location and gave the results of a
-  loss from zero (#1340).
+  loss from zero. A saved document that holds `truncated`,
+  `policy_limits` or `affine` over a `generalized_pareto` with a negative
+  location, which a build before this one could write, is refused when
+  read (#1340).
 - Breaking: the `lev` and `stop_loss` of a generalised Pareto from a
   negative location are those of the loss as it is. `lev` was the limited
   value of the positive part, so `lev(l) + stop_loss(l)` was not the mean

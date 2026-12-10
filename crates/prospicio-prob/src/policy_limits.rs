@@ -113,6 +113,11 @@ impl PolicyLimits {
             .zip(self.limits.iter().copied())
             .filter(|&(w, _)| w > 0.0)
     }
+
+    /// The lowest limit that has a weight.
+    fn lowest_limit(&self) -> f64 {
+        self.each().map(|(_, l)| l).fold(f64::INFINITY, f64::min)
+    }
 }
 
 impl From<PolicyLimits> for Dist {
@@ -185,9 +190,14 @@ impl Distribution for PolicyLimits {
         self.base.is_parallel_safe()
     }
 
-    /// The base severity's, as `quantile(0)` gives.
+    /// The base severity's, or the lowest limit when that is lower still:
+    /// a limit below the base severity's lower end holds its whole weight
+    /// (a Pareto from 100 capped at 50 pays 50). `quantile(0)` differs
+    /// there: it gives the base severity's lower end as it did before this
+    /// method existed, which the shape statistics take as a start and test
+    /// before they use it.
     fn lower_bound(&self) -> f64 {
-        self.base.lower_bound()
+        self.base.lower_bound().min(self.lowest_limit())
     }
 }
 

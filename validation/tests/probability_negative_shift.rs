@@ -22,8 +22,8 @@ use prospicio_prob::evt::Gpd;
 use prospicio_prob::severity_fit::{Family, tail_moments};
 use prospicio_prob::target_fit::{Statistic, Target, Wrapper, fit_targets_wrapped};
 use prospicio_prob::{
-    Affine, Counting, Dist, Distribution, Gamma, Grid, Lognormal, Mixture, Pareto, Poisson,
-    PolicyLimits, Severity, SeverityDist, Truncated,
+    Affine, Counting, Dist, Distribution, Gamma, Grid, Lognormal, Mixture, NegativeBinomial,
+    Pareto, Poisson, PolicyLimits, Severity, SeverityDist, Truncated,
 };
 
 const MEANLOG: f64 = 5.0;
@@ -654,11 +654,16 @@ fn a_program_exceedance_refuses_a_severity_that_can_be_negative() {
 fn a_program_pml_refuses_a_severity_that_can_be_negative() {
     let tower = Tower::new(vec![Layer::xol("L", 400.0, 100.0).unwrap()]).unwrap();
     let (n, y) = (claims(), shifted());
-    let pml = program_occurrence_pml(&n, &y, &tower, OccurrenceView::Net, 0.05);
-    refused(pml, "severity", -100.0);
-    // The gross view reads the quantile alone and is given.
+    for view in [OccurrenceView::Net, OccurrenceView::Ceded] {
+        let pml = program_occurrence_pml(&n, &y, &tower, view, 0.05);
+        refused(pml, "severity", -100.0);
+    }
+    // The gross view reads the quantile alone and is given: the size
+    // that the year's largest loss exceeds with probability 5%, where
+    // exp(-8 S(x)) = 0.95.
     let gross = program_occurrence_pml(&n, &y, &tower, OccurrenceView::Gross, 0.05);
-    assert!(gross.unwrap().loss > 0.0);
+    let size = y.quantile(1.0 + 0.95_f64.ln() / 8.0).unwrap();
+    assert!(close(gross.unwrap().loss, size, 1e-9));
 }
 
 #[test]
@@ -706,10 +711,43 @@ fn what_reads_the_loss_as_it_is_takes_a_negative_severity() {
         8.0 * y.layer(100.0, 25.0),
         1e-14
     ));
-    // The compound moments come from the raw moments, which are signed.
+    // A count whose mean and variance differ, 2 and 3, tells the two
+    // terms of the variance apart: E[N] Var[X] + Var[N] E[X]^2, with the
+    // moments of the loss integrated here.
+    let count = NegativeBinomial::new(4.0, 0.5).unwrap();
+    assert_eq!((count.mean(), count.variance()), (2.0, 3.0));
+    let (m1, m2) = (expect(&|x| x, &[]), expect(&|x| x * x, &[]));
+    let uneven = CollectiveModel::new(count, y.clone());
+    assert!(close(uneven.mean(), 2.0 * m1, 1e-12));
+    let want = 2.0 * (m2 - m1 * m1) + 3.0 * m1 * m1;
+    assert!(close(uneven.variance(), want, 1e-12), "{}", uneven.variance());
+    // Its layer methods, at a layer that attaches above zero: the loss to
+    // 100 xs 25 has the moments integrated here too.
+    let pay = |x: f64| (x - 25.0).clamp(0.0, 100.0);
+    let kinks = [z_at(25.0), z_at(125.0)];
+    let (l1, l2) = (expect(&pay, &kinks), expect(&|x| pay(x).powi(2), &kinks));
+    assert!(close(uneven.layer_mean(100.0, 25.0), 2.0 * l1, 1e-12));
+    let want = 2.0 * (l2 - l1 * l1) + 3.0 * l1 * l1;
+    assert!(close(uneven.layer_variance(100.0, 25.0), want, 1e-11));
+    assert!(close(
+        uneven.layer_std_dev(100.0, 25.0),
+        want.sqrt(),
+        1e-11
+    ));
+    let reach = expect(&|x| if x > 25.0 { 1.0 } else { 0.0 }, &[z_at(25.0)]);
+    assert!(close(uneven.excess_frequency(25.0), 2.0 * reach, 1e-12));
+    // The compound moments come from the raw moments, which are signed:
+    // for a Poisson count the third cumulant is E[N] E[X^3].
     let moments = compound_moments(&n, &y).unwrap();
     assert!(close(moments.mean, model.mean(), 1e-14));
     assert!(close(moments.variance, variance, 1e-13));
+    let m3 = expect(&|x| x.powi(3), &[]);
+    assert!(
+        close(moments.third_cumulant, 8.0 * m3, 1e-11),
+        "{} {}",
+        moments.third_cumulant,
+        8.0 * m3
+    );
     // A layer's coefficient of variation, given a loss above its
     // attachment, is of a layer that attaches at zero or above.
     let (first, second) = (y.layer(100.0, 25.0), y.layer_second_moment(100.0, 25.0));
@@ -722,6 +760,169 @@ fn what_reads_the_loss_as_it_is_takes_a_negative_severity() {
     let s = y.survival(120.0);
     let oep = prospicio_aggregate::occurrence_exceedance(&n, &y, 120.0);
     assert!(close(oep, 1.0 - (-8.0 * s).exp(), 1e-13));
+}
+
+/// Policy limits start at their lowest limit when it lies below the base
+/// severity's lower end: a Pareto from 100 under limits of 50 and 1000 in
+/// equal weights pays 50 with probability one half. Shifted by -80 the
+/// loss starts at -30, and what reads a loss from zero up refuses it.
+#[test]
+fn policy_limits_start_at_a_limit_below_the_base() {
+    let pareto = sev(Pareto::new(100.0, 2.0).unwrap());
+    let capped = PolicyLimits::new(pareto.clone(), vec![50.0, 1000.0], vec![1.0, 1.0]).unwrap();
+    assert_eq!(capped.lower_bound(), 50.0);
+    // `quantile(0)` keeps the base severity's lower end, as before.
+    assert_eq!(capped.quantile(0.0).unwrap(), 100.0);
+    assert_eq!(capped.cdf(50.0), 0.5);
+    assert_eq!(capped.cdf(50.0_f64.next_down()), 0.0);
+    // E[min(X, 50)] = 50 and E[min(X, 1000)] = 100 (2 - 100 / 1000).
+    assert!(close(capped.mean(), 0.5 * 50.0 + 0.5 * 190.0, 1e-14));
+    // A limit without a weight holds no loss.
+    let unweighted = PolicyLimits::new(pareto, vec![50.0, 1000.0], vec![0.0, 1.0]).unwrap();
+    assert_eq!(unweighted.lower_bound(), 100.0);
+
+    let y = Affine::new(sev(capped), 1.0, -80.0).unwrap();
+    assert_eq!(y.lower_bound(), -30.0);
+    assert_eq!(y.cdf(-30.0), 0.5);
+    assert!(close(y.mean(), 40.0, 1e-14));
+    refused(Grid::rounding(&y, 1.0, 4096), "source", -30.0);
+    refused(recommend_grid(&claims(), &y, &Sizing::default()), "severity", -30.0);
+    refused(ilf(&y, 500.0, 100.0), "severity", -30.0);
+    refused(Truncated::new(sev(y.clone()), 0.0, 500.0), "inner", -30.0);
+    refused(Affine::new(sev(y.clone()), 1.0, 0.0), "inner", -30.0);
+    // The collective model reads the losses as they are.
+    let model = CollectiveModel::new(claims(), y);
+    assert!(close(model.mean(), 8.0 * 40.0, 1e-14));
+}
+
+/// The check of everything that needs a loss from zero up reads
+/// `lower_bound()`, so no loss may lie below it: the distribution function
+/// is exactly zero just under the lower bound of each severity here, the
+/// wrappers over one another included. "Just under" is a part in `1e9`
+/// and not the next float down, which a shift may round back onto an atom
+/// at the lower end.
+#[test]
+fn no_loss_lies_below_the_lower_bound() {
+    let lognormal = || sev(Lognormal::new(MEANLOG, SDLOG).unwrap());
+    let pareto = || sev(Pareto::new(100.0, 2.0).unwrap());
+    let limits = |base: SeverityDist, limits: &[f64]| {
+        let weights = vec![1.0; limits.len()];
+        sev(PolicyLimits::new(base, limits.to_vec(), weights).unwrap())
+    };
+    let affine = |base: SeverityDist, scale: f64, shift: f64| {
+        sev(Affine::new(base, scale, shift).unwrap())
+    };
+    let window = |base: SeverityDist, lower: f64, upper: f64| {
+        sev(Truncated::new(base, lower, upper).unwrap())
+    };
+    let mixture = |parts: Vec<(f64, SeverityDist)>| sev(Mixture::from_dists(parts).unwrap());
+    let gpd = |location: f64| sev(Gpd::new(0.1, 10.0).unwrap().shifted(location).unwrap());
+    let low = || limits(pareto(), &[50.0, 1000.0]);
+    // Each with the lower bound it must report, where one value is right;
+    // a truncation reports its window's lower end, which may lie below
+    // the first loss.
+    let cases: Vec<(&str, SeverityDist, Option<f64>)> = vec![
+        ("lognormal", lognormal(), Some(0.0)),
+        ("pareto", pareto(), Some(100.0)),
+        ("gamma", sev(Gamma::new(2.0, 60.0).unwrap()), Some(0.0)),
+        ("gpd from -4", gpd(-4.0), Some(-4.0)),
+        ("gpd from 30", gpd(30.0), Some(30.0)),
+        ("shifted lognormal", sev(shifted()), Some(-100.0)),
+        ("pareto less 100", affine(pareto(), 1.0, -100.0), Some(0.0)),
+        ("pareto doubled less 50", affine(pareto(), 2.0, -50.0), Some(150.0)),
+        ("limits above the base", limits(pareto(), &[500.0, f64::INFINITY]), Some(100.0)),
+        ("limits below the base", low(), Some(50.0)),
+        ("limits below, shifted", affine(low(), 1.0, -80.0), Some(-30.0)),
+        ("limits below, scaled", affine(low(), 3.0, 10.0), Some(160.0)),
+        ("limits over limits", limits(low(), &[20.0, 70.0]), Some(20.0)),
+        ("limits over a shift", limits(affine(pareto(), 1.0, -40.0), &[30.0, 900.0]), Some(30.0)),
+        ("a window", window(lognormal(), 100.0, 500.0), None),
+        ("a window over low limits", window(low(), 0.0, 500.0), None),
+        ("a window over a shift", window(affine(pareto(), 1.0, -100.0), 10.0, 500.0), None),
+        (
+            "a mixture with low limits",
+            mixture(vec![(0.5, low()), (0.5, pareto())]),
+            Some(50.0),
+        ),
+        (
+            "a mixture with a negative origin",
+            mixture(vec![(0.3, sev(shifted())), (0.3, gpd(-4.0)), (0.4, low())]),
+            Some(-100.0),
+        ),
+        (
+            "a shifted mixture",
+            affine(mixture(vec![(0.5, low()), (0.5, lognormal())]), 1.0, -20.0),
+            Some(-20.0),
+        ),
+    ];
+    for (name, severity, lower) in cases {
+        let bound = severity.lower_bound();
+        assert!(bound.is_finite(), "{name}: {bound}");
+        if let Some(lower) = lower {
+            assert_eq!(bound, lower, "{name}");
+        }
+        let below = bound - 1e-9 * bound.abs().max(1.0);
+        assert_eq!(severity.cdf(below), 0.0, "{name}: from {bound}");
+        assert_eq!(severity.survival(below), 1.0, "{name}");
+        assert_eq!(severity.require_non_negative("severity").is_ok(), bound >= 0.0);
+    }
+}
+
+/// A saved document that holds a severity which can be negative under a
+/// truncation, policy limits or a scale and a shift is refused when read,
+/// by the constructors' own check: the three documents below are those of
+/// a generalised Pareto from zero under each wrapper, with the location
+/// set to -4.
+#[test]
+fn a_document_of_a_wrapper_over_a_negative_severity_is_refused() {
+    let base = || sev(Gpd::new(0.1, 10.0).unwrap());
+    let wrapped: [Dist; 3] = [
+        Truncated::new(base(), 0.0, 50.0).unwrap().into(),
+        PolicyLimits::new(base(), vec![50.0], vec![1.0])
+            .unwrap()
+            .into(),
+        Affine::new(base(), 2.0, 5.0).unwrap().into(),
+    ];
+    for (dist, name) in wrapped.iter().zip(["inner", "base", "inner"]) {
+        let text = dist.to_json().unwrap();
+        assert!(Dist::from_json(&text).is_ok(), "{text}");
+        assert!(text.contains(r#""location":0.0"#), "{text}");
+        let moved = text.replace(r#""location":0.0"#, r#""location":-4.0"#);
+        refused(Dist::from_json(&moved), name, -4.0);
+    }
+    // The generalised Pareto from -4 itself reads back.
+    let alone = Dist::from(Gpd::new(0.1, 10.0).unwrap().shifted(-4.0).unwrap());
+    let back = Dist::from_json(&alone.to_json().unwrap()).unwrap();
+    assert_eq!(back.lower_bound(), -4.0);
+}
+
+/// Under a fixed negative shift the wrapped loss may have a mean or a
+/// quantile at or below zero, and a target of either stays positive: the
+/// error is relative and the starts take logarithms of the targets.
+#[test]
+fn a_fit_under_a_negative_shift_keeps_its_targets_positive() {
+    let shift = |shift: f64| [Wrapper::Affine { scale: 1.0, shift }];
+    // exp(5 + 0.5 Z) - 200 has a mean of about -31.8.
+    let low = Affine::new(sev(Lognormal::new(MEANLOG, SDLOG).unwrap()), 1.0, -200.0).unwrap();
+    assert!(low.mean() < 0.0);
+    let targets = [
+        Target::new(Statistic::Mean, low.mean()),
+        Target::new(Statistic::StdDev, low.std_dev()),
+    ];
+    let fit = fit_targets_wrapped(Family::Lognormal, &shift(-200.0), &targets, None);
+    let error = fit.map(|_| ()).unwrap_err().to_string();
+    assert!(error.contains("the mean target must be positive"), "{error}");
+    // The 5th percentile of exp(5 + 0.5 Z) - 100 is about -34.8.
+    let y = shifted();
+    let fifth = y.quantile(0.05).unwrap();
+    assert!(fifth < 0.0);
+    let targets = [
+        Target::new(Statistic::Quantile(0.05), fifth),
+        Target::new(Statistic::Quantile(0.9), y.quantile(0.9).unwrap()),
+    ];
+    let fit = fit_targets_wrapped(Family::Lognormal, &shift(SHIFT), &targets, None);
+    let error = fit.map(|_| ()).unwrap_err().to_string();
+    assert!(error.contains("the quantile target must be positive"), "{error}");
 }
 
 #[test]

@@ -48,7 +48,8 @@ order given: a list of named lists, each with \code{kind} and that kind's
 two terms. \code{list(kind = "truncated", lower = , upper = )} is the loss
 given \verb{lower < X <= upper}, as \code{\link[=truncated_distribution]{truncated_distribution()}} (\code{upper} may
 be \code{Inf}); \code{list(kind = "affine", scale = , shift = )} is
-\code{scale * X + shift}, as \code{\link[=affine_distribution]{affine_distribution()}};
+\code{scale * X + shift}, as \code{\link[=affine_distribution]{affine_distribution()}} (the shift may be
+negative, and the mean and quantile targets stay positive under it);
 \code{list(kind = "policy_limits", limits = , weights = )} is \code{min(X, L)}
 with the limit drawn by weight, as \code{\link[=policy_limits_distribution]{policy_limits_distribution()}}.}
 }
