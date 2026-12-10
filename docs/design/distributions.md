@@ -522,7 +522,7 @@ conversion reports the error it introduces.
     the point where `S` is `1e-250`), and with `1 + j k` of about `1e-7`
     and below the result was infinite for a moment that exists (an
     expected excess of plus infinity under a mean of `1e7`). So the
-    methods return NaN where that part could be above `1e-12`,
+    methods return NaN where that part could be above about `1e-12`,
     `(1 + j k) ln(S(s) / max(1e-250 S(s), 2.2e-308)) < ln 1e12`, with `s`
     the retention or the attachment, or the median when that is above it:
     from the bulk `j k < -0.952` (the expected excess for `k` between -1
@@ -530,7 +530,10 @@ conversion reports the error it introduces.
     between -1/3 and -0.317), and more from a start up the tail (at
     `k = -0.95` the expected excess has a value up to the retention where
     `S` is `2e-68`). Of the 18,690 values the rule keeps 9,498, right to
-    `4e-13`, and refuses 9,192, of which 7,895 were right to `1e-11`. The
+    `4e-13`, and refuses 9,192, of which 7,895 were right to `1e-11`; on
+    a grid of 10,997 values with the rules in, every value that is kept
+    and is a normal number is right to `2.6e-12` (a layer with a limit,
+    the estimate of the part left out holding to a factor of 2 or 3). The
     review that found it proposed `1 + j k < 1e-3`, which leaves the rows
     above in. Under a light tail the failure is another: from a start at
     which `S` is below about `1e-270` the quadrature has too few octaves
