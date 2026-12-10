@@ -34,6 +34,8 @@ use prospicio_prob::copula::{
     Archimedean, Copula, GaussianCopula, NestedArchimedeanCopula, NestedNode, StudentTCopula,
 };
 use prospicio_prob::copula_serial::AnyCopula;
+use prospicio_prob::rvine::RVineCopula;
+use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
 use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
 };
@@ -322,8 +324,52 @@ fn provenance() -> Provenance {
 }
 
 /// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
-/// (each saved by its Cholesky factor) and a nested Archimedean copula.
+/// (each saved by its Cholesky factor), a nested Archimedean copula, a
+/// 4-dimensional C-vine with a Student t, a rotated Clayton, a Frank and an
+/// independence pair, and a 5-dimensional R-vine truncated after two trees
+/// whose first tree is neither a star nor a path (1-2, 2-3, 2-4, 4-5).
 fn copulas() -> Vec<(&'static str, AnyCopula)> {
+    let pair = |f, p, r| PairCopula::new(f, p, r).unwrap();
+    let vine = VineCopula::new(
+        VineKind::Canonical,
+        vec![1, 3, 0, 2],
+        vec![
+            vec![
+                PairCopula::student(0.5, 4.0).unwrap(),
+                pair(PairFamily::Clayton, 1.2, 180),
+                pair(PairFamily::Frank, 3.0, 0),
+            ],
+            vec![
+                PairCopula::independence(),
+                pair(PairFamily::Clayton, 0.9, 90),
+            ],
+            vec![pair(PairFamily::Frank, -2.0, 0)],
+        ],
+    )
+    .unwrap();
+    let r_vine = RVineCopula::new(
+        vec![
+            vec![2, 2, 4, 5, 5],
+            vec![3, 4, 5, 4, 0],
+            vec![4, 5, 2, 0, 0],
+            vec![5, 3, 0, 0, 0],
+            vec![1, 0, 0, 0, 0],
+        ],
+        vec![
+            vec![
+                pair(PairFamily::Gumbel, 1.6, 0),
+                PairCopula::student(0.3, 6.0).unwrap(),
+                pair(PairFamily::Clayton, 0.8, 270),
+                pair(PairFamily::Gaussian, 0.4, 0),
+            ],
+            vec![
+                pair(PairFamily::Frank, 1.9, 0),
+                pair(PairFamily::Joe, 1.4, 180),
+                PairCopula::independence(),
+            ],
+        ],
+    )
+    .unwrap();
     let r = [
         1.0, 0.45, 0.2, -0.1, 0.45, 1.0, 0.35, 0.15, 0.2, 0.35, 1.0, 0.3, -0.1, 0.15, 0.3, 1.0,
     ];
@@ -347,6 +393,8 @@ fn copulas() -> Vec<(&'static str, AnyCopula)> {
             .unwrap()
             .into(),
         ),
+        ("vine", vine.into()),
+        ("r_vine", r_vine.into()),
     ]
 }
 

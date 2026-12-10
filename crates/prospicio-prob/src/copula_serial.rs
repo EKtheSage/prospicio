@@ -1,10 +1,11 @@
 //! Saving and loading copulas: [`AnyCopula::to_json`] and
 //! [`AnyCopula::from_json`], a versioned JSON document for the Gaussian,
-//! Student t, Archimedean and nested Archimedean copulas (#1317), in the
-//! style of the severity document of [`serial`](crate::serial).
+//! Student t, Archimedean and nested Archimedean copulas (#1317) and the
+//! C-, D- and R-vine copulas (#1318), in the style of the severity document
+//! of [`serial`](crate::serial).
 //!
 //! A reader of a document does not know its family in advance, so the
-//! document is read into [`AnyCopula`], an enum over the four types. Each
+//! document is read into [`AnyCopula`], an enum over the six types. Each
 //! type also writes the same document with its own `to_json`.
 //!
 //! A nested tree is saved up to 63 levels deep, counting the nodes on the
@@ -13,7 +14,7 @@
 //! two. `to_json` refuses a deeper tree rather than write a document that
 //! `from_json` cannot read, which is why it returns a `Result` for
 //! [`AnyCopula`] and [`NestedArchimedeanCopula`] and a plain `String` for
-//! the three types without a tree.
+//! the five types without a tree (a vine is at most four levels deep).
 //!
 //! ```json
 //! {"format": "risk_rs.copula", "format_version": 1,
@@ -30,6 +31,25 @@
 //! - `nested_archimedean`: `generator` (`clayton` or `gumbel`) and `root`,
 //!   a node `{"theta", "leaves", "children"}` whose `children` are nodes
 //!   in the same form, to at most 63 levels.
+//! - `vine`, a C- or D-vine ([`VineCopula`]): `kind` (`canonical` or
+//!   `drawable`, as [`VineKind`]), `order` (the dimensions in vine order,
+//!   0-based, as [`VineCopula::new`] takes them), `trunc_level` and
+//!   `pairs`.
+//! - `r_vine`, an R-vine ([`RVineCopula`]): `matrix`, the R-vine matrix as
+//!   [`RVineCopula::matrix`] gives it and [`RVineCopula::new`] takes it (a
+//!   list of `d` rows of `d` integers, vinecopulib's convention, 1-based,
+//!   0 in the rows of the trees not kept), `trunc_level` and `pairs`.
+//!
+//! A vine's `pairs` is a list per tree of its pair copulas, each an object
+//! `{"family", "parameter", "rotation"}` with `family` as
+//! [`PairFamily::name`] and `"nu"` added for `student`; independence
+//! writes parameter 0 and rotation 0. `trunc_level` is the number of trees
+//! kept, the length of `pairs`: the reader refuses a document where the
+//! two differ. A vine has no `dim` key: its order or matrix gives it. A
+//! C- or D-vine reloads as a [`VineCopula`], never as an R-vine.
+//!
+//! A new family is a new `family` string at the same format version, not a
+//! new version: a reader that does not know it refuses it by name.
 //!
 //! The elliptical copulas save the factor and not the correlation matrix:
 //! only the factor is stored, and `L Lᵀ` followed by a new factorisation
@@ -46,7 +66,10 @@
 //! exception: in a `gaussian` or `student_t` document, `factor` and
 //! `correlation` count as given when the key is present, whatever its
 //! value, so `"correlation": null` beside a `factor` is refused as both.
-//! Vine copulas have no document yet (#1318).
+//! Integers (`dim`, a leaf, an order entry, a matrix entry, `trunc_level`)
+//! are non-negative whole numbers and a rotation fits 16 bits; anything
+//! else is an error that names the key. A Student t pair needs `nu`, and
+//! its rotation must be 0.
 
 use prospicio_core::{Error, Result, StreamRng};
 use serde_json::{Map, Value, json};
@@ -55,7 +78,9 @@ use crate::copula::{
     Archimedean, ArchimedeanCopula, Copula, GaussianCopula, NestedArchimedeanCopula, NestedNode,
     StudentTCopula,
 };
+use crate::rvine::RVineCopula;
 use crate::serial::json::{self, float, num, object, to_f64};
+use crate::vine::{PairCopula, PairFamily, VineCopula, VineKind};
 
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.copula";
@@ -68,7 +93,7 @@ const FORMAT_VERSION: u64 = 1;
 /// `2k + 1 <= 127`.
 const MAX_TREE_LEVELS: usize = 63;
 
-/// One of the four copulas with a saved document. It is a [`Copula`] that
+/// One of the six copulas with a saved document. It is a [`Copula`] that
 /// dispatches to the wrapped type.
 ///
 /// ```
@@ -86,6 +111,10 @@ pub enum AnyCopula {
     StudentT(StudentTCopula),
     Archimedean(ArchimedeanCopula),
     NestedArchimedean(NestedArchimedeanCopula),
+    /// A C- or D-vine, family `vine`.
+    Vine(VineCopula),
+    /// An R-vine, family `r_vine`.
+    RVine(RVineCopula),
 }
 
 impl From<GaussianCopula> for AnyCopula {
@@ -112,6 +141,18 @@ impl From<NestedArchimedeanCopula> for AnyCopula {
     }
 }
 
+impl From<VineCopula> for AnyCopula {
+    fn from(c: VineCopula) -> Self {
+        Self::Vine(c)
+    }
+}
+
+impl From<RVineCopula> for AnyCopula {
+    fn from(c: RVineCopula) -> Self {
+        Self::RVine(c)
+    }
+}
+
 impl Copula for AnyCopula {
     fn dim(&self) -> usize {
         match self {
@@ -119,6 +160,8 @@ impl Copula for AnyCopula {
             Self::StudentT(c) => c.dim(),
             Self::Archimedean(c) => c.dim(),
             Self::NestedArchimedean(c) => c.dim(),
+            Self::Vine(c) => c.dim(),
+            Self::RVine(c) => c.dim(),
         }
     }
 
@@ -128,6 +171,8 @@ impl Copula for AnyCopula {
             Self::StudentT(c) => c.sample(rng, u),
             Self::Archimedean(c) => c.sample(rng, u),
             Self::NestedArchimedean(c) => c.sample(rng, u),
+            Self::Vine(c) => c.sample(rng, u),
+            Self::RVine(c) => c.sample(rng, u),
         }
     }
 
@@ -137,6 +182,8 @@ impl Copula for AnyCopula {
             Self::StudentT(c) => c.cdf(u),
             Self::Archimedean(c) => c.cdf(u),
             Self::NestedArchimedean(c) => c.cdf(u),
+            Self::Vine(c) => c.cdf(u),
+            Self::RVine(c) => c.cdf(u),
         }
     }
 
@@ -166,9 +213,10 @@ impl AnyCopula {
 
     /// Reads a document written by [`to_json`](Self::to_json). Fails on
     /// malformed JSON, another format, a missing, zero or newer format
-    /// version, an unknown family or generator, both or neither of
-    /// `factor` and `correlation`, a nested tree more than 63 levels deep,
-    /// or parameters the copula's constructor refuses.
+    /// version, an unknown family, generator, vine kind or pair family,
+    /// both or neither of `factor` and `correlation`, a nested tree more
+    /// than 63 levels deep, a vine whose `trunc_level` is not the number of
+    /// its trees, or parameters the copula's constructor refuses.
     ///
     /// ```
     /// use prospicio_prob::copula_serial::AnyCopula;
@@ -209,7 +257,13 @@ macro_rules! own_to_json {
     )*};
 }
 
-own_to_json!(GaussianCopula, StudentTCopula, ArchimedeanCopula);
+own_to_json!(
+    GaussianCopula,
+    StudentTCopula,
+    ArchimedeanCopula,
+    VineCopula,
+    RVineCopula
+);
 
 impl NestedArchimedeanCopula {
     /// The copula as a JSON document, as [`AnyCopula::to_json`] writes it;
@@ -271,8 +325,152 @@ fn body(c: &AnyCopula) -> Map<String, Value> {
             put("generator", json!(x.family().name()));
             put("root", node_body(x.root()));
         }
+        AnyCopula::Vine(x) => {
+            put("family", json!("vine"));
+            put("kind", json!(kind_name(x.kind())));
+            put("order", json!(x.order()));
+            put("trunc_level", json!(x.pairs().len()));
+            put("pairs", pairs_body(x.pairs()));
+        }
+        AnyCopula::RVine(x) => {
+            put("family", json!("r_vine"));
+            put("matrix", json!(x.matrix()));
+            put("trunc_level", json!(x.trunc_level()));
+            put("pairs", pairs_body(x.pairs()));
+        }
     }
     m
+}
+
+fn kind_name(k: VineKind) -> &'static str {
+    match k {
+        VineKind::Canonical => "canonical",
+        VineKind::Drawable => "drawable",
+    }
+}
+
+fn pairs_body(pairs: &[Vec<PairCopula>]) -> Value {
+    Value::Array(
+        pairs
+            .iter()
+            .map(|tree| Value::Array(tree.iter().map(pair_body).collect()))
+            .collect(),
+    )
+}
+
+fn pair_body(p: &PairCopula) -> Value {
+    let mut m = Map::new();
+    m.insert("family".into(), json!(p.family().name()));
+    m.insert("parameter".into(), num(p.parameter()));
+    m.insert("rotation".into(), json!(p.rotation()));
+    if let Some(nu) = p.nu() {
+        m.insert("nu".into(), num(nu));
+    }
+    Value::Object(m)
+}
+
+/// `v` as a non-negative integer that fits `usize`; `key` names it in the
+/// error.
+fn index(v: &Value, key: &str) -> Result<usize> {
+    v.as_u64()
+        .and_then(|i| usize::try_from(i).ok())
+        .ok_or_else(|| Error::Data(format!("{key} must be a non-negative integer")))
+}
+
+/// The list under `key`, which must be present.
+fn list<'a>(m: &'a Map<String, Value>, key: &str) -> Result<&'a [Value]> {
+    m.get(key)
+        .ok_or_else(|| Error::Data(format!("{key} is missing")))?
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| Error::Data(format!("{key} must be a list")))
+}
+
+/// A list of non-negative integers under `key`.
+fn indices(m: &Map<String, Value>, key: &str) -> Result<Vec<usize>> {
+    list(m, key)?.iter().map(|v| index(v, key)).collect()
+}
+
+fn pair_from(v: &Value) -> Result<PairCopula> {
+    let m = object(v, "pair copula")?;
+    let name = m
+        .get("family")
+        .ok_or_else(|| Error::Data("a pair copula's family is missing".into()))?
+        .as_str()
+        .ok_or_else(|| Error::Data("a pair copula's family must be a name".into()))?;
+    let family = PairFamily::from_name(name)
+        .ok_or_else(|| Error::Data(format!("unknown pair family {name:?}")))?;
+    let parameter = float(m, "parameter")?;
+    let rotation = m
+        .get("rotation")
+        .ok_or_else(|| Error::Data("rotation is missing".into()))?
+        .as_u64()
+        .and_then(|r| u16::try_from(r).ok())
+        .ok_or_else(|| Error::Data("rotation must be a non-negative integer".into()))?;
+    if family == PairFamily::Student {
+        if rotation != 0 {
+            return Err(Error::Data(format!(
+                "rotation {rotation} for a student pair, which has no rotation"
+            )));
+        }
+        PairCopula::student(parameter, float(m, "nu")?)
+    } else {
+        PairCopula::new(family, parameter, rotation)
+    }
+}
+
+/// The vine's pair copulas, checked against `trunc_level`.
+fn vine_pairs(m: &Map<String, Value>) -> Result<Vec<Vec<PairCopula>>> {
+    let trunc = index(
+        m.get("trunc_level")
+            .ok_or_else(|| Error::Data("trunc_level is missing".into()))?,
+        "trunc_level",
+    )?;
+    let pairs = list(m, "pairs")?
+        .iter()
+        .map(|tree| {
+            tree.as_array()
+                .ok_or_else(|| Error::Data("each tree of pairs must be a list".into()))?
+                .iter()
+                .map(pair_from)
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if pairs.len() != trunc {
+        return Err(Error::Data(format!(
+            "trunc_level {trunc} but pairs holds {} trees",
+            pairs.len()
+        )));
+    }
+    Ok(pairs)
+}
+
+fn vine_from(m: &Map<String, Value>) -> Result<VineCopula> {
+    let kind = match m.get("kind").and_then(Value::as_str) {
+        Some("canonical") => VineKind::Canonical,
+        Some("drawable") => VineKind::Drawable,
+        Some(other) => {
+            return Err(Error::Data(format!(
+                "unknown kind {other:?}: canonical or drawable"
+            )));
+        }
+        None => return Err(Error::Data("kind is missing".into())),
+    };
+    VineCopula::new(kind, indices(m, "order")?, vine_pairs(m)?)
+}
+
+fn r_vine_from(m: &Map<String, Value>) -> Result<RVineCopula> {
+    let matrix = list(m, "matrix")?
+        .iter()
+        .map(|row| {
+            row.as_array()
+                .ok_or_else(|| Error::Data("each row of matrix must be a list".into()))?
+                .iter()
+                .map(|v| index(v, "matrix"))
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Result<Vec<_>>>()?;
+    RVineCopula::new(matrix, vine_pairs(m)?)
 }
 
 fn node_body(n: &NestedNode) -> Value {
@@ -394,6 +592,8 @@ fn from_body(m: &Map<String, Value>) -> Result<AnyCopula> {
                 node_from(root)?,
             )?)
         }
+        "vine" => AnyCopula::Vine(vine_from(m)?),
+        "r_vine" => AnyCopula::RVine(r_vine_from(m)?),
         other => {
             return Err(Error::Data(format!("unknown family {other:?}")));
         }
@@ -475,7 +675,272 @@ mod tests {
         ] {
             v.push(ArchimedeanCopula::new(family, theta, 3).unwrap().into());
         }
+        v.extend(vines());
         v
+    }
+
+    fn pair(f: PairFamily, p: f64, r: u16) -> PairCopula {
+        PairCopula::new(f, p, r).unwrap()
+    }
+
+    /// Every pair family with every rotation it takes.
+    fn every_pair() -> Vec<PairCopula> {
+        let mut v = vec![
+            PairCopula::independence(),
+            pair(PairFamily::Gaussian, -0.35, 0),
+            pair(PairFamily::Frank, -4.1, 0),
+            pair(PairFamily::Frank, 2.7, 0),
+            PairCopula::student(0.45, 3.5).unwrap(),
+        ];
+        for (f, p) in [
+            (PairFamily::Clayton, 1.3),
+            (PairFamily::Gumbel, 1.8),
+            (PairFamily::Joe, 2.2),
+        ] {
+            for r in [0, 90, 180, 270] {
+                v.push(pair(f, p, r));
+            }
+        }
+        v
+    }
+
+    /// The 5-dimensional R-vine of the frozen file: tree 0 is 1-2, 2-3,
+    /// 2-4, 4-5 (neither a star nor a path), tree 1 is 1-3 | 2, 3-4 | 2,
+    /// 2-5 | 4, then 1-4 | 2 3 and 3-5 | 2 4, and 1-5 | 2 3 4.
+    fn r_vine_matrix() -> Vec<Vec<usize>> {
+        vec![
+            vec![2, 2, 4, 5, 5],
+            vec![3, 4, 5, 4, 0],
+            vec![4, 5, 2, 0, 0],
+            vec![5, 3, 0, 0, 0],
+            vec![1, 0, 0, 0, 0],
+        ]
+    }
+
+    fn r_vine(trees: usize) -> RVineCopula {
+        let t = PairCopula::student(0.3, 6.0).unwrap();
+        let all = vec![
+            vec![
+                pair(PairFamily::Gumbel, 1.6, 0),
+                t,
+                pair(PairFamily::Clayton, 0.8, 270),
+                pair(PairFamily::Gaussian, 0.4, 0),
+            ],
+            vec![
+                pair(PairFamily::Frank, 1.9, 0),
+                pair(PairFamily::Joe, 1.4, 180),
+                PairCopula::independence(),
+            ],
+            vec![
+                pair(PairFamily::Gaussian, -0.2, 0),
+                pair(PairFamily::Clayton, 0.5, 90),
+            ],
+            vec![pair(PairFamily::Frank, -1.1, 0)],
+        ];
+        RVineCopula::new(r_vine_matrix(), all[..trees].to_vec()).unwrap()
+    }
+
+    fn c_or_d_vine(kind: VineKind, trees: usize) -> VineCopula {
+        let all = vec![
+            vec![
+                PairCopula::student(0.5, 4.0).unwrap(),
+                pair(PairFamily::Clayton, 1.2, 180),
+                pair(PairFamily::Frank, 3.0, 0),
+            ],
+            vec![
+                pair(PairFamily::Gumbel, 1.5, 90),
+                PairCopula::independence(),
+            ],
+            vec![pair(PairFamily::Gaussian, 0.25, 0)],
+        ];
+        VineCopula::new(kind, vec![2, 0, 3, 1], all[..trees].to_vec()).unwrap()
+    }
+
+    /// Full and truncated C-, D- and R-vines.
+    fn vines() -> Vec<AnyCopula> {
+        let mut v: Vec<AnyCopula> = Vec::new();
+        for kind in [VineKind::Canonical, VineKind::Drawable] {
+            for trees in [3, 1] {
+                v.push(c_or_d_vine(kind, trees).into());
+            }
+        }
+        for trees in [4, 2] {
+            v.push(r_vine(trees).into());
+        }
+        v
+    }
+
+    #[test]
+    fn every_pair_family_and_rotation_round_trips() {
+        for p in every_pair() {
+            for kind in [VineKind::Canonical, VineKind::Drawable] {
+                let v = VineCopula::new(kind, vec![1, 0], vec![vec![p]]).unwrap();
+                let text = v.to_json();
+                let back = AnyCopula::from_json(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+                assert_eq!(back, v.clone().into(), "{text}");
+                assert_eq!(back.to_json().unwrap(), text);
+                assert_eq!(draws(&back), draws(&v), "{text}");
+            }
+            let r = RVineCopula::new(vec![vec![2, 2], vec![1, 0]], vec![vec![p]]).unwrap();
+            let back = AnyCopula::from_json(&r.to_json()).unwrap();
+            assert_eq!(back, r.clone().into());
+            assert_eq!(draws(&back), draws(&r));
+        }
+    }
+
+    #[test]
+    fn a_vine_document_has_its_keys() {
+        let v = c_or_d_vine(VineKind::Drawable, 2);
+        let doc: Value = serde_json::from_str(&v.to_json()).unwrap();
+        assert_eq!(doc["family"], "vine");
+        assert_eq!(doc["kind"], "drawable");
+        assert_eq!(doc["order"], json!([2, 0, 3, 1]));
+        assert_eq!(doc["trunc_level"], 2);
+        assert!(doc.get("dim").is_none());
+        assert_eq!(
+            doc["pairs"][0][0],
+            json!({"family": "student", "parameter": 0.5, "rotation": 0, "nu": 4.0})
+        );
+        assert_eq!(
+            doc["pairs"][1][1],
+            json!({"family": "independence", "parameter": 0.0, "rotation": 0})
+        );
+        let doc: Value = serde_json::from_str(&r_vine(2).to_json()).unwrap();
+        assert_eq!(doc["family"], "r_vine");
+        assert_eq!(doc["trunc_level"], 2);
+        // The rows of the trees not kept are 0 but for the antidiagonal.
+        assert_eq!(
+            doc["matrix"],
+            json!([
+                [2, 2, 4, 5, 5],
+                [3, 4, 5, 4, 0],
+                [0, 0, 2, 0, 0],
+                [0, 3, 0, 0, 0],
+                [1, 0, 0, 0, 0]
+            ])
+        );
+    }
+
+    #[test]
+    fn an_r_vine_is_rebuilt_from_its_own_matrix() {
+        // The reader relies on it: `new(matrix(), pairs())` is the vine.
+        for trees in [4, 2, 0] {
+            let v = r_vine(trees);
+            assert_eq!(RVineCopula::new(v.matrix(), v.pairs().to_vec()).unwrap(), v);
+        }
+        // Tree 0 has a node of degree 3, so it is neither a C- nor a D-vine.
+        let v = r_vine(2);
+        let mut degree = [0; 5];
+        for j in 0..4 {
+            let (a, b, _) = v.edge(0, j);
+            degree[a] += 1;
+            degree[b] += 1;
+        }
+        assert_eq!(degree.iter().max(), Some(&3));
+        assert!(degree.iter().filter(|&&k| k == 1).count() > 1);
+    }
+
+    /// The R-vine document of `r_vine(2)` with `pairs`, `matrix` or
+    /// `trunc_level` replaced.
+    fn r_vine_doc(change: impl FnOnce(&mut Map<String, Value>)) -> String {
+        let mut doc: Value = serde_json::from_str(&r_vine(2).to_json()).unwrap();
+        change(doc.as_object_mut().unwrap());
+        doc.to_string()
+    }
+
+    fn vine_doc(change: impl FnOnce(&mut Map<String, Value>)) -> String {
+        let mut doc: Value =
+            serde_json::from_str(&c_or_d_vine(VineKind::Canonical, 2).to_json()).unwrap();
+        change(doc.as_object_mut().unwrap());
+        doc.to_string()
+    }
+
+    #[test]
+    fn a_bad_vine_document_is_refused_by_name() {
+        let refused = |text: String, part: &str| {
+            let e = AnyCopula::from_json(&text).unwrap_err().to_string();
+            assert!(e.contains(part), "{text}: {e} does not name {part}");
+        };
+        assert!(AnyCopula::from_json(&vine_doc(|_| {})).is_ok());
+        assert!(AnyCopula::from_json(&r_vine_doc(|_| {})).is_ok());
+        // A trunc_level that is not the number of trees, or none.
+        refused(
+            vine_doc(|m| _ = m.insert("trunc_level".into(), json!(3))),
+            "trunc_level",
+        );
+        refused(
+            r_vine_doc(|m| _ = m.insert("trunc_level".into(), json!(1))),
+            "trunc_level",
+        );
+        refused(vine_doc(|m| _ = m.remove("trunc_level")), "trunc_level");
+        // A Student t pair without nu, or rotated.
+        refused(
+            vine_doc(|m| _ = m["pairs"][0][0].as_object_mut().unwrap().remove("nu")),
+            "nu",
+        );
+        refused(
+            vine_doc(|m| m["pairs"][0][0]["rotation"] = json!(180)),
+            "rotation",
+        );
+        // A rotation of 90 on a Gaussian pair; a rotation that is not an
+        // integer or does not fit.
+        let gaussian = json!({"family": "gaussian", "parameter": 0.4, "rotation": 90});
+        refused(r_vine_doc(|m| m["pairs"][0][3] = gaussian), "rotation");
+        for bad in [json!(-90), json!(90.5), json!(65626), json!("90")] {
+            refused(vine_doc(|m| m["pairs"][0][1]["rotation"] = bad), "rotation");
+        }
+        // A parameter or a pair family that is missing or unknown.
+        refused(
+            vine_doc(|m| {
+                _ = m["pairs"][0][2]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("parameter")
+            }),
+            "parameter",
+        );
+        refused(
+            vine_doc(|m| m["pairs"][0][2]["family"] = json!("plackett")),
+            "plackett",
+        );
+        refused(
+            vine_doc(|m| m["pairs"][0][2]["parameter"] = json!(0)),
+            "parameter",
+        );
+        // An order that is not a permutation; a negative or fractional
+        // entry.
+        refused(vine_doc(|m| m["order"] = json!([0, 1, 1, 3])), "order");
+        refused(vine_doc(|m| m["order"] = json!([2, 0, 3])), "order");
+        refused(vine_doc(|m| m["order"] = json!([2, 0, 3, -1])), "order");
+        refused(vine_doc(|m| m["order"] = json!([2, 0, 3, 1.5])), "order");
+        // An unknown or missing kind, the C- and D-vine spelled as Python
+        // spells them.
+        for bad in [json!("c"), json!("regular"), json!(1)] {
+            refused(vine_doc(|m| m["kind"] = bad), "kind");
+        }
+        refused(vine_doc(|m| _ = m.remove("kind")), "kind");
+        // A matrix that breaks the proximity condition (the full vine's,
+        // with 1-4 | 2 3 swapped for 1-5 | 2 3 in tree 2), and one with a
+        // negative or fractional entry.
+        let mut full: Value = serde_json::from_str(&r_vine(4).to_json()).unwrap();
+        full["matrix"] = json!([
+            [2, 2, 4, 5, 5],
+            [3, 4, 5, 4, 0],
+            [5, 5, 2, 0, 0],
+            [4, 3, 0, 0, 0],
+            [1, 0, 0, 0, 0]
+        ]);
+        refused(full.to_string(), "proximity");
+        refused(r_vine_doc(|m| m["matrix"][0][0] = json!(-2)), "matrix");
+        refused(r_vine_doc(|m| m["matrix"][0][0] = json!(2.5)), "matrix");
+        refused(
+            r_vine_doc(|m| m["matrix"] = json!([[2, 2], [1, 0]])),
+            "tree",
+        );
+        refused(r_vine_doc(|m| _ = m.remove("matrix")), "matrix");
+        refused(r_vine_doc(|m| m["pairs"] = json!({})), "pairs");
+        refused(r_vine_doc(|m| m["pairs"][1] = json!(3)), "tree");
+        refused(r_vine_doc(|m| m["pairs"][1][0] = json!(3)), "pair copula");
     }
 
     #[test]
@@ -509,6 +974,10 @@ mod tests {
         assert_eq!(a.to_json(), AnyCopula::from(a).to_json().unwrap());
         let n = tree();
         assert_eq!(n.to_json().unwrap(), AnyCopula::from(n).to_json().unwrap());
+        let v = c_or_d_vine(VineKind::Canonical, 3);
+        assert_eq!(v.to_json(), AnyCopula::from(v).to_json().unwrap());
+        let r = r_vine(2);
+        assert_eq!(r.to_json(), AnyCopula::from(r).to_json().unwrap());
     }
 
     /// A Gumbel tree `levels` nodes deep: each node holds one leaf and one
@@ -533,6 +1002,8 @@ mod tests {
                 AnyCopula::StudentT(x) => x,
                 AnyCopula::Archimedean(x) => x,
                 AnyCopula::NestedArchimedean(x) => x,
+                AnyCopula::Vine(x) => x,
+                AnyCopula::RVine(x) => x,
             };
             assert_eq!(inner.document(), Some(text));
         }
@@ -739,7 +1210,10 @@ mod tests {
             r#"{{"format": "risk_rs.copula", "format_version": 2, {arch}}}"#
         ));
         bad(&format!(r#"{{"format": "risk_rs.copula", {arch}}}"#));
+        bad(&doc(r#""family": "r_vine_copula", "dim": 2"#));
+        // A vine family without its keys.
         bad(&doc(r#""family": "vine", "dim": 2"#));
+        bad(&doc(r#""family": "r_vine", "dim": 2"#));
         bad(&doc(
             r#""family": "archimedean", "generator": "ali_mikhail_haq", "theta": 2, "dim": 2"#,
         ));
@@ -805,6 +1279,8 @@ mod tests {
                 AnyCopula::StudentT(x) => (x.dim(), draws(x)),
                 AnyCopula::Archimedean(x) => (x.dim(), draws(x)),
                 AnyCopula::NestedArchimedean(x) => (x.dim(), draws(x)),
+                AnyCopula::Vine(x) => (x.dim(), draws(x)),
+                AnyCopula::RVine(x) => (x.dim(), draws(x)),
             };
             assert_eq!(c.dim(), dim);
             assert_eq!(draws(&c), direct);
@@ -814,6 +1290,8 @@ mod tests {
                 AnyCopula::StudentT(x) => x.cdf(&half),
                 AnyCopula::Archimedean(x) => x.cdf(&half),
                 AnyCopula::NestedArchimedean(x) => x.cdf(&half),
+                AnyCopula::Vine(x) => x.cdf(&half),
+                AnyCopula::RVine(x) => x.cdf(&half),
             };
             assert_eq!(
                 c.cdf(&half).ok().map(f64::to_bits),
