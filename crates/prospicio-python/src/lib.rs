@@ -311,4 +311,22 @@ mod prospicio_native {
     };
     #[pymodule_export]
     use super::target_fit::{PyTargetFit, fit_targets};
+
+    /// Registers the build this module was compiled from (`build.rs`,
+    /// #1323), so that every provenance record made in the process carries
+    /// it. A release build, or one without git, has none. The private
+    /// attribute `_build` holds the compiled id (empty when none), so a test
+    /// can check that the records carry it.
+    #[pymodule_init]
+    fn init(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> {
+        use pyo3::types::PyModuleMethods;
+        let id = env!("PROSPICIO_BUILD");
+        m.add("_build", id)?;
+        if !id.is_empty() {
+            // The id is the same on every load of this library, so a second
+            // registration is `Ok`.
+            prospicio_prob::provenance::set_build(id).map_err(super::to_py)?;
+        }
+        Ok(())
+    }
 }

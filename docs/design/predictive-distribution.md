@@ -18,8 +18,8 @@ Status: **Core implemented** (draws only) · v0.1 · Depends on: `distributions.
   `Distribution` and `Empirical` impls (`mean`, `quantile`, `var`, `tvar`, …)
   describe the total and go through `risk::*`;
 - `Provenance` with `model`, `parameters`, `seed`, `stream_scheme`,
-  `samplers`, `versions` (starting with `prospicio-prob`) and
-  `input_hash`, and the checks `shares_streams` (seed and scheme) and
+  `samplers`, `versions` (starting with `prospicio-prob`), `input_hash`
+  and `build`, and the checks `shares_streams` (seed and scheme) and
   `replays_same_draws` (seed, scheme and samplers);
 - `prospicio_prob::portfolio`: `join(parts, dim, Pairing)` puts distributions of
   different models side by side under a new leading dimension (the union
@@ -184,6 +184,7 @@ origin in a reserve distribution and an origin in a triangle compare equal.
 | `samplers` | `[("gamma", "marsaglia-tsang/2026-10")]`, or none when not recorded |
 | `versions` | crate version of `prospicio-prob` and the model's crate |
 | `input_hash` | hash of the canonical input bytes (Arrow IPC of the triangle) |
+| `build` | `"git:"` and the commit a Python or R library was built from, or none |
 
 `stream_scheme` names the rule in `rng.md` that maps simulations to
 streams; `samplers` names the samplers that turned the streams' uniforms
@@ -233,6 +234,66 @@ the random number seed is a character string (a double is exact only
 below 2^53) and `parameters`, `samplers` and `versions` are data frames
 with character columns `name` and `value`, one row per pair: a named list
 reached only the first of two parameters of the same name with `[[name]]`.
+
+**The build** (#1323). Every crate carries the one workspace version, so
+`versions` cannot tell two builds from different commits between releases
+apart. `build` names the build of the library that made the record when
+the release number does not: `git:` and the 40 hex digits of the commit
+it was built from, `None` for a release build, a build without git, or a
+record from before the field. Decisions:
+
+1. *Beside `versions`, not an entry in it*, and left out of `==`,
+   `shares_streams` and `replays_same_draws`: a rebuild of one release
+   makes the same draws (the stream scheme and the samplers version
+   those), so records of one result from two builds stay equal.
+   `Provenance`'s `PartialEq` is written by hand for that. The limit:
+   Python's dict and R's list carry `build` as a key, so they differ
+   between builds.
+2. *A process-wide setting*: `provenance::set_build(id)` (a `OnceLock`;
+   the first call sets it, the same id again is `Ok`, another id is
+   `Error::Data`) and `provenance::build()`. `Provenance::new` copies it
+   into the record. Nothing in the Rust crates calls `set_build`, so a
+   Rust program records no build unless it sets one, and every Rust test
+   and frozen file has none.
+3. *Computed by the binding crates' build scripts*, not by one in
+   `prospicio-core` or `prospicio-prob`: a script there reruns on every
+   commit and rebuilds nearly the whole workspace, one in the binding
+   crates rebuilds only the binding. `crates/prospicio-python/build.rs` and
+   `crates/prospicio-r/build.rs` include the same `build_identity.rs` (one
+   copy in each crate, since the R package's source tarball copies only
+   `prospicio-r` and its dependencies; a validation test checks the copies
+   match and tests the rules) and set `PROSPICIO_BUILD` for the crate's
+   compilation; the Python module's init and R's `.onLoad` register it.
+   The rules, in order, never failing the build: the environment variable
+   `PROSPICIO_BUILD` when set (empty means none); none when git is missing
+   or fails, or when `git rev-parse --show-toplevel` is not the workspace
+   root (a tarball's copy unpacked inside another repository must not take
+   that repository's commit); none when `v<version>` is among
+   `git tag --points-at HEAD` (a release build is named by its release
+   number alone, so `release.yml` needs no change); otherwise
+   `git:<HEAD>`. The script reruns when `PROSPICIO_BUILD` changes or HEAD
+   moves: on git's HEAD file, HEAD's reflog `logs/HEAD` (appended to on
+   every commit, so it covers a branch whose ref is packed), the branch's
+   ref file, `packed-refs` and a reftable repository's
+   `reftable/tables.list`, those that exist (the paths asked of git, since
+   in a worktree `.git` is a file). The one case left is a packed branch
+   ref without a reflog: its next commit changes no watched file, and the
+   build keeps the old commit until a watched file or `PROSPICIO_BUILD`
+   changes. It names the
+   commit the build started from: uncommitted changes are not marked, as
+   such a mark would go stale without a rerun.
+4. *JSON*: `"build"` beside `versions`, written only when known, so a
+   record without one writes the text it wrote before; read as none when
+   missing or `null`. As for `samplers`, no format version changes: not
+   the predictive document's, the IPC metadata's or `risk_rs.provenance`'s.
+5. *Breaking for Rust*: `Provenance` has public fields and is not
+   `#[non_exhaustive]`, so a struct literal needs `build`. Model artifacts
+   (`prospicio_models::artifact::provenance`) are unchanged.
+
+Python's `provenance()` dict gains `"build"` (a string or `None`), R's
+list gains `build` (a string or `NULL`). `prospicio.__version__` is
+`importlib.metadata.version("prospicio")`, the version pip installed; R
+has `packageVersion("prospicio")`.
 
 ## Memory
 

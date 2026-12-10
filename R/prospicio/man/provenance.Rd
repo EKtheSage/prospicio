@@ -13,7 +13,7 @@ provenance(dist, ...)
 }
 \value{
 A list with \code{model}, \code{parameters}, \code{seed}, \code{stream_scheme},
-\code{samplers}, \code{versions} and \code{input_hash}.
+\code{samplers}, \code{versions}, \code{input_hash} and \code{build}.
 }
 \description{
 The record tells two results apart: the same model, parameters, random
@@ -38,6 +38,13 @@ seed, stream scheme and samplers. \code{samplers} is \code{NULL} when not
 recorded: a result without draws, one computed from draws made
 elsewhere, or one made by a build from before samplers were recorded
 (2026-10-08).
+
+\code{versions} holds release numbers; \code{build} names the build of the library
+that made the record when the release number does not: \code{"git:"} and the
+40 hex digits of the commit it was built from (uncommitted changes are
+not marked), or \code{NULL} for a release build, a build without git, or a
+record from before the field. Two records that differ only in \code{build}
+describe the same result, but their lists differ.
 }
 \examples{
 pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))

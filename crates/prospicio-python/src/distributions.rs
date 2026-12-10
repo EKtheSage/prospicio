@@ -491,8 +491,8 @@ pub(crate) fn from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
 /// A provenance record read from a document written by
 /// ``PredictiveDistribution.provenance_to_json``, as the dict
 /// ``PredictiveDistribution.provenance`` returns: ``model``,
-/// ``parameters``, ``seed``, ``stream_scheme``, ``samplers``, ``versions``
-/// and ``input_hash``. The random number seed is an int, exact for every
+/// ``parameters``, ``seed``, ``stream_scheme``, ``samplers``, ``versions``,
+/// ``input_hash`` and ``build``. The random number seed is an int, exact for every
 /// 64-bit value; ``parameters``, ``samplers`` and ``versions`` are lists of
 /// ``(name, value)`` pairs, so two parameters of the same name are both
 /// kept. A missing or ``null`` optional key reads as ``None``.
@@ -540,6 +540,7 @@ fn provenance_dict<'py>(py: Python<'py>, p: &Provenance) -> PyResult<Bound<'py, 
     d.set_item("samplers", p.samplers.clone())?;
     d.set_item("versions", p.versions.clone())?;
     d.set_item("input_hash", p.input_hash.clone())?;
+    d.set_item("build", p.build.clone())?;
     Ok(d)
 }
 
@@ -2509,7 +2510,7 @@ impl PyPredictiveDistribution {
     }
 
     /// Where this result came from: model, parameters, seed, stream scheme,
-    /// samplers, crate versions and input hash.
+    /// samplers, crate versions, input hash and build.
     ///
     /// ``stream_scheme`` names how simulations map to random-number
     /// streams; ``samplers`` lists ``(family, sampler id)`` pairs, e.g.
@@ -2521,6 +2522,14 @@ impl PyPredictiveDistribution {
     /// ``samplers`` is ``None`` when not recorded: a result without draws,
     /// one computed from draws made elsewhere, or one made by a build from
     /// before samplers were recorded (2026-10-08).
+    ///
+    /// ``versions`` holds release numbers; ``build`` names the build of the
+    /// library that made the record when the release number does not:
+    /// ``"git:"`` and the 40 hex digits of the commit it was built from
+    /// (uncommitted changes are not marked), or ``None`` for a release
+    /// build, a build without git, or a record from before the key. Two
+    /// records that differ only in ``build`` describe the same result, but
+    /// their dicts differ.
     ///
     /// Returns
     /// -------

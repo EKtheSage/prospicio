@@ -310,6 +310,32 @@ mod tests {
         assert_same(&pd, &back);
     }
 
+    /// The build rides in the provenance metadata, and only when known
+    /// (#1323).
+    #[test]
+    fn ipc_round_trips_the_build() {
+        for build in [None, Some(format!("git:{}", "a".repeat(40)))] {
+            let base = sample();
+            let mut p = base.provenance().clone();
+            p.build = build.clone();
+            let pd = PredictiveDistribution::from_draws(
+                base.dims().to_vec(),
+                base.components().to_vec(),
+                base.draw_matrix().to_vec(),
+                p,
+            )
+            .unwrap();
+            let batch = pd.to_record_batch().unwrap();
+            let prov: Value =
+                serde_json::from_str(&batch.schema().metadata()[PROVENANCE_KEY]).unwrap();
+            assert_eq!(prov.get("build").is_some(), build.is_some());
+            let mut buf = Vec::new();
+            pd.write_ipc(&mut buf).unwrap();
+            let back = PredictiveDistribution::read_ipc(Cursor::new(buf)).unwrap();
+            assert_eq!(back.provenance().build, build);
+        }
+    }
+
     #[test]
     fn record_batch_layout() {
         let batch = sample().to_record_batch().unwrap();

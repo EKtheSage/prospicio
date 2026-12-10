@@ -887,9 +887,16 @@ draw_matrix <- S7::new_generic("draw_matrix", "dist", function(dist, ...) S7::S7
 #' elsewhere, or one made by a build from before samplers were recorded
 #' (2026-10-08).
 #'
+#' `versions` holds release numbers; `build` names the build of the library
+#' that made the record when the release number does not: `"git:"` and the
+#' 40 hex digits of the commit it was built from (uncommitted changes are
+#' not marked), or `NULL` for a release build, a build without git, or a
+#' record from before the field. Two records that differ only in `build`
+#' describe the same result, but their lists differ.
+#'
 #' @inheritParams marginal
 #' @returns A list with `model`, `parameters`, `seed`, `stream_scheme`,
-#'   `samplers`, `versions` and `input_hash`.
+#'   `samplers`, `versions`, `input_hash` and `build`.
 #' @seealso [provenance_to_json()] to save the record apart from the draws.
 #' @export
 #' @examples
@@ -907,8 +914,8 @@ provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_d
 #' own document nests, with the random number seed as a decimal string.
 #' `provenance_from_json()` reads it back as the list [provenance()]
 #' returns. A missing or `null` optional key reads as [provenance()] gives
-#' it: `NULL` for `seed` and `samplers`, `NA` for `stream_scheme` and
-#' `input_hash`.
+#' it: `NULL` for `seed`, `samplers` and `build`, `NA` for `stream_scheme`
+#' and `input_hash`.
 #'
 #' @param dist A [predictive_distribution].
 #' @param text A document written by `provenance_to_json()`.
@@ -943,7 +950,8 @@ provenance_record <- function(raw) {
   }
   list(model = raw$model, parameters = pairs(raw$parameters), seed = raw$seed,
        stream_scheme = raw$stream_scheme, samplers = pairs(raw$samplers),
-       versions = pairs(raw$versions), input_hash = raw$input_hash)
+       versions = pairs(raw$versions), input_hash = raw$input_hash,
+       build = raw$build)
 }
 
 S7::method(marginal, predictive_distribution) <- function(dist, key, ...) {

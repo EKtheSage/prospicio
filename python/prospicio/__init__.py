@@ -5,6 +5,8 @@ User-facing namespaces follow docs/architecture.md: ``distributions``,
 ``credibility``, ``reserving``, ``risk`` and ``esg`` so far.
 """
 
+import importlib.metadata
+
 from . import (
     aggregate,
     boosting,
@@ -18,6 +20,10 @@ from . import (
     risk,
 )
 from .reserving import NotSupportedError
+
+#: The installed package's version, from its metadata: what pip installed.
+#: Provenance records name the build within a version (``build``).
+__version__ = importlib.metadata.version("prospicio")
 
 __all__ = ["NotSupportedError", "aggregate", "boosting", "credibility", "distributions", "esg", "models",
            "pricing", "reinsurance", "reserving", "risk"]
