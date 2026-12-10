@@ -24,9 +24,9 @@ use crate::dist::{Dist, SeverityDist};
 use crate::evt::Gpd;
 use crate::sampled::Empirical;
 use crate::{
-    Affine, Beta, Burr, Exponential, Gamma, Grid, InverseGamma, InverseGaussian, Kumaraswamy,
-    LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto, PolicyLimits,
-    Sampled, SizeOfLoss, Truncated, Truncation, Tweedie, Weibull,
+    Affine, Beta, Burr, Exponential, Gamma, Grid, InverseGamma, InverseGaussian, Kappa,
+    Kumaraswamy, LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto,
+    PolicyLimits, Sampled, SizeOfLoss, Truncated, Truncation, Tweedie, Weibull,
 };
 
 /// Value of the `format` field.
@@ -159,6 +159,12 @@ fn body(d: &Dist) -> Result<Map<String, Value>> {
             put("b", num(x.b()));
             put("scale", num(x.scale()));
         }
+        Dist::Kappa(x) => {
+            put("xi", num(x.xi()));
+            put("alpha", num(x.alpha()));
+            put("k", num(x.k()));
+            put("h", num(x.h()));
+        }
         Dist::Truncated(x) => {
             put("lower", num(x.lower()));
             put("upper", num(x.upper()));
@@ -212,6 +218,20 @@ fn body(d: &Dist) -> Result<Map<String, Value>> {
     Ok(m)
 }
 
+/// `d` as the severity that `role` names (a mixture component, the inner
+/// distribution of a wrapper), or the reason it is not one: sampled draws,
+/// or a kappa distribution whose support has no lower end.
+fn severity(d: Dist, role: &str) -> Result<SeverityDist> {
+    SeverityDist::try_from(d).map_err(|d| {
+        Error::Data(match d {
+            Dist::Kappa(_) => {
+                format!("{role} cannot be a kappa distribution without a lower end")
+            }
+            _ => format!("{role} cannot be sampled draws"),
+        })
+    })
+}
+
 fn from_body(m: &Map<String, Value>) -> Result<Dist> {
     let family = m
         .get("family")
@@ -261,13 +281,13 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
         "burr" => Burr::new(f("alpha")?, f("gamma")?, f("scale")?)?.into(),
         "beta" => Beta::new(f("a")?, f("b")?, f("scale")?)?.into(),
         "kumaraswamy" => Kumaraswamy::new(f("a")?, f("b")?, f("scale")?)?.into(),
+        "kappa" => Kappa::new(f("xi")?, f("alpha")?, f("k")?, f("h")?)?.into(),
         "truncated" => {
             let inner = m
                 .get("inner")
                 .ok_or_else(|| Error::Data("inner is missing".into()))?;
             let d = from_body(object(inner, "inner distribution")?)?;
-            let s = SeverityDist::try_from(d)
-                .map_err(|_| Error::Data("a truncated severity cannot be sampled draws".into()))?;
+            let s = severity(d, "a truncated severity")?;
             Truncated::new(s, f("lower")?, f("upper")?)?.into()
         }
         "affine" => {
@@ -275,8 +295,7 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
                 .get("inner")
                 .ok_or_else(|| Error::Data("inner is missing".into()))?;
             let d = from_body(object(inner, "inner distribution")?)?;
-            let s = SeverityDist::try_from(d)
-                .map_err(|_| Error::Data("an affine severity cannot be sampled draws".into()))?;
+            let s = severity(d, "an affine severity")?;
             Affine::new(s, f("scale")?, f("shift")?)?.into()
         }
         "policy_limits" => {
@@ -284,9 +303,7 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
                 .get("base")
                 .ok_or_else(|| Error::Data("base is missing".into()))?;
             let d = from_body(object(base, "base distribution")?)?;
-            let s = SeverityDist::try_from(d).map_err(|_| {
-                Error::Data("a severity under policy limits cannot be sampled draws".into())
-            })?;
+            let s = severity(d, "a severity under policy limits")?;
             PolicyLimits::new(s, floats(m, "limits")?, floats(m, "weights")?)?.into()
         }
         "mixture" => {
@@ -303,9 +320,7 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
                 .zip(comps)
                 .map(|(w, c)| {
                     let d = from_body(object(c, "component")?)?;
-                    let s = SeverityDist::try_from(d).map_err(|_| {
-                        Error::Data("a mixture component cannot be sampled draws".into())
-                    })?;
+                    let s = severity(d, "a mixture component")?;
                     Ok((w, s))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -455,6 +470,8 @@ mod tests {
             Burr::new(2.0, 1.5, 900.0).unwrap().into(),
             Beta::new(2.0, 3.0, 5000.0).unwrap().into(),
             Kumaraswamy::new(0.1 + 0.2, 3.5, 5000.0).unwrap().into(),
+            Kappa::new(1000.0, 0.1 + 0.2, -0.1, 0.5).unwrap().into(),
+            Kappa::new(-2.5, 1.5, 0.3, 0.0).unwrap().into(),
             Truncated::new(
                 SeverityDist::try_from(Dist::from(Gamma::new(2.0, 500.0).unwrap())).unwrap(),
                 100.0,
@@ -563,5 +580,40 @@ mod tests {
         let unknown =
             r#"{"format": "risk_rs.distribution", "format_version": 1, "family": "cauchy"}"#;
         assert!(Dist::from_json(unknown).is_err());
+    }
+
+    #[test]
+    fn a_kappa_without_a_lower_end_is_refused_where_a_severity_is_read() {
+        // The Gumbel distribution reads back as a distribution, and is
+        // refused by name as a mixture component and under a wrapper.
+        let gumbel = r#"{"family": "kappa", "xi": 0, "alpha": 1, "k": 0, "h": 0}"#;
+        let alone = format!(
+            r#"{{"format": "risk_rs.distribution", "format_version": 1, {}"#,
+            &gumbel[1..]
+        );
+        assert_eq!(Dist::from_json(&alone).unwrap().family(), "kappa");
+        let head = r#""format": "risk_rs.distribution", "format_version": 1"#;
+        let documents = [
+            format!(r#"{{{head}, "family": "mixture", "weights": [1], "components": [{gumbel}]}}"#),
+            format!(
+                r#"{{{head}, "family": "truncated", "lower": 0, "upper": 1, "inner": {gumbel}}}"#
+            ),
+            format!(r#"{{{head}, "family": "affine", "scale": 2, "shift": 1, "inner": {gumbel}}}"#),
+            format!(
+                r#"{{{head}, "family": "policy_limits", "limits": [1], "weights": [1], "base": {gumbel}}}"#
+            ),
+        ];
+        for text in documents {
+            let error = Dist::from_json(&text).unwrap_err().to_string();
+            assert!(
+                error.contains("cannot be a kappa distribution without a lower end"),
+                "{error}"
+            );
+        }
+        // A parameter that is not a number, or a scale of zero, is refused.
+        let bad = format!(r#"{{{head}, "family": "kappa", "xi": 0, "alpha": 0, "k": 0, "h": 0}}"#);
+        assert!(Dist::from_json(&bad).is_err());
+        let missing = format!(r#"{{{head}, "family": "kappa", "xi": 0, "alpha": 1, "k": 0}}"#);
+        assert!(Dist::from_json(&missing).is_err());
     }
 }

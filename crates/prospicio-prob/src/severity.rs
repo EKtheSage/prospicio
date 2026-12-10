@@ -8,20 +8,22 @@ use crate::distribution::Distribution;
 
 /// A loss severity with exact limited moments.
 ///
-/// A loss is not negative, with two exceptions whose support starts below
+/// A loss is not negative, with three exceptions whose support starts below
 /// zero ([`Distribution::lower_bound`]): an [`Affine`](crate::Affine) with
-/// a negative shift and a generalised Pareto from a negative location
-/// ([`Gpd::shifted`](crate::evt::Gpd::shifted)), and a mixture that holds
-/// one. For those too, `lev` and `stop_loss` are of the loss as it is, and
-/// a layer from zero pays the positive part of the loss. What needs a loss
-/// from zero up refuses them ([`Distribution::require_non_negative`]).
+/// a negative shift, a generalised Pareto from a negative location
+/// ([`Gpd::shifted`](crate::evt::Gpd::shifted)) and a
+/// [`Kappa`](crate::Kappa) whose parameters put its finite lower end below
+/// zero, and a mixture that holds one. For those too, `lev` and `stop_loss`
+/// are of the loss as it is, and a layer from zero pays the positive part
+/// of the loss. What needs a loss from zero up refuses them
+/// ([`Distribution::require_non_negative`]).
 ///
 /// The first three methods are related by `lev(d) + stop_loss(d) = mean()`
 /// and, for an attachment that is not negative,
 /// `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. A layer attaches at
 /// zero or above. At a negative attachment the families differ: those with
-/// closed limited moments, the generalised Pareto, `Affine`, `Truncated`
-/// and policy limits read it as zero in every layer method, while the
+/// closed limited moments, the generalised Pareto, the kappa, `Affine`,
+/// `Truncated` and policy limits read it as zero in every layer method, while the
 /// lognormal, a size-of-loss table, a grid, an ogive and a custom severity
 /// take the first layer moment from the attachment given. Implementations should
 /// compute `stop_loss` directly rather than as `mean() - lev(d)`, which
