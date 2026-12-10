@@ -136,13 +136,25 @@ pub struct Provenance {
 impl PartialEq for Provenance {
     /// Every field but [`build`](Provenance::build).
     fn eq(&self, other: &Self) -> bool {
-        self.model == other.model
-            && self.parameters == other.parameters
-            && self.seed == other.seed
-            && self.stream_scheme == other.stream_scheme
-            && self.samplers == other.samplers
-            && self.versions == other.versions
-            && self.input_hash == other.input_hash
+        // Destructured, so that a new field does not compile until it is
+        // compared here or left out on purpose.
+        let Provenance {
+            model,
+            parameters,
+            seed,
+            stream_scheme,
+            samplers,
+            versions,
+            input_hash,
+            build: _,
+        } = self;
+        *model == other.model
+            && *parameters == other.parameters
+            && *seed == other.seed
+            && *stream_scheme == other.stream_scheme
+            && *samplers == other.samplers
+            && *versions == other.versions
+            && *input_hash == other.input_hash
     }
 }
 
@@ -483,9 +495,21 @@ mod tests {
             assert_eq!(x, y);
             assert!(x.shares_streams(y) && x.replays_same_draws(y));
         }
-        let mut other = a.clone();
-        other.input_hash = Some("blake3:0".into());
-        assert_ne!(a, other);
+        // Every other field takes part in `==`.
+        let changes: [fn(&mut Provenance); 7] = [
+            |p| p.model = "n".into(),
+            |p| p.parameters.push(("k".into(), "v".into())),
+            |p| p.seed = Some(5),
+            |p| p.stream_scheme = Some("other/v1".into()),
+            |p| p.samplers = None,
+            |p| p.versions.push(("prospicio-x".into(), "0.0.0".into())),
+            |p| p.input_hash = Some("blake3:0".into()),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut other = a.clone();
+            change(&mut other);
+            assert_ne!(a, other, "field {i}");
+        }
     }
 
     #[test]

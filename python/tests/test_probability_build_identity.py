@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import prospicio
+from prospicio import prospicio_native
 from prospicio.distributions import PredictiveDistribution, provenance_from_json
 
 BUILD = re.compile(r"^git:[0-9a-f]{40}$")
@@ -34,6 +35,9 @@ def test_a_record_names_this_build_or_none():
     p = pd.provenance()
     assert "build" in p
     assert p["build"] is None or BUILD.match(p["build"])
+    # The build the module compiled in (empty when none) is the one it
+    # registered at import, so a record carries it.
+    assert p["build"] == (prospicio_native._build or None)
     text = pd.provenance_to_json()
     back = provenance_from_json(text)
     assert back["build"] == p["build"]

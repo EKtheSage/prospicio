@@ -79,11 +79,9 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// The build script's work: prints `cargo:rustc-env=PROSPICIO_BUILD=<id>`
 /// (empty when absent) and what to rerun on. It reruns when
-/// `PROSPICIO_BUILD` changes or HEAD moves: on git's HEAD file, the
-/// branch's ref file and `packed-refs`, each only when it exists (git
-/// gives their paths, since in a worktree `.git` is a file). Uncommitted
-/// changes are not marked: the id would go stale, as the script does not
-/// rerun on them.
+/// `PROSPICIO_BUILD` changes or HEAD moves: on the files of [`watched`].
+/// Uncommitted changes are not marked: the id would go stale, as the
+/// script does not rerun on them.
 pub fn emit() {
     println!("cargo:rerun-if-env-changed=PROSPICIO_BUILD");
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
@@ -100,7 +98,9 @@ pub fn emit() {
             });
             match found {
                 Some((toplevel, head)) if &toplevel == workspace => {
-                    watch(&manifest);
+                    for path in watched(&manifest) {
+                        println!("cargo:rerun-if-changed={}", path.display());
+                    }
                     let tags = git(&manifest, &["tag", "--points-at", "HEAD"]).unwrap_or_default();
                     let facts = Git {
                         toplevel: &toplevel,
@@ -116,20 +116,27 @@ pub fn emit() {
     println!("cargo:rustc-env=PROSPICIO_BUILD={}", id.unwrap_or_default());
 }
 
-/// Prints `cargo:rerun-if-changed` for git's HEAD file, the branch's ref
-/// file and `packed-refs`, those that exist.
-fn watch(dir: &Path) {
-    let mut names = vec!["HEAD".to_string(), "packed-refs".to_string()];
+/// The files whose change means HEAD may have moved, those that exist
+/// (Cargo reruns on every build for a path that does not): git's HEAD
+/// file, HEAD's reflog `logs/HEAD` (appended to on every move of HEAD,
+/// commits included, so it covers a branch whose ref is packed and gains
+/// a loose file only on its next commit), the branch's ref file,
+/// `packed-refs`, and `reftable/tables.list`, which a reftable repository
+/// rewrites on every ref update (there HEAD's file never changes). git
+/// gives the paths, since in a worktree `.git` is a file. A packed branch
+/// ref without a reflog (`core.logAllRefUpdates` off) is the one case
+/// left: its next commit changes no watched file.
+pub fn watched(dir: &Path) -> Vec<PathBuf> {
+    let mut names = ["HEAD", "logs/HEAD", "packed-refs", "reftable/tables.list"]
+        .map(String::from)
+        .to_vec();
     if let Some(branch) = git(dir, &["symbolic-ref", "-q", "HEAD"]) {
         names.push(branch.trim().to_string());
     }
-    for name in names {
-        let Some(path) = git(dir, &["rev-parse", "--git-path", &name]) else {
-            continue;
-        };
-        let path = dir.join(path.trim());
-        if path.is_file() {
-            println!("cargo:rerun-if-changed={}", path.display());
-        }
-    }
+    names
+        .iter()
+        .filter_map(|name| git(dir, &["rev-parse", "--git-path", name]))
+        .map(|path| dir.join(path.trim()))
+        .filter(|path| path.is_file())
+        .collect()
 }

@@ -272,8 +272,14 @@ record from before the field. Decisions:
    `git tag --points-at HEAD` (a release build is named by its release
    number alone, so `release.yml` needs no change); otherwise
    `git:<HEAD>`. The script reruns when `PROSPICIO_BUILD` changes or HEAD
-   moves (git's HEAD file, the branch's ref file and `packed-refs`, the
-   paths asked of git, since in a worktree `.git` is a file). It names the
+   moves: on git's HEAD file, HEAD's reflog `logs/HEAD` (appended to on
+   every commit, so it covers a branch whose ref is packed), the branch's
+   ref file, `packed-refs` and a reftable repository's
+   `reftable/tables.list`, those that exist (the paths asked of git, since
+   in a worktree `.git` is a file). The one case left is a packed branch
+   ref without a reflog: its next commit changes no watched file, and the
+   build keeps the old commit until a watched file or `PROSPICIO_BUILD`
+   changes. It names the
    commit the build started from: uncommitted changes are not marked, as
    such a mark would go stale without a rerun.
 4. *JSON*: `"build"` beside `versions`, written only when known, so a

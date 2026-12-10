@@ -90,3 +90,75 @@ fn no_git_or_another_repository_has_none() {
         assert_eq!(identity(None, git(root, head, ""), root, "0.6.0"), None, "{head}");
     }
 }
+
+/// Runs git in `dir` with a fixed author and no signing; `false` when git
+/// is missing or fails.
+fn run_git(dir: &Path, args: &[&str]) -> bool {
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=prospicio",
+            "-c",
+            "user.email=prospicio@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.logAllRefUpdates=true",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// The contents of the build script's watched files in `dir`.
+fn snapshot(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    rules::watched(dir)
+        .into_iter()
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect()
+}
+
+/// A commit changes a file the build script watches, so the script reruns
+/// and records the new commit, also where the branch's ref is not a loose
+/// file: packed by `git pack-refs` (its next commit writes a loose ref
+/// that was not watched), or in a reftable repository (where HEAD's file
+/// never changes). Skipped where git is missing or has no reftable.
+#[test]
+fn a_commit_changes_a_watched_file() {
+    for (name, init) in [
+        ("packed", &["init", "-b", "main"][..]),
+        (
+            "reftable",
+            &["init", "-b", "main", "--ref-format=reftable"][..],
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "prospicio-build-identity-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if !run_git(&dir, init) {
+            let _ = std::fs::remove_dir_all(&dir);
+            continue;
+        }
+        assert!(run_git(&dir, &["commit", "--allow-empty", "-m", "one"]));
+        if name == "packed" {
+            assert!(run_git(&dir, &["pack-refs", "--all"]));
+            assert!(!dir.join(".git/refs/heads/main").exists());
+        }
+        let before = snapshot(&dir);
+        assert!(!before.is_empty(), "{name}");
+        assert!(run_git(&dir, &["commit", "--allow-empty", "-m", "two"]));
+        let changed = before
+            .iter()
+            .any(|(path, bytes)| std::fs::read(path).ok().as_ref() != Some(bytes));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths: Vec<_> = before.iter().map(|(path, _)| path).collect();
+        assert!(changed, "{name}: no watched file changed: {paths:?}");
+    }
+}

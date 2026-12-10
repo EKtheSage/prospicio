@@ -49,6 +49,16 @@ root is `src/rust`, never a top level, so such a build has none.
 
 Cargo treats a `rerun-if-changed` path that does not exist as changed on
 every build, so the script names only the files that exist. A branch whose
-ref is only in `packed-refs` gains a loose ref file on its next commit
-without HEAD or `packed-refs` changing; the script then keeps the old id
-until the next change to a watched file or to `PROSPICIO_BUILD`.
+ref is only in `packed-refs` (after `git pack-refs`) gains a loose ref
+file on its next commit without HEAD or `packed-refs` changing. In a
+reftable repository (`git init --ref-format=reftable`, git 2.54)
+`.git/HEAD` always holds `ref: refs/heads/.invalid`, and neither
+`packed-refs` nor the branch's loose ref exists. Watching those three
+alone keeps the old id in both cases, so the script also watches
+`--git-path logs/HEAD`, HEAD's reflog, which git appends to on every move
+of HEAD, commits included, and `--git-path reftable/tables.list`, which a
+reftable repository rewrites on every ref update. Only a packed branch ref
+without a reflog (`core.logAllRefUpdates` off) is still missed.
+`a_commit_changes_a_watched_file` in
+`validation/tests/probability_build_identity.rs` commits in a packed and
+a reftable repository and checks that a watched file changes.
