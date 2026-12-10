@@ -24,3 +24,11 @@ stopifnot(identical(provenance_from_json(doc(paste0(', "build": "', id, '"')))$b
           is.null(provenance_from_json(doc())$build),
           "build" %in% names(provenance_from_json(doc())),
           is.null(provenance_from_json(doc(', "build": null'))$build))
+
+# The package registered its build when it loaded: registering it again
+# leaves every new record as it was (a build that skipped registration at
+# load would record none before and the commit after).
+again <- prospicio:::register_build_rust()
+stopifnot(!inherits(again, "extendr_error"),
+          identical(provenance(predictive_distribution(matrix(1:4, ncol = 2),
+                                                       data.frame(year = 1:2)))$build, p$build))
