@@ -67,14 +67,12 @@ jobs:
       - run: python3 validation/scripts/fold_changes.py --self-test && python3 validation/scripts/fold_changes.py --check
       # Lane status files (docs/lanes/*.md) have ids and no resurrected bullets.
       - run: python3 validation/scripts/test_check_lanes.py && python3 validation/scripts/check_lanes.py
-      # The shared logs, the lane files, the fragment names and the Done
-      # bullet of a change to a crate's src/, read from the diff: on a pull
-      # request the merge commit against its first parent (the depth 2
-      # checkout); it passes on any other event.
+      # The shared logs, the lane files and the fragment names, read from the
+      # diff: on a pull request the merge commit against its first parent (the
+      # depth 2 checkout); it passes on any other event.
       - run: python3 validation/scripts/test_check_pr_diff.py && python3 validation/scripts/check_pr_diff.py HEAD^1
         env:
-          # A fork's branch name is its author's own: the fragment-name rule
-          # and the Done bullet rule skip it.
+          # A fork's branch name is its author's own: the fragment-name rule skips it.
           PR_FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
       # The weekly rerun's comparison rules (#935).
       - run: python3 validation/scripts/test_rerun_references.py
