@@ -629,7 +629,10 @@ conversion reports the error it introduces.
   limits the lowest limit with a weight when it lies below the base
   severity's lower end, where `quantile(0)` still gives the base's: a
   Pareto from 100 under limits of 50 and 1000 starts at 50, and shifted by
-  -80 it starts at -30 and is refused), and
+  -80 it starts at -30 and is refused; the default third layer moment and
+  the shape statistics, which read the sign of `quantile(0)`, ask the
+  lower bound as well, since that shifted loss has a `quantile(0)` of
+  20), and
   `Distribution::require_non_negative(name)` is the one check of everything
   that needs a loss from zero up. Its error names the argument and gives
   the lower end: "invalid parameter severity = -100: needs a loss that is

@@ -131,8 +131,12 @@ pub(crate) fn shape_statistics(dist: &Dist) -> (f64, f64) {
         other => other
             .as_severity()
             .map_or((f64::NAN, f64::NAN), |severity| {
+                // A negative lower bound comes first: `quantile(0)` of a
+                // mixture may be zero or above while a component starts
+                // below zero, and there is then no statistic.
+                let lower = severity.lower_bound();
                 let start = severity.quantile(0.0).unwrap_or(0.0);
-                numerical(severity, start)
+                numerical(severity, if lower < 0.0 { lower } else { start })
             }),
     }
 }

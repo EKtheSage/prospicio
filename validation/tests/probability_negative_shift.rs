@@ -791,8 +791,35 @@ fn policy_limits_start_at_a_limit_below_the_base() {
     refused(Truncated::new(sev(y.clone()), 0.0, 500.0), "inner", -30.0);
     refused(Affine::new(sev(y.clone()), 1.0, 0.0), "inner", -30.0);
     // The collective model reads the losses as they are.
-    let model = CollectiveModel::new(claims(), y);
+    let model = CollectiveModel::new(claims(), y.clone());
     assert!(close(model.mean(), 8.0 * 40.0, 1e-14));
+    // The third moment of the layer from zero is of the positive part,
+    // though `quantile(0)` is 20 here. One half of the losses is
+    // min(X, 1000) - 80 for the Pareto X, with density 2 * 100^2 / x^3 up
+    // to 1000 and one hundredth of its probability there:
+    // (x - 80)^3 / x^3 = 1 - 240 / x + 19200 / x^2 - 512000 / x^3
+    // integrates to x - 240 ln x - 19200 / x + 256000 / x^2. The other
+    // half is -30, which the raw third moment counts and the layer does
+    // not.
+    let integral = 900.0 - 240.0 * 10.0_f64.ln() + 19200.0 * 0.009 - 256000.0 * 9.9e-5;
+    let positive = 0.5 * (2e4 * integral + 0.01 * 920.0_f64.powi(3));
+    assert_eq!(y.quantile(0.0).unwrap(), 20.0);
+    let third = y.layer_third_moment(f64::INFINITY, 0.0);
+    assert!(close(third, positive, 1e-9), "{third} {positive}");
+    let raw = y.third_moment().unwrap();
+    assert!(close(raw, positive - 0.5 * 27000.0, 1e-12), "{raw}");
+    // In a mixture too, whose `quantile(0)` is zero and whose lower bound
+    // is -30: its shape statistics are NaN, as for any mixture with a
+    // component that can be negative.
+    let gamma = Gamma::new(2.0, 60.0).unwrap();
+    let mixed = Mixture::from_dists(vec![(0.5, sev(y)), (0.5, sev(gamma))]).unwrap();
+    assert_eq!(mixed.lower_bound(), -30.0);
+    assert_eq!(mixed.quantile(0.0).unwrap(), 0.0);
+    let want = 0.5 * positive + 0.5 * gamma.third_moment().unwrap();
+    let third = mixed.layer_third_moment(f64::INFINITY, 0.0);
+    assert!(close(third, want, 1e-9), "{third} {want}");
+    let dist = Dist::from(mixed);
+    assert!(dist.skewness().is_nan() && dist.excess_kurtosis().is_nan());
 }
 
 /// The check of everything that needs a loss from zero up reads

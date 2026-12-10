@@ -63,14 +63,20 @@ severity is named. What was judged by reading the code alone is in
   severity's, and a generalised Pareto from a negative location those of
   the same law from zero.
 * **No loss lies below `lower_bound()`:** the distribution function is
-  exactly zero a part in `1e9` under it for the families, the generalised
-  Pareto from either side of zero, `Affine`, policy limits, truncations
-  and mixtures, nested in one another. Policy limits start at their lowest
-  limit with a weight when it lies below the base severity's lower end: a
+  exactly zero a part in `1e9` under it for a lognormal, a Pareto, a
+  gamma, the generalised Pareto from either side of zero, `Affine`, policy
+  limits, truncations and mixtures, nested in one another. Policy limits
+  start at their lowest limit with a weight when it lies below the base
+  severity's lower end: a
   Pareto from 100 under limits of 50 and 1000 in equal weights has
   `lower_bound() = 50` (and `quantile(0) = 100`, the base's, as before),
   and shifted by -80 it starts at -30 and is refused by `Grid::rounding`,
-  `recommend_grid`, `ilf`, `Truncated::new` and `Affine::new`.
+  `recommend_grid`, `ilf`, `Truncated::new` and `Affine::new`. That
+  shifted loss has `quantile(0) = 20`, and a mixture that holds it
+  `quantile(0) = 0`, so the two readers of `quantile(0)` as a sign ask
+  `lower_bound()` too: the third moment of the layer from zero is of the
+  positive part (the raw third moment plus `0.5 * 30³`, against a closed
+  form), and the mixture's skewness and excess kurtosis are NaN.
 * A negative shift that leaves the support at or above zero (a Pareto from
   100 less 100, or less 40) passes the check, which reads `lower_bound()`
   and not the shift, and a truncation and policy limits are built over it.

@@ -110,10 +110,14 @@ pub trait Severity: Distribution {
                 return f64::INFINITY;
             }
             // A ground-up layer pays the positive part of a shifted loss.
+            // `quantile(0)` is not the lower end of every support (policy
+            // limits below their base's give the base's), so the lower
+            // bound is asked as well.
             if a == 0.0
                 && let Some(raw) = third
                 && raw.is_finite()
                 && self.quantile(0.0).is_ok_and(|lower| lower >= 0.0)
+                && self.lower_bound() >= 0.0
             {
                 return raw;
             }
