@@ -30,13 +30,14 @@ stopifnot(identical(draw_matrix(losses), draw_matrix(direct)),
 # The provenance: the model, the premiums, the copula and the random number
 # seed.
 p <- provenance(losses)
-stopifnot(p$model == "attritional_losses", p$seed == 1344,
-          startsWith(p$parameters[["class:motor"]], "premium 500, loss ratio {"),
-          startsWith(p$parameters[["class:property"]], "premium 200, loss ratio {"),
-          startsWith(p$parameters[["class:liability"]], "premium 300, loss ratio {"),
-          grepl("\"family\":\"gamma\"", p$parameters[["class:liability"]], fixed = TRUE),
+param <- function(p, name) p$parameters$value[p$parameters$name == name]
+stopifnot(p$model == "attritional_losses", identical(p$seed, "1344"),
+          startsWith(param(p, "class:motor"), "premium 500, loss ratio {"),
+          startsWith(param(p, "class:property"), "premium 200, loss ratio {"),
+          startsWith(param(p, "class:liability"), "premium 300, loss ratio {"),
+          grepl("\"family\":\"gamma\"", param(p, "class:liability"), fixed = TRUE),
           # The copula is recorded by its document, the family and the factor.
-          p$parameters[["copula"]] == copula_to_json(copula))
+          param(p, "copula") == copula_to_json(copula))
 # Other premiums are other inputs; another random number seed is not.
 input_hash <- function(premiums, seed) {
   provenance(attritional_losses(classes, premiums, ratios(), 50, seed, copula = copula))$input_hash
@@ -54,7 +55,7 @@ stopifnot(provenance(other)$input_hash != p$input_hash)
 # premium times its expected loss ratio: 325, 100 and 210, within five
 # standard errors (sd / sqrt(20,000)).
 independent <- attritional_losses(classes, premiums, ratios(), n_sims = 20000, seed = 7)
-stopifnot(provenance(independent)$parameters[["copula"]] == "independent")
+stopifnot(param(provenance(independent), "copula") == "independent")
 means <- colMeans(draw_matrix(independent))
 want <- c(325, 100, 210)
 stopifnot(all(abs(means - want) < 5 * want * c(0.08, 0.3, 0.15) / sqrt(20000)))

@@ -488,6 +488,61 @@ pub(crate) fn from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
     dist_to_py(py, Dist::from_json(text).map_err(to_py)?)
 }
 
+/// A provenance record read from a document written by
+/// ``PredictiveDistribution.provenance_to_json``, as the dict
+/// ``PredictiveDistribution.provenance`` returns: ``model``,
+/// ``parameters``, ``seed``, ``stream_scheme``, ``samplers``, ``versions``
+/// and ``input_hash``. The random number seed is an int, exact for every
+/// 64-bit value; ``parameters``, ``samplers`` and ``versions`` are lists of
+/// ``(name, value)`` pairs, so two parameters of the same name are both
+/// kept. A missing or ``null`` optional key reads as ``None``.
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// dict
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the text is not such a document, is of another format, or has a
+///     ``format_version`` that is missing, 0 or newer than 1.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import provenance_from_json
+/// >>> text = (
+/// ...     '{"format": "risk_rs.provenance", "format_version": 1, "model": "m",'
+/// ...     ' "parameters": [["layer", "1"], ["layer", "2"]],'
+/// ...     ' "seed": "18446744073709551615", "versions": [["prospicio-prob", "0.6.0"]]}'
+/// ... )
+/// >>> p = provenance_from_json(text)
+/// >>> p["seed"], p["parameters"]
+/// (18446744073709551615, [('layer', '1'), ('layer', '2')])
+#[pyfunction]
+pub(crate) fn provenance_from_json<'py>(
+    py: Python<'py>,
+    text: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    provenance_dict(py, &Provenance::from_json(text).map_err(to_py)?)
+}
+
+/// `p` as the dict that `PredictiveDistribution.provenance` returns.
+fn provenance_dict<'py>(py: Python<'py>, p: &Provenance) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("model", &p.model)?;
+    d.set_item("parameters", p.parameters.clone())?;
+    d.set_item("seed", p.seed)?;
+    d.set_item("stream_scheme", p.stream_scheme.clone())?;
+    d.set_item("samplers", p.samplers.clone())?;
+    d.set_item("versions", p.versions.clone())?;
+    d.set_item("input_hash", p.input_hash.clone())?;
+    Ok(d)
+}
+
 /// The classes accepted as a severity, for error messages.
 const SEVERITIES: &str = "Lognormal, Exponential, Gamma, Tweedie, Weibull, Loglogistic, InverseGamma, \
                           InverseGaussian, Burr, Beta, Kumaraswamy, Kappa, Truncated, Affine, \
@@ -2471,16 +2526,27 @@ impl PyPredictiveDistribution {
     /// -------
     /// dict
     fn provenance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let p = self.inner.provenance();
-        let d = PyDict::new(py);
-        d.set_item("model", &p.model)?;
-        d.set_item("parameters", p.parameters.clone())?;
-        d.set_item("seed", p.seed)?;
-        d.set_item("stream_scheme", p.stream_scheme.clone())?;
-        d.set_item("samplers", p.samplers.clone())?;
-        d.set_item("versions", p.versions.clone())?;
-        d.set_item("input_hash", p.input_hash.clone())?;
-        Ok(d)
+        provenance_dict(py, self.inner.provenance())
+    }
+
+    /// The provenance as a JSON document of its own
+    /// (``risk_rs.provenance``, version 1), to keep apart from the draws:
+    /// the record ``provenance`` returns, with the random number seed as a
+    /// decimal string. ``provenance_from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import PredictiveDistribution, provenance_from_json
+    /// >>> pd = PredictiveDistribution(["line"], [("A",), ("B",)], [[1.0, 2.0], [3.0, 4.5]])
+    /// >>> text = pd.provenance_to_json()
+    /// >>> provenance_from_json(text) == pd.provenance()
+    /// True
+    fn provenance_to_json(&self) -> String {
+        self.inner.provenance().to_json()
     }
 
     fn __repr__(&self) -> String {

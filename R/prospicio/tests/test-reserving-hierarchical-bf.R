@@ -279,6 +279,10 @@ stopifnot(length(even$value@warnings) == 0,
 
 # A light refit reaches the view: every simulation refitted with a shorter,
 # warm-started sampler, recorded in the provenance; a bad one is an error.
+light_refit <- function(view) {
+  p <- provenance(view@cdr)$parameters
+  p$value[p$name == "light_refit"]
+}
 lq <- list(chains = 2, tune = 150, draws = 150, n_sims = 100, one_year_sims = 3,
            refit = "refit_all")
 light <- suppressWarnings(do.call(bayes_hierarchical_bf_one_year,
@@ -286,7 +290,7 @@ light <- suppressWarnings(do.call(bayes_hierarchical_bf_one_year,
          light_refit = c(2, 60, 60)), lq)))
 stopifnot(identical(light@refitted, 1:3),
           grepl("expensive", light@warnings, fixed = TRUE),
-          identical(provenance(light@cdr)$parameters[["light_refit"]], "2x60+60"))
+          identical(light_refit(light), "2x60+60"))
 plain <- suppressWarnings(do.call(bayes_hierarchical_bf_one_year,
   c(list(tri, "paid", "premium", apriori = 0.7, level_cv = 0.3, seed = 5,
          light_refit = TRUE), yq)))
@@ -297,10 +301,10 @@ dflt <- suppressWarnings(do.call(bayes_hierarchical_bf_one_year,
     lq[names(lq) != "refit"])))
 chosen <- suppressWarnings(do.call(bayes_hierarchical_bf_one_year,
   c(list(tri, "paid", "premium", apriori = 0.7, level_cv = 0.3, seed = 5), lq)))
-stopifnot(identical(provenance(dflt@cdr)$parameters[["light_refit"]], "4x150+250"),
-          is.null(provenance(chosen@cdr)$parameters[["light_refit"]]))
+stopifnot(identical(light_refit(dflt), "4x150+250"),
+          identical(light_refit(chosen), character()))
 # A view that reweights only records no sampler.
-stopifnot(is.null(provenance(plain@cdr)$parameters[["light_refit"]]))
+stopifnot(identical(light_refit(plain), character()))
 expect_error_like(do.call(bayes_hierarchical_bf_one_year,
   c(list(tri, "paid", "premium", light_refit = c(0, 60, 60)), lq)), "light_refit")
 expect_error_like(do.call(bayes_hierarchical_bf_one_year,

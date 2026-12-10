@@ -60,6 +60,7 @@ from .prospicio_native import (
     grouped_goodness_of_fit,
     local_pareto_to_piecewise,
     product_limit,
+    provenance_from_json,
     to_json,
 )
 
@@ -119,6 +120,7 @@ __all__ = [
     "VarianceGamma",
     "Sampled",
     "PredictiveDistribution",
+    "provenance_from_json",
     "count_to_json",
     "count_from_json",
     "to_json",

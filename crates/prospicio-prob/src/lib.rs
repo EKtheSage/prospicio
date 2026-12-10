@@ -53,6 +53,7 @@ pub mod portfolio;
 pub mod predictive;
 pub mod predictive_json;
 pub mod provenance;
+mod provenance_json;
 pub mod rearrangement;
 pub mod risk;
 pub mod rvine;

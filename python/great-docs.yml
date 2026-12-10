@@ -117,6 +117,7 @@ reference:
     desc: The joint result every model returns.
     contents:
       - distributions.PredictiveDistribution
+      - distributions.provenance_from_json
   - title: Aggregate loss
     desc: Compound distributions on a grid, and simulated years of losses.
     contents:

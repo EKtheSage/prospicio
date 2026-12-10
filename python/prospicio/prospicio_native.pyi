@@ -37482,6 +37482,25 @@ class PredictiveDistribution:
         -------
         dict
         """
+    def provenance_to_json(self, /) -> str:
+        """
+        The provenance as a JSON document of its own
+        (``risk_rs.provenance``, version 1), to keep apart from the draws:
+        the record ``provenance`` returns, with the random number seed as a
+        decimal string. ``provenance_from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import PredictiveDistribution, provenance_from_json
+        >>> pd = PredictiveDistribution(["line"], [("A",), ("B",)], [[1.0, 2.0], [3.0, 4.5]])
+        >>> text = pd.provenance_to_json()
+        >>> provenance_from_json(text) == pd.provenance()
+        True
+        """
     def quantile(self, /, p: float) -> float:
         """
         Quantile of the total.
@@ -52086,6 +52105,44 @@ def product_limit(losses: Sequence[float], reporting_thresholds: Sequence[float]
     >>> from prospicio.distributions import product_limit
     >>> product_limit([100.0, 200.0, 300.0, 400.0])["survival"]
     [0.75, 0.5, 0.25, 0.0]
+    """
+
+def provenance_from_json(text: str) -> dict:
+    """
+    A provenance record read from a document written by
+    ``PredictiveDistribution.provenance_to_json``, as the dict
+    ``PredictiveDistribution.provenance`` returns: ``model``,
+    ``parameters``, ``seed``, ``stream_scheme``, ``samplers``, ``versions``
+    and ``input_hash``. The random number seed is an int, exact for every
+    64-bit value; ``parameters``, ``samplers`` and ``versions`` are lists of
+    ``(name, value)`` pairs, so two parameters of the same name are both
+    kept. A missing or ``null`` optional key reads as ``None``.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    dict
+    
+    Raises
+    ------
+    ValueError
+        If the text is not such a document, is of another format, or has a
+        ``format_version`` that is missing, 0 or newer than 1.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import provenance_from_json
+    >>> text = (
+    ...     '{"format": "risk_rs.provenance", "format_version": 1, "model": "m",'
+    ...     ' "parameters": [["layer", "1"], ["layer", "2"]],'
+    ...     ' "seed": "18446744073709551615", "versions": [["prospicio-prob", "0.6.0"]]}'
+    ... )
+    >>> p = provenance_from_json(text)
+    >>> p["seed"], p["parameters"]
+    (18446744073709551615, [('layer', '1'), ('layer', '2')])
     """
 
 def pseudo_bma_weights(lpd: Sequence[Sequence[float]], bootstrap: bool = True, n_draws: int = 1000, seed: int = 0) -> list[float]:

@@ -122,6 +122,7 @@ reference:
       - total
       - draw_matrix
       - provenance
+      - provenance_to_json
       - multivariate_normal
       - predictive_from_gaussian
   - title: Aggregate loss

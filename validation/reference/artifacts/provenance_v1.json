@@ -1,0 +1,38 @@
+{
+  "format": "risk_rs.provenance",
+  "format_version": 1,
+  "input_hash": "blake3:ed7cae0b254756dbb56c21f9e069020938edd8bd1ddab977a75662dac9e53380",
+  "model": "collective",
+  "parameters": [
+    [
+      "layer",
+      "1m xs 1m"
+    ],
+    [
+      "layer",
+      "2m xs 2m"
+    ],
+    [
+      "note",
+      "a \"quoted\" value"
+    ]
+  ],
+  "samplers": [
+    [
+      "gamma",
+      "marsaglia-tsang/2026-10"
+    ]
+  ],
+  "seed": "18446744073709551557",
+  "stream_scheme": "chacha20/sim-index/v1",
+  "versions": [
+    [
+      "prospicio-prob",
+      "0.6.0"
+    ],
+    [
+      "prospicio-aggregate",
+      "0.6.0"
+    ]
+  ]
+}

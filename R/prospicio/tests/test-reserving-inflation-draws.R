@@ -49,7 +49,7 @@ for (method in unique(ref$method)) {
   out <- reinflate_draws(ix, draws, paths)
   stopifnot(identical(out@dims, c("origin", "development")), out@n_sims == n_sims,
             identical(out@keys, draws@keys),
-            !is.null(provenance(out)$parameters$reinflated))
+            "reinflated" %in% provenance(out)$parameters$name)
 
   r <- of("reinflated")
   near(as.vector(t(draw_matrix(out))), r$expected, max(r$rel_tol))

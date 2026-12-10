@@ -864,25 +864,86 @@ draw_matrix <- S7::new_generic("draw_matrix", "dist", function(dist, ...) S7::S7
 
 #' Where a result came from
 #'
+#' The record tells two results apart: the same model, parameters, random
+#' number seed, stream scheme, samplers, versions and input hash. It does
+#' not hold enough to run the model again (parameters are text, the inputs
+#' a hash).
+#'
+#' `parameters`, `samplers` and `versions` are data frames of `(name,
+#' value)` pairs with two character columns, `name` and `value`, one row per
+#' pair in the record's order, so two parameters of the same name are both
+#' kept: read one with `p$parameters$value[p$parameters$name == "copula"]`.
+#' `seed` is the random number seed as a character string (`"42"`), exact
+#' for every 64-bit value, or `NULL` for a result without one.
+#'
 #' `stream_scheme` names how simulations map to random-number streams;
-#' `samplers` is a named list of sampler ids by family (for example
-#' `list(gamma = "marsaglia-tsang/2026-10")`): the sampler table of the
-#' build that made the draws, so every sampler they may have used. A family
-#' not listed uses its first sampler (inverse transform for a distribution,
-#' the documented method for a copula's frailty). A result replays only
-#' with the same seed, stream scheme and samplers. `samplers` is `NULL`
-#' when not recorded: a result without draws, one computed from draws made
+#' `samplers` lists sampler ids by family (for example `gamma` and
+#' `"marsaglia-tsang/2026-10"`): the sampler table of the build that made
+#' the draws, so every sampler they may have used. A family not listed uses
+#' its first sampler (inverse transform for a distribution, the documented
+#' method for a copula's frailty). A result replays only with the same
+#' seed, stream scheme and samplers. `samplers` is `NULL` when not
+#' recorded: a result without draws, one computed from draws made
 #' elsewhere, or one made by a build from before samplers were recorded
 #' (2026-10-08).
 #'
 #' @inheritParams marginal
 #' @returns A list with `model`, `parameters`, `seed`, `stream_scheme`,
 #'   `samplers`, `versions` and `input_hash`.
+#' @seealso [provenance_to_json()] to save the record apart from the draws.
 #' @export
 #' @examples
 #' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
-#' provenance(pd)$model
+#' p <- provenance(pd)
+#' p$model
+#' p$versions$name
 provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_dispatch())
+
+#' Save and load a provenance record as JSON
+#'
+#' `provenance_to_json()` writes the [provenance()] of a predictive
+#' distribution as a JSON document of its own (`risk_rs.provenance`,
+#' version 1), to keep apart from the draws: the record the distribution's
+#' own document nests, with the random number seed as a decimal string.
+#' `provenance_from_json()` reads it back as the list [provenance()]
+#' returns. A missing or `null` optional key (`seed`, `stream_scheme`,
+#' `samplers`, `input_hash`) reads as `NULL`.
+#'
+#' @param dist A [predictive_distribution].
+#' @param text A document written by `provenance_to_json()`.
+#' @returns `provenance_to_json()`: a single string. `provenance_from_json()`:
+#'   the list [provenance()] returns.
+#' @export
+#' @examples
+#' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
+#' text <- provenance_to_json(pd)
+#' identical(provenance_from_json(text), provenance(pd))
+provenance_to_json <- function(dist) {
+  if (!S7::S7_inherits(dist, predictive_distribution)) {
+    stop("dist must be a predictive_distribution", call. = FALSE)
+  }
+  dist@ptr$provenance_to_json()
+}
+
+#' @rdname provenance_to_json
+#' @export
+provenance_from_json <- function(text) {
+  provenance_record(rust_result(provenance_from_json_rust(as.character(text))))
+}
+
+# The record from Rust, its pair lists as data frames of `name` and `value`.
+provenance_record <- function(raw) {
+  pairs <- function(x) {
+    if (is.null(x)) {
+      return(NULL)
+    }
+    data.frame(name = as.character(x$name), value = as.character(x$value),
+               stringsAsFactors = FALSE)
+  }
+  list(model = raw$model, parameters = pairs(raw$parameters), seed = raw$seed,
+       stream_scheme = raw$stream_scheme, samplers = pairs(raw$samplers),
+       versions = pairs(raw$versions), input_hash = raw$input_hash)
+}
 
 S7::method(marginal, predictive_distribution) <- function(dist, key, ...) {
   ptr <- rust_result(dist@ptr$marginal(as.list(key)), S7::S7_generic_call())
@@ -892,7 +953,9 @@ S7::method(total, predictive_distribution) <- function(dist, ...) sampled(ptr = 
 S7::method(draw_matrix, predictive_distribution) <- function(dist, ...) {
   matrix(dist@ptr$draw_matrix(), nrow = dist@ptr$n_sims())
 }
-S7::method(provenance, predictive_distribution) <- function(dist, ...) dist@ptr$provenance()
+S7::method(provenance, predictive_distribution) <- function(dist, ...) {
+  provenance_record(dist@ptr$provenance())
+}
 S7::method(aggregate, predictive_distribution) <- function(x, keep = character(), ...) {
   call <- sys.call()
   call[[1]] <- quote(aggregate)
