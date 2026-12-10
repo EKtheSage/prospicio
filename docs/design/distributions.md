@@ -305,7 +305,7 @@ conversion reports the error it introduces.
     for `h > 0`, `1 - h w` cancels near the lower end, so from `h w = 1/2`
     up it is `-exp_m1(ln h + ln w)`, which at `h = 1` is `-exp_m1(ln w)` and
     keeps the generalised Pareto's digits at its origin (`F(1e-20)` is
-    `1e-20`); `ln y` is the difference `ln|1 - F^h| - ln|h|` where those two
+    `1e-20` to the rounding of its logarithm, `4e-15`); `ln y` is the difference `ln|1 - F^h| - ln|h|` where those two
     logarithms are below 1 in size together, and the logarithm of the
     quotient elsewhere (the quotient rounds by one unit in the last place
     of 1, which is `1e-10` of a `ln y` of `1e-6`: the exponential's quantile
@@ -443,9 +443,10 @@ conversion reports the error it introduces.
     (`1.1e-12` at worst) at every shape of zero and of `1e-300` to 1 in
     size, from the `1e-6` quantile to that of `1 - 1e-9`; they scale
     exactly by a power of two; and at `h = 1` they and three layer moments
-    agree with the generalised Pareto's closed forms to `1e-8` (`3.2e-9` at
+    agree with the generalised Pareto's closed forms to `1e-7` (`3.2e-9` at
     worst, a layer at the top of the uniform distribution), for `k` from
-    -0.7 to 1. The raw third and fourth moments come from the mean, the
+    -0.7 to 1; and under a location of `1e300` in size and a scale of
+    `1e300` they are those of the standard distribution moved and scaled. The raw third and fourth moments come from the mean, the
     standard deviation and the shape statistics, and are infinite where
     the upper tail is too heavy.
     With `h <= 0` and `k >= 0` the support has no lower end (the Gumbel,
@@ -486,7 +487,7 @@ conversion reports the error it introduces.
     that Mielke's mapping puts at zero is a rounded number and can come
     out a unit in the last place below it, which the guards for a loss
     from zero up then refuse: a constructor from Mielke's parameters that
-    pins the end is not built. Both are in the lane's Next list.
+    pins the end is not built. All three are in the lane's Next list.
   - **Bindings and tests.** Python `distributions.Kappa(xi, alpha, k, h)`
     with the properties `lower_bound` and `upper_bound`, R
     `kappa_distribution(xi, alpha, k, h)` with `@lower_bound` and

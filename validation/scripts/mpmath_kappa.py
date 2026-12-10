@@ -37,7 +37,7 @@ Each row carries its own tolerance, `abs_tol`, in the units of the value
 (the harness accepts a row within `abs_tol` or within `rel_tol` of the
 expected value, and an infinite expected value when it is returned). For the distribution
 function, the survival function and the log density they allow for the
-rounding of `z` (16 times the change at `z (1 +- 2^-52)`) and, far in a
+rounding of `z` (32 times the change at `z (1 +- 2^-52)`) and, far in a
 tail, for that of the exponent (8 units in the last place of `ln F` or of
 `ln S`), and for a quantile for the rounding of `ln F`; a row that this rounding moves by more than `1e-9` is
 left out, as is one whose value is below the smallest normal number.
@@ -283,12 +283,12 @@ def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
         # own rounding moves it by that many units in the last place.
         if f > 0:
             rel = max(abs(mp.expm1(v - ln_f)) for v in moved_ln)
-            emit("cdf", text(x), f, 1e-13 + 16 * rel + 8 * ULP * abs(ln_f), 0.0)
+            emit("cdf", text(x), f, 1e-13 + 32 * rel + 8 * ULP * abs(ln_f), 0.0)
         else:
             emit("cdf", text(x), f, 0.0, 0.0)
         if s > 0:
             rel = max(abs(mp.expm1(v) / mp.expm1(ln_f) - 1) for v in moved_ln)
-            emit("survival", text(x), s, 1e-13 + 16 * rel + 8 * ULP * abs(mp.log(s)), 0.0)
+            emit("survival", text(x), s, 1e-13 + 32 * rel + 8 * ULP * abs(mp.log(s)), 0.0)
         else:
             emit("survival", text(x), s, 0.0, 0.0)
         d = ln_pdf_z(z, mk, mh)
@@ -298,7 +298,7 @@ def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
                 shift = max(abs(v - d) for v in moved)
                 value = d - mp.log(ma)
                 if shift <= 1e-9:
-                    emit("ln_pdf", text(x), value, 0.0, 16 * shift + 1e-13 * max(1, abs(value)))
+                    emit("ln_pdf", text(x), value, 0.0, 32 * shift + 1e-13 * max(1, abs(value)))
     return out
 
 

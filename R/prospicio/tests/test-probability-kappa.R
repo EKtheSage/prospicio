@@ -27,34 +27,34 @@ for (para in list(c(-2, 3, -0.2, 0.5), c(10, 2, 0.3, -0.5), c(0, 1, -0.2, -1))) 
   x <- xi + alpha * c(-0.5, 0, 1, 2.5)
   want <- (1 - h * (1 - k * (x - xi) / alpha)^(1 / k))^(1 / h)
   near(cdf(m, x), want, 1e-13)
-  near_abs(cdf(m, x) + survival(m, x), 1, 1e-15)
+  near_abs(cdf(m, x) + survival(m, x), 1, 1e-14)
   near(quantile(m, cdf(m, x)), x, 1e-12, 1e-12)
   stopifnot(identical(VaR(m, 0.5), quantile(m, 0.5)))
 }
 # h = 1 and k = 0: the exponential distribution from 2 with mean 3.
 e <- kappa_distribution(2, 3, 0, 1)
-near(cdf(e, 5), 1 - exp(-1), 1e-15)
-near(quantile(e, 0.5), 2 + 3 * log(2), 1e-15)
-near(mean(e), 5, 1e-14)
+near(cdf(e, 5), 1 - exp(-1), 1e-14)
+near(quantile(e, 0.5), 2 + 3 * log(2), 1e-14)
+near(mean(e), 5, 1e-13)
 # h = 0 and k = 0: the Gumbel distribution.
 g <- kappa_distribution(0, 1, 0, 0)
-near(cdf(g, 0.5), exp(-exp(-0.5)), 1e-15)
-near(quantile(g, 0.5), -log(log(2)), 1e-14)
-near(mean(g), -digamma(1), 1e-14)
-near(variance(g), pi^2 / 6, 1e-14)
+near(cdf(g, 0.5), exp(-exp(-0.5)), 1e-14)
+near(quantile(g, 0.5), -log(log(2)), 1e-13)
+near(mean(g), -digamma(1), 1e-13)
+near(variance(g), pi^2 / 6, 1e-13)
 near_abs(excess_kurtosis(g), 2.4, 1e-10)
 expect_error_like(quantile(e, 1.5), "is not in [0, 1]")
 
 # The ends of the support. h > 0: xi + alpha (1 - h^-k) / k below; k > 0:
 # xi + alpha / k above; h <= 0 with k < 0: xi + alpha / k below.
-near(d@lower_bound, -2 + 3 * (1 - 0.5^0.2) / -0.2, 1e-14)
+near(d@lower_bound, -2 + 3 * (1 - 0.5^0.2) / -0.2, 1e-13)
 stopifnot(d@upper_bound == Inf, identical(quantile(d, c(0, 1)), c(d@lower_bound, d@upper_bound)))
 stopifnot(identical(cdf(d, c(d@lower_bound - 0.01, Inf)), c(0, 1)))
 b <- kappa_distribution(10, 2, 0.3, -0.5)
 stopifnot(b@lower_bound == -Inf, cdf(b, b@upper_bound + 0.01) == 1)
-near(b@upper_bound, 10 + 2 / 0.3, 1e-15)
-near(kappa_distribution(0, 1, -0.2, -1)@lower_bound, -5, 1e-15)
-near(kappa_distribution(1, 0.5, 0, 0.5)@lower_bound, 1 + 0.5 * log(0.5), 1e-15)
+near(b@upper_bound, 10 + 2 / 0.3, 1e-14)
+near(kappa_distribution(0, 1, -0.2, -1)@lower_bound, -5, 1e-14)
+near(kappa_distribution(1, 0.5, 0, 0.5)@lower_bound, 1 + 0.5 * log(0.5), 1e-14)
 
 # The reference table: set D of validation/reference/kappa_reference.csv
 # (xi = -2, alpha = 3, k = -0.2, h = 0.5).

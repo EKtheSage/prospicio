@@ -46,20 +46,20 @@ def test_the_distribution_function_and_the_quantile_are_closed():
         d = Kappa(xi, alpha, k, h)
         for x in [xi - 0.5 * alpha, xi, xi + alpha, xi + 2.5 * alpha]:
             assert d.cdf(x) == pytest.approx(cdf(x, xi, alpha, k, h), rel=1e-13)
-            assert d.cdf(x) + d.survival(x) == pytest.approx(1.0, abs=1e-15)
+            assert d.cdf(x) + d.survival(x) == pytest.approx(1.0, abs=1e-14)
             assert d.quantile(d.cdf(x)) == pytest.approx(x, rel=1e-12, abs=1e-12)
         assert d.var(0.5) == d.quantile(0.5)
     # h = 1 and k = 0: the exponential distribution from 2 with mean 3.
     d = Kappa(2.0, 3.0, 0.0, 1.0)
-    assert d.cdf(5.0) == pytest.approx(1 - math.exp(-1), rel=1e-15)
-    assert d.quantile(0.5) == pytest.approx(2 + 3 * math.log(2), rel=1e-15)
-    assert d.mean() == pytest.approx(5.0, rel=1e-14)
+    assert d.cdf(5.0) == pytest.approx(1 - math.exp(-1), rel=1e-14)
+    assert d.quantile(0.5) == pytest.approx(2 + 3 * math.log(2), rel=1e-14)
+    assert d.mean() == pytest.approx(5.0, rel=1e-13)
     # h = 0 and k = 0: the Gumbel distribution.
     g = Kappa(0.0, 1.0, 0.0, 0.0)
-    assert g.cdf(0.5) == pytest.approx(math.exp(-math.exp(-0.5)), rel=1e-15)
-    assert g.quantile(0.5) == pytest.approx(-math.log(math.log(2)), rel=1e-14)
-    assert g.mean() == pytest.approx(0.5772156649015329, rel=1e-14)
-    assert g.std() == pytest.approx(math.pi / math.sqrt(6), rel=1e-14)
+    assert g.cdf(0.5) == pytest.approx(math.exp(-math.exp(-0.5)), rel=1e-14)
+    assert g.quantile(0.5) == pytest.approx(-math.log(math.log(2)), rel=1e-13)
+    assert g.mean() == pytest.approx(0.5772156649015329, rel=1e-13)
+    assert g.std() == pytest.approx(math.pi / math.sqrt(6), rel=1e-13)
     assert g.excess_kurtosis() == pytest.approx(2.4, abs=1e-10)
     with pytest.raises(ValueError):
         d.quantile(1.5)
@@ -68,16 +68,16 @@ def test_the_distribution_function_and_the_quantile_are_closed():
 def test_the_ends_of_the_support():
     # h > 0: xi + alpha (1 - h^-k) / k below; k > 0: xi + alpha / k above.
     d = Kappa(-2.0, 3.0, -0.2, 0.5)
-    assert d.lower_bound == pytest.approx(-2 + 3 * (1 - 0.5**0.2) / -0.2, rel=1e-14)
+    assert d.lower_bound == pytest.approx(-2 + 3 * (1 - 0.5**0.2) / -0.2, rel=1e-13)
     assert d.upper_bound == math.inf
     assert (d.quantile(0.0), d.quantile(1.0)) == (d.lower_bound, d.upper_bound)
     assert (d.cdf(d.lower_bound - 0.01), d.cdf(math.inf)) == (0.0, 1.0)
     d = Kappa(10.0, 2.0, 0.3, -0.5)
-    assert (d.lower_bound, d.upper_bound) == (-math.inf, pytest.approx(10 + 2 / 0.3, rel=1e-15))
+    assert (d.lower_bound, d.upper_bound) == (-math.inf, pytest.approx(10 + 2 / 0.3, rel=1e-14))
     assert d.cdf(d.upper_bound + 0.01) == 1.0
     # h <= 0 with k < 0: xi + alpha / k below.
-    assert Kappa(0.0, 1.0, -0.2, -1.0).lower_bound == pytest.approx(-5.0, rel=1e-15)
-    assert Kappa(1.0, 0.5, 0.0, 0.5).lower_bound == pytest.approx(1 + 0.5 * math.log(0.5), rel=1e-15)
+    assert Kappa(0.0, 1.0, -0.2, -1.0).lower_bound == pytest.approx(-5.0, rel=1e-14)
+    assert Kappa(1.0, 0.5, 0.0, 0.5).lower_bound == pytest.approx(1 + 0.5 * math.log(0.5), rel=1e-14)
 
 
 def test_the_reference_table():

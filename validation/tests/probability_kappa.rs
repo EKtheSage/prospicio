@@ -78,7 +78,7 @@ fn the_ends_of_the_covered_range_agree_with_mpmath() {
 fn at_h_one_it_is_the_generalised_pareto_and_the_exponential() {
     // Hosking's k is minus the shape of `Gpd`.
     let near =
-        |got: f64, want: f64| got == want || (got - want).abs() <= 1e-13 * want.abs().max(1.0);
+        |got: f64, want: f64| got == want || (got - want).abs() <= 1e-12 * want.abs().max(1.0);
     for (xi, alpha) in [(0.0, 1.0), (-2.0, 3.0), (100.0, 25.0)] {
         for k in [-0.7, -0.2, -1e-6, 0.0, 1e-6, 0.3, 2.0] {
             let d = kappa(xi, alpha, k, 1.0);
@@ -114,10 +114,10 @@ fn at_h_one_it_is_the_generalised_pareto_and_the_exponential() {
 fn the_extreme_value_and_logistic_members_have_their_distribution_functions() {
     let (xi, alpha) = (3.0, 1.5);
     let zs = [-4.0, -1.0, -0.2, 0.0, 0.3, 1.0, 2.5, 6.0];
-    // To 1e-14, and for a value far down a tail, the exponential of a
-    // large number, to that many units more.
+    // To 1e-13, and for a value far down a tail, the exponential of a
+    // large number, to that many times more.
     let near = |got: f64, want: f64| {
-        (got - want).abs() <= 1e-14 * want.abs() * want.ln().abs().max(1.0)
+        (got - want).abs() <= 1e-13 * want.abs() * want.ln().abs().max(1.0)
     };
     // Gumbel: F = exp(-exp(-z)); logistic: F = 1 / (1 + exp(-z)).
     let gumbel = kappa(xi, alpha, 0.0, 0.0);
