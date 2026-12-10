@@ -221,6 +221,9 @@ impl Severity for SizeOfLoss {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
         }
+        if limit <= 0.0 {
+            return 0.0;
+        }
         let a = attachment.max(0.0);
         self.points()
             .map(|(x, p)| {
@@ -233,6 +236,9 @@ impl Severity for SizeOfLoss {
     fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
+        }
+        if limit <= 0.0 {
+            return 0.0;
         }
         let a = attachment.max(0.0);
         self.points()
@@ -266,6 +272,22 @@ mod tests {
             &[117_629_223.0, 307_599_929.0, 222_793_514.0, 43_047_470.0],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_layer_with_no_width_has_no_moments() {
+        // An empty or negative width is an empty layer, as in `layer`, and
+        // `clamp(0, limit)` would panic for a limit below zero.
+        let t = table_11_3();
+        for limit in [-1.0, -250e3, 0.0, f64::NEG_INFINITY] {
+            for attachment in [0.0, 100e3, -5.0] {
+                assert_eq!(t.layer(limit, attachment), 0.0);
+                assert_eq!(t.layer_second_moment(limit, attachment), 0.0);
+                assert_eq!(t.layer_third_moment(limit, attachment), 0.0);
+            }
+        }
+        assert!(t.layer_second_moment(f64::NAN, 0.0).is_nan());
+        assert!(t.layer_third_moment(-1.0, f64::NAN).is_nan());
     }
 
     #[test]
