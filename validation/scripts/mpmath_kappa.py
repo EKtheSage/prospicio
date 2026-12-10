@@ -41,6 +41,17 @@ rounding of `z` (32 times the change at `z (1 +- 2^-52)`) and, far in a
 tail, for that of the exponent (8 units in the last place of `ln F` or of
 `ln S`), and for a quantile for the rounding of `ln F`; a row that this rounding moves by more than `1e-9` is
 left out, as is one whose value is below the smallest normal number.
+
+Near the lower end of a positive `h` the distribution function is
+`(1 - e^l)^(1/h)` with `l = ln h + ln w` and `w = (1 - k z)^(1/k)`, and the
+two logarithms cancel: their own rounding, `2^-51 (|ln h| + |ln w|)` at
+most, moves `ln F` by that times `e^l / ((1 - e^l) h)`, whatever the
+rounding of `z` does (under a large `k` it does little). Where `l` is above
+`-ln 2` the rows carry that allowance too (`cancelling`), and the last rows
+of the table (`NEAR_END`) are placed where it is the larger part: a shape
+`k` of 50 or 12 under an `h` of 0.01 to 0.3, from a probability of `1e-300`.
+Those rows are kept up to an allowance of `1e-2` of the value, so that the
+table holds the stated bound where it is large (`2e-3` at most).
 """
 
 from __future__ import annotations
@@ -115,6 +126,18 @@ def z_of_ln_f(ln_f, k, h):
     if k == 0:
         return -mp.log(y)
     return -mp.expm1(k * mp.log(y)) / k
+
+
+def cancelling(z, k, h):
+    """How far the rounding of `ln h` and of `ln w` moves `ln F` where their
+    sum `l` is above `-ln 2` and `h` is positive; zero elsewhere."""
+    if h <= 0:
+        return mp.mpf(0)
+    ln_w = -z if k == 0 else mp.log(1 - k * z) / k
+    l = mp.log(h) + ln_w
+    if l >= 0 or l <= -mp.log(2):
+        return mp.mpf(0)
+    return 2 * ULP * (abs(mp.log(h)) + abs(ln_w)) * mp.exp(l) / (-mp.expm1(l) * h)
 
 
 def exists(r, k, h):
@@ -213,9 +236,24 @@ MOMENT_H = [-50.0, -4.0, -1.0, -0.5, -0.05, 0.0, 0.05, 0.5, 1.0, 3.5, 4.5, 12.0,
 # Location and scale at the ends of the covered range, on four shapes.
 PLACES = [(1e300, 1e300), (-1e300, 1e-300), (3.0, 1e-300), (-2.0, 1e300), (-1e300, 1.0)]
 PLACED_SHAPES = [(-0.2, -1.0), (0.3, 0.5), (0.0, 0.0), (-1e-12, 50.0)]
+# Near the lower end of a positive h under a large k, where the rounding of
+# `ln h + ln w` is the larger part of the error of the distribution
+# function (`cancelling`): the shapes, the probabilities, and one point
+# found by a comparison on random parameters.
+NEAR_END = [(50.0, 0.03347946804298164), (50.0, 0.0737), (50.0, 0.3), (12.0, 0.01)]
+NEAR_END_PROBS = [1e-300, 1e-100, 1e-30, 1e-6]
+NEAR_END_POINT = (50.0, 0.03347946804298164, -1.1537256584298796e72)
 
 
-def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
+def rows_for(
+    xi: float,
+    alpha: float,
+    k: float,
+    h: float,
+    moments_only: bool,
+    probs=None,
+    extra=(),
+):
     mp.mp.dps = digits(k, h)
     mxi, ma, mk, mh = (mp.mpf(v) for v in (xi, alpha, k, h))
     head = [text(xi), text(alpha), text(k), text(h)]
@@ -226,13 +264,14 @@ def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
         value = as_float(expected)
         if value != 0.0 and abs(value) < float(TINY):
             return
-        if rel_tol > 1e-9:
+        if rel_tol > (1e-9 if probs is None else 1e-2):
             return
         allowed = 0.0 if abs(value) == float("inf") else float(abs_tol + rel_tol * abs(expected))
         out.append(head + [quantity, arg, text(value), f"{allowed:.3e}", "0", source])
 
-    # Moments, in the units of x.
-    mean, sd, skew, kurt = standard_moments(mk, mh)
+    # Moments, in the units of x; not for the rows near a lower end, whose
+    # shapes add nothing to those of the grids.
+    mean, sd, skew, kurt = (None,) * 4 if probs is not None else standard_moments(mk, mh)
     if mean is not None:
         value = mxi + ma * mean
         emit("mean", "", value, 0.0, ma * 1e-12 * max(1, abs(mean)) + 4 * ULP * abs(value))
@@ -249,12 +288,15 @@ def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
     lower = z_of_ln_f(-mp.inf, mk, mh)
     upper = z_of_ln_f(mp.mpf(0), mk, mh)
     for name, z in (("lower", lower), ("upper", upper)):
+        if probs is not None:
+            break
         value = mxi + ma * z if abs(z) != mp.inf else z
         emit(name, "", value, 1e-13, ma * 1e-13 * (abs(z) if abs(z) != mp.inf else 0))
 
-    points = []
-    for quantity, probs in (("quantile", PROBS), ("quantile_upper", UPPER)):
-        for p in probs:
+    points = list(extra)
+    sets = (("quantile", PROBS), ("quantile_upper", UPPER)) if probs is None else (("quantile", probs),)
+    for quantity, levels in sets:
+        for p in levels:
             mpp = mp.mpf(p)
             ln_f = mp.log(mpp) if quantity == "quantile" else mp.log1p(-mpp)
             z = z_of_ln_f(ln_f, mk, mh)
@@ -279,15 +321,18 @@ def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
         if any((v == -mp.inf) != (ln_f == -mp.inf) or (v == 0) != (ln_f == 0) for v in moved_ln):
             continue
         f, s = mp.exp(ln_f), -mp.expm1(ln_f)
+        # What the rounding of `ln h + ln w` moves `ln F` by.
+        cancel = cancelling(z, mk, mh)
         # A value far in a tail is the exponential of a large number, whose
         # own rounding moves it by that many units in the last place.
         if f > 0:
             rel = max(abs(mp.expm1(v - ln_f)) for v in moved_ln)
-            emit("cdf", text(x), f, 1e-13 + 32 * rel + 8 * ULP * abs(ln_f), 0.0)
+            emit("cdf", text(x), f, 1e-13 + 32 * rel + 8 * ULP * abs(ln_f) + cancel, 0.0)
         else:
             emit("cdf", text(x), f, 0.0, 0.0)
         if s > 0:
             rel = max(abs(mp.expm1(v) / mp.expm1(ln_f) - 1) for v in moved_ln)
+            rel += cancel * f / s
             emit("survival", text(x), s, 1e-13 + 32 * rel + 8 * ULP * abs(mp.log(s)), 0.0)
         else:
             emit("survival", text(x), s, 0.0, 0.0)
@@ -298,7 +343,8 @@ def rows_for(xi: float, alpha: float, k: float, h: float, moments_only: bool):
                 shift = max(abs(v - d) for v in moved)
                 value = d - mp.log(ma)
                 if shift <= 1e-9:
-                    emit("ln_pdf", text(x), value, 0.0, 32 * shift + 1e-13 * max(1, abs(value)))
+                    slack = abs(1 - mh) * cancel
+                    emit("ln_pdf", text(x), value, 0.0, 32 * shift + 1e-13 * max(1, abs(value)) + slack)
     return out
 
 
@@ -313,6 +359,9 @@ def main() -> int:
     for k in MOMENT_K:
         for h in MOMENT_H:
             rows += rows_for(0.0, 1.0, k, h, moments_only=True)
+    for k, h in NEAR_END:
+        extra = [NEAR_END_POINT[2]] if (k, h) == NEAR_END_POINT[:2] else []
+        rows += rows_for(0.0, 1.0, k, h, moments_only=False, probs=NEAR_END_PROBS, extra=extra)
     with OUT.open("w", newline="\n", encoding="utf-8") as handle:
         handle.write(f"# Generated by validation/scripts/mpmath_kappa.py with mpmath {mp.__version__},\n")
         handle.write("# at 80 to 1580 digits: Hosking's kappa distribution at the ends of the\n")
