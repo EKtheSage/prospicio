@@ -39,6 +39,10 @@
 //!   [`RVineCopula::matrix`] gives it and [`RVineCopula::new`] takes it (a
 //!   list of `d` rows of `d` integers, vinecopulib's convention, 1-based,
 //!   0 in the rows of the trees not kept), `trunc_level` and `pairs`.
+//!   The reader does not read the rows of the trees not kept or the
+//!   entries below the antidiagonal, so a full matrix pasted from
+//!   pyvinecopulib with a lower `trunc_level` is accepted; they are written
+//!   back as 0.
 //!
 //! A vine's `pairs` is a list per tree of its pair copulas, each an object
 //! `{"family", "parameter", "rotation"}` with `family` as
@@ -838,6 +842,20 @@ mod tests {
         }
         assert_eq!(degree.iter().max(), Some(&3));
         assert!(degree.iter().filter(|&&k| k == 1).count() > 1);
+    }
+
+    #[test]
+    fn an_r_vine_reader_ignores_the_entries_it_does_not_read() {
+        // A full matrix with entries in the rows of the trees not kept and
+        // below the antidiagonal: the same vine, written back with zeros.
+        let original = r_vine(2).to_json();
+        let text = r_vine_doc(|m| {
+            m["matrix"][2] = json!([99, 7, 2, 0, 0]);
+            m["matrix"][4][3] = json!(42);
+        });
+        let read = AnyCopula::from_json(&text).unwrap();
+        assert_eq!(read, AnyCopula::RVine(r_vine(2)));
+        assert_eq!(read.to_json().unwrap(), original);
     }
 
     /// The R-vine document of `r_vine(2)` with `pairs`, `matrix` or

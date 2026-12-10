@@ -149,7 +149,10 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   list of `d` rows of `d` integers in vinecopulib's convention, 1-based,
   as `RVineCopula::matrix()` gives it and `RVineCopula::new` takes it, 0
   in the rows of the trees not kept, so a matrix pasted from pyvinecopulib
-  reads as it is; `trunc_level` and `pairs`. Each takes the index base of
+  reads as it is; `trunc_level` and `pairs`. The reader does not read the
+  rows of the trees not kept or the entries below the antidiagonal, so a
+  full matrix with a lower `trunc_level` is accepted and written back with
+  0 there. Each takes the index base of
   its constructor rather than one convention for both. `pairs` is a list
   per tree of pair objects `{"family", "parameter", "rotation"}` with
   `family` as `PairFamily::name` and `nu` added for `student`; every pair
