@@ -307,7 +307,7 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
                 .ok_or_else(|| Error::Data("base is missing".into()))?;
             let d = from_body(object(base, "base distribution")?)?;
             let s = severity(d, "a severity under policy limits")?;
-            PolicyLimits::new(s, floats(m, "limits")?, floats(m, "weights")?)?.into()
+            PolicyLimits::from_saved(s, floats(m, "limits")?, floats(m, "weights")?)?.into()
         }
         "mixture" => {
             let weights = floats(m, "weights")?;
@@ -556,6 +556,38 @@ mod tests {
                 assert_eq!(a.lev(1500.0).to_bits(), b.lev(1500.0).to_bits(), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn policy_limits_reload_with_the_same_weights() {
+        // [3, 3, 3, 1] divided by 10 sum to 0.9999999999999999, so a
+        // second division by that sum moves the last bit of a weight.
+        let base = || SeverityDist::try_from(Dist::from(Gamma::new(2.0, 500.0).unwrap())).unwrap();
+        let limits = vec![500.0, 1000.0, 2000.0, f64::INFINITY];
+        let d = PolicyLimits::new(base(), limits.clone(), vec![3.0, 3.0, 3.0, 1.0]).unwrap();
+        let total: f64 = d.weights().iter().sum();
+        assert_ne!(
+            total, 1.0,
+            "the case needs weights that do not sum to exactly 1"
+        );
+        let again: Vec<f64> = d.weights().iter().map(|w| w / total).collect();
+        assert_ne!(again, d.weights(), "a second division must move a weight");
+        let text = Dist::from(d.clone()).to_json().unwrap();
+        let Dist::PolicyLimits(back) = Dist::from_json(&text).unwrap() else {
+            panic!("not policy limits: {text}");
+        };
+        let bits = |w: &[f64]| w.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(back.weights()), bits(d.weights()), "{text}");
+        assert_eq!(Dist::from(back.as_ref().clone()).to_json().unwrap(), text);
+        // Weights written by hand as counts are still normalised.
+        let counts = r#"{"format": "risk_rs.distribution", "format_version": 1,
+            "family": "policy_limits", "limits": [500, 1000, 2000, "inf"],
+            "weights": [3, 3, 3, 1],
+            "base": {"family": "gamma", "shape": 2, "scale": 500}}"#;
+        let Dist::PolicyLimits(c) = Dist::from_json(counts).unwrap() else {
+            panic!("not policy limits");
+        };
+        assert_eq!(bits(c.weights()), bits(d.weights()));
     }
 
     #[test]
