@@ -906,8 +906,9 @@ provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_d
 #' version 1), to keep apart from the draws: the record the distribution's
 #' own document nests, with the random number seed as a decimal string.
 #' `provenance_from_json()` reads it back as the list [provenance()]
-#' returns. A missing or `null` optional key (`seed`, `stream_scheme`,
-#' `samplers`, `input_hash`) reads as `NULL`.
+#' returns. A missing or `null` optional key reads as [provenance()] gives
+#' it: `NULL` for `seed` and `samplers`, `NA` for `stream_scheme` and
+#' `input_hash`.
 #'
 #' @param dist A [predictive_distribution].
 #' @param text A document written by `provenance_to_json()`.

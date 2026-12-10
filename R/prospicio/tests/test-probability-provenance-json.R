@@ -42,7 +42,11 @@ stopifnot(identical(p$seed, "18446744073709551615"),
           identical(p$parameters$value[p$parameters$name == "layer"], c("1m xs 1m", "2m xs 2m")))
 p <- provenance_from_json(doc(', "seed": "9007199254740993"'))
 stopifnot(identical(p$seed, "9007199254740993"))
-# A missing optional key reads as one written null.
+# A missing optional key reads as one written null: NULL for the random
+# number seed and the samplers, NA for the stream scheme and the input hash.
+p <- provenance_from_json(doc())
+stopifnot(is.null(p$seed), is.null(p$samplers),
+          identical(p$stream_scheme, NA_character_), identical(p$input_hash, NA_character_))
 stopifnot(identical(provenance_from_json(doc()),
                     provenance_from_json(doc(paste0(', "seed": null, "stream_scheme": null,',
                                                     ' "samplers": null, "input_hash": null')))))
