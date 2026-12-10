@@ -314,9 +314,9 @@ impl PyLognormal {
 pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
     use crate::pareto::{
         PyAffine, PyBeta, PyBurr, PyCustom, PyExponential, PyGamma, PyGeneralizedPareto,
-        PyInverseGamma, PyInverseGaussian, PyKumaraswamy, PyLogAffinePareto, PyLoglogistic,
-        PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated,
-        PyTweedie, PyWeibull,
+        PyInverseGamma, PyInverseGaussian, PyKappa, PyKumaraswamy, PyLogAffinePareto,
+        PyLoglogistic, PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss,
+        PyTruncated, PyTweedie, PyWeibull,
     };
     if let Ok(d) = obj.extract::<PyRef<'_, PyLognormal>>() {
         return Ok(d.inner.into());
@@ -366,6 +366,9 @@ pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
     if let Ok(d) = obj.extract::<PyRef<'_, PyKumaraswamy>>() {
         return Ok(d.inner.into());
     }
+    if let Ok(d) = obj.extract::<PyRef<'_, PyKappa>>() {
+        return Ok(d.inner.into());
+    }
     if let Ok(d) = obj.extract::<PyRef<'_, PyTruncated>>() {
         return Ok(Dist::Truncated(d.inner.clone()));
     }
@@ -397,8 +400,9 @@ pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
 pub(crate) fn dist_to_py(py: Python<'_>, d: Dist) -> PyResult<Py<PyAny>> {
     use crate::pareto::{
         PyAffine, PyBeta, PyBurr, PyExponential, PyGamma, PyGeneralizedPareto, PyInverseGamma,
-        PyInverseGaussian, PyKumaraswamy, PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto,
-        PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull,
+        PyInverseGaussian, PyKappa, PyKumaraswamy, PyLogAffinePareto, PyLoglogistic, PyMixture,
+        PyPareto, PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie,
+        PyWeibull,
     };
     Ok(match d {
         Dist::Lognormal(inner) => Py::new(py, PyLognormal { inner })?.into_any(),
@@ -416,6 +420,7 @@ pub(crate) fn dist_to_py(py: Python<'_>, d: Dist) -> PyResult<Py<PyAny>> {
         Dist::Burr(inner) => Py::new(py, PyBurr { inner })?.into_any(),
         Dist::Beta(inner) => Py::new(py, PyBeta { inner })?.into_any(),
         Dist::Kumaraswamy(inner) => Py::new(py, PyKumaraswamy { inner })?.into_any(),
+        Dist::Kappa(inner) => Py::new(py, PyKappa { inner })?.into_any(),
         Dist::Truncated(inner) => Py::new(py, PyTruncated { inner })?.into_any(),
         Dist::Affine(inner) => Py::new(py, PyAffine { inner })?.into_any(),
         Dist::PolicyLimits(inner) => Py::new(py, PyPolicyLimits { inner })?.into_any(),
@@ -485,8 +490,8 @@ pub(crate) fn from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
 
 /// The classes accepted as a severity, for error messages.
 const SEVERITIES: &str = "Lognormal, Exponential, Gamma, Tweedie, Weibull, Loglogistic, InverseGamma, \
-                          InverseGaussian, Burr, Beta, Kumaraswamy, Truncated, Affine, PolicyLimits, \
-                          Mixture, Grid, \
+                          InverseGaussian, Burr, Beta, Kumaraswamy, Kappa, Truncated, Affine, \
+                          PolicyLimits, Mixture, Grid, \
                           SizeOfLoss, Pareto, \
                           PiecewisePareto, LogAffinePareto, GeneralizedPareto or Custom";
 
@@ -498,7 +503,7 @@ fn type_name(obj: &Bound<'_, PyAny>) -> String {
 
 /// A severity accepted wherever a parametric or discretized loss
 /// distribution can be used: any distribution but ``Sampled``, which has no
-/// exact layer moments.
+/// exact layer moments, and a ``Kappa`` whose support has no lower end.
 pub(crate) fn extract_severity(obj: &Bound<'_, PyAny>) -> PyResult<SeverityDist> {
     let dist = extract_dist(obj).map_err(|_| {
         PyTypeError::new_err(format!(
@@ -506,10 +511,14 @@ pub(crate) fn extract_severity(obj: &Bound<'_, PyAny>) -> PyResult<SeverityDist>
             type_name(obj)
         ))
     })?;
-    SeverityDist::try_from(dist).map_err(|_| {
-        PyTypeError::new_err(format!(
-            "expected a severity ({SEVERITIES}); a Sampled has no exact layer moments"
-        ))
+    SeverityDist::try_from(dist).map_err(|dist| {
+        let reason = match dist {
+            Dist::Kappa(_) => {
+                "a Kappa whose support has no lower end (h <= 0 with k >= 0) is not a loss severity"
+            }
+            _ => "a Sampled has no exact layer moments",
+        };
+        PyTypeError::new_err(format!("expected a severity ({SEVERITIES}); {reason}"))
     })
 }
 

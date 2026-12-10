@@ -205,10 +205,10 @@ mod prospicio_native {
     #[pymodule_export]
     use super::pareto::{
         PyAffine, PyBeta, PyBinomial, PyBurr, PyCustom, PyExponential, PyGamma,
-        PyGeneralizedPareto, PyInverseGamma, PyInverseGaussian, PyKumaraswamy, PyLogAffinePareto,
-        PyLoglogistic, PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits, PySeverityFit,
-        PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull, claim_count, fit_curves, fit_severity,
-        goodness_of_fit, ks_bootstrap, local_pareto_to_piecewise, product_limit,
+        PyGeneralizedPareto, PyInverseGamma, PyInverseGaussian, PyKappa, PyKumaraswamy,
+        PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits,
+        PySeverityFit, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull, claim_count, fit_curves,
+        fit_severity, goodness_of_fit, ks_bootstrap, local_pareto_to_piecewise, product_limit,
     };
     #[pymodule_export]
     use super::payout::{

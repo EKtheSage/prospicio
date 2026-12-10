@@ -74,6 +74,7 @@ reference:
       - distributions.Burr
       - distributions.Beta
       - distributions.Kumaraswamy
+      - distributions.Kappa
       - distributions.Truncated
       - distributions.Affine
       - distributions.SizeOfLoss

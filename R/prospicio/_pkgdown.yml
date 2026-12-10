@@ -59,6 +59,7 @@ reference:
       - burr_distribution
       - beta_distribution
       - kumaraswamy_distribution
+      - kappa_distribution
       - truncated_distribution
       - affine_distribution
       - size_of_loss

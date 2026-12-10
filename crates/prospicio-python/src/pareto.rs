@@ -1237,6 +1237,147 @@ severity_class!(PyKumaraswamy {
     }
 });
 
+/// Hosking's four-parameter kappa distribution with location ``xi``, scale
+/// ``alpha`` and shapes ``k`` and ``h``: with ``z = (x - xi) / alpha``,
+/// ``P(X <= x) = (1 - h * (1 - k * z) ** (1 / k)) ** (1 / h)``, where
+/// ``(1 - k * z) ** (1 / k)`` is ``exp(-z)`` at ``k = 0`` and
+/// ``(1 - h * w) ** (1 / h)`` is ``exp(-w)`` at ``h = 0``. With ``h = 1`` it
+/// is the generalised Pareto distribution (the exponential at ``k = 0``),
+/// with ``h = 0`` the generalised extreme value distribution (the Gumbel at
+/// ``k = 0``) and with ``h = -1`` the generalised logistic (the logistic at
+/// ``k = 0``). ``k`` has the sign opposite to the shape of
+/// ``GeneralizedPareto``: a negative ``k`` is a heavy upper tail, with
+/// moments of order ``-1 / k`` and above infinite, and a positive ``k`` a
+/// support bounded above at ``xi + alpha / k``. Mielke's kappa distribution
+/// is the case ``h < 0``, ``k < 0`` with a lower end at zero.
+///
+/// The distribution function and the quantile are closed, so it is sampled
+/// by inverse transform. Where the lower end of the support is finite
+/// (``h > 0``, or ``k < 0``) it is a severity like the other classes, its
+/// limited expected values and layers by quadrature of the survival
+/// function; if that end is negative, ``lev`` and ``stop_loss`` are of the
+/// loss as it is, a layer attaches at zero or above, and what needs a loss
+/// from zero up refuses it. With ``h <= 0`` and ``k >= 0`` the support has
+/// no lower end: the distribution has its moments, distribution function,
+/// quantiles and draws, ``lev``, ``stop_loss``, ``tvar`` and the layer
+/// methods return ``nan``, and it is refused wherever a severity is asked
+/// for.
+///
+/// Parameters
+/// ----------
+/// xi : float
+///     Location, finite.
+/// alpha : float
+///     Scale, finite and positive.
+/// k : float
+///     First shape, finite.
+/// h : float
+///     Second shape, finite.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If a parameter is not finite, or ``alpha`` is not positive.
+///
+/// Notes
+/// -----
+/// The tests cover shapes that are zero or between 1e-300 and 50 in size,
+/// a scale between 1e-300 and 1e300 and a location up to 1e300 in size.
+/// Outside that range every method returns ``nan``.
+///
+/// The mean is ``-inf`` where the lower tail is too heavy (``h < 0`` and
+/// ``k >= -1 / h``), and ``skewness`` and ``excess_kurtosis`` are ``nan``
+/// where the third or the fourth moment does not exist.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import Kappa
+/// >>> d = Kappa(2.0, 3.0, 0.0, 1.0)  # the exponential from 2 with mean 3
+/// >>> round(d.cdf(5.0), 12)
+/// 0.632120558829
+/// >>> round(d.mean(), 12)
+/// 5.0
+/// >>> d.lower_bound
+/// 2.0
+/// >>> g = Kappa(0.0, 1.0, 0.0, 0.0)  # the Gumbel distribution
+/// >>> round(g.quantile(0.5), 12)
+/// 0.366512920582
+/// >>> g.lower_bound
+/// -inf
+#[pyclass(name = "Kappa", module = "prospicio.distributions", frozen)]
+pub(crate) struct PyKappa {
+    pub(crate) inner: prospicio_prob::Kappa,
+}
+
+severity_class!(PyKappa {
+    #[new]
+    fn new(xi: f64, alpha: f64, k: f64, h: f64) -> PyResult<Self> {
+        let inner = prospicio_prob::Kappa::new(xi, alpha, k, h).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// Location ``xi``.
+    #[getter]
+    fn xi(&self) -> f64 {
+        self.inner.xi()
+    }
+
+    /// Scale ``alpha``.
+    #[getter]
+    fn alpha(&self) -> f64 {
+        self.inner.alpha()
+    }
+
+    /// First shape ``k``: negative for a heavy upper tail, positive for a
+    /// support bounded above.
+    #[getter]
+    fn k(&self) -> f64 {
+        self.inner.k()
+    }
+
+    /// Second shape ``h``: 1 for the generalised Pareto, 0 for the
+    /// generalised extreme value and -1 for the generalised logistic
+    /// distribution.
+    #[getter]
+    fn h(&self) -> f64 {
+        self.inner.h()
+    }
+
+    /// Lower end of the support: ``xi + alpha * (1 - h ** -k) / k`` for
+    /// ``h > 0`` (``xi + alpha * log(h)`` at ``k = 0``), ``xi + alpha / k``
+    /// for ``h <= 0`` with ``k < 0``, and ``-inf`` otherwise.
+    #[getter]
+    fn lower_bound(&self) -> f64 {
+        self.inner.lower_bound()
+    }
+
+    /// Upper end of the support: ``xi + alpha / k`` for ``k > 0`` and
+    /// ``inf`` otherwise.
+    #[getter]
+    fn upper_bound(&self) -> f64 {
+        self.inner.upper_bound()
+    }
+
+    fn __getnewargs__(&self) -> (f64, f64, f64, f64) {
+        (
+            self.inner.xi(),
+            self.inner.alpha(),
+            self.inner.k(),
+            self.inner.h(),
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Kappa(xi={:?}, alpha={:?}, k={:?}, h={:?})",
+            self.inner.xi(),
+            self.inner.alpha(),
+            self.inner.k(),
+            self.inner.h()
+        )
+    }
+});
+
 /// A severity conditioned on ``lower < X <= upper``, as ``aggregate``'s
 /// ``sev_lb`` and ``sev_ub``: its distribution function is
 /// ``(F(x) - F(lower)) / (F(upper) - F(lower))`` on the window. Layer
