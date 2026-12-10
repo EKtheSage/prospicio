@@ -49,8 +49,10 @@ impl StreamRng {
     /// item 3).
     ///
     /// Each sub-stream holds 2^32 blocks (256 GiB, 2^35 `u64` draws). A
-    /// sub-stream that draws past that runs on into the next one; this is
-    /// not checked, as a check would cost a branch on every draw. The
+    /// sub-stream that draws past that runs on into the next one (the last,
+    /// `k = u32::MAX`, wraps to sub-stream 0, as the 64-bit block counter
+    /// cycles); this is not checked, as a check would cost a branch on
+    /// every draw. The
     /// `u32` index is the layout's limit of 2^32 sub-streams.
     ///
     /// ```
@@ -240,6 +242,17 @@ mod tests {
             assert_eq!(draws_of(&mut sub, 8), want, "k = {k}");
             assert_eq!(sub.inner.get_stream(), 4);
         }
+    }
+
+    #[test]
+    fn the_last_substream_runs_on_into_substream_zero() {
+        // The last block of sub-stream u32::MAX is block 2^64 - 1; the
+        // 64-bit block counter wraps after it to block 0, the start of
+        // sub-stream 0.
+        let mut last = StreamRng::new(8, 4).substream(u32::MAX);
+        last.inner.set_word_pos((u128::from(u64::MAX)) * 16);
+        let draws = draws_of(&mut last, 16);
+        assert_eq!(draws[8..], first_draws(8, 4, 8)[..]);
     }
 
     #[test]

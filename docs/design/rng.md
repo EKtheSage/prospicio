@@ -60,7 +60,8 @@ implementation can regenerate a stream for audit.
    - The index is a `u32`, so the limit of 2^32 sub-streams is a type,
      not a check.
    - A sub-stream that draws past its 2^32 blocks runs on into the next
-     one. This is documented, not checked (a check would cost a branch on
+     one; the last, `k = u32::MAX`, wraps to sub-stream 0, as the 64-bit
+     block counter cycles. This is documented, not checked (a check would cost a branch on
      every draw); open question 3 keeps the width under review.
    - Golden test: `rng::tests::substream_is_pinned`, reproduced
      independently by `validation/scripts/stream_rng_golden.py` (the
