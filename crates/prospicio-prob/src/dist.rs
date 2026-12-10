@@ -22,8 +22,8 @@ use crate::{
 /// Any native univariate distribution.
 ///
 /// Every variant is a [`Distribution`]; all but [`Dist::Sampled`], and a
-/// [`Dist::Kappa`] without a finite lower end, are also a [`Severity`],
-/// which [`Dist::as_severity`] exposes. A `Mixture` is held
+/// [`Dist::Kappa`] that is not a severity ([`Kappa::is_severity`]), are
+/// also a [`Severity`], which [`Dist::as_severity`] exposes. A `Mixture` is held
 /// in an [`Arc`] (its components are trait objects), so cloning a `Dist`
 /// never copies one.
 ///
@@ -59,7 +59,8 @@ pub enum Dist {
     Beta(Beta),
     Kumaraswamy(Kumaraswamy),
     /// Hosking's four-parameter kappa distribution: a severity where its
-    /// lower end is finite ([`Kappa::is_severity`]).
+    /// lower end is finite and neither shape is above 1
+    /// ([`Kappa::is_severity`]).
     Kappa(Kappa),
     /// A severity conditioned on a window; held in an [`Arc`], like a
     /// mixture, since it holds a distribution itself.
@@ -147,9 +148,10 @@ impl Dist {
 
     /// The distribution as a [`Severity`] (limited expected values, layers),
     /// or `None` for [`Dist::Sampled`], whose draws have no exact layer
-    /// moments, and for a [`Dist::Kappa`] whose support has no lower end
-    /// ([`Kappa::is_severity`]): a severity's losses start at a finite
-    /// lower end (`docs/design/distributions.md`).
+    /// moments, and for a [`Dist::Kappa`] that is not a severity
+    /// ([`Kappa::is_severity`]: a support without a lower end, since a
+    /// severity's losses start at a finite one, or a shape above 1;
+    /// `docs/design/distributions.md`).
     pub fn as_severity(&self) -> Option<&(dyn Severity + Send + Sync)> {
         Some(match self {
             Self::Lognormal(d) => d,
@@ -265,7 +267,7 @@ from_family!(
 );
 
 /// A [`Dist`] known to be a [`Severity`]: every variant but
-/// [`Dist::Sampled`] and a [`Dist::Kappa`] without a finite lower end.
+/// [`Dist::Sampled`] and a [`Dist::Kappa`] that is not a severity.
 ///
 /// This is what the bindings accept wherever a loss severity is required
 /// (collective models, layers, copula marginals, mixture components). It
@@ -299,7 +301,7 @@ impl SeverityDist {
 impl TryFrom<Dist> for SeverityDist {
     /// The distribution back, when it is not a severity
     /// ([`Dist::as_severity`]): a [`Dist::Sampled`], or a [`Dist::Kappa`]
-    /// without a finite lower end.
+    /// that is not a severity.
     type Error = Dist;
 
     fn try_from(d: Dist) -> std::result::Result<Self, Dist> {

@@ -408,37 +408,62 @@ conversion reports the error it introduces.
     whose moment exists came out NaN on a grid of 57 by 57 shapes.
     Hosking's L-moments are not built: they would be a public method with
     tests of its own, and nothing here needs them.
-  - **A severity where the lower end is finite, under the rule of #1340.**
-    With `h > 0`, or with `k < 0`, the support starts at a finite point,
-    which may be below zero, and the kappa is a `Severity` under the rule
-    for a severity that can be negative ("Decisions for `Severity`"
-    below): `lev` and `stop_loss` are of the loss as it is, a layer
-    attaches at zero or above, `Distribution::lower_bound()` is the lower
-    end, and what needs a loss from zero up refuses it through
-    `require_non_negative` (a test builds a truncation, policy limits, an
-    `Affine` and a grid over one from 732, and has each refused over one
-    from -3.94). The limited expected value, the expected excess and the
-    layer moments are quadratures of the survival function
+  - **A severity where the lower end is finite and no shape is above 1,
+    under the rule of #1340.** With `h > 0`, or with `k < 0`, the support
+    starts at a finite point, which may be below zero, and the kappa is a
+    `Severity` under the rule for a severity that can be negative
+    ("Decisions for `Severity`" below): `lev` and `stop_loss` are of the
+    loss as it is, a layer attaches at zero or above,
+    `Distribution::lower_bound()` is the lower end, and what needs a loss
+    from zero up refuses it through `require_non_negative` (a test builds
+    a truncation, policy limits, an `Affine` and a grid over one from 732,
+    and has each refused over one from -3.94). The limited expected value,
+    the expected excess and the layer moments are quadratures
     (`severity::survival_moment`), which the item chose over the closed
-    forms in incomplete beta functions; they agree to `1e-9` with the
-    generalised Pareto's closed forms at `h = 1`, from a negative location
-    too. The raw third and fourth moments come from the mean, the standard
-    deviation and the shape statistics, and are infinite where the upper
-    tail is too heavy.
+    forms in incomplete beta functions. Three things were needed for them
+    to hold across the covered range, each found by a test at its ends.
+    They integrate the standard distribution (location 0, scale 1) and
+    scale the result, since the shared quadrature's absolute floors are
+    wrong for a scale of `1e-300` (`1e-8` off). The limited value is
+    `limit - ∫ F`, with `F` integrated down from the limit as the survival
+    function of the mirrored distribution, and not `lower + ∫ S`: the
+    lower end can lie far below the losses (`-3e90` at `h = 1e-300` with
+    `k = 0.3`, `-1e12` at `k = -1e-12`), where that sum cancelled to zero.
+    And a shape above 1 is no severity: with `k > 1` the survival function
+    ends at the upper end in the power `1/k`, and with `h > 1` the
+    distribution function starts at the lower end in the power `1/h`, a
+    power below 1, which the shared quadrature does not resolve (the open
+    item `[survival-moment-sharp-fall]` of the lane): the integral of `F`
+    was `4e-5` off at `k = 5`, `h = 20` and `6e-9` at `k = 1`, `h = 50`, and
+    at `h = 1` the expected excess over a quantile, which is
+    `alpha (1 - p)^(k + 1) / (k + 1)`, was right to `1e-13` at `k = 2`,
+    `1.8e-6` off at `k = 5` and `5.5e-7` off at `k = 50`. With both shapes
+    at most 1, the limited value and the
+    expected excess sum to the mean to `1e-10` of the two integrals
+    (`1.1e-12` at worst) at every shape of zero and of `1e-300` to 1 in
+    size, from the `1e-6` quantile to that of `1 - 1e-9`; they scale
+    exactly by a power of two; and at `h = 1` they and three layer moments
+    agree with the generalised Pareto's closed forms to `1e-8` (`3.2e-9` at
+    worst, a layer at the top of the uniform distribution), for `k` from
+    -0.7 to 1. The raw third and fourth moments come from the mean, the
+    standard deviation and the shape statistics, and are infinite where
+    the upper tail is too heavy.
     With `h <= 0` and `k >= 0` the support has no lower end (the Gumbel,
     the logistic, a generalised extreme value distribution bounded above).
     The rule of #1340 was written and tested for a finite origin, and the
     crate's `Normal` states the convention: a distribution on the whole
-    line is a `Distribution` and not a `Severity`. So for those parameters
-    `Dist::as_severity()` is `None` and `SeverityDist::try_from` hands the
-    distribution back, as for a `Sampled`; the readers of a document, the
-    Python and the R bindings refuse it by name where a severity is asked
-    for ("a kappa distribution without a lower end"); and the `Severity`
-    methods of the type, which exist for every parameter because the trait
-    is implemented for the type, return NaN. The moments, the distribution
-    function, the quantile, the draws and the shape statistics are those
-    of any kappa. `Kappa::is_severity()` is the one predicate, so a change
-    of the rule for negative severities changes one line.
+    line is a `Distribution` and not a `Severity`. So for those
+    parameters, for a shape above 1 and for a lower end beyond the floats'
+    range, `Dist::as_severity()` is `None` and `SeverityDist::try_from`
+    hands the distribution back, as for a `Sampled`; the readers of a
+    document, the Python and the R bindings refuse it by name where a
+    severity is asked for, with the rule in the message; and the
+    `Severity` methods of the type, which exist for every parameter
+    because the trait is implemented for the type, return NaN. The
+    moments, the distribution function, the quantile, the draws and the
+    shape statistics are those of any kappa. `Kappa::is_severity()` is the
+    one predicate, so a change of the rule for negative severities
+    changes one line.
   - **The document.** Family `kappa` with the keys `xi`, `alpha`, `k` and
     `h`, at format version 1 under the rule below (a new family is a new
     `family` string), with the frozen file
@@ -454,7 +479,10 @@ conversion reports the error it introduces.
   - **Open.** It is not a `severity_fit::Family`: its location and its
     shapes are real numbers, which that enum's logarithmic transforms do
     not hold, so neither the maximum likelihood fits nor `fit_targets` fit
-    it, and there is no L-moment fit (Hosking's `pelkap`). A lower end
+    it, and there is no L-moment fit (Hosking's `pelkap`). A kappa with a
+    shape above 1 is not a severity until the shared quadrature resolves a
+    power below 1 at an end of the support, or its limited moments are
+    written in incomplete beta functions. A lower end
     that Mielke's mapping puts at zero is a rounded number and can come
     out a unit in the last place below it, which the guards for a loss
     from zero up then refuse: a constructor from Mielke's parameters that
@@ -842,8 +870,8 @@ conversion reports the error it introduces.
   two-parameter family's), and the generalised Pareto from a negative
   location, which `Gpd::shifted` already took; a `Mixture` may hold either.
   A `Kappa` whose parameters put its finite lower end below zero is the
-  third, under the same rule, and one without a lower end is not a
-  severity ("What exists" above).
+  third, under the same rule, and one without a lower end, or with a shape
+  above 1, is not a severity ("What exists" above).
   Of the three options of the issue this is the first: the shift is
   allowed, and it is refused only where a method needs a loss that is not
   negative. `Distribution::lower_bound()` gives the lower end of the

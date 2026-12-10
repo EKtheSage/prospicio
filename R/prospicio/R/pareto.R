@@ -806,14 +806,16 @@ kumaraswamy_distribution <- S7::new_class(
 #'
 #' The distribution function and the quantile are closed, so it is sampled
 #' by inverse transform. Where the lower end of the support is finite
-#' (`h > 0`, or `k < 0`) it supports the same operations as [pareto], its
-#' limited expected values and layers by quadrature of the survival
-#' function; if that end is negative, `lev()` and `stop_loss()` are of the
-#' loss as it is, a layer attaches at zero or above, and what needs a loss
-#' from zero up refuses it. With `h <= 0` and `k >= 0` the support has no
-#' lower end: the distribution has its moments, distribution function,
-#' quantiles and draws, `lev()`, `stop_loss()` and the layer functions
-#' return `NaN`, and it is refused wherever a severity is asked for.
+#' (`h > 0`, or `k < 0`) and neither shape is above 1 it supports the same
+#' operations as [pareto], its limited expected values and layers by
+#' quadrature of the survival function; if that end is negative, `lev()`
+#' and `stop_loss()` are of the loss as it is, a layer attaches at zero or
+#' above, and what needs a loss from zero up refuses it. With `h <= 0` and
+#' `k >= 0` the support has no lower end, and with a shape above 1 the
+#' quadrature loses its accuracy at an end of the support: the
+#' distribution then has its moments, distribution function, quantiles and
+#' draws, `lev()`, `stop_loss()` and the layer functions return `NaN`, and
+#' it is refused wherever a severity is asked for.
 #'
 #' The tests cover shapes that are zero or between `1e-300` and 50 in size,
 #' a scale between `1e-300` and `1e300` and a location up to `1e300` in

@@ -156,5 +156,10 @@ expect_error_like(truncated_distribution(d, 0, 10), "needs a loss that is not ne
 stopifnot(g@lower_bound == -Inf, is.finite(mean(g)), is.finite(skewness(g)),
           length(draws(g, 10, seed = 1)) == 10)
 stopifnot(is.nan(lev(g, 1)), is.nan(stop_loss(g, 1)), is.nan(layer(g, 1, 0.5)))
-expect_error_like(mixture_distribution(1, list(g)), "has no lower end")
-expect_error_like(truncated_distribution(g, 0, 1), "has no lower end")
+expect_error_like(mixture_distribution(1, list(g)), "a severity only where its support has a lower end")
+expect_error_like(truncated_distribution(g, 0, 1), "a severity only where its support has a lower end")
+# A shape above 1 is no severity either: the quadrature of the survival
+# function does not resolve a power below 1 at an end of the support.
+steep <- kappa_distribution(0, 1, 2, 1)
+stopifnot(is.finite(mean(steep)), is.nan(lev(steep, 0.1)))
+expect_error_like(mixture_distribution(1, list(steep)), "neither shape is above 1")

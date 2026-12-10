@@ -209,7 +209,13 @@ def test_without_a_lower_end_it_is_a_distribution_and_not_a_severity():
     assert len(gumbel.sample(10, seed=1)) == 10
     for value in [gumbel.lev(1.0), gumbel.stop_loss(1.0), gumbel.layer(1.0, 0.5), gumbel.tvar(0.9)]:
         assert math.isnan(value)
-    with pytest.raises(TypeError, match="has no lower end"):
+    with pytest.raises(TypeError, match="a severity only where its support has a lower end"):
         Mixture([(1.0, gumbel)])
-    with pytest.raises(TypeError, match="has no lower end"):
+    with pytest.raises(TypeError, match="a severity only where its support has a lower end"):
         Truncated(gumbel, 0.0, 1.0)
+    # A shape above 1 is no severity either: the quadrature of the survival
+    # function does not resolve a power below 1 at an end of the support.
+    steep = Kappa(0.0, 1.0, 2.0, 1.0)
+    assert math.isfinite(steep.mean()) and math.isnan(steep.lev(0.1))
+    with pytest.raises(TypeError, match="neither shape is above 1"):
+        Mixture([(1.0, steep)])

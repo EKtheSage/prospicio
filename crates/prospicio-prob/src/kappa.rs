@@ -55,8 +55,13 @@ use crate::severity::{Severity, adaptive, survival_moment};
 /// - the mean and the standard deviation agree to `1e-12`, and the
 ///   skewness and the excess kurtosis to `1e-10` of the larger of the
 ///   statistic and 1, also at the shapes where their routes change;
-/// - the [`Severity`] methods, quadratures of the survival function, agree
-///   to `1e-9` with the generalised Pareto's closed forms at `h = 1`.
+/// - where it is a severity ([`is_severity`](Self::is_severity): a finite
+///   lower end and no shape above 1), the limited expected value and the
+///   expected excess, quadratures of the standard distribution's two
+///   functions, sum to the mean to `1e-10` of the two integrals at every
+///   shape of zero and of `1e-300` to 1 in size, and with three layer
+///   moments agree to `1e-8` with the generalised Pareto's closed forms at
+///   `h = 1`.
 ///
 /// An end of the support other than `xi` is a rounded number, and within a
 /// few units in the last place of it nothing is claimed. With a lower end
@@ -818,14 +823,52 @@ impl Kappa {
         self.shape_statistic(4)
     }
 
-    /// Whether the distribution is a loss severity here: its lower end is
-    /// finite (`h > 0`, or `k < 0`) and its parameters are in the covered
-    /// range. With `h <= 0` and `k >= 0` the support has no lower end, and
-    /// the distribution is one on the whole line, as the
-    /// [`Normal`](crate::Normal) is: [`Dist::as_severity`](crate::Dist::as_severity)
-    /// gives `None` and the [`Severity`] methods NaN.
+    /// Whether the distribution is a loss severity here: its parameters are
+    /// in the covered range, its lower end is finite (`h > 0`, or `k < 0`,
+    /// and the end a finite number) and neither shape is above 1. Otherwise
+    /// [`Dist::as_severity`](crate::Dist::as_severity) gives `None` and the
+    /// [`Severity`] methods NaN.
+    ///
+    /// With `h <= 0` and `k >= 0` the support has no lower end, and the
+    /// distribution is one on the whole line, as the
+    /// [`Normal`](crate::Normal) is. With `k > 1` the survival function ends
+    /// at the upper end in the power `1/k`, and with `h > 1` the
+    /// distribution function starts at the lower end in the power `1/h`: a
+    /// power below 1, which the crate's quadrature of a survival function
+    /// does not resolve to the accuracy the other severities have (it
+    /// integrated `F` to `4e-5` at `k = 5`, `h = 20`, and the expected
+    /// excess over a quantile to `1.8e-6` at `k = 5`, `h = 1`, where it is
+    /// right to `1e-13` at `k = 2` and to `1e-15` at `k = 1`). The
+    /// distribution function, the quantile, the draws and the moments are
+    /// those of any kappa.
     pub fn is_severity(&self) -> bool {
-        self.is_covered() && (self.h > 0.0 || self.k < 0.0)
+        self.is_covered()
+            && self.k <= 1.0
+            && self.h <= 1.0
+            && (self.h > 0.0 || self.k < 0.0)
+            && Self::lower_bound(self).is_finite()
+    }
+
+    /// The same shapes at location 0 and scale 1: the `Severity` methods
+    /// integrate its survival function and scale the result, so that a
+    /// scale of `1e-300` or of `1e300` costs no digits.
+    fn standard(&self) -> Self {
+        Self {
+            xi: 0.0,
+            alpha: 1.0,
+            ..*self
+        }
+    }
+
+    /// `(x - xi) / alpha`, the argument of the standard distribution; where
+    /// the difference overflows, `x / alpha - xi / alpha`.
+    fn reduced(&self, x: f64) -> f64 {
+        let d = x - self.xi;
+        if d.is_finite() || x.is_infinite() {
+            d / self.alpha
+        } else {
+            x / self.alpha - self.xi / self.alpha
+        }
     }
 
     /// `E[X^n]` for `n` 3 or 4 from the mean, the standard deviation and
@@ -861,16 +904,58 @@ impl Kappa {
             return f64::NAN;
         }
         // A layer attaches at zero or above.
-        let a = attachment.max(0.0);
-        let upper = self.upper_bound();
+        let standard = self.standard();
+        let a = self.reduced(attachment.max(0.0));
+        let upper = standard.upper_bound();
         if limit <= 0.0 || a >= upper {
             return 0.0;
         }
-        let w = limit.min(upper - a);
+        let w = (limit / self.alpha).min(upper - a);
         if w == f64::INFINITY && f64::from(j) * self.k <= -1.0 {
             return f64::INFINITY;
         }
-        survival_moment(self, j, a, w, None)
+        self.alpha.powi(j) * survival_moment(&standard, j, a, w, None)
+    }
+}
+
+/// The standard kappa distribution `Z` (location 0, scale 1) seen from
+/// above, `-Z`: its survival function is the distribution function of `Z`,
+/// so the crate's quadrature of a survival function integrates `F` down
+/// from a limit, on panels that follow `F` as it falls towards the lower
+/// end, however far that end is. Only the limited expected value uses it.
+struct Mirrored(Kappa);
+
+impl Distribution for Mirrored {
+    fn mean(&self) -> f64 {
+        -self.0.mean()
+    }
+
+    fn variance(&self) -> f64 {
+        self.0.variance()
+    }
+
+    fn cdf(&self, x: f64) -> f64 {
+        self.0.survival(-x)
+    }
+
+    fn survival(&self, x: f64) -> f64 {
+        self.0.cdf(-x)
+    }
+
+    fn quantile(&self, p: f64) -> Result<f64> {
+        Ok(-self.0.quantile_upper(p)?)
+    }
+}
+
+/// Only for the quadrature, which reads the survival function, the
+/// quantiles and the ends of the support.
+impl Severity for Mirrored {
+    fn lev(&self, _limit: f64) -> f64 {
+        f64::NAN
+    }
+
+    fn layer_second_moment(&self, _limit: f64, _attachment: f64) -> f64 {
+        f64::NAN
     }
 }
 
@@ -942,25 +1027,30 @@ impl Distribution for Kappa {
 /// ([`Kappa::is_severity`]), under the rule for a severity that can be
 /// negative: `lev` and `stop_loss` are of the loss as it is, and a layer
 /// attaches at zero or above, so the layer from zero pays the positive
-/// part. Every method is a quadrature of the survival function (relative
-/// accuracy about `1e-10`), and NaN for a kappa distribution without a
-/// lower end.
+/// part. Every method is a quadrature of the survival function of the
+/// standard distribution (location 0, scale 1), scaled, and NaN for a kappa
+/// distribution that is not a severity (no lower end, or a shape above 1).
 impl Severity for Kappa {
-    /// `E[min(X, limit)] = lower + ∫_lower^limit S(x) dx`, the limit itself
-    /// at or below the lower end, and the mean at an infinite limit.
+    /// `E[min(X, limit)] = limit - ∫_lower^limit F(x) dx`, the limit itself
+    /// at or below the lower end, and the mean at or above the upper end.
+    /// The integral of `F` is taken down from the limit
+    /// ([`Mirrored`]): `lower + ∫ S` cancels where the lower end lies far
+    /// below the losses (a small positive `h`, or a small negative `k`).
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() || !self.is_severity() {
             return f64::NAN;
         }
-        let lower = Self::lower_bound(self);
-        if limit <= lower {
+        let standard = self.standard();
+        let (lower, upper) = (Self::lower_bound(&standard), standard.upper_bound());
+        let l = self.reduced(limit);
+        if l <= lower {
             return limit;
         }
-        if limit == f64::INFINITY {
+        if l >= upper {
             return self.mean();
         }
-        let width = limit.min(self.upper_bound()) - lower;
-        lower + survival_moment(self, 1, lower, width, None)
+        let below = survival_moment(&Mirrored(standard), 1, -l, l - lower, None);
+        limit - self.alpha * below
     }
 
     /// `E[(X - retention)⁺] = ∫_retention^upper S(x) dx`, and
@@ -974,14 +1064,16 @@ impl Severity for Kappa {
         if mean == f64::INFINITY {
             return f64::INFINITY;
         }
-        if retention <= Self::lower_bound(self) {
+        let standard = self.standard();
+        let r = self.reduced(retention);
+        if r <= Self::lower_bound(&standard) {
             return mean - retention;
         }
-        let upper = self.upper_bound();
-        if retention >= upper {
+        let upper = standard.upper_bound();
+        if r >= upper {
             return 0.0;
         }
-        survival_moment(self, 1, retention, upper - retention, None)
+        self.alpha * survival_moment(&standard, 1, r, upper - r, None)
     }
 
     /// `∫_a^(a + limit) S(x) dx`, with a negative attachment read as zero.
@@ -1792,7 +1884,7 @@ mod tests {
         for d in [
             kappa(-2.0, 3.0, -0.2, 0.5),
             kappa(1000.0, 400.0, -0.1, 0.5),
-            kappa(2.0, 3.0, 0.3, 2.0),
+            kappa(2.0, 3.0, 0.3, 0.8),
             kappa(1.0, 2.0, -0.3, -1.5),
         ] {
             assert!(d.is_severity(), "{d:?}");
@@ -1853,6 +1945,92 @@ mod tests {
     }
 
     #[test]
+    fn the_severity_methods_hold_at_the_ends_of_their_range() {
+        // Over every severity among shapes of zero and of 1e-300 to 1 in
+        // size: the limited value is the limit less the integral of F below
+        // it and the expected excess the integral of S above it, so the
+        // error of their sum against the mean is measured against those
+        // two integrals, from the 1e-6 quantile to that of 1 - 1e-9. The
+        // worst found is 1.1e-12. A lower end far below the losses (-3e90
+        // at h = 1e-300 with k = 0.3, -1e12 at k = -1e-12) costs nothing.
+        let sizes = [1e-300, 1e-12, 1e-4, 0.05, 0.3, 0.7, 1.0];
+        let mut values = vec![0.0];
+        for size in sizes {
+            values.extend([size, -size]);
+        }
+        let mut count = 0;
+        for &k in &values {
+            for &h in &values {
+                let d = kappa(0.0, 1.0, k, h);
+                let mean = d.mean();
+                if !d.is_severity() || !mean.is_finite() {
+                    continue;
+                }
+                for p in [1e-6, 0.001, 0.2, 0.5, 0.9, 0.999, 1.0 - 1e-9] {
+                    let x = d.quantile(p).unwrap();
+                    let (lev, excess) = (d.lev(x), d.stop_loss(x));
+                    let rounding = 16.0 * f64::EPSILON * (x.abs() + mean.abs());
+                    let allowed = 1e-10 * ((x - lev) + excess) + rounding;
+                    assert!(
+                        (lev + excess - mean).abs() <= allowed,
+                        "{k} {h} {p}: {lev} {excess} {mean}"
+                    );
+                    count += 1;
+                }
+                // Location and scale: by a power of two the methods scale
+                // exactly, since they integrate the standard distribution
+                // (unless the scale takes the lower end out of the floats'
+                // range, which ends the severity).
+                let scale = 2f64.powi(990);
+                for alpha in [scale, 1.0 / scale] {
+                    let moved = kappa(0.0, alpha, k, h);
+                    if !moved.is_severity() {
+                        continue;
+                    }
+                    let x = d.quantile(0.7).unwrap();
+                    assert_eq!(moved.lev(alpha * x).to_bits(), (alpha * d.lev(x)).to_bits());
+                    assert_eq!(
+                        moved.stop_loss(alpha * x).to_bits(),
+                        (alpha * d.stop_loss(x)).to_bits()
+                    );
+                }
+            }
+        }
+        assert!(count > 700, "{count}");
+        // At h = 1 against the generalised Pareto's closed forms, for every
+        // k of at most 1 in size that has a mean: the limited value, the
+        // expected excess and three layer moments to 1e-8 (the worst
+        // found is 3.2e-9, the second moment of a layer at the top of the
+        // uniform distribution, k = 1).
+        for k in [
+            -0.7, -0.3, -1e-4, -1e-12, -1e-300, 0.0, 1e-300, 1e-12, 1e-4, 0.3, 0.7, 1.0,
+        ] {
+            let d = kappa(0.0, 1.0, k, 1.0);
+            let g = Gpd::new(-k, 1.0).unwrap();
+            let width = if k > -0.5 { d.std_dev() } else { 1.0 };
+            for p in [1e-6, 0.001, 0.2, 0.5, 0.9, 0.999, 1.0 - 1e-9] {
+                let x = d.quantile(p).unwrap();
+                let pairs = [
+                    (d.lev(x), g.lev(x)),
+                    (d.stop_loss(x), g.stop_loss(x)),
+                    (d.layer(width, x), g.layer(width, x)),
+                    (
+                        d.layer_second_moment(width, x),
+                        g.layer_second_moment(width, x),
+                    ),
+                    (
+                        d.layer_third_moment(width, x),
+                        g.layer_third_moment(width, x),
+                    ),
+                ];
+                for (i, (got, want)) in pairs.into_iter().enumerate() {
+                    assert!(rel(got, want) < 1e-8, "{k} {p} {i}: {got} {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_kappa_without_a_lower_end_is_a_distribution_and_not_a_severity() {
         // h <= 0 with k >= 0: the Gumbel, the logistic, a generalised
         // extreme value distribution bounded above.
@@ -1886,8 +2064,25 @@ mod tests {
             assert_eq!(back.family(), "kappa");
             assert!(d.require_non_negative("severity").is_err());
         }
-        // With a finite lower end it is one, of either sign.
-        for (xi, k, h) in [(3.0, -0.2, 0.0), (3.0, 0.3, 0.5), (-3.0, 0.0, 2.0)] {
+        // A shape above 1, or a lower end beyond the floats' range, is no
+        // severity either.
+        for (alpha, k, h) in [(1.5, 1.5, 1.0), (1.5, 0.3, 2.0), (1.5, -0.2, 1.000_001)] {
+            let d = kappa(3.0, alpha, k, h);
+            assert!(Kappa::lower_bound(&d).is_finite() && !d.is_severity());
+            assert!(d.lev(4.0).is_nan() && Dist::from(d).as_severity().is_none());
+            assert!(d.mean().is_finite() && d.skewness().is_finite());
+        }
+        let far = kappa(0.0, 1e300, -1e-300, 0.0);
+        assert_eq!(Kappa::lower_bound(&far), f64::NEG_INFINITY);
+        assert!(!far.is_severity() && far.stop_loss(1.0).is_nan());
+        // With a finite lower end and shapes of at most 1 it is one, of
+        // either sign.
+        for (xi, k, h) in [
+            (3.0, -0.2, 0.0),
+            (3.0, 0.3, 0.5),
+            (-3.0, 0.0, 1.0),
+            (3.0, 1.0, 1.0),
+        ] {
             let d = kappa(xi, 1.5, k, h);
             let any = Dist::from(d);
             assert!(d.is_severity() && any.as_severity().is_some());

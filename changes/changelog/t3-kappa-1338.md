@@ -17,11 +17,12 @@
   in size, a scale from `1e-300` to `1e300` and a location up to `1e300`
   in size, and returns NaN outside that range. It is a variant of `Dist`
   and the family `kappa` of the saved distribution document, at format
-  version 1. Where its lower end is finite it is a severity, with limited
-  expected values and layers by quadrature of the survival function, under
-  the rule for a severity that can be negative when that end is below
-  zero; where its support has no lower end (`h <= 0` with `k >= 0`) it is
-  a distribution and not a severity, and is refused by name where a
-  severity is asked for. Python `distributions.Kappa(xi, alpha, k, h)`, R
+  version 1. Where its lower end is finite and neither shape is above 1 it
+  is a severity, with limited expected values and layers by quadrature of
+  the survival function, under the rule for a severity that can be
+  negative when that end is below zero; where its support has no lower
+  end (`h <= 0` with `k >= 0`) or a shape is above 1 it is a distribution
+  and not a severity, and is refused by name where a severity is asked
+  for. Python `distributions.Kappa(xi, alpha, k, h)`, R
   `kappa_distribution(xi, alpha, k, h)`. The maximum likelihood fits and
   `fit_targets` do not fit it, and there is no L-moment fit yet (#1338).

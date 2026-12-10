@@ -96,8 +96,9 @@ severity is named. What was judged by reading the code alone is in
   and sum to the mean, and its layers read a negative attachment as zero
   (the unit tests of `crates/prospicio-prob/src/kappa.rs`, and
   `validation/tests/probability_kappa.rs` for a mixture that holds one).
-  A kappa distribution without a lower end (`h <= 0` with `k >= 0`) is not
-  a severity: `Dist::as_severity` gives `None` for it.
+  A kappa distribution without a lower end (`h <= 0` with `k >= 0`), or
+  with a shape above 1, is not a severity: `Dist::as_severity` gives
+  `None` for it.
 
 # Why
 

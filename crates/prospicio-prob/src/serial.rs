@@ -220,13 +220,16 @@ fn body(d: &Dist) -> Result<Map<String, Value>> {
 
 /// `d` as the severity that `role` names (a mixture component, the inner
 /// distribution of a wrapper), or the reason it is not one: sampled draws,
-/// or a kappa distribution whose support has no lower end.
+/// or a kappa distribution that is not a severity
+/// ([`Kappa::is_severity`]).
 fn severity(d: Dist, role: &str) -> Result<SeverityDist> {
     SeverityDist::try_from(d).map_err(|d| {
         Error::Data(match d {
-            Dist::Kappa(_) => {
-                format!("{role} cannot be a kappa distribution without a lower end")
-            }
+            Dist::Kappa(_) => format!(
+                "{role} cannot be a kappa distribution that is not a severity: one is a \
+                 severity only with a finite lower end (h > 0, or k < 0), no shape above 1 \
+                 and parameters in the range its tests cover"
+            ),
             _ => format!("{role} cannot be sampled draws"),
         })
     })
@@ -583,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kappa_without_a_lower_end_is_refused_where_a_severity_is_read() {
+    fn a_kappa_that_is_not_a_severity_is_refused_where_a_severity_is_read() {
         // The Gumbel distribution reads back as a distribution, and is
         // refused by name as a mixture component and under a wrapper.
         let gumbel = r#"{"family": "kappa", "xi": 0, "alpha": 1, "k": 0, "h": 0}"#;
@@ -606,7 +609,7 @@ mod tests {
         for text in documents {
             let error = Dist::from_json(&text).unwrap_err().to_string();
             assert!(
-                error.contains("cannot be a kappa distribution without a lower end"),
+                error.contains("cannot be a kappa distribution that is not a severity"),
                 "{error}"
             );
         }
