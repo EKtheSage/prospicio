@@ -1,0 +1,27 @@
+### Distributions and probability
+
+- Hosking's four-parameter kappa distribution (Hosking 1994):
+  `Kappa::new(xi, alpha, k, h)`, with
+  `P(X <= x) = (1 - h (1 - k z)^(1/k))^(1/h)` at `z = (x - xi) / alpha` and
+  a closed quantile, so it samples by inverse transform. It holds the
+  generalised Pareto (`h = 1`), the generalised extreme value (`h = 0`) and
+  the generalised logistic (`h = -1`) distributions with the same `xi`,
+  `alpha` and `k`, and Mielke's kappa distribution (`h < 0`, `k < 0`, a
+  lower end at zero); `k` is minus the shape of `Gpd`. It has the ends of
+  its support (`lower_bound()`, `upper_bound()`), a quantile from the
+  probability above (`quantile_upper`), a log density (`ln_pdf`), a mean
+  and a standard deviation that keep their digits as `k` tends to zero,
+  and a skewness and an excess kurtosis; a moment that does not exist is
+  infinite (the mean with the sign of the heavy tail) or NaN. Every
+  function is tested for shapes that are zero or between `1e-300` and 50
+  in size, a scale from `1e-300` to `1e300` and a location up to `1e300`
+  in size, and returns NaN outside that range. It is a variant of `Dist`
+  and the family `kappa` of the saved distribution document, at format
+  version 1. Where its lower end is finite it is a severity, with limited
+  expected values and layers by quadrature of the survival function, under
+  the rule for a severity that can be negative when that end is below
+  zero; where its support has no lower end (`h <= 0` with `k >= 0`) it is
+  a distribution and not a severity, and is refused by name where a
+  severity is asked for. Python `distributions.Kappa(xi, alpha, k, h)`, R
+  `kappa_distribution(xi, alpha, k, h)`. The maximum likelihood fits and
+  `fit_targets` do not fit it, and there is no L-moment fit yet (#1338).

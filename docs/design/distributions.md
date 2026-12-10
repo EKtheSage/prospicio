@@ -253,6 +253,225 @@ conversion reports the error it introduces.
     function integrated, and against closed forms at shapes of `1e-3` and
     `1e3`
     (`knowledge/findings/kumaraswamy-one-term-limited-moments.md`).
+- `prospicio_prob::Kappa` (#1338): Hosking's four-parameter kappa
+  distribution (Hosking 1994, "The four-parameter kappa distribution", IBM
+  Journal of Research and Development 38(3)), built as
+  `Kappa::new(xi, alpha, k, h)` with location `xi`, scale `alpha > 0` and
+  shapes `k` and `h`, all finite. With `z = (x - xi)/alpha`,
+  `F(x) = (1 - h (1 - k z)^(1/k))^(1/h)` and
+  `x(F) = xi + alpha (1 - ((1 - F^h)/h)^k)/k`, each read as its limit at a
+  shape of zero (`(1 - k z)^(1/k)` is `exp(-z)` at `k = 0`, and
+  `(1 - h w)^(1/h)` is `exp(-w)` at `h = 0`). Decisions:
+  - **Hosking's form, not Mielke's.** The issue named two distributions
+    and left the choice to this note. Mielke's three-parameter kappa
+    (Mielke 1973; Mielke and Johnson 1973) is the case `h < 0`, `k < 0` of
+    Hosking's with a lower end at zero (Hosking 1994 gives the mapping: for
+    Mielke's `a`, `b` and `theta`, `xi = b`, `alpha = b/(a theta)`,
+    `k = -1/(a theta)` and `h = -a`), and it is also the Dagum (Burr type
+    III) distribution. The four-parameter form holds it, the generalised
+    Pareto (`h = 1`; the exponential at `k = 0`), the generalised extreme
+    value distribution (`h = 0`; the Gumbel at `k = 0`) and the generalised
+    logistic (`h = -1`; the logistic at `k = 0`), each with the same `xi`,
+    `alpha` and `k`, and it has two independent R implementations to
+    compare with (`lmom` and `lmomco`). A test holds Mielke's distribution
+    function to `1e-12` from a hundredth of `b` up. Nearer to zero the
+    difference `x - xi` cancels (the lower end is `xi + alpha/k`, which
+    the mapping puts at zero only to rounding), and `F` is right to about
+    `2^-52 theta b / x`.
+  - **The sign of `k`.** Hosking's `k` is minus the shape `ξ` of the
+    extreme value literature and of `Gpd::new(xi, beta)`: a negative `k` is
+    a heavy upper tail with index `-1/k`, and a positive `k` a support
+    bounded above. The parameter keeps Hosking's name and sign, which the
+    paper's formulas and both R packages use; `Kappa` at `h = 1` is
+    `Gpd::new(-k, alpha)` shifted to `xi`, and the tests compare the two.
+  - **Support.** From `xi + alpha (1 - h^-k)/k` for `h > 0`
+    (`xi + alpha ln h` at `k = 0`), from `xi + alpha/k` for `h <= 0` with
+    `k < 0`, and without a lower end otherwise; up to `xi + alpha/k` for
+    `k > 0`, and without an upper end otherwise. `lower_bound()` and
+    `upper_bound()` are the quantiles at 0 and 1, bit for bit. They are
+    rounded numbers, so no test asks for an exact 0 or 1 at one, and
+    nothing is claimed within a few units in the last place of an end
+    other than `xi`.
+  - **In logarithms, with a shape of exactly zero as the limit.** The
+    quantile goes from `ln F`: `ln y` with `y = -exp_m1(h ln F)/h`
+    (`-ln F` at `h = 0`), then `z = -exp_m1(k ln y)/k` (`-ln y` at `k = 0`);
+    `(1 - F^h)/h` taken directly has lost six digits at `|h| = 1e-10`, and
+    both R packages lose them (`knowledge/references/r-lmom-kappa.md`).
+    The distribution function goes from `ln w = -z ln_1p(-k z)/(-k z)` to
+    `ln F = -w ln_1p(-h w)/(-h w)`, with `F = exp(ln F)` and the survival
+    function `-exp_m1(ln F)`, never `1 - F`. No shape is called small: an
+    exact zero takes the limit and every other value the same forms. Four
+    refinements keep digits that those forms lose, each found by a test:
+    for `h > 0`, `1 - h w` cancels near the lower end, so from `h w = 1/2`
+    up it is `-exp_m1(ln h + ln w)`, which at `h = 1` is `-exp_m1(ln w)` and
+    keeps the generalised Pareto's digits at its origin (`F(1e-20)` is
+    `1e-20`); `ln y` is the difference `ln|1 - F^h| - ln|h|` where those two
+    logarithms are below 1 in size together, and the logarithm of the
+    quotient elsewhere (the quotient rounds by one unit in the last place
+    of 1, which is `1e-10` of a `ln y` of `1e-6`: the exponential's quantile
+    at `F = 1e-6` was `2.9e-11` off); a product that leaves the
+    floats' range is formed in logarithms (`w` overflows for `h < 0` far
+    down the lower tail, where `F = exp(-(1000 + ln 50)/50)` at `h = -50`,
+    `k = 0`, `z = -1000` is zero from `w` itself; `F^h` overflows where `y^k`
+    does not; `y^k` overflows where `y^k/k` does not; `(x - xi)/alpha` and
+    `k z` overflow under a scale of `1e-300`); and a product below the
+    smallest normal number (`k z`, `h w`, `h ln F`, `k ln y` at a shape of
+    `1e-300`) has lost its digits, so the forms divide by it only as
+    `ln_1p(v)/v` and `exp_m1(v)/v`, which are 1 there. Where a form
+    changes, the two agree to rounding and no further, so both functions
+    are monotone to a few units in the last place: over consecutive
+    floats a unit test finds the distribution function stepping back by
+    up to 4.4 of them across `h w = 1/2` (1 or less at `h = 1`) and the
+    quantile by up to 2 of the scale, and so are the draws in the
+    uniform.
+  - **The covered range, and NaN outside it.** Every function is tested
+    for shapes that are zero or between `1e-300` and 50 in size, a scale
+    from `1e-300` to `1e300` and a location up to `1e300` in size, against
+    mpmath at 80 to 1580 digits
+    (`validation/reference/kappa_mpmath.csv`, 7,824 rows: every pairing of
+    shapes of zero, `1e-300`, `1e-12`, `1e-4`, 0.2 or 0.3 and 50 in size
+    and of both signs, the ends of the scale and of the location on four
+    pairs, and the moments at the shapes where their routes change). The
+    constructor takes any finite parameters, as the item decided, and
+    outside that range every function returns NaN (`Kappa::is_covered`
+    tells): no test shows the accuracy there, and some of the forms above
+    are known to fail (a `k z` that overflows under `k = 1e300`). Refusing
+    such parameters in the constructor is the alternative, and is open.
+    Inside the range the distribution function, the survival function, the
+    log density and the quantile (from a probability of `1e-300` on either
+    side) agree to `1e-13` beside what the rounding of their argument moves
+    them by, each row carrying that allowance; a value far in a tail, the
+    exponential of a large number, is right to that many units in the last
+    place.
+  - **Moments, by three routes.** With `y = (1 - F^h)/h` for a uniform
+    `F`, `1 - k Z = y^k`, and `G(s) = ln E[y^s]` is Hosking's
+    `-(1 + s) ln h + ln Γ(1 + s) + ln Γ(1/h) - ln Γ(1 + s + 1/h)` for
+    `h > 0`, `ln Γ(1 + s)` at `h = 0` and
+    `-(1 + s) ln(-h) + ln Γ(1 + s) + ln Γ(-s - 1/h) - ln Γ(1 - 1/h)` for
+    `h < 0`. The moment of order `r` exists for `r k > -1` and, when
+    `h < 0`, for `r k < -1/h`; the check comes before any gamma function,
+    since `ln Γ` of a negative argument is a finite number. Where it does
+    not exist the mean is infinite with the sign of the heavy tail (the
+    upper one for `k <= -1`, the lower one for `h < 0` with `k >= -1/h`,
+    where it is minus infinity), the variance and the standard deviation
+    are infinite, and the skewness and the excess kurtosis NaN.
+    The mean is `xi - alpha exp_m1(G(k))/k` and the standard deviation
+    `alpha E[y^k] sqrt(exp_m1(D))/|k|` with `D = G(2k) - 2 G(k)`. From the
+    gamma functions both lose `2^-52/|k|` and more as `k` tends to zero, so
+    an argument `s` that is short (at most a fifth of the distance from
+    zero to the nearest pole of `G`, which is at -1, and at `-1/h` for
+    `h < 0`) takes `G(s)` as the integral of its derivative, a difference
+    of digamma functions, and `D/k²` as the integral of `G''`, a sum or a
+    difference of trigamma functions, over the square `[0, k]²`, both by
+    the 8-point rule, which is exact to rounding that far from a pole.
+    Written as `-G(k)/k` times `exp_m1(G(k))/G(k)`, the mean has the limit
+    of `k = 0` in it (`-G'(0)`, the mean of `-ln y`), and so has the
+    standard deviation, so `k = 0` needs no formula of its own. A longer
+    argument takes the closed form, with the two log-gammas at `1/h` or
+    `-1/h - s` raised to 20 by the recurrence and their difference written
+    out from Stirling's series, as the Kumaraswamy's moments are, and the
+    term in `ln|h|` joined to the series' logarithm, so that `h = 1e-300`
+    loses nothing. For `h` above 4, where `G''` is a difference of nearly
+    equal trigamma functions, `D` at a longer `k` is the integral over the
+    short step `1/h` of a second difference of digamma functions. The
+    standard deviation is the family's own, formed in logarithms and
+    multiplied by `alpha`, so it holds where the variance has left the
+    floats' range (a scale of `1e300`); `Dist::std_dev()` and
+    `SeverityDist::std_dev()` forward to it, as they do for the
+    Kumaraswamy. Both agree with mpmath to `1e-12`.
+    The skewness and the excess kurtosis do not take the general route of
+    `prospicio_prob::shape`, which the item named: that route returns NaN
+    for a support that starts below zero and reads closed moments only
+    from a lower end of zero, and most kappa distributions start below
+    zero or have no lower end. `shape` has an arm for the family, as it
+    has for an `Affine`, which calls `Kappa::skewness()` and
+    `excess_kurtosis()`. Where `|k|` times the standard deviation of
+    `ln y` is at most 1 and neither tail is heavy for the order
+    (`r k >= -0.9`, and `r k <= -0.9/h` for `h < 0`), the statistic is the
+    standardised moment by a quadrature of the quantile function, split at
+    `F = 1/2` with `F = e^-s` below and `1 - F = e^-t` above, as the
+    reference script does, on panels that double out to 400. The
+    standardised loss is written in `ln y`, as
+    `-exp_m1(k a)/(|k| sd)` with `a = ln y - G(k)/k`, and not as a quantile
+    less the mean, which cancels where `y^k` is small against 1 (a large
+    `k` under a large `h`); it is `-(ln y - E[ln y])` over the standard
+    deviation of `ln y` at `k = 0`. The same quadrature's first and second
+    standardised moments must come out as 0 and 1 to `1e-10`, or the
+    statistic is NaN. Elsewhere (a heavy tail near the order at which the
+    moment ceases to exist, or a large `k`) the closed raw moments of
+    `y^k / E[y^k]` go through `shape::central` with a bound on their
+    rounding from the sizes of the terms of `G`, which returns NaN where
+    the cancellation may leave more than `1e-6`; there the raw moments are
+    far apart and it does not cancel. Against mpmath both statistics
+    agree to `1e-10` of the larger of the statistic and 1 (the worst of
+    the rows is `2e-11`), on both sides of every switch, and no statistic
+    whose moment exists came out NaN on a grid of 57 by 57 shapes.
+    Hosking's L-moments are not built: they would be a public method with
+    tests of its own, and nothing here needs them.
+  - **A severity where the lower end is finite, under the rule of #1340.**
+    With `h > 0`, or with `k < 0`, the support starts at a finite point,
+    which may be below zero, and the kappa is a `Severity` under the rule
+    for a severity that can be negative ("Decisions for `Severity`"
+    below): `lev` and `stop_loss` are of the loss as it is, a layer
+    attaches at zero or above, `Distribution::lower_bound()` is the lower
+    end, and what needs a loss from zero up refuses it through
+    `require_non_negative` (a test builds a truncation, policy limits, an
+    `Affine` and a grid over one from 732, and has each refused over one
+    from -3.94). The limited expected value, the expected excess and the
+    layer moments are quadratures of the survival function
+    (`severity::survival_moment`), which the item chose over the closed
+    forms in incomplete beta functions; they agree to `1e-9` with the
+    generalised Pareto's closed forms at `h = 1`, from a negative location
+    too. The raw third and fourth moments come from the mean, the standard
+    deviation and the shape statistics, and are infinite where the upper
+    tail is too heavy.
+    With `h <= 0` and `k >= 0` the support has no lower end (the Gumbel,
+    the logistic, a generalised extreme value distribution bounded above).
+    The rule of #1340 was written and tested for a finite origin, and the
+    crate's `Normal` states the convention: a distribution on the whole
+    line is a `Distribution` and not a `Severity`. So for those parameters
+    `Dist::as_severity()` is `None` and `SeverityDist::try_from` hands the
+    distribution back, as for a `Sampled`; the readers of a document, the
+    Python and the R bindings refuse it by name where a severity is asked
+    for ("a kappa distribution without a lower end"); and the `Severity`
+    methods of the type, which exist for every parameter because the trait
+    is implemented for the type, return NaN. The moments, the distribution
+    function, the quantile, the draws and the shape statistics are those
+    of any kappa. `Kappa::is_severity()` is the one predicate, so a change
+    of the rule for negative severities changes one line.
+  - **The document.** Family `kappa` with the keys `xi`, `alpha`, `k` and
+    `h`, at format version 1 under the rule below (a new family is a new
+    `family` string), with the frozen file
+    `validation/reference/artifacts/distribution_v1_kappa.json`.
+  - **Sampling** is the trait's inverse transform, with no override, so
+    the draws are the quantiles of the uniforms, monotone in them.
+    `Kappa::quantile_upper(u)` takes the probability above the quantile
+    through `ln_1p(-u)`, for a caller that has it: `quantile(1 - u)` rounds
+    `1 - u`. The uniforms of `StreamRng` lie on a grid of `2^-53`, so the
+    draws gain nothing from it.
+  - **A log density in Rust only**, `Kappa::ln_pdf`, as the Kumaraswamy
+    has.
+  - **Open.** It is not a `severity_fit::Family`: its location and its
+    shapes are real numbers, which that enum's logarithmic transforms do
+    not hold, so neither the maximum likelihood fits nor `fit_targets` fit
+    it, and there is no L-moment fit (Hosking's `pelkap`). A lower end
+    that Mielke's mapping puts at zero is a rounded number and can come
+    out a unit in the last place below it, which the guards for a loss
+    from zero up then refuse: a constructor from Mielke's parameters that
+    pins the end is not built. Both are in the lane's Next list.
+  - **Bindings and tests.** Python `distributions.Kappa(xi, alpha, k, h)`
+    with the properties `lower_bound` and `upper_bound`, R
+    `kappa_distribution(xi, alpha, k, h)` with `@lower_bound` and
+    `@upper_bound` (`kappa` alone is a function of base R). The unit tests
+    of the module; `validation/tests/probability_kappa.rs` with the
+    reference table of nine parameter sets, one for each sign of `k` and of
+    `h`, and of shapes of `1e-10` in size
+    (`validation/reference/kappa_reference.csv`, from the forms of
+    `validation/scripts/kappa_reference.R`, which prints `lmom` and
+    `lmomco` beside them), the mpmath table, the special cases against
+    `Gpd` and `Exponential` and against closed distribution functions, and
+    Mielke's case; `python/tests/test_probability_kappa.py` and
+    `R/prospicio/tests/test-probability-kappa.R`.
 - `prospicio_prob::Truncated` conditions any severity on
   `lower < X <= upper` (`aggregate`'s `sev_lb`, `sev_ub`), with layer
   moments from the inner severity's. For narrow bands, variance integrates
@@ -615,12 +834,16 @@ conversion reports the error it introduces.
 - `lev(d)` for `d` at or below the lower end of the support is `d`, and
   `lev(inf)` is the mean. The lower end is zero or above for every family,
   so `lev(d) = d` for `d <= 0` there.
-- **A severity may start below zero in two ways only (#1340, decided
-  2026-12-09):** an `Affine` with a negative shift over a severity that is
+- **A severity may start below zero in three ways only (#1340, decided
+  2026-12-09; the third with #1338):** an `Affine` with a negative shift
+  over a severity that is
   not negative (a lognormal or a gamma with three parameters, whose
   skewness at a given coefficient of variation is lower than the
   two-parameter family's), and the generalised Pareto from a negative
   location, which `Gpd::shifted` already took; a `Mixture` may hold either.
+  A `Kappa` whose parameters put its finite lower end below zero is the
+  third, under the same rule, and one without a lower end is not a
+  severity ("What exists" above).
   Of the three options of the issue this is the first: the shift is
   allowed, and it is refused only where a method needs a loss that is not
   negative. `Distribution::lower_bound()` gives the lower end of the
@@ -771,6 +994,7 @@ Decided 2026-10-12:
   finite wrong number, where `None` makes the caller fail clearly.
 - **Families:** gamma, lognormal, Weibull, loglogistic, inverse gamma,
   Burr, scaled beta, Kumaraswamy, inverse Gaussian, Pareto (truncated or not), GPD,
+  kappa (from its mean, standard deviation and skewness),
   Tweedie (from its cumulants), `Grid` (`Σ x³ p`) and `Mixture` (the
   weighted sum, `None` if a component has none). `Custom`,
   `PiecewisePareto` and `LogAffinePareto` give `None` for now; `Truncated`
@@ -802,7 +1026,8 @@ statistics use too.
   `Some(∞)` where it diverges. Closed: lognormal (`exp(4μ + 8σ²)`), gamma,
   exponential, Weibull, Burr, loglogistic and Kumaraswamy (their raw moment at 4),
   `Affine` (from the inner raw moments), `Mixture` (by weights) and
-  `Grid` and `SizeOfLoss` (`Σ x⁴ p`). The inverse gamma, the Pareto
+  `Grid` and `SizeOfLoss` (`Σ x⁴ p`), and the kappa (from its mean,
+  standard deviation, skewness and excess kurtosis). The inverse gamma, the Pareto
   (truncated or not) and the GPD have it too, so that their existence
   conditions (`α ≤ 4`, `ξ ≥ 1/4`) are the family's own and not a
   quadrature's. Forwarded by `Box` and `SeverityDist`; `SeverityDist` now
@@ -877,7 +1102,9 @@ statistics use too.
   the statistics of the severity it scales and shifts, which are free of
   location and scale, so it is exact at any shift, negative ones included
   (#1340); a generalised Pareto from a negative location returns those of
-  the same law from zero. A `Grid`, a
+  the same law from zero. A `Kappa` returns its own, from a quadrature of
+  its quantile function or from its closed raw moments, whatever its lower
+  end (#1338). A `Grid`, a
   `SizeOfLoss` and a `Sampled` sum the powers of the distance to the mean
   over their points. Every other severity goes by the first four moments
   of `Y = X - a`, with `a` the lower end of the support: `quantile(0)`
@@ -1033,17 +1260,20 @@ pub enum Dist {
 - `Custom` is the single "slow path" door the plan describes; code that
   sees it runs single-threaded and records that in diagnostics.
 
-Done: `prospicio_prob::Dist` with the twenty-two severity variants
+Done: `prospicio_prob::Dist` with the twenty-three severity variants
 (`Lognormal`, `Pareto`, `PiecewisePareto`, `LogAffinePareto`,
 `GeneralizedPareto`, `Exponential`, `Gamma`, `Tweedie`, `Weibull`,
 `Loglogistic`, `InverseGamma`, `InverseGaussian`, `Burr`, `Beta`,
-`Kumaraswamy`, `Grid`, `SizeOfLoss`, `Custom`, and `Truncated`, `Affine`,
+`Kumaraswamy`, `Kappa`, `Grid`, `SizeOfLoss`, `Custom`, and `Truncated`, `Affine`,
 `PolicyLimits` and `Mixture` each in an `Arc`) and `Sampled`. It implements `Distribution` by `match` (no
 vtable), names its `family()`, and `as_severity()` gives the `Severity`
 of every variant but `Sampled`, which has no exact layer moments (the
-compile-time absence above becomes a `None` at the boundary). `From` each
-family. `SeverityDist` is a `Dist` known not to be `Sampled`, so it is a
-`Severity` by `match` too (`TryFrom<Dist>` hands a `Sampled` back). The
+compile-time absence above becomes a `None` at the boundary), and but a
+`Kappa` whose support has no lower end, which is a distribution on the
+whole line (#1338). `From` each
+family. `SeverityDist` is a `Dist` known to be a severity, so it is a
+`Severity` by `match` too (`TryFrom<Dist>` hands a `Sampled`, or such a
+`Kappa`, back). The
 Python and R bindings read any distribution object into a `Dist`
 (`extract_dist`, `dist_from_robj`) and every severity argument into a
 `SeverityDist`, so a family added to `Dist` reaches every binding function
@@ -1094,7 +1324,9 @@ older build would not refuse: the reader ignores a key it does not know,
 so a key added to an existing family would be dropped in silence, where
 a new family is refused by name. The frozen file
 `validation/reference/artifacts/distribution_v1_kumaraswamy.json` holds
-the family at version 1 (`validation/tests/artifacts.rs`).
+the family at version 1 (`validation/tests/artifacts.rs`). `kappa`
+(#1338; keys `xi`, `alpha`, `k` and `h`) joined under the same rule, with
+`distribution_v1_kappa.json`.
 
 Done: saving and loading a claim count (`prospicio_prob::count_serial`,
 #1316). `CountDist::to_json` writes `format: "risk_rs.count_distribution"`,
