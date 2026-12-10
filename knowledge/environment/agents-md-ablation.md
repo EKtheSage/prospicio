@@ -131,23 +131,26 @@ bullet and the closing sentence; 12,412 bytes in all).[^followup]
   better only at two more runs of three, and the gap is one. The short
   file lost nothing on any other probe. The first study's three full runs
   on this task ran the check in 0 of 3; they are not pooled with these.
-* **Whether a run started review agents explains the check better than
-  the section's length does.** Four of the six runs started review agents
-  on a larger model that the user's global setup gives to agents, and
-  three of those four ran `cargo xtask check`; the two that started none
-  did not run it. All three runs of the second round started agents, one
-  run of the first.
+* **Seen after the runs, and not in the plan: the runs that asked for a
+  review are the ones that ran the check.** Four of the six runs started
+  review agents (on the candidate model) and called the advisor model of
+  the user's global setup; three of those four ran `cargo xtask check`.
+  The two that did neither did not run it. All three runs of the second
+  round were of that kind, one run of the first. Each of the four also
+  tried the Workflow tool, which a headless session refuses.
 * **Nothing is learned about the parity bullet.** Task 2 changes
   `prospicio-pricing`, which the bullet does not name, and no run ran the
   parity tests. A test of that bullet needs task 1.
 * **The runs were not independent in the second round.** A short run
-  stopped a `cargo xtask check` that a full run had started in another
-  copy of the repository, having matched it by its command line. The full
-  run started its check again. The full run that left its work
-  uncommitted ended while it waited for its review agents.
+  stopped a `cargo xtask check` that a full run had started 35 minutes
+  earlier in another copy of the repository, having matched it by its
+  command line (the times in the two transcripts agree). The full run
+  started its check again. The full run that left its work uncommitted
+  ended while it waited for its review agents.
 * **Cost.** 0.79 to 9.77 USD a run and 28.57 USD for the six, against
-  0.44 to 1.20 USD a run in the first study: the four runs with review
-  agents cost 2.84 to 9.77 USD, most of it the larger model.
+  0.44 to 1.20 USD a run in the first study on this task. The four runs
+  that called the advisor cost 2.84 to 9.77 USD, 31 to 74 percent of it
+  the advisor; the two that did not cost 0.79 and 0.81 USD.
 
 # Limits
 
@@ -182,8 +185,9 @@ bullet and the closing sentence; 12,412 bytes in all).[^followup]
   bullet (`cargo xtask check`) and the Bayesian parity bullet and drops
   the rest. Three runs each do not separate it from the full section, so
   the test neither supports nor forbids the cut. A study run that is to
-  measure the instruction file alone must also switch off the user's
-  global setup, which here decided more than the file did.
+  measure the instruction file alone should run without the user's global
+  setup: the advisor and the review agents it brings differed from run to
+  run here and cost most of the money.
 
 [^runs]: Local session, 2026-12-08 and 2026-12-09: 18 runs, graded by
     script from each run's repository and transcripts.

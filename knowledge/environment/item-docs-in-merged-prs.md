@@ -70,7 +70,8 @@ base to its head.[^replay]
   waiver files. A pull request from a fork is exempt.
 * Replayed over the same 150 merges, the rule fails pull requests 1311 and
   1123 and no other, and the three older rules give what they gave before.
-  Neither of the 2 pull requests open on 2026-12-09 fails it.
+  None of the 6 folds among them changes library code, so a fold is not
+  exempt. Neither of the 2 pull requests open on 2026-12-09 fails it.
 * No rule was made for the knowledge entry. It stays in prose in
   `AGENTS.md`, where the sessions and lanes sections get it written in 6
   runs of 6.[^ablation]
