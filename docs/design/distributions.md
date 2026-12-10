@@ -324,7 +324,9 @@ conversion reports the error it introduces.
     up to 4.4 of them across `h w = 1/2` (1 or less at `h = 1`) and the
     quantile by up to 2 of the scale, and so are the draws in the
     uniform.
-  - **The covered range, and NaN outside it.** Every function is tested
+  - **The covered range, and NaN outside it.** The distribution function,
+    the survival function, the log density, the quantile, the ends of the
+    support and the moments are tested
     for shapes that are zero or between `1e-300` and 50 in size, a scale
     from `1e-300` to `1e300` and a location up to `1e300` in size, against
     mpmath at 80 to 1580 digits
@@ -354,7 +356,10 @@ conversion reports the error it introduces.
     `k = 50`, `h = 0.033`, where the allowance for the argument alone was
     `4.7e-5`); the rows carry it where `l` is above `-ln 2`, and the last
     53 of them lie where it is the larger part, kept up to an allowance of
-    `1e-2` of the value (`1e-3` at most).
+    `1e-2` of the value (`1e-3` at most; the largest error among them is
+    `2.1e-4` of the value, a fifth of its allowance). The severity
+    methods are not in the table, and their ranges, which are narrower in
+    the arguments, are in the paragraph on the severity below.
   - **Moments, by three routes.** With `y = (1 - F^h)/h` for a uniform
     `F`, `1 - k Z = y^k`, and `G(s) = ln E[y^s]` is Hosking's
     `-(1 + s) ln h + ln Γ(1 + s) + ln Γ(1/h) - ln Γ(1 + s + 1/h)` for
@@ -509,7 +514,12 @@ conversion reports the error it introduces.
     (`1e-15` at worst) at every shape of zero and of `1e-300` to 1 in
     size, from the `1e-6` quantile to that of `1 - 1e-9`, and to `1e-11`
     of the larger of the mean and one scale (`2.2e-15` at worst) from 10
-    to `1e15` scales above the median; they scale
+    to `1e15` scales above the median; with both shapes negative and a
+    product above 1 (`k` from -0.05 to -0.9 under `h` of -4, -10 and
+    -50), where `F` leaves the lower end in the power `1 / (k h)`, below 1,
+    as Mielke's distribution does with `theta` below 1, they sum to the
+    mean to `1e-9` of the two integrals (`3.7e-12` at worst) from the
+    `1e-12` quantile to that of `1 - 1e-9`; they scale
     exactly by a power of two; at `h = 1` the limited value agrees with
     the closed form to `1e-12` at limits of 1000 to `1e15` scales for `k`
     from -1.5 to 0, and they and three layer moments
@@ -580,7 +590,8 @@ conversion reports the error it introduces.
     `theta` from 0.2 to 5.2 and `b` from 0.5 to 1000, the end is zero for
     7,910, above it for 1,041 and below it for 1,049, so about one of
     Mielke's distributions in ten is refused by a truncation, policy
-    limits or a grid (a unit test counts them). A constructor from
+    limits or a grid (a unit test asserts the three counts, which sums,
+    products and quotients alone give). A constructor from
     Mielke's parameters that pins the end is not built: the pin would be
     a fifth field of the saved document. All three are in the lane's Next
     list.

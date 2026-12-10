@@ -12,10 +12,10 @@
   probability above (`quantile_upper`), a log density (`ln_pdf`), a mean
   and a standard deviation that keep their digits as `k` tends to zero,
   and a skewness and an excess kurtosis; a moment that does not exist is
-  infinite (the mean with the sign of the heavy tail) or NaN. Every
-  function is tested for shapes that are zero or between `1e-300` and 50
+  infinite (the mean with the sign of the heavy tail) or NaN. These
+  functions are tested for shapes that are zero or between `1e-300` and 50
   in size, a scale from `1e-300` to `1e300` and a location up to `1e300`
-  in size, and returns NaN outside that range. It is a variant of `Dist`
+  in size, and every function returns NaN outside that range. It is a variant of `Dist`
   and the family `kappa` of the saved distribution document, at format
   version 1. Where its lower end is finite and neither shape is above 1 it
   is a severity, with limited expected values and layers by quadrature of

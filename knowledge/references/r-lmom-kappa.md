@@ -78,8 +78,10 @@ returns at the same points.[^tests]
 uses the forms in logarithms for every other value, with no threshold
 below which a shape is called small. Against the reference table it
 agrees to `1e-12` at shapes of `1e-10` in size, its quantile at `F = 2/3`
-with `k = h = -1` is 1, and against mpmath it agrees to `1e-13` beside the
-rounding of the argument at shapes down to `1e-300`.[^tests] The design
+with `k = h = -1` is 1, and against mpmath its distribution function and
+its quantile agree to `1e-13` beside the rounding of the argument at
+shapes down to `1e-300` (and, near the lower end of a positive `h`,
+beside that of `ln h + ln w`, which cancels there).[^tests] The design
 note lists the four places where the forms in logarithms needed more
 (a difference that cancels near a lower end, the logarithm of a quotient
 near 1, a product that leaves the floats' range, and one below the

@@ -59,14 +59,19 @@ fn the_reference_table_is_reproduced() {
     check(&cases, evaluate);
 }
 
-/// Every function at shapes of zero, `1e-300`, `1e-12`, `1e-4`, 0.2 or 0.3
-/// and 50 in size, of both signs, in every pairing; at a scale of `1e-300`
-/// and of `1e300` and a location of `-1e300` and of `1e300`; and the
-/// moments at the shapes where their routes change. Each row carries the
-/// tolerance that the rounding of its argument allows: `1e-13` and that
-/// rounding for the distribution function, the survival function and the
-/// quantile, `1e-12` for the mean and the standard deviation and `1e-10`
-/// for the skewness and the excess kurtosis.
+/// The distribution function, the survival function, the log density, the
+/// quantile, the ends of the support and the moments at shapes of zero,
+/// `1e-300`, `1e-12`, `1e-4`, 0.2 or 0.3 and 50 in size, of both signs, in
+/// every pairing; at a scale of `1e-300` and of `1e300` and a location of
+/// `-1e300` and of `1e300`; the moments at the shapes where their routes
+/// change; and points near the lower end of a positive `h` under a `k` of
+/// 50 or 12. Each row carries the tolerance that the rounding of its
+/// argument allows, and near such a lower end that of `ln h + ln w`, which
+/// cancels there: `1e-13` and that rounding for the distribution function,
+/// the survival function and the quantile, `1e-12` for the mean and the
+/// standard deviation and `1e-10` for the skewness and the excess kurtosis.
+/// The severity methods are not in the table: the unit tests of the module
+/// hold their ranges.
 #[test]
 fn the_ends_of_the_covered_range_agree_with_mpmath() {
     let cases = reference("kappa_mpmath.csv");
