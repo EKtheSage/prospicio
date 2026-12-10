@@ -73,6 +73,7 @@ reference:
       - distributions.InverseGaussian
       - distributions.Burr
       - distributions.Beta
+      - distributions.Kumaraswamy
       - distributions.Truncated
       - distributions.Affine
       - distributions.SizeOfLoss

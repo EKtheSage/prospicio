@@ -152,6 +152,101 @@ pub fn beta_inc(a: f64, b: f64, x: f64) -> f64 {
     }
 }
 
+/// The continued fraction `C` of the incomplete beta function, for a
+/// caller that forms the front factor itself:
+/// `I_x(a, b) = x^a y^b / (a B(a, b)) * C` with `y = 1 - x`, for `a, b > 0`
+/// and `0 <= x < (a + 1) / (a + b + 2)`, above which
+/// `I_x(a, b) = 1 - I_y(b, a)` is the one to form. `y` is an argument so
+/// that it comes with its own digits when `x` is near 1. NaN for a shape
+/// that is not positive, an argument outside `[0, 1]` and from
+/// `x = (a + 1) / (a + b)`, where the first denominator is no longer
+/// positive. Between the end of the domain and that point a value comes
+/// back that is not held to any accuracy (the fraction converges slowly
+/// there and may stop early), and `y` is not checked against `1 - x`: both
+/// are the caller's to keep.
+///
+/// Where the front factor cancels against another factor, the product
+/// needs no beta function: `B(a, b)` as a difference of log-gammas is off
+/// by about `2^-52 max(a, b) ln max(a, b)`, which is all of it from a shape
+/// near `1e14`.
+///
+/// This is the fraction of DiDonato and Morris (1992, ACM Transactions on
+/// Mathematical Software 18, Algorithm 708, `BFRAC`), the even part of
+/// the one [`beta_inc`] sums. Its terms are built from `x`, `y` and
+/// `λ = a - (a + b) x` (as `(a + b) y - b` where `a` is the larger shape),
+/// so a shape of `1e13` with `x` within `1e-12` of 1 keeps its digits,
+/// where the other's first step, `1 - (a + b) x / (a + 1)`, is a rounded
+/// difference. It settles in a few terms away from the end of its domain
+/// (in 2 to 18 at a tenth below it, for equal shapes from 10 to `1e13`).
+/// Just below the end it takes about `5.5 a^(1/3)` terms at equal shapes
+/// `a`: 56 at `1e3`, 257 at `1e5`, 2,548 at `1e8` and 9,695 at `6e9`. NaN if
+/// it has not settled within 10,000, which is there from shapes of about
+/// `7e9` each, and NaN where a convergent leaves the floats' range, from
+/// a shape near `1e154`.
+///
+/// ```
+/// use prospicio_math::special::beta_fraction;
+///
+/// // I_x(1, b) = 1 - y^b and B(1, b) = 1 / b, so C = (1 - y^b) / (b x y^b):
+/// // 148 / 81 at b = 3, x = 1/4.
+/// assert!((beta_fraction(1.0, 3.0, 0.25, 0.75) - 148.0 / 81.0).abs() < 1e-14);
+/// assert_eq!(beta_fraction(2.5, 4.0, 0.0, 1.0), 1.0);
+/// ```
+pub fn beta_fraction(a: f64, b: f64, x: f64, y: f64) -> f64 {
+    if !(a > 0.0 && b > 0.0 && (0.0..=1.0).contains(&x) && y > 0.0 && y <= 1.0) {
+        return f64::NAN;
+    }
+    let lambda = if a > b {
+        (a + b) * y - b
+    } else {
+        a - (a + b) * x
+    };
+    // Positive below the end of the domain, where it is 2 (a + 1) / (a + b + 2).
+    let c = 1.0 + lambda;
+    if c.is_nan() || c <= 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return 1.0;
+    }
+    let (c0, c1, yp1) = (b / a, 1.0 + 1.0 / a, y + 1.0);
+    let (mut n, mut p, mut s) = (0.0, 1.0, a + 1.0);
+    // Two successive numerators and denominators of the convergents,
+    // scaled after each step so that the last denominator is 1.
+    let (mut an, mut bn, mut anp1, mut bnp1) = (0.0, 1.0, 1.0, c / c1);
+    let mut r = c1 / c;
+    for _ in 0..10_000 {
+        n += 1.0;
+        let t = n / a;
+        let w = n * (b - n) * x;
+        let e = a / s;
+        let alpha = (p * e) * ((p + c0) * e) * (w * x);
+        let e = (1.0 + t) / (c1 + t + t);
+        let beta = n + w / s + e * (c + n * yp1);
+        p = 1.0 + t;
+        s += 2.0;
+        let next = alpha * an + beta * anp1;
+        (an, anp1) = (anp1, next);
+        let next = alpha * bn + beta * bnp1;
+        (bn, bnp1) = (bnp1, next);
+        let before = r;
+        r = anp1 / bnp1;
+        // The fraction is at least 1, so `r` is at least `1 / a`: a zero,
+        // an infinity or a NaN is a convergent that left the floats' range.
+        if !(r.is_finite() && r > 0.0) {
+            return f64::NAN;
+        }
+        if (r - before).abs() <= 2.0 * f64::EPSILON * r {
+            return a * r;
+        }
+        an /= bnp1;
+        bn /= bnp1;
+        anp1 = r;
+        bnp1 = 1.0;
+    }
+    f64::NAN
+}
+
 /// Continued fraction for the incomplete beta (Numerical Recipes `betacf`),
 /// by the modified Lentz method.
 fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
@@ -1271,6 +1366,55 @@ mod tests {
         assert_eq!(norm_quantile(1.0), f64::INFINITY);
         assert!(norm_quantile(1.5).is_nan());
         assert!(norm_quantile(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn beta_fraction_gives_the_incomplete_beta_and_keeps_large_shapes() {
+        // Against `beta_inc` with the front factor it stands for.
+        for (a, b, x) in [
+            (2.5f64, 4.0f64, 0.2f64),
+            (0.001, 3.0, 0.1),
+            (0.5, 0.5, 0.3),
+            (50.0, 0.3, 0.9),
+            (300.0, 40.0, 0.85),
+        ] {
+            let y = 1.0 - x;
+            let ln_front =
+                a * x.ln() + b * y.ln() + ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) - a.ln();
+            let got = ln_front.exp() * beta_fraction(a, b, x, y);
+            assert!((got / beta_inc(a, b, x) - 1.0).abs() < 1e-12, "{a} {b} {x}");
+        }
+        // `I_x(1, b) = 1 - y^b` gives `C = (y^-b - 1) / (b x)`, here at a
+        // shape of `1e13` on both sides of `x = a / (a + b)`.
+        let b = 1e13f64;
+        for x in [1e-15f64, 1e-13, 1.9e-13] {
+            let want = (-b * (-x).ln_1p()).exp_m1() / (b * x);
+            let got = beta_fraction(1.0, b, x, 1.0 - x);
+            assert!((got / want - 1.0).abs() < 1e-14, "{x}: {got} {want}");
+        }
+        // `I_x(a, 1) = x^a` gives `C = 1 / y`: the large shape first, with
+        // `x` within `3e-13` of 1 and `y` to its own digits.
+        for y in [3e-13, 3e-12, 1e-9] {
+            let got = beta_fraction(1e13, 1.0, 1.0 - y, y);
+            assert!((got * y - 1.0).abs() < 1e-14, "{y}: {got}");
+        }
+        // Outside the domain.
+        assert!(beta_fraction(1.0, 3.0, 0.5, 0.5).is_nan());
+        assert!(beta_fraction(0.0, 3.0, 0.1, 0.9).is_nan());
+        assert!(beta_fraction(1.0, 3.0, f64::NAN, 0.9).is_nan());
+        assert!(beta_fraction(1.0, 3.0, 0.1, f64::NAN).is_nan());
+        assert!(beta_fraction(1.0, 3.0, 1.0, 0.0).is_nan());
+        // Equal shapes one float below the centre, where `I_x(a, a)` is a
+        // half and the fraction `a B(a, a) 4^a / 2`, which is `sqrt(π a)`
+        // to a part in `8 a`. It takes about `5.5 a^(1/3)` terms there:
+        // 2,548 at `1e8`, and more than the 10,000 it is given at `1e10`.
+        let x = f64::from_bits(0.5f64.to_bits() - 1);
+        let got = beta_fraction(1e8, 1e8, x, 1.0 - x);
+        assert!((got / (PI * 1e8).sqrt() - 1.0).abs() < 1e-7, "{got}");
+        assert!(beta_fraction(1e10, 1e10, x, 1.0 - x).is_nan());
+        // A convergent that leaves the floats' range, from a shape near
+        // `1e154`: zero came back where the fraction is 2.
+        assert!(beta_fraction(1e300, 2.0, 0.5, 0.5).is_nan());
     }
 
     #[test]

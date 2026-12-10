@@ -314,8 +314,9 @@ impl PyLognormal {
 pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
     use crate::pareto::{
         PyAffine, PyBeta, PyBurr, PyCustom, PyExponential, PyGamma, PyGeneralizedPareto,
-        PyInverseGamma, PyInverseGaussian, PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto,
-        PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull,
+        PyInverseGamma, PyInverseGaussian, PyKumaraswamy, PyLogAffinePareto, PyLoglogistic,
+        PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated,
+        PyTweedie, PyWeibull,
     };
     if let Ok(d) = obj.extract::<PyRef<'_, PyLognormal>>() {
         return Ok(d.inner.into());
@@ -362,6 +363,9 @@ pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
     if let Ok(d) = obj.extract::<PyRef<'_, PyBeta>>() {
         return Ok(d.inner.into());
     }
+    if let Ok(d) = obj.extract::<PyRef<'_, PyKumaraswamy>>() {
+        return Ok(d.inner.into());
+    }
     if let Ok(d) = obj.extract::<PyRef<'_, PyTruncated>>() {
         return Ok(Dist::Truncated(d.inner.clone()));
     }
@@ -393,7 +397,7 @@ pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
 pub(crate) fn dist_to_py(py: Python<'_>, d: Dist) -> PyResult<Py<PyAny>> {
     use crate::pareto::{
         PyAffine, PyBeta, PyBurr, PyExponential, PyGamma, PyGeneralizedPareto, PyInverseGamma,
-        PyInverseGaussian, PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto,
+        PyInverseGaussian, PyKumaraswamy, PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto,
         PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull,
     };
     Ok(match d {
@@ -411,6 +415,7 @@ pub(crate) fn dist_to_py(py: Python<'_>, d: Dist) -> PyResult<Py<PyAny>> {
         Dist::InverseGaussian(inner) => Py::new(py, PyInverseGaussian { inner })?.into_any(),
         Dist::Burr(inner) => Py::new(py, PyBurr { inner })?.into_any(),
         Dist::Beta(inner) => Py::new(py, PyBeta { inner })?.into_any(),
+        Dist::Kumaraswamy(inner) => Py::new(py, PyKumaraswamy { inner })?.into_any(),
         Dist::Truncated(inner) => Py::new(py, PyTruncated { inner })?.into_any(),
         Dist::Affine(inner) => Py::new(py, PyAffine { inner })?.into_any(),
         Dist::PolicyLimits(inner) => Py::new(py, PyPolicyLimits { inner })?.into_any(),
@@ -480,7 +485,8 @@ pub(crate) fn from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
 
 /// The classes accepted as a severity, for error messages.
 const SEVERITIES: &str = "Lognormal, Exponential, Gamma, Tweedie, Weibull, Loglogistic, InverseGamma, \
-                          InverseGaussian, Burr, Beta, Truncated, Affine, PolicyLimits, Mixture, Grid, \
+                          InverseGaussian, Burr, Beta, Kumaraswamy, Truncated, Affine, PolicyLimits, \
+                          Mixture, Grid, \
                           SizeOfLoss, Pareto, \
                           PiecewisePareto, LogAffinePareto, GeneralizedPareto or Custom";
 

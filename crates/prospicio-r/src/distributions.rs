@@ -94,9 +94,9 @@ impl Lognormal {
 pub(crate) fn dist_from_robj(obj: &Robj) -> Result<Dist> {
     use crate::pareto::{
         AffineDist, BetaDist, BurrDist, CustomDist, ExponentialDist, GammaDist, GeneralizedPareto,
-        InverseGammaDist, InverseGaussianDist, LogAffinePareto, LoglogisticDist, MixtureDist,
-        Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist, TweedieDist,
-        WeibullDist,
+        InverseGammaDist, InverseGaussianDist, KumaraswamyDist, LogAffinePareto, LoglogisticDist,
+        MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist,
+        TweedieDist, WeibullDist,
     };
     if let Ok(d) = <&Lognormal>::try_from(obj) {
         return Ok(d.inner.into());
@@ -141,6 +141,9 @@ pub(crate) fn dist_from_robj(obj: &Robj) -> Result<Dist> {
         return Ok(d.inner.into());
     }
     if let Ok(d) = <&BetaDist>::try_from(obj) {
+        return Ok(d.inner.into());
+    }
+    if let Ok(d) = <&KumaraswamyDist>::try_from(obj) {
         return Ok(d.inner.into());
     }
     if let Ok(d) = <&TruncatedDist>::try_from(obj) {
@@ -190,9 +193,9 @@ fn dist_from_json_rust(text: &str) -> Result<List> {
 pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
     use crate::pareto::{
         AffineDist, BetaDist, BurrDist, ExponentialDist, GammaDist, GeneralizedPareto,
-        InverseGammaDist, InverseGaussianDist, LogAffinePareto, LoglogisticDist, MixtureDist,
-        Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist, TweedieDist,
-        WeibullDist,
+        InverseGammaDist, InverseGaussianDist, KumaraswamyDist, LogAffinePareto, LoglogisticDist,
+        MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist,
+        TweedieDist, WeibullDist,
     };
     Ok(match d {
         Dist::Lognormal(inner) => Lognormal { inner }.into(),
@@ -209,6 +212,7 @@ pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
         Dist::InverseGaussian(inner) => InverseGaussianDist { inner }.into(),
         Dist::Burr(inner) => BurrDist { inner }.into(),
         Dist::Beta(inner) => BetaDist { inner }.into(),
+        Dist::Kumaraswamy(inner) => KumaraswamyDist { inner }.into(),
         Dist::Truncated(inner) => TruncatedDist { inner }.into(),
         Dist::Affine(inner) => AffineDist { inner }.into(),
         Dist::PolicyLimits(inner) => PolicyLimitsDist { inner }.into(),
@@ -226,7 +230,8 @@ pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
 
 /// The distributions accepted as a severity, for error messages.
 const SEVERITIES: &str = "lognormal, exponential, gamma, tweedie, weibull, loglogistic, inverse gamma, \
-                          inverse Gaussian, Burr, beta, truncated, policy limits, mixture, grid, \
+                          inverse Gaussian, Burr, beta, Kumaraswamy, truncated, policy limits, \
+                          mixture, grid, \
                           custom, or \
                           a Pareto-family distribution";
 
