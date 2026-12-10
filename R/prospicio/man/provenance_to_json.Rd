@@ -25,8 +25,8 @@ version 1), to keep apart from the draws: the record the distribution's
 own document nests, with the random number seed as a decimal string.
 \code{provenance_from_json()} reads it back as the list \code{\link[=provenance]{provenance()}}
 returns. A missing or \code{null} optional key reads as \code{\link[=provenance]{provenance()}} gives
-it: \code{NULL} for \code{seed} and \code{samplers}, \code{NA} for \code{stream_scheme} and
-\code{input_hash}.
+it: \code{NULL} for \code{seed}, \code{samplers} and \code{build}, \code{NA} for \code{stream_scheme}
+and \code{input_hash}.
 }
 \examples{
 pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))

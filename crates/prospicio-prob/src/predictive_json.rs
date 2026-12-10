@@ -199,7 +199,7 @@ fn pairs_from_json(
 }
 
 pub(crate) fn provenance_to_json(p: &Provenance) -> Value {
-    json!({
+    let mut v = json!({
         "model": p.model,
         "parameters": pairs_to_json(&p.parameters),
         "seed": p.seed.map(|s| s.to_string()),
@@ -207,7 +207,15 @@ pub(crate) fn provenance_to_json(p: &Provenance) -> Value {
         "samplers": p.samplers.as_deref().map(pairs_to_json),
         "versions": pairs_to_json(&p.versions),
         "input_hash": p.input_hash,
-    })
+    });
+    // Written only when known, so a record without a build writes the text
+    // it wrote before the field existed (#1323).
+    if let Some(build) = &p.build {
+        v.as_object_mut()
+            .expect("the provenance object is a JSON object")
+            .insert("build".into(), Value::from(build.as_str()));
+    }
+    v
 }
 
 pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance, String> {
@@ -253,6 +261,9 @@ pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance,
         samplers,
         versions: pairs_from_json(v.get("versions"), "versions")?,
         input_hash: optional_str("input_hash")?,
+        // Absent from records without a known build and from files written
+        // before the field (#1323).
+        build: optional_str("build")?,
     })
 }
 
@@ -339,6 +350,46 @@ mod tests {
             version = env!("CARGO_PKG_VERSION"),
         );
         assert_eq!(pd.to_json(), before);
+    }
+
+    /// `==` leaves the build out, so each round trip compares it on its
+    /// own: through the predictive document and the standalone one, with
+    /// and without a build. The key is written only when known (#1323).
+    #[test]
+    fn the_build_round_trips_and_is_written_only_when_known() {
+        let hex = "0123456789abcdef0123456789abcdef01234567";
+        for build in [None, Some(format!("git:{hex}"))] {
+            let base = sample();
+            let mut p = base.provenance().clone();
+            p.build = build.clone();
+            let pd = PredictiveDistribution::from_draws(
+                base.dims().to_vec(),
+                base.components().to_vec(),
+                base.draw_matrix().to_vec(),
+                p.clone(),
+            )
+            .unwrap();
+            let text = pd.to_json();
+            assert_eq!(text.contains("\"build\""), build.is_some(), "{text}");
+            let back = PredictiveDistribution::from_json(&text).unwrap();
+            assert_eq!(back.provenance().build, build);
+            assert_eq!(back.to_json(), text);
+
+            let standalone = p.to_json();
+            assert_eq!(standalone.contains("\"build\""), build.is_some());
+            let back = Provenance::from_json(&standalone).unwrap();
+            assert_eq!(back.build, build);
+            assert_eq!(back.to_json(), standalone);
+        }
+        let null = sample()
+            .to_json()
+            .replace("\"model\":", "\"build\":null,\"model\":");
+        let back = PredictiveDistribution::from_json(&null).unwrap();
+        assert_eq!(back.provenance().build, None);
+        let number = sample()
+            .to_json()
+            .replace("\"model\":", "\"build\":1,\"model\":");
+        assert!(PredictiveDistribution::from_json(&number).is_err());
     }
 
     #[test]

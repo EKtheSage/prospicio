@@ -16,6 +16,12 @@
 .onLoad <- function(libname, pkgname) {
   S7::S7_on_load()
   limit_threads_under_check()
+  # The git commit this build came from, for provenance records (#1323).
+  # roxygen2 loads the package before the wrappers are regenerated, when
+  # the wrapper may not exist yet.
+  if (exists("register_build_rust", envir = topenv(), mode = "function", inherits = FALSE)) {
+    rust_result(register_build_rust())
+  }
 }
 
 # The Rust code runs in parallel on rayon's pool, one thread per core

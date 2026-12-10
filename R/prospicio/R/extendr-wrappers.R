@@ -601,6 +601,8 @@ recommend_grid_rust <- function(frequency, severity, log2, p, p_star) rust_nativ
 
 recommend_portfolio_grid_rust <- function(frequencies, severities, log2, p, p_star) rust_native_result(.Call(wrap__recommend_portfolio_grid_rust, frequencies, severities, log2, p, p_star))
 
+register_build_rust <- function() rust_native_result(.Call(wrap__register_build_rust))
+
 reinflate_draws_rust <- function(draws, first, values, rate, base, paths_first, n_sims, path_values) rust_native_result(.Call(wrap__reinflate_draws_rust, draws, first, values, rate, base, paths_first, n_sims, path_values))
 
 reinflate_rust <- function(first, values, rate, base, origins, origin, age, valuation, value) rust_native_result(.Call(wrap__reinflate_rust, first, values, rate, base, origins, origin, age, valuation, value))

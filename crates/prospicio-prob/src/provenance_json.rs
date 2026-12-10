@@ -16,7 +16,9 @@
 //! ```
 //!
 //! The nested object does not carry the two envelope keys, so documents
-//! saved before this one existed keep their text.
+//! saved before this one existed keep their text. A record with a known
+//! [`Provenance::build`] adds `"build": "git:..."`; one without writes no
+//! such key.
 //!
 //! [`to_json`]: Provenance::to_json
 //! [`from_json`]: Provenance::from_json
@@ -64,7 +66,7 @@ impl Provenance {
 
     /// Reads a document written by [`to_json`](Self::to_json). A missing
     /// or `null` optional key (`seed`, `stream_scheme`, `samplers`,
-    /// `input_hash`) reads as not recorded.
+    /// `input_hash`, `build`) reads as not recorded.
     ///
     /// # Errors
     ///

@@ -317,6 +317,7 @@ fn provenance() -> Provenance {
         input_hash: Some(
             "blake3:ed7cae0b254756dbb56c21f9e069020938edd8bd1ddab977a75662dac9e53380".into(),
         ),
+        build: None,
     }
 }
 

@@ -861,7 +861,8 @@ impl PredictiveDistribution {
 /// A provenance record for R, which turns each pair list into a data frame:
 /// `parameters`, `samplers` (`NULL` when not recorded) and `versions` as
 /// `list(name, value)` of two character vectors, and the random number
-/// seed as a decimal string (`NULL` when absent), exact for every `u64`.
+/// seed as a decimal string (`NULL` when absent), exact for every `u64`,
+/// and the build as a string (`NULL` when absent).
 fn provenance_to_robj(p: &Provenance) -> Robj {
     let pairs = |v: &[(String, String)]| -> Robj {
         list!(
@@ -879,9 +880,27 @@ fn provenance_to_robj(p: &Provenance) -> Robj {
         stream_scheme = p.stream_scheme.clone(),
         samplers = p.samplers.as_deref().map_or_else(|| ().into(), pairs),
         versions = pairs(&p.versions),
-        input_hash = p.input_hash.clone()
+        input_hash = p.input_hash.clone(),
+        build = p
+            .build
+            .as_deref()
+            .map_or_else(|| Robj::from(()), Robj::from)
     )
     .into()
+}
+
+/// Registers the build this library was compiled from (`build.rs`, #1323),
+/// so that every provenance record made in the session carries it. Called
+/// from `.onLoad`; a release build, or one without git, has none.
+#[extendr]
+fn register_build_rust() -> Result<()> {
+    let id = env!("PROSPICIO_BUILD");
+    if !id.is_empty() {
+        // The id is the same on every load of this library, so a second
+        // registration is `Ok`.
+        prospicio_prob::provenance::set_build(id).map_err(to_r)?;
+    }
+    Ok(())
 }
 
 /// A provenance record from a document written by
@@ -1106,4 +1125,5 @@ extendr_module! {
     fn dist_to_json_rust;
     fn dist_from_json_rust;
     fn provenance_from_json_rust;
+    fn register_build_rust;
 }
