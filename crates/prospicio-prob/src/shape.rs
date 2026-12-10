@@ -160,6 +160,13 @@ fn from_raw_moments(dist: &Dist) -> (f64, f64) {
 /// the coefficient of variation is small, and its rounding error is at most
 /// `noise` times the sum of its terms' sizes. A statistic whose error bound
 /// is above [`TOLERANCE`] is NaN.
+///
+/// So is one whose divisor, the power `3/2` or the square of the variance,
+/// is below the smallest normal number. A subnormal number carries a
+/// rounding error of up to its own size, which the bound does not count,
+/// and the third or the fourth raw moment of a loss that is not negative,
+/// which is at least that power, may then be subnormal too: a uniform loss
+/// on `[0, 1e-80]` had an excess kurtosis of -1.286 for -1.2.
 pub(crate) fn central(m: &[f64], noise: f64) -> (f64, f64) {
     let (m1, m2, m3) = (m[0], m[1], m[2]);
     let mu2 = m2 - m1 * m1;
@@ -171,8 +178,13 @@ pub(crate) fn central(m: &[f64], noise: f64) -> (f64, f64) {
     let skew = mu3 / mu2.powf(1.5);
     let lost3 = noise * (m3 + 3.0 * m1 * m2 + 2.0 * m1.powi(3)) / mu2.powf(1.5);
     let error = lost3 + 1.5 * skew.abs() * lost2;
-    let skew = reliable(skew, error / skew.abs().max(1.0));
+    let skew = if mu2.powf(1.5) < f64::MIN_POSITIVE {
+        f64::NAN
+    } else {
+        reliable(skew, error / skew.abs().max(1.0))
+    };
     let kurt = match m.get(3) {
+        Some(_) if mu2 * mu2 < f64::MIN_POSITIVE => f64::NAN,
         Some(m4) => {
             let mu4 = m4 - 4.0 * m1 * m3 + 6.0 * m1 * m1 * m2 - 3.0 * m1.powi(4);
             let ratio = mu4 / (mu2 * mu2);
@@ -331,6 +343,13 @@ impl Dist {
     /// a [`Custom`](crate::Custom) severity with one, and a
     /// [`Grid`](crate::Grid) under a wrapper, are integrated across them.
     ///
+    /// On the routes that divide by a power of the variance (the
+    /// Weibull, the exponential, the Burr and the loglogistic by their raw
+    /// moments, and every severity of the last paragraph), the value is
+    /// also NaN where that power, `σ³`, is below the smallest normal
+    /// number, a standard deviation below about `1e-103`: a subnormal
+    /// number has lost its digits.
+    ///
     /// ```
     /// use prospicio_prob::{Dist, Exponential, PolicyLimits, SeverityDist};
     ///
@@ -351,7 +370,9 @@ impl Dist {
     /// forms give NaN for a Weibull, a Burr or a loglogistic whose
     /// coefficient of variation is below about 0.8%, and the quadrature for
     /// a severity whose loss above the lower end of its support has a
-    /// coefficient of variation below about 11%.
+    /// coefficient of variation below about 11%. Where the routes divide
+    /// by `σ⁴` and it is below the smallest normal number, a standard
+    /// deviation below about `1e-77`, the value is NaN as well.
     ///
     /// ```
     /// use prospicio_prob::{Dist, Gamma};
@@ -414,6 +435,36 @@ mod tests {
     /// 4, with no guard.
     fn from_raw(m: [f64; 4]) -> (f64, f64) {
         central(&m, 0.0)
+    }
+
+    #[test]
+    fn a_subnormal_power_of_the_variance_leaves_the_statistic_nan() {
+        // A uniform loss on `[0, θ]` has raw moments `θ^k / (k + 1)`, a
+        // skewness of 0 and an excess kurtosis of -6/5. On `[0, 1e-80]`
+        // the fourth is `2e-321` and the square of the variance `7e-323`,
+        // both subnormal: the excess kurtosis came out as -1.286.
+        let uniform = |scale: f64| {
+            let m: Vec<f64> = (1..=4).map(|k| scale.powi(k) / f64::from(k + 1)).collect();
+            central(&m, 2.0 * f64::EPSILON)
+        };
+        let (skew, kurt) = uniform(1e-80);
+        assert!(skew.abs() < 1e-9 && kurt.is_nan(), "{skew} {kurt}");
+        let (skew, kurt) = uniform(1e-75);
+        assert!(
+            skew.abs() < 1e-9 && (kurt + 1.2).abs() < 1e-9,
+            "{skew} {kurt}"
+        );
+        // The power 3/2 of the variance is subnormal from a scale near
+        // `1e-103`.
+        let (skew, kurt) = uniform(1e-104);
+        assert!(skew.is_nan() && kurt.is_nan(), "{skew} {kurt}");
+        // The same through the families: a Weibull with shape 2 from its
+        // raw moments, and the beta with shapes 1 and 1, the uniform, by
+        // the general route.
+        let weibull = Dist::from(Weibull::new(2.0, 1e-80).unwrap());
+        assert!(weibull.excess_kurtosis().is_nan() && weibull.skewness().is_finite());
+        let beta = Dist::from(crate::Beta::new(1.0, 1.0, 1e-80).unwrap());
+        assert!(beta.excess_kurtosis().is_nan());
     }
 
     #[test]

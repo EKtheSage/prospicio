@@ -23,8 +23,8 @@ optional_arg <- function(x) if (is.null(x)) double() else as.double(x)
 #' [tweedie], [weibull_distribution], [loglogistic_distribution],
 #' [exponential_distribution],
 #' [inverse_gamma_distribution], [inverse_gaussian_distribution],
-#' [burr_distribution], [beta_distribution], [truncated_distribution],
-#' [affine_distribution], [size_of_loss],
+#' [burr_distribution], [beta_distribution], [kumaraswamy_distribution],
+#' [truncated_distribution], [affine_distribution], [size_of_loss],
 #' [policy_limits_distribution], [mixture_distribution] and
 #' [custom_distribution].
 #'
@@ -746,6 +746,47 @@ beta_distribution <- S7::new_class(
   }
 )
 
+#' Kumaraswamy distribution on `[0, scale]`
+#'
+#' With `z = (x / scale)^a`, `P(X <= x) = 1 - (1 - z)^b`: a bounded
+#' severity beside [beta_distribution], such as a damage ratio times a sum
+#' insured, whose distribution function and quantile are closed, so it is
+#' sampled by inverse transform. With `a = 1` it is the beta distribution
+#' with shapes 1 and `b`; with `b = 1`, the power distribution
+#' `P(X <= x) = (x / scale)^a`, the beta distribution with shapes `a`
+#' and 1. Properties: `d@a`, `d@b`, `d@scale`.
+#'
+#' Supports the same operations as [pareto].
+#'
+#' @param a,b,scale Finite and positive.
+#' @param ptr Internal: an existing object to wrap.
+#' @returns A `kumaraswamy_distribution` object, which inherits from
+#'   [distribution].
+#' @export
+#' @examples
+#' d <- kumaraswamy_distribution(2, 3, 10000)
+#' cdf(d, 5000)
+#' quantile(d, 0.578125)
+#' mean(d)
+#' lev(d, 3000)
+kumaraswamy_distribution <- S7::new_class(
+  "kumaraswamy_distribution",
+  parent = distribution,
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("KumaraswamyDist"),
+    a = S7::new_property(S7::class_double, getter = function(self) self@ptr$a()),
+    b = S7::new_property(S7::class_double, getter = function(self) self@ptr$b()),
+    scale = S7::new_property(S7::class_double, getter = function(self) self@ptr$scale())
+  ),
+  constructor = function(a, b, scale = 1, ptr = NULL) {
+    if (is.null(ptr)) {
+      ptr <- rust_result(KumaraswamyDist$new(as.double(a), as.double(b), as.double(scale)))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
 #' Truncated severity and splicing
 #'
 #' `truncated_distribution()` conditions a severity on
@@ -1039,8 +1080,8 @@ S7::method(log_density, tweedie) <- function(dist, x, ...) dist@ptr$ln_pdf(as.do
 for (cls in list(pareto, piecewise_pareto, log_affine_pareto, generalized_pareto,
                  gamma_distribution, tweedie, weibull_distribution, loglogistic_distribution,
                  exponential_distribution, inverse_gamma_distribution, inverse_gaussian_distribution, burr_distribution,
-                 beta_distribution, truncated_distribution, affine_distribution,
-                 size_of_loss, policy_limits_distribution,
+                 beta_distribution, kumaraswamy_distribution, truncated_distribution,
+                 affine_distribution, size_of_loss, policy_limits_distribution,
                  mixture_distribution, custom_distribution)) {
   S7::method(mean, cls) <- function(x, ...) x@ptr$mean()
   S7::method(variance, cls) <- function(dist, ...) dist@ptr$variance()
@@ -1145,6 +1186,11 @@ S7::method(print, burr_distribution) <- function(x, ...) {
 }
 S7::method(print, beta_distribution) <- function(x, ...) {
   cat(sprintf("<beta_distribution> a = %s, b = %s, scale = %s\n",
+              format(x@a, digits = 15), format(x@b, digits = 15), format(x@scale, digits = 15)))
+  invisible(x)
+}
+S7::method(print, kumaraswamy_distribution) <- function(x, ...) {
+  cat(sprintf("<kumaraswamy_distribution> a = %s, b = %s, scale = %s\n",
               format(x@a, digits = 15), format(x@b, digits = 15), format(x@scale, digits = 15)))
   invisible(x)
 }
@@ -1338,7 +1384,8 @@ wrap_dist <- function(family, ptr) {
     loglogistic = loglogistic_distribution, exponential = exponential_distribution,
     inverse_gamma = inverse_gamma_distribution,
     inverse_gaussian = inverse_gaussian_distribution, burr = burr_distribution,
-    beta = beta_distribution, truncated = truncated_distribution,
+    beta = beta_distribution, kumaraswamy = kumaraswamy_distribution,
+    truncated = truncated_distribution,
     affine = affine_distribution, size_of_loss = size_of_loss,
     policy_limits = policy_limits_distribution, mixture = mixture_distribution,
     grid = grid_distribution, sampled = sampled,

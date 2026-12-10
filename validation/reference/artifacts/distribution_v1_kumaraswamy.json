@@ -1,0 +1,8 @@
+{
+  "a": 0.75,
+  "b": 3.5,
+  "family": "kumaraswamy",
+  "format": "risk_rs.distribution",
+  "format_version": 1,
+  "scale": 5000.0
+}

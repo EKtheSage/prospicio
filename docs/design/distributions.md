@@ -62,6 +62,197 @@ conversion reports the error it introduces.
   and gamma at a non-positive argument). The inverse Gaussian is written
   with the Mills ratio, so `e^(2λ/μ)` never forms
   (`knowledge/findings/inverse-gaussian-mills-ratio.md`).
+- `prospicio_prob::Kumaraswamy` (#1337; shapes `a`, `b` on `[0, θ]`, built
+  as `Kumaraswamy::new(a, b, scale)`, the arguments of `Beta::new`), a
+  second family on a bounded interval. With `z = (x/θ)^a`,
+  `F(x) = 1 - (1 - z)^b` and `Q(p) = θ (1 - (1 - p)^(1/b))^(1/a)` are both
+  closed, where the beta's quantile is a bisection on the incomplete beta
+  function, so it samples by the trait's inverse transform with no
+  override. `z` is a beta variable with shapes 1 and `b`: `a = 1` is the
+  beta with shapes 1 and `b`, and `b = 1` the power distribution, the beta
+  with shapes `a` and 1. Decisions:
+  - **In logarithms.** `F`, `S` and `Q` go through `ln(1 - z)`: `1 - z` is
+    `-exp_m1(a ln(x/θ))` where `z` is above a half and `ln_1p(-z)` is used
+    below, `ln(x/θ)` is `ln_1p((x - θ)/θ)` in the upper half of the
+    support, where the difference is exact and the ratio rounds, and the
+    quantile is `θ exp(ln(1 - e^s) / a)` with `s = ln_1p(-p) / b`. The unit
+    tests hold `F` and `S` to `1e-12` at shapes of `1e-3` and `1e3`, where
+    `1 - (1 - z)^b` from the powers returns zero (`z = 0.9^1000`, below
+    the rounding of 1) or keeps twelve digits (`1 - 2^-b` at `b = 1e-3`).
+    Where `x/θ` itself is below the smallest normal number, its logarithm
+    is `ln x - ln θ`, `z` the exponential of `a` times it and the quantile
+    takes `ln θ` inside its exponential: with `a = 1e-3` on `[0, 1e300]`,
+    `z` at `1e-30` is 0.47 and not zero. Below a half, `z` is the power of
+    the ratio in the lower half of the support only: in the upper half the
+    rounding of the ratio is multiplied by `a`, which at `a = 1e6` on
+    `[0, 2500]` left `S` `4e-9` off its value on `[0, 1]`, so `z` is
+    `exp(a ln(x/θ))` from the exact difference there. Where `s` is below
+    the smallest normal number (a small `p` over a large `b`), `1 - e^s` is
+    `-s` and its logarithm `ln(-ln_1p(-p)) - ln b`: the quantile was zero
+    for 0.47 at `p = 1e-312`, `b = 1e13`, `a = 1e3`. The log density's first
+    term is `ln a + ln b - ln θ`, since `a b / θ` overflows on `[0, 1e-300]`
+    from `a b = 1.8e8`. The quantile is the exponential of a logarithm of
+    size `|ln(Q/θ)|`, whose rounding moves it by that many units in the
+    last place, so it is monotone in `p` to that and no further: over
+    consecutive floats of `p` it steps back by up to `2e-13` where `Q/θ`
+    is `1e-301` (`a = 1e-3`) and by a few units in the last place where it
+    is of order 1, and so are the draws in the uniform. A unit test holds
+    the steps back to four times that rounding.
+  - **Moments.** `E[X^k] = θ^k b B(1 + k/a, b)`
+    `= θ^k Γ(1 + r) Γ(1 + b) / Γ(1 + r + b)` with `r = k/a`, symmetric in
+    `r` and `b`. With `x` one more than the larger of the two and `s` the
+    smaller, the logarithm is `ln Γ(1 + s) + ln Γ(x) - ln Γ(x + s)`: the two
+    log-gammas at `x` are of size `x ln x`, and from `libm` their
+    difference left the mean `5e-9` off at `b = 1e7`, `4e-3` at `1e13` and
+    three quarters at `1e15` (a large `b` is the family's Weibull limit;
+    a small `a` does the same through `r`). From `x = 20` the difference
+    is written out from Stirling's series,
+    `-(x - 1/2) ln_1p(s/x) - s ln(x + s) + s` and the difference of the two
+    tails `1/(12x) - ...`, in which no term is larger than `s ln(x + s)`.
+    Below `x = 20` the recurrence `Γ(x + 1) = x Γ(x)` takes `x` up to the
+    series first, `ln Γ(x) - ln Γ(x + s) = ln_1p(s/x) + ln Γ(x + 1) - ln Γ(x + 1 + s)`,
+    in which no term is larger than `s`: taken directly, the three
+    log-gammas (near 13 at `b = 9`) left the mean 19 units in the last
+    place off at `a = 1e6`, where its logarithm is `-3e-6`, and a unit
+    test now holds it to `1e-15` against the product of `1 / (1 + r/i)` at a
+    whole `b`. Where `θ^k` or the moment on `[0, 1]` is not a normal number
+    and their product may be one, the product is `exp(k ln θ + ln E[(X/θ)^k])`,
+    at a cost of about `k |ln θ|` units in the last place: as a product,
+    the third moment at shapes 0.1 and `1e13` on `[0, 1e50]` was zero for
+    `2.7e-208` and the skewness -0.007 for 69,900, and the mean at shapes
+    `1e-3` and `1e3` on `[0, 1e300]` zero for `4.9e-301`. A moment is NaN
+    where `k/a` overflows.
+    The unit tests hold the four moments to `1e-13` against
+    `k! / ((b + 1) ... (b + k))` at `a = 1` for `b` up to `1e15` and against
+    `a / (a + k)` at `b = 1` for `a` down to `1e-15`. The third and the
+    fourth are closed too, so `Dist::skewness()` and `excess_kurtosis()`
+    take the general route of `prospicio_prob::shape` with closed moments
+    about zero, under that route's allowance of `1e-11` for a moment (NaN
+    below a coefficient of variation of about 4% and 11%). The moments
+    are right to about `2^-52` of the terms of their logarithm: measured
+    against mpmath at a few points each, within `4e-16` where a moment
+    is of order 1, `3e-13`
+    for a third moment of `3.9e-304` (`a = 0.01`, `b = 1e3`) and `1e-12`
+    for the mean of `4.9e-301` above. That is below the route's allowance,
+    so it needs none of the family's own, and at `a = 1` both statistics
+    agree with the beta's closed forms to `1e-9` for `b` from `1e7` to
+    `1e15`. The route itself, `shape::central`, now returns NaN for a
+    statistic whose divisor, the power `3/2` or the square of the
+    variance, is below the smallest normal number, for every family that
+    takes it: a subnormal number carries an error of up to its own size,
+    which the allowance does not count, and the excess kurtosis came out
+    as `1.65e11` for `1.38e11` at shapes 0.1 and `1e9`, and as -1.286 for
+    -1.2 for the uniform on `[0, 1e-80]` (the beta and the Weibull
+    alike).
+  - **Variance.** `E[X²] - E[X]²` cancels where the coefficient of
+    variation is small, which is at a large `a` (of order `1/a`: `1e-6`
+    off at `a = 1e5`, a tenth at `1e8`) and at a small `b` (of order
+    `sqrt(b)`). It is formed as `E[X]² exp_m1(D)` with
+    `D = ln E[X²] - 2 ln E[X]`, a second difference with step `r = 1/a` of a
+    first difference with step `b` of `ln Γ`, so
+    `D = -∫_0^b ∫_0^r ∫_0^r ψ''(1 + v + s + t) ds dt dv`, whose integrand has
+    one sign. A step below a quarter is integrated (the 8-point
+    Gauss-Legendre rule, exact to rounding that far from the pole) and a
+    longer one differenced, with `ψ'` across `b`, `ψ` across `r`, and a
+    private `ψ''`; with both steps long the direct difference stays. The
+    unit tests hold it to `1e-13` against `a / ((a + 1)² (a + 2))` at `b = 1`
+    for `a` up to `1e12` and against `b / ((b + 1)² (b + 2))` at `a = 1` for
+    `b` down to `1e-12`. A variance that is not a normal number (a square
+    that left the floats' range: the NaN of two infinities on
+    `[0, 1e200]`) is formed again from the logarithm of the standard
+    deviation on `[0, 1]`, `ln E[X] + ln(e^D - 1) / 2`, and `std_dev()` is
+    the family's own: the square root of the variance, or that
+    exponential times `θ` where the variance has left the range and the
+    standard deviation has not (`θ / sqrt(12)` for the uniform on
+    `[0, 1e-300]`, whose variance is zero and whose standard deviation
+    was). `Dist::std_dev()` and `SeverityDist::std_dev()` forward to it.
+    The variance and the standard deviation are NaN where `D` is below
+    the smallest normal number and has lost its digits, from `a` near
+    `1e154`.
+  - **Limited moments without a beta function.** Substituting `w = (x/θ)^a`
+    in `j ∫ x^(j-1) S(x) dx` gives an incomplete beta integral with shapes
+    `p = j/a` and `q = b + 1` whose whole is `E[X^j] = θ^j p B(p, q)`, so
+    `E[min(X, u)^j] = E[X^j] I_z(p, q)` and the tail moment
+    `E[X^j; X > u] - u^j S(u) = E[X^j] I_{1-z}(q, p)`. The incomplete beta
+    ratio's front factor divides by `B(p, q)`, which cancels:
+    `E[X^j] I_z(p, q) = u^j (1 - z)^q C(p, q; z)` and
+    `E[X^j] I_{1-z}(q, p) = u^j (1 - z)^q (p/q) C(q, p; 1 - z)`, with `C` the
+    continued fraction alone, new in `prospicio-math` as
+    `special::beta_fraction(a, b, x, y)` (DiDonato and Morris 1992,
+    Algorithm 708, built from `x`, `y = 1 - x` and `a - (a + b) x`, where
+    the fraction `beta_inc` sums starts with the rounded difference
+    `1 - (a + b) x / (a + 1)`). `z` and `1 - z` each go in with their own
+    digits. Below the centre `(p + 1) / (p + q + 2)` the first is the term
+    and the tail moment is `E[X^j]` less it, above it the other way. The
+    side is chosen by `z` where `z` is below a half and by `1 - z` against
+    the centre's complement `(q + 1) / (p + q + 2)` above: with `a` below
+    `1e-8` the centre is nearer to 1 than `z` resolves, and a limit at the
+    pivot went to the side whose fraction has ended there, a NaN, as did
+    the whole mean and second moment by the layer route, which passes the
+    pivot. The term's factors `u^j` and `(1 - z)^q` go in logarithms where
+    one of them is not a normal number, as the moments do (an expected
+    excess of zero for `5e-148` at `a = 1`, `b = 1e13` on `[0, 1e300]`).
+    The fraction is given 10,000 terms and takes about `5.5 a^(1/3)` just
+    below the centre at equal shapes, so both parts are NaN near the
+    centre when `j/a` and `b` are both above about `7e9`. Formed
+    as `E[X^j]` times the ratio, both were wrong in two places: where `z`
+    underflows the ratio was zero (a limited expected value of 0 for 0.4
+    at `a = 1e3`, where it is now `u^j`), and at a large `b` the ratio took
+    its own difference of log-gammas (`1e-8` off at `b = 1e7`). The unit
+    tests hold the limited expected value and the expected excess to
+    `1e-13` at `a = 1` for `b` up to `1e13`, on both sides of the centre.
+    This is the same quantity as
+    the partial moment `E[X^j; X <= u] = θ^j b B(z; 1 + j/a, b)` plus
+    `u^j S(u)` (a unit test holds the two to `1e-12`), without the
+    difference that the beta's tail moment takes: at shapes 1 and 40 the
+    expected excess over 99% of the scale agrees with its closed form
+    `θ (1 - u/θ)^(b+1) / (b + 1)` to `1e-12`, where `Beta` keeps ten
+    digits. The limit that remains: with `j/a` far below 1 the limited
+    moment below the centre is most of `E[X^j]`, and the tail moment, the
+    difference, keeps a few units of `2^-52 E[X^j]` in absolute terms.
+    Measured against mpmath over shapes `a` from `1e-3` to `1e6` and `b`
+    from `1e-3` to `1e3` at six quantiles each, the limited expected value
+    is within `7e-15` and the expected excess within `1e-12` up to
+    `a = 1e3`; at `a = 1e6` the expected excess over the median is right
+    to `1.4e-9` at `b = 9`, where it is `3e-7` of the mean, and to
+    `2.3e-9` at `b = 1e3`; at `a = 1e5` and `b = 9` that over the median,
+    `4e-6` of the mean, to `7e-11`.
+  - **Open: the shared quadrature.** Two limits are those of
+    `severity::survival_moment`, which every family's third layer moment
+    and narrow layers go through, and the beta returns the same values.
+    `layer_third_moment` at a large `a`, where the survival function
+    falls within `θ/a` of the top, is off by about `1.4 / a` for a
+    ground-up or wide layer (`1.4e-5` at `a = 1e5`, `b = 9`, up to the
+    median, against the `1e-10` the method states); the third moment
+    itself is closed and not affected. A layer narrow against its
+    attachment that reaches the top of the support with `b` below 1,
+    where the survival function ends in a fractional power, is right to
+    about `1e-5`: at shapes 1 and 0.5 the second moment of the layer
+    above 0.999999 is `9.9e-6` off `(8/15) 1e-15`. Open, in the lane's
+    Next list: a closed third layer moment from the same two terms at
+    order 3, and a quadrature that resolves both.
+  - **The layer split.** `Moments::pivot`, where a layer integral changes
+    from limited to tail moments, is the `u` at which `z` is that centre,
+    for each order, so each side uses its one term. It was the mean, which
+    with a small `a` lies far below: at `a = 0.001`, `b = 7`, a limit
+    between the two had `E[min(X, u)²]` as the whole less a tail moment
+    that is the whole to rounding, 27% off.
+  - **A log density in Rust only**, `Kumaraswamy::ln_pdf`, as `Gamma` has
+    one; the bindings have none for the beta either.
+  - **Open: the fits.** It is not a `severity_fit::Family`, so neither the
+    maximum likelihood fits nor `fit_targets` fit it: a family on a
+    bounded interval needs its upper bound fixed or estimated there, which
+    is a decision of its own.
+  - **Bindings and tests.** Python
+    `distributions.Kumaraswamy(a, b, scale=1.0)`, R
+    `kumaraswamy_distribution(a, b, scale = 1)`. The unit tests of the
+    module and `validation/tests/probability_kumaraswamy.rs`: the
+    distribution function and the quantile as inverses over shapes from
+    0.2 to 50, each direction where it is well conditioned; the beta at
+    `a = 1` and at `b = 1`; limited expected values against the survival
+    function integrated, and against closed forms at shapes of `1e-3` and
+    `1e3`
+    (`knowledge/findings/kumaraswamy-one-term-limited-moments.md`).
 - `prospicio_prob::Truncated` conditions any severity on
   `lower < X <= upper` (`aggregate`'s `sev_lb`, `sev_ub`), with layer
   moments from the inner severity's. For narrow bands, variance integrates
@@ -465,7 +656,7 @@ Decided 2026-10-12:
   `ξ ≥ 1/3`). No numerical default: on a heavy tail an integral returns a
   finite wrong number, where `None` makes the caller fail clearly.
 - **Families:** gamma, lognormal, Weibull, loglogistic, inverse gamma,
-  Burr, scaled beta, inverse Gaussian, Pareto (truncated or not), GPD,
+  Burr, scaled beta, Kumaraswamy, inverse Gaussian, Pareto (truncated or not), GPD,
   Tweedie (from its cumulants), `Grid` (`Σ x³ p`) and `Mixture` (the
   weighted sum, `None` if a component has none). `Custom`,
   `PiecewisePareto` and `LogAffinePareto` give `None` for now; `Truncated`
@@ -495,7 +686,7 @@ statistics use too.
   `Severity::fourth_moment() -> Option<f64>` follows `third_moment`: `None`
   by default, a closed form where the family has one at little cost, and
   `Some(∞)` where it diverges. Closed: lognormal (`exp(4μ + 8σ²)`), gamma,
-  exponential, Weibull, Burr and loglogistic (their raw moment at 4),
+  exponential, Weibull, Burr, loglogistic and Kumaraswamy (their raw moment at 4),
   `Affine` (from the inner raw moments), `Mixture` (by weights) and
   `Grid` and `SizeOfLoss` (`Σ x⁴ p`). The inverse gamma, the Pareto
   (truncated or not) and the GPD have it too, so that their existence
@@ -726,11 +917,12 @@ pub enum Dist {
 - `Custom` is the single "slow path" door the plan describes; code that
   sees it runs single-threaded and records that in diagnostics.
 
-Done: `prospicio_prob::Dist` with the sixteen severity families (`Lognormal`,
-`Pareto`, `PiecewisePareto`, `LogAffinePareto`, `GeneralizedPareto`,
-`Gamma`, `Tweedie`, `Weibull`, `Loglogistic`, `InverseGamma`,
-`InverseGaussian`, `Burr`, `Beta`, `Truncated` and `Mixture` each in an
-`Arc`, `Grid`) and `Sampled`. It implements `Distribution` by `match` (no
+Done: `prospicio_prob::Dist` with the twenty-two severity variants
+(`Lognormal`, `Pareto`, `PiecewisePareto`, `LogAffinePareto`,
+`GeneralizedPareto`, `Exponential`, `Gamma`, `Tweedie`, `Weibull`,
+`Loglogistic`, `InverseGamma`, `InverseGaussian`, `Burr`, `Beta`,
+`Kumaraswamy`, `Grid`, `SizeOfLoss`, `Custom`, and `Truncated`, `Affine`,
+`PolicyLimits` and `Mixture` each in an `Arc`) and `Sampled`. It implements `Distribution` by `match` (no
 vtable), names its `family()`, and `as_severity()` gives the `Severity`
 of every variant but `Sampled`, which has no exact layer moments (the
 compile-time absence above becomes a `None` at the boundary). `From` each
@@ -774,6 +966,19 @@ bare trait objects, and a `Custom` (a function in the caller's language),
 are refused with the reason. Python `distributions.to_json(d)` /
 `from_json(text)` (the loaded object has its family's class), R
 `dist_to_json()` / `dist_from_json()`.
+
+A new family is a new `family` string and not a new format version
+(written down with #1337, which added `kumaraswamy`, keys `a`, `b` and
+`scale`, at version 1; `policy_limits`, `affine`, `size_of_loss` and
+`exponential` joined at version 1 the same way). A build from before the
+family existed refuses its document with "unknown family", which is the
+right failure: it cannot build the distribution, and every document an
+older build wrote still reads. A format version is for a change that an
+older build would not refuse: the reader ignores a key it does not know,
+so a key added to an existing family would be dropped in silence, where
+a new family is refused by name. The frozen file
+`validation/reference/artifacts/distribution_v1_kumaraswamy.json` holds
+the family at version 1 (`validation/tests/artifacts.rs`).
 
 Done: saving and loading a claim count (`prospicio_prob::count_serial`,
 #1316). `CountDist::to_json` writes `format: "risk_rs.count_distribution"`,

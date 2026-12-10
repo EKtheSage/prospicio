@@ -1165,6 +1165,78 @@ severity_class!(PyBeta {
     }
 });
 
+/// Kumaraswamy distribution with shapes ``a`` and ``b`` on ``[0, scale]``:
+/// with ``z = (x / scale) ** a``, ``P(X <= x) = 1 - (1 - z) ** b``. A
+/// bounded severity beside the ``Beta``, such as a damage ratio times a
+/// sum insured, whose distribution function and quantile are closed, so
+/// it is sampled by inverse transform. With ``a = 1`` it is the ``Beta``
+/// with shapes 1 and ``b``; with ``b = 1``, the power distribution
+/// ``P(X <= x) = (x / scale) ** a``, the ``Beta`` with shapes ``a`` and 1.
+///
+/// Parameters
+/// ----------
+/// a : float
+/// b : float
+/// scale : float, default 1.0
+///
+/// Raises
+/// ------
+/// ValueError
+///     If a parameter is not finite and positive.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import Kumaraswamy
+/// >>> d = Kumaraswamy(2.0, 3.0, 10.0)
+/// >>> round(d.cdf(5.0), 12)
+/// 0.578125
+/// >>> round(d.quantile(0.578125), 12)
+/// 5.0
+#[pyclass(name = "Kumaraswamy", module = "prospicio.distributions", frozen)]
+pub(crate) struct PyKumaraswamy {
+    pub(crate) inner: prospicio_prob::Kumaraswamy,
+}
+
+severity_class!(PyKumaraswamy {
+    #[new]
+    #[pyo3(signature = (a, b, scale = 1.0))]
+    fn new(a: f64, b: f64, scale: f64) -> PyResult<Self> {
+        let inner = prospicio_prob::Kumaraswamy::new(a, b, scale).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// First shape ``a``, the power of ``x / scale``.
+    #[getter]
+    fn a(&self) -> f64 {
+        self.inner.a()
+    }
+
+    /// Second shape ``b``, the power of ``1 - (x / scale) ** a``.
+    #[getter]
+    fn b(&self) -> f64 {
+        self.inner.b()
+    }
+
+    /// Scale, the top of the support.
+    #[getter]
+    fn scale(&self) -> f64 {
+        self.inner.scale()
+    }
+
+    fn __getnewargs__(&self) -> (f64, f64, f64) {
+        (self.inner.a(), self.inner.b(), self.inner.scale())
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Kumaraswamy(a={:?}, b={:?}, scale={:?})",
+            self.inner.a(),
+            self.inner.b(),
+            self.inner.scale()
+        )
+    }
+});
+
 /// A severity conditioned on ``lower < X <= upper``, as ``aggregate``'s
 /// ``sev_lb`` and ``sev_ub``: its distribution function is
 /// ``(F(x) - F(lower)) / (F(upper) - F(lower))`` on the window. Layer
