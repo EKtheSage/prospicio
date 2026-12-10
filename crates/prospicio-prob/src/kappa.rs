@@ -165,10 +165,18 @@ use crate::severity::{Severity, adaptive, survival_moment};
 /// `k = -0.245` under a limit of `1e81` scales, 16% at `k = -0.2499`
 /// under `1e100` and 51% under `1e200`), and it is infinite where the cube
 /// of the limit leaves the floats' range (`k = -0.5` under a limit of
-/// `1e150` scales).
+/// `1e150` scales). The generalised Pareto with the same tail is low by
+/// the same amounts: it is a limit of the shared quadrature, not of this
+/// family.
 ///
 /// An end of the support other than `xi` is a rounded number, and within a
-/// few units in the last place of it nothing is claimed. With a lower end
+/// few units in the last place of it nothing is claimed. Above the
+/// `1 - 1e-9` quantile of a distribution with a finite upper end (`k > 0`)
+/// the expected excess and the layers carry the rounding of `1 - k z`, up
+/// to about a tenth of what one unit in the last place of the argument
+/// moves them by: `1.7e-5` of a layer without a limit from `4e-10` below
+/// an upper end of 1400 (`k = 1`), where the survival function is `1e-12`.
+/// With a lower end
 /// that the parameters put at zero (Mielke's case) the difference `x - xi`
 /// cancels near it, and the distribution function at `x` is right to about
 /// `2^-52 xi / x`.

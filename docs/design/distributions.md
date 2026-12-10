@@ -608,6 +608,13 @@ conversion reports the error it introduces.
     probabilities of the rule, and are NaN or zero beyond;
     and under a location of `1e300` in size and a scale of
     `1e300` they are those of the standard distribution moved and scaled.
+    Above the `1 - 1e-9` quantile of a kappa with a finite upper end
+    (`k > 0`) the expected excess and the layers carry the rounding of
+    `1 - k z`, up to about a tenth of what one unit in the last place of
+    the argument moves them by (`1.7e-5` of a layer without a limit from
+    `4e-10` below an upper end of 1400 at `k = 1`, `1.3e-7` of the
+    expected excess at `U (1 - 1e-9)` at `k = 0.3`; 18 such values on a
+    grid of 16,059).
     What integrates a kappa's survival function through the shared
     quadrature itself (`severity::limited_fourth` for the fourth moment
     and the excess kurtosis of policy limits over one, the third and
@@ -632,9 +639,15 @@ conversion reports the error it introduces.
     (`k = -0.3`, a limit of `1e200`, where the unlimited moment does not
     exist) and infinite for `8e300` where the cube of the limit leaves the
     floats' range (`k = -0.5`, a limit of `1e150`); at `k = -0.24` and
-    `-0.23` under a limit of `1e200` it is right to `1.5e-13`. The cure is
-    a limited fourth moment of the family's own, which needs a method on
-    the shared `Severity` trait that policy limits would call. The raw third and fourth moments come from the mean, the
+    `-0.23` under a limit of `1e200` it is right to `1.5e-13`. The
+    generalised Pareto with the same tail goes through the same quadrature
+    and is low by the same amounts (`Gpd::new(0.2499, 1.0)`: right to
+    `1.4e-16` under a limit of `1e60`, 16.1% low under `1e100`, 50.7% under
+    `1e200`), so this is a limit of `severity::limited_fourth` under a
+    heavy tail and not the kappa's own. The cure is a closed tail in that
+    quadrature, or a limited fourth moment of each family's own, which
+    needs a method on the shared `Severity` trait that policy limits would
+    call. The raw third and fourth moments come from the mean, the
     standard deviation and the shape statistics, and are infinite where
     the upper tail is too heavy.
     With `h <= 0` and `k >= 0` the support has no lower end (the Gumbel,
