@@ -48,6 +48,43 @@ impl PolicyLimits {
     /// ([`Distribution::require_non_negative`]): the limited moments are
     /// taken from zero.
     pub fn new(base: SeverityDist, limits: Vec<f64>, weights: Vec<f64>) -> Result<Self> {
+        let total = Self::check(&base, &limits, &weights)?;
+        let weights = weights.iter().map(|w| w / total).collect();
+        Ok(Self {
+            base,
+            limits,
+            weights,
+        })
+    }
+
+    /// As [`PolicyLimits::new`], for the distribution document's reader:
+    /// weights that already sum to 1 within `1e-12` (as written by
+    /// [`PolicyLimits::weights`]) are kept as they are, so a saved
+    /// distribution reloads bit for bit. Dividing them by their sum again
+    /// can move the last bit, since normalised weights need not sum to
+    /// exactly 1 in floating point (`[3, 3, 3, 1]` sum to
+    /// `0.9999999999999999` once divided). Other weights (counts written
+    /// by hand) are normalised as `new` does.
+    pub(crate) fn from_saved(
+        base: SeverityDist,
+        limits: Vec<f64>,
+        weights: Vec<f64>,
+    ) -> Result<Self> {
+        let total = Self::check(&base, &limits, &weights)?;
+        let weights = if (total - 1.0).abs() <= 1e-12 {
+            weights
+        } else {
+            weights.iter().map(|w| w / total).collect()
+        };
+        Ok(Self {
+            base,
+            limits,
+            weights,
+        })
+    }
+
+    /// Validates the terms and returns the weights' sum.
+    fn check(base: &SeverityDist, limits: &[f64], weights: &[f64]) -> Result<f64> {
         base.require_non_negative("base")?;
         if limits.is_empty() || limits.len() != weights.len() {
             return Err(Error::InvalidParameter {
@@ -56,7 +93,7 @@ impl PolicyLimits {
                 reason: "must have one entry per limit, and at least one",
             });
         }
-        for &l in &limits {
+        for &l in limits {
             if l.is_nan() || l <= 0.0 {
                 return Err(Error::InvalidParameter {
                     name: "limits",
@@ -65,7 +102,7 @@ impl PolicyLimits {
                 });
             }
         }
-        for &w in &weights {
+        for &w in weights {
             if !(w.is_finite() && w >= 0.0) {
                 return Err(Error::InvalidParameter {
                     name: "weights",
@@ -82,12 +119,7 @@ impl PolicyLimits {
                 reason: "must have a positive sum",
             });
         }
-        let weights = weights.iter().map(|w| w / total).collect();
-        Ok(Self {
-            base,
-            limits,
-            weights,
-        })
+        Ok(total)
     }
 
     /// The severity before the limits.

@@ -925,7 +925,14 @@ conversion reports the error it introduces.
   skewness and excess kurtosis" below). Tested: layer moments
   against midpoint integration of the survival, the atoms' quantiles, a
   single infinite limit equal to the base severity, a JSON round trip, and
-  `Grid` discretizations in Python and R.
+  `Grid` discretizations in Python and R. The distribution document's
+  reader keeps weights that already sum to 1 within `1e-12` as written
+  (#1326): divided by their sum, normalised weights such as `[3, 3, 3, 1]`
+  divided by 10 (which sum to `0.9999999999999999`) move in the last bit,
+  so a second division would break the bit-for-bit reload. Weights that do
+  not sum to 1 (counts written by hand) are normalised as
+  `PolicyLimits::new` does. Documents already written read as before or
+  closer to the saved values, so the format version stays 1.
 - **Growth curves.** Clark's LDF and Cape Cod methods model the share of
   ultimate reported by age `t` as a growth curve `G(t)`, usually the
   loglogistic `t^ω / (t^ω + θ^ω)` or the Weibull `1 - exp(-(t/θ)^ω)`.
