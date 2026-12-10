@@ -88,8 +88,9 @@ base to its head.[^replay]
   `AGENTS.md`.
 * One read of a diff takes about 7 s on the Windows machine (36 git
   processes), the same as before the rule. The self-test's cases each
-  build a repository; run side by side they take about 2 minutes there,
-  against about 8 one after another.
+  build a repository; run eight at a time they took about 2 minutes
+  there. One after another they took about 8 minutes, measured while
+  other builds loaded the machine, so the two times do not compare.
 
 [^replay]: Local session, 2026-12-09: 150 merges read by script, 51 of
     them then read one at a time.
