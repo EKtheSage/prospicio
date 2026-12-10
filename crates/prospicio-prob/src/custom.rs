@@ -282,6 +282,13 @@ impl Distribution for Custom {
     fn is_parallel_safe(&self) -> bool {
         self.parallel_safe
     }
+
+    /// Zero: the distribution function is taken as zero below it, and a
+    /// quantile function that returns a negative loss is refused. The
+    /// callbacks are not called.
+    fn lower_bound(&self) -> f64 {
+        0.0
+    }
 }
 
 impl Severity for Custom {

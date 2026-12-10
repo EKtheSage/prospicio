@@ -682,6 +682,12 @@ bucket. Signed and offset windows (a grid not starting at 0) are not
 carried; the P&L ledger needs none (`pnl.md`: its rows are signed
 functions of a non-negative source, on an irregular support).
 
+The grid sizing and audit functions, the grid builders under them and the
+other entry points that read a loss from zero up refuse a severity that
+can be negative, with the lower end of its support in the error
+(`distributions.md`, "Decisions for `Severity`"; the list is
+`knowledge/findings/negative-severity-entry-points.md`).
+
 `recommend_portfolio_grid` sizes one grid for a sum of independent units,
 as `aggregate` sizes a `Portfolio`: the moment extent at the total's mean
 and variance, and the single big jump on whichever unit needs the most

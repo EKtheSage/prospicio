@@ -311,7 +311,8 @@ impl PyTargetFit {
 ///     ``{"kind": "truncated", "lower": ..., "upper": ...}`` (the loss
 ///     given ``lower < X <= upper``, as ``Truncated``; ``upper`` may be
 ///     ``inf``), ``{"kind": "affine", "scale": ..., "shift": ...}``
-///     (``scale * X + shift``, as ``Affine``) and
+///     (``scale * X + shift``, as ``Affine``; the shift may be negative,
+///     and the mean and quantile targets stay positive under it) and
 ///     ``{"kind": "policy_limits", "limits": [...], "weights": [...]}``
 ///     (``min(X, L)`` with the limit drawn by weight, as ``PolicyLimits``).
 ///

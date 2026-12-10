@@ -20,7 +20,11 @@ use crate::monte_carlo::{EventSet, simulate_events};
 /// Var[S_layer] = E[N] Var[Y] + Var[N] E[Y]^2
 /// ```
 ///
-/// and the excess frequency over `x` is `E[N] P(X > x)`. With a Pareto
+/// and the excess frequency over `x` is `E[N] P(X > x)`. A layer attaches
+/// at zero or above, so under a severity that can be negative (a negative
+/// shift) the layer from zero is of the positive part of a loss, while
+/// [`CollectiveModel::mean`] and [`CollectiveModel::variance`] are of the
+/// losses as they are. With a Pareto
 /// family severity starting at a threshold `t` and `E[N]` the expected
 /// number of losses above `t`, this is the R package Pareto's
 /// `PPP_Model` (piecewise Pareto) or `PGP_Model` (generalized Pareto).
@@ -95,11 +99,20 @@ impl<N: Counting, X: Severity> CollectiveModel<N, X> {
 
     /// Expected aggregate loss, `E[N] E[X]`.
     pub fn mean(&self) -> f64 {
+        // The unlimited layer from zero is of the positive part of a loss.
+        if self.severity.lower_bound() < 0.0 {
+            return self.frequency.mean() * self.severity.mean();
+        }
         self.layer_mean(f64::INFINITY, 0.0)
     }
 
-    /// Variance of the aggregate loss.
+    /// Variance of the aggregate loss, `E[N] Var[X] + Var[N] E[X]²`.
     pub fn variance(&self) -> f64 {
+        if self.severity.lower_bound() < 0.0 {
+            let (en, vn) = (self.frequency.mean(), self.frequency.variance());
+            let mx = self.severity.mean();
+            return en * self.severity.variance() + vn * mx * mx;
+        }
         self.layer_variance(f64::INFINITY, 0.0)
     }
 

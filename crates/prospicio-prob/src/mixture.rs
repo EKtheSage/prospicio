@@ -149,6 +149,14 @@ impl Distribution for Mixture {
         self.components.iter().all(|c| c.is_parallel_safe())
     }
 
+    /// The smallest of the components'.
+    fn lower_bound(&self) -> f64 {
+        self.components
+            .iter()
+            .map(|c| c.lower_bound())
+            .fold(f64::INFINITY, f64::min)
+    }
+
     /// The smallest `x` with `F(x) >= p`, bracketed by the components'
     /// quantiles and bisected (on the survival function above the median).
     fn quantile(&self, p: f64) -> Result<f64> {

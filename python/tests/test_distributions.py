@@ -506,8 +506,10 @@ def test_affine_severity():
     assert isinstance(z, Affine) and abs(z.mean() - y.mean()) < 1e-12
     with pytest.raises(ValueError):
         Affine(x, scale=0.0)
+    # A negative shift is a loss whose origin lies below zero (#1340).
+    assert Affine(x, shift=-1.0).shift == -1.0
     with pytest.raises(ValueError):
-        Affine(x, shift=-1.0)
+        Affine(x, shift=float("-inf"))
 
 
 def test_size_of_loss_table():

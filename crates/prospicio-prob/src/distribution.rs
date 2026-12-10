@@ -64,6 +64,54 @@ pub trait Distribution {
     fn is_parallel_safe(&self) -> bool {
         true
     }
+
+    /// The lower end of the support, `quantile(0)`, and zero where that
+    /// fails. It is zero or above for a loss severity, with two exceptions:
+    /// an [`Affine`](crate::Affine) with a negative shift and a generalised
+    /// Pareto from a negative location ([`Gpd::shifted`](crate::evt::Gpd::shifted)),
+    /// and a mixture that holds one. A [`Custom`](crate::Custom) severity
+    /// answers zero without calling its functions.
+    ///
+    /// ```
+    /// use prospicio_prob::{Affine, Dist, Distribution, Lognormal, Pareto, SeverityDist};
+    ///
+    /// let x = SeverityDist::try_from(Dist::from(Lognormal::new(5.0, 0.5).unwrap())).unwrap();
+    /// assert_eq!(x.lower_bound(), 0.0);
+    /// assert_eq!(Pareto::new(100.0, 2.0).unwrap().lower_bound(), 100.0);
+    /// assert_eq!(Affine::new(x, 1.0, -100.0).unwrap().lower_bound(), -100.0);
+    /// ```
+    fn lower_bound(&self) -> f64 {
+        self.quantile(0.0).unwrap_or(0.0)
+    }
+
+    /// An error unless no loss is negative, [`lower_bound`](Self::lower_bound)
+    /// being zero or above: the check of every function that takes a loss
+    /// from zero up (a discretisation onto a grid from zero, a truncation,
+    /// policy limits, an exposure curve). The error names `name`, the
+    /// argument that holds the distribution, and gives the lower end as its
+    /// value.
+    ///
+    /// ```
+    /// use prospicio_prob::{Affine, Dist, Distribution, Lognormal, SeverityDist};
+    ///
+    /// let x = SeverityDist::try_from(Dist::from(Lognormal::new(5.0, 0.5).unwrap())).unwrap();
+    /// assert!(x.require_non_negative("severity").is_ok());
+    /// let shifted = Affine::new(x, 1.0, -100.0).unwrap();
+    /// let error = shifted.require_non_negative("severity").unwrap_err();
+    /// assert!(error.to_string().contains("severity = -100"));
+    /// ```
+    fn require_non_negative(&self, name: &'static str) -> Result<()> {
+        let lower = self.lower_bound();
+        if lower < 0.0 {
+            return Err(prospicio_core::Error::InvalidParameter {
+                name,
+                value: lower,
+                reason: "needs a loss that is not negative, and this distribution starts at \
+                         the value given",
+            });
+        }
+        Ok(())
+    }
 }
 
 /// A boxed distribution (for example `Box<dyn Distribution>`) is one too,
@@ -103,6 +151,10 @@ impl<T: Distribution + ?Sized> Distribution for Box<T> {
 
     fn is_parallel_safe(&self) -> bool {
         (**self).is_parallel_safe()
+    }
+
+    fn lower_bound(&self) -> f64 {
+        (**self).lower_bound()
     }
 }
 
