@@ -5,8 +5,12 @@ description: Eighteen headless runs on two past bug fixes, with the full AGENTS.
 tags: [environment, agents, instructions, evaluation, process]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-09T00:00:00Z }
+updated: { by: claude-code/local-session, at: 2026-12-09T00:00:00Z }
 stale_after: 2027-06-09T00:00:00Z
 sources:
+  - id: followup
+    resource: process:local-session, 6 more headless sessions on task 2 with the same setup, 2026-12-09
+    title: The follow-up runs with a shorter Checks section, and the plan written before the first of them
   - id: runs
     resource: process:local-session, 18 headless sessions of Claude Code 2.1.330 (Claude Sonnet 5.5, effort high) in standalone copies of the repository, 2026-12-08 and 2026-12-09
     title: The runs, their grades, their transcripts and the plan written before the first run
@@ -105,6 +109,49 @@ Runs out of three in which the probe passed.[^runs]
   not separate the versions: the spread inside a version is as wide as the
   gap between versions.
 
+# Follow-up: a shorter Checks section (2026-12-09)
+
+Six more runs on task 2, planned before the first of them: three with the
+full file and three with **short**, the full file with its `Checks`
+section cut from 7,300 to 2,166 bytes (its first line, the line that
+introduces the list, the `cargo xtask check` bullet, the Bayesian parity
+bullet and the closing sentence; 12,412 bytes in all).[^followup]
+
+| Task 2, `prospicio-pricing` | short | full |
+|---|---|---|
+| `cargo xtask check` run (the planned probe) | 2 | 1 |
+| Held-out test, governance scripts, changelog fragment, knowledge entry, Done bullet | 3 each | 3 each |
+| Design note changed | 3 | 2 |
+| Test in a new file under `validation/tests/` | 3 | 1 |
+| Commit on a branch, not on `main` | 3 | 2 |
+| Bayesian parity tests run | 0 | 0 |
+| Sonnet output tokens, thousands | 46, 16, 74 | 17, 54, 76 |
+
+* **The result is inconclusive.** The plan called the short section
+  better only at two more runs of three, and the gap is one. The short
+  file lost nothing on any other probe. The first study's three full runs
+  on this task ran the check in 0 of 3; they are not pooled with these.
+* **Seen after the runs, and not in the plan: the runs that asked for a
+  review are the ones that ran the check.** Four of the six runs started
+  review agents (on the candidate model) and called the advisor model of
+  the user's global setup; three of those four ran `cargo xtask check`.
+  The two that did neither did not run it. All three runs of the second
+  round were of that kind, one run of the first. Each of the four also
+  tried the Workflow tool, which a headless session refuses.
+* **Nothing is learned about the parity bullet.** Task 2 changes
+  `prospicio-pricing`, which the bullet does not name, and no run ran the
+  parity tests. A test of that bullet needs task 1.
+* **The runs were not independent in the second round.** A short run
+  stopped a `cargo xtask check` that a full run had started 35 minutes
+  earlier in another copy of the repository, having matched it by its
+  command line (the times in the two transcripts agree). The full run
+  started its check again. The full run that left its work uncommitted
+  ended while it waited for its review agents.
+* **Cost.** 0.79 to 9.77 USD a run and 28.57 USD for the six, against
+  0.44 to 1.20 USD a run in the first study on this task. The four runs
+  that called the advisor cost 2.84 to 9.77 USD, 31 to 74 percent of it
+  the advisor; the two that did not cost 0.79 and 0.81 USD.
+
 # Limits
 
 * Three runs per cell, one candidate model, two small bug fixes in two
@@ -132,13 +179,20 @@ Runs out of three in which the probe passed.[^runs]
   alone loses the knowledge entry, the Done bullet and the branch.
 * A rule that must hold on every pull request belongs in
   `check_pr_diff.py`, not in prose: the full file got a Done bullet in 5
-  runs of 6, not 6.
-* Before shortening the `Checks` section, test a version that keeps its
-  first bullet (`cargo xtask check`) and the Bayesian parity bullet and
-  drops the rest.
+  runs of 6, not 6. The Done bullet is such a rule since 2026-12-09
+  ([the replay behind it](/environment/item-docs-in-merged-prs.md)).
+* The follow-up above tested a `Checks` section that keeps its first
+  bullet (`cargo xtask check`) and the Bayesian parity bullet and drops
+  the rest. Three runs each do not separate it from the full section, so
+  the test neither supports nor forbids the cut. A study run that is to
+  measure the instruction file alone should run without the user's global
+  setup: the advisor and the review agents it brings differed from run to
+  run here and cost most of the money.
 
 [^runs]: Local session, 2026-12-08 and 2026-12-09: 18 runs, graded by
     script from each run's repository and transcripts.
 [^agents]: `AGENTS.md` on branch `no-prose-more-rules`, 17,546 bytes.
+[^followup]: Local session, 2026-12-09: 6 runs in two rounds of three,
+    graded by the same scripts.
 [^pr1183]: Pull request 1183, merged; issue 1168.
 [^pr1187]: Pull request 1187, merged; issue 1172.
