@@ -1459,6 +1459,13 @@ mod tests {
             1e-300 / 12f64.sqrt(),
             "through Dist",
         );
+        close(
+            crate::SeverityDist::try_from(Dist::from(d))
+                .unwrap()
+                .std_dev(),
+            1e-300 / 12f64.sqrt(),
+            "through SeverityDist",
+        );
         // On `[0, 1e200]` the variance is infinite (it was the NaN of a
         // difference of two infinities) and the standard deviation is
         // `1e200` times that on `[0, 1]`.

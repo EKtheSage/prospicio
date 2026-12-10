@@ -338,6 +338,10 @@ impl Distribution for SeverityDist {
         self.0.variance()
     }
 
+    fn std_dev(&self) -> f64 {
+        self.0.std_dev()
+    }
+
     fn cdf(&self, x: f64) -> f64 {
         self.0.cdf(x)
     }

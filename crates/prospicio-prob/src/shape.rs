@@ -343,6 +343,13 @@ impl Dist {
     /// a [`Custom`](crate::Custom) severity with one, and a
     /// [`Grid`](crate::Grid) under a wrapper, are integrated across them.
     ///
+    /// On the routes that divide by a power of the variance (the
+    /// Weibull, the exponential, the Burr and the loglogistic by their raw
+    /// moments, and every severity of the last paragraph), the value is
+    /// also NaN where that power, `σ³`, is below the smallest normal
+    /// number, a standard deviation below about `1e-103`: a subnormal
+    /// number has lost its digits.
+    ///
     /// ```
     /// use prospicio_prob::{Dist, Exponential, PolicyLimits, SeverityDist};
     ///
@@ -363,7 +370,9 @@ impl Dist {
     /// forms give NaN for a Weibull, a Burr or a loglogistic whose
     /// coefficient of variation is below about 0.8%, and the quadrature for
     /// a severity whose loss above the lower end of its support has a
-    /// coefficient of variation below about 11%.
+    /// coefficient of variation below about 11%. Where the routes divide
+    /// by `σ⁴` and it is below the smallest normal number, a standard
+    /// deviation below about `1e-77`, the value is NaN as well.
     ///
     /// ```
     /// use prospicio_prob::{Dist, Gamma};

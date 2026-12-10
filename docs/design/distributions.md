@@ -165,9 +165,10 @@ conversion reports the error it introduces.
     exponential times `θ` where the variance has left the range and the
     standard deviation has not (`θ / sqrt(12)` for the uniform on
     `[0, 1e-300]`, whose variance is zero and whose standard deviation
-    was). `Dist::std_dev()` forwards to it. Both are NaN where `D` is
-    below the smallest normal number and has lost its digits, from `a`
-    near `1e154`.
+    was). `Dist::std_dev()` and `SeverityDist::std_dev()` forward to it.
+    The variance and the standard deviation are NaN where `D` is below
+    the smallest normal number and has lost its digits, from `a` near
+    `1e154`.
   - **Limited moments without a beta function.** Substituting `w = (x/θ)^a`
     in `j ∫ x^(j-1) S(x) dx` gives an incomplete beta integral with shapes
     `p = j/a` and `q = b + 1` whose whole is `E[X^j] = θ^j p B(p, q)`, so
