@@ -29,19 +29,21 @@ contributor's own, and the Done bullet rule with it.
   is merged into HEAD passes.
 - Done bullet: a diff that changes a file under crates/<crate>/src/ (added,
   modified, deleted, or either side of a rename; in the working tree also an
-  untracked file that is not ignored) appends at least one bullet to '## Done'
-  in a docs/lanes/done/*.md file, or adds a waiver: a file
+  untracked file that is not ignored) appends at least one bullet with text
+  to '## Done' in a docs/lanes/done/*.md file, or adds a waiver: a file
   changes/waivers/<slug>.md that holds a line 'done-bullet: <reason>'
-  (changes/README.md). A fold is exempt.
+  (changes/README.md). A fold is not exempt: it changes no such file.
 
 Known limits: a fold is known by its shape, so what it writes to the logs is
 not compared with the fragments it deletes; a revert of a pull request that
 appended a Done bullet, a renamed or retired lane and a bullet moved between
 lanes fail and need the rule lifted by hand; the position of a new Done
 bullet is not checked, nor that it is in the done file of the lane that owns
-the changed crate; any waiver file the diff adds lifts the Done bullet rule,
-so a stacked pull request read against main is waived by its parent's waiver;
-a malformed waiver file is reported by fold_changes.py, not here.
+the changed crate, nor that it repeats an id; any Done bullet or waiver file
+the diff adds satisfies the Done bullet rule, so a stacked pull request read
+against main passes on its parent's bullet or waiver (give the parent branch
+as BASE to check the child alone); a malformed waiver file is reported by
+fold_changes.py, not here.
 """
 
 import collections
@@ -67,6 +69,12 @@ LISTED = ("docs/lanes", *(d.rstrip("/") for d in FRAGMENT_DIRS))
 LANE_FILE = re.compile(r"^docs/lanes/(done/)?[^/]+\.md$")
 # Library code: a path that the Done bullet rule counts.
 SRC_FILE = re.compile(r"^crates/[^/]+/src/")
+# A branch's slug that can name a fragment (fold_changes.CHANGELOG_NAME).
+SLUG = re.compile(rf"^{fold_changes.NAME}$")
+BAD_SLUG = (
+    "A fragment name holds only letters, digits, '.', '_' and '-' and starts with a letter or "
+    "a digit, which this branch's name does not give"
+)
 STALE_BASE = (
     "If the files listed are not from this branch, your origin/main is stale: "
     "run git fetch origin and merge main, then run this check again"
@@ -74,8 +82,11 @@ STALE_BASE = (
 
 
 def git(repo, *args):
+    # A path whose bytes are not UTF-8 must not stop the check: no rule reads
+    # such a path, so its bytes only have to survive the decoding.
     out = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8"
+        ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+        errors="surrogateescape",
     )
     if out.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} failed: {out.stderr.strip()}")
@@ -102,7 +113,10 @@ def snapshot(repo, ref):
             if p.is_file()
         ]
     else:
-        names = git(repo, "ls-tree", "-r", "--name-only", ref, "--", *LISTED).splitlines()
+        # -z: without it git quotes a path that is not ASCII, and a lane file
+        # with such a name would be read on the working-tree side alone.
+        listed = git(repo, "ls-tree", "-r", "-z", "--name-only", ref, "--", *LISTED)
+        names = [p for p in listed.split("\0") if p]
 
     def read(path):
         if ref is None:
@@ -256,50 +270,74 @@ def problems(base, head, branch, fork=False, stacked=()):
                 fits = m and m.group(1) in slugs
                 want = f"{folder}{slug}.md"
             if not fits:
-                errors.append(
+                error = (
                     f"{path}: rule 'fragment names': a fragment is named for its branch '{branch}' "
                     f"with each / turned into -. Rename it to {want}. If it belongs to the "
                     "branch this one is stacked on, fetch that branch, or target it with the "
                     "pull request"
                 )
+                if not SLUG.match(slug):
+                    error += f". {BAD_SLUG}, so rename the branch first"
+                errors.append(error)
 
     src = sorted(p for p in head.get("changed", ()) if SRC_FILE.match(p))
-    if src and not fold and not fork:
+    if src and not fork:
         head_done = [
             d for p, t in hf.items() if p.startswith("docs/lanes/done/") for d in bullets(t, "Done")
         ]
-        appended = collections.Counter(head_done) - collections.Counter(base_done)
+        # A bullet counts when it has text after its "- ".
+        appended = [
+            d
+            for d in (collections.Counter(head_done) - collections.Counter(base_done))
+            if d[2:].strip()
+        ]
         new_waivers = [p for p in added if p in head.get("waivers", {})]
         waived = any(
             fold_changes.DONE_BULLET in fold_changes.waiver_lines(head["waivers"][p])[0]
             for p in new_waivers
         )
         if not appended and not waived:
-            named = ", ".join(src[:3])
+            # A path may hold bytes that are not UTF-8 (git() above).
+            named = ", ".join(src[:3]).encode("utf-8", "replace").decode("utf-8")
             if len(src) > 3:
                 named += f" and {len(src) - 3} more"
             line = f"'{fold_changes.DONE_BULLET}: <why>'"
-            if branch:
-                slug = branch.replace("/", "-")
-                where = (
-                    f"add the file {WAIVER_DIR}{slug}.md with the line {line} instead; "
-                    f"{slug} is this branch '{branch}' with each / turned into -"
-                )
-            else:
+            slug = branch.replace("/", "-") if branch else ""
+            if not branch:
                 where = (
                     f"add the file {WAIVER_DIR}<slug>.md with the line {line} instead, "
                     "where <slug> is this branch with each / turned into -"
                 )
+            elif not SLUG.match(slug):
+                where = (
+                    f"a waiver file is named for its branch with each / turned into -. "
+                    f"{BAD_SLUG}, so this branch '{branch}' can take no waiver: append a Done "
+                    "bullet, or move the work to a branch with a plain name and add the file "
+                    f"{WAIVER_DIR}<slug>.md with the line {line}"
+                )
+            elif f"{WAIVER_DIR}{slug}.md" in base["fragments"]:
+                where = (
+                    f"a waiver file would be {WAIVER_DIR}{slug}.md, but that file is already on "
+                    "the base, and a waiver counts only in the diff that adds it: append a Done "
+                    "bullet, or move the work to a branch with another name and add its waiver "
+                    f"file with the line {line}"
+                )
+            else:
+                where = (
+                    f"add the file {WAIVER_DIR}{slug}.md with the line {line} instead; "
+                    f"{slug} is this branch '{branch}' with each / turned into -"
+                )
             error = (
                 "rule 'done bullet': a diff that changes a file under crates/<crate>/src/ appends "
                 f"a Done bullet or carries a waiver. This diff changes library code ({named}) and "
-                "does neither. Append one line at the end of '## Done' in "
+                "does neither. Append one line that starts with '- ' at the end of '## Done' in "
                 "docs/lanes/done/<lane>.md for the lane that owns the code (the lane whose "
-                "'**Owns:**' line in docs/lanes/<lane>.md names the crate; AGENTS.md, 'Work "
-                "lanes'), repeating the id (#N or [slug]) of the Next bullet or issue it "
-                "finishes. If the diff finishes no item (a mechanical change across lanes, a "
-                "revert, the lower pull request of a stack whose Done bullet is in the pull "
-                f"request above), {where}"
+                "'**Owns:**' line in docs/lanes/<lane>.md names the crate, or, for a crate that "
+                "no line names, such as a bindings crate or prospicio-core, the lane whose item "
+                "the change serves; AGENTS.md, 'Work lanes'), repeating the id (#N or [slug]) of "
+                "the Next bullet or issue it finishes. If the diff finishes no item (a mechanical "
+                "change across lanes, a revert, the lower pull request of a stack whose Done "
+                f"bullet is in the pull request above), {where}"
             )
             if new_waivers:
                 error += (

@@ -31,6 +31,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_lanes  # noqa: E402
 
 EM_DASH = chr(0x2014)
+BOM = chr(0xFEFF)
 KINDS = ("Creation", "Update", "Correction", "Deprecation", "Note")
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 KNOWLEDGE_NAME = re.compile(rf"^(\d{{4}}-\d{{2}}-\d{{2}})-({NAME})\.md$")
@@ -44,7 +45,9 @@ KEEP = {".gitkeep"}
 # takes a waiver adds its name here and nowhere else.
 DONE_BULLET = "done-bullet"
 WAIVER_RULES = (DONE_BULLET,)
-WAIVER_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*):(?:\s+(.*))?$")
+WAIVER_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*):(?: +(.*))?$")
+# The reason as an error message spells it, copied without being filled in.
+WAIVER_PLACEHOLDERS = ("<why>", "<reason>")
 
 
 class Fragment:
@@ -149,7 +152,8 @@ def waiver_lines(text):
     reads a waiver through this function too, so the two scripts agree on
     what waives a rule."""
     waived, messages = {}, []
-    for line in text.split("\n"):
+    # Some editors on Windows start a file with a byte order mark.
+    for line in text.lstrip(BOM).split("\n"):
         line = line.rstrip()
         if not line:
             continue
@@ -162,6 +166,11 @@ def waiver_lines(text):
             )
         elif not (m.group(2) or "").strip():
             messages.append(f"rule {m.group(1)!r} has an empty reason; say why the rule is waived")
+        elif m.group(2).strip() in WAIVER_PLACEHOLDERS:
+            messages.append(
+                f"rule {m.group(1)!r} has the placeholder {m.group(2).strip()} for a reason; "
+                "say why the rule is waived"
+            )
         else:
             waived[m.group(1)] = m.group(2).strip()
     return waived, messages
@@ -424,7 +433,10 @@ def self_test():
         w.mkdir(parents=True)
         (k / ".gitkeep").write_text("")
         (w / ".gitkeep").write_text("")
-        (w / "a-branch.md").write_text("\ndone-bullet: a mechanical rename across every lane.\n")
+        # A byte order mark at the start, as some editors on Windows write.
+        (w / "a-branch.md").write_text(
+            BOM + "\ndone-bullet: a mechanical rename across every lane.\n", encoding="utf-8"
+        )
         (root / "changes" / "README.md").write_text("readme\n")
         (k / "2026-10-13-b-branch.md").write_text("* **Update**: [x](/findings/x.md#a), [s](https://example.org), second.\n")
         (k / "2026-10-13-a-branch.md").write_text("* **Creation**: [x](/findings/x.md), first.\n  continued.\n")
@@ -537,6 +549,8 @@ Intro.
             (w, "bare.md", "done-bullet:\n"): "empty reason",
             (w, "shape.md", "this pull request finishes no item\n"): "<rule>: <reason>",
             (w, "nospace.md", "done-bullet:x\n"): "<rule>: <reason>",
+            (w, "tab.md", "done-bullet:\tx\n"): "<rule>: <reason>",
+            (w, "placeholder.md", "done-bullet: <why>\n"): "placeholder",
             (w, "one-bad-line.md", "done-bullet: fine\nnot a line\n"): "<rule>: <reason>",
             (w, "blank.md", "\n\n"): "empty",
             (w, "latin1.md", "done-bullet: caf\xe9\n".encode("latin-1")): "UTF-8",

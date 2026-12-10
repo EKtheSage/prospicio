@@ -2,9 +2,13 @@
 
     python3 validation/scripts/test_check_pr_diff.py
 
-CI runs it before check_pr_diff.py on the real diff.
+CI runs it before check_pr_diff.py on the real diff. Each case costs a dozen
+git processes, so the cases run side by side: run() starts one and returns
+at once, the expect helpers queue their check on it, and settle() waits and
+counts the failures.
 """
 
+import concurrent.futures
 import contextlib
 import io
 import os
@@ -62,9 +66,38 @@ def make_base(repo, base_branch="main", base=None):
     git(repo, "commit", "-q", "-m", "base")
 
 
-def run(edits, branch="feature/x", uncommitted=False, fork=False, base=None, stacked=()):
+POOL = concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1))
+PENDING = []  # (case still running, check, the check's other arguments)
+
+
+def run(*args, **kwargs):
+    """Start one case of run_now() and return it while it runs."""
+    return POOL.submit(run_now, *args, **kwargs)
+
+
+def later(check):
+    """Queue `check(errors, ...)` on a case that run() started. The queued
+    form returns 0, so `failures += expect(run(...), ...)` reads as before."""
+
+    def queue(case, *args):
+        PENDING.append((case, check, args))
+        return 0
+
+    return queue
+
+
+def settle():
+    """Wait for every queued case and count the checks that fail."""
+    failures = sum(check(case.result(), *args) for case, check, args in PENDING)
+    PENDING.clear()
+    return failures
+
+
+def run_now(edits, branch="feature/x", uncommitted=False, fork=False, base=None, stacked=(), ref=False):
     """The errors check_pr_diff reports for `edits` ({path: text, or None to
-    delete}) made on top of BASE, committed or left in the working tree."""
+    delete}) made on top of BASE, committed or left in the working tree. The
+    head read is the working tree, as main() reads it; ref=True reads the
+    commit instead, as a replay over history does."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = pathlib.Path(tmp)
         make_base(repo, base=base)
@@ -73,11 +106,12 @@ def run(edits, branch="feature/x", uncommitted=False, fork=False, base=None, sta
         if not uncommitted:
             git(repo, "add", "-A")
             git(repo, "commit", "-q", "-m", "work")
-        head = None if uncommitted else "work"
+        head = "work" if ref and not uncommitted else None
         base_side, head_side = check_pr_diff.read_diff(repo, "main", head)
         return check_pr_diff.problems(base_side, head_side, branch, fork, stacked)
 
 
+@later
 def expect(errors, fragment, case):
     if not any(fragment in e for e in errors):
         print(f"FAIL {case}: expected an error containing {fragment!r}, got {errors}")
@@ -85,6 +119,7 @@ def expect(errors, fragment, case):
     return 0
 
 
+@later
 def expect_clean(errors, case):
     if errors:
         print(f"FAIL {case}: expected no error, got {errors}")
@@ -92,6 +127,7 @@ def expect_clean(errors, case):
     return 0
 
 
+@later
 def expect_one(errors, fragments, case):
     """One error, which contains every one of `fragments`."""
     if len(errors) != 1 or not all(f in errors[0] for f in fragments):
@@ -100,19 +136,24 @@ def expect_one(errors, fragments, case):
     return 0
 
 
-def call_main(repo):
-    """(exit code, printed lines) of check_pr_diff.main run in `repo` against
-    origin/main, as a local run outside CI."""
+def call_main(repo, *args, **env):
+    """(exit code, printed lines) of check_pr_diff.main run in `repo`: with
+    no argument against origin/main, as a local run outside CI. `env` sets
+    the variables that a CI run sets."""
+    names = ("GITHUB_EVENT_NAME", "GITHUB_HEAD_REF", "PR_FROM_FORK")
     old = os.getcwd()
     os.chdir(repo)
-    for name in ("GITHUB_EVENT_NAME", "GITHUB_HEAD_REF", "PR_FROM_FORK"):
+    for name in names:
         os.environ.pop(name, None)
+    os.environ.update(env)
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
-            code = check_pr_diff.main(["check_pr_diff.py"])
+            code = check_pr_diff.main(["check_pr_diff.py", *args])
     finally:
         os.chdir(old)
+        for name in names:
+            os.environ.pop(name, None)
     return code, buf.getvalue().strip().splitlines()
 
 
@@ -154,6 +195,58 @@ def done_bullet_from_main():
         code, lines = call_main(repo)
         if code != 0 or not lines[-1].startswith("ok:") or "Done bullet" not in lines[-1]:
             print(f"FAIL waiver from main: exit {code}, printed {lines}")
+            failures += 1
+    return failures
+
+
+def done_bullet_in_ci():
+    """The whole script as ci.yml runs it: a depth 2 checkout of the merge
+    commit of a pull request, read against HEAD^1, with the three variables.
+    The base branch has moved on with library code and a Done bullet of its
+    own, which do not count for the pull request."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        origin = pathlib.Path(tmp) / "origin"
+        origin.mkdir()
+        make_base(origin)
+        git(origin, "checkout", "-q", "-b", "feature/x")
+        write(origin, {"crates/x/src/new.rs": "pub fn y() {}\n"})
+        git(origin, "add", "-A")
+        git(origin, "commit", "-q", "-m", "work")
+        git(origin, "checkout", "-q", "main")
+        write(
+            origin,
+            {
+                "crates/x/src/other.rs": "pub fn z() {}\n",
+                "docs/lanes/done/lane.md": BASE["docs/lanes/done/lane.md"] + "- Main's own (#9).\n",
+            },
+        )
+        git(origin, "add", "-A")
+        git(origin, "commit", "-q", "-m", "main moves")
+        git(origin, "checkout", "-q", "--detach", "main")
+        git(origin, "merge", "-q", "--no-ff", "-m", "merge", "feature/x")
+        git(origin, "branch", "pull", "HEAD")
+        clone = pathlib.Path(tmp) / "clone"
+        git(tmp, "clone", "-q", "--depth", "2", "--branch", "pull", origin.as_uri(), "clone")
+        git(clone, "checkout", "-q", "--detach", "HEAD")
+        ci = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_HEAD_REF": "feature/x"}
+        code, lines = call_main(clone, "HEAD^1", PR_FROM_FORK="false", **ci)
+        text = "\n".join(lines)
+        if (
+            code != 1
+            or "rule 'done bullet'" not in text
+            or "(crates/x/src/new.rs)" not in text
+            or "changes/waivers/feature-x.md" not in text
+        ):
+            print(f"FAIL done bullet in CI: exit {code}, printed {lines}")
+            failures += 1
+        code, lines = call_main(clone, "HEAD^1", PR_FROM_FORK="true", **ci)
+        if code != 0:
+            print(f"FAIL done bullet in CI, from a fork: exit {code}, printed {lines}")
+            failures += 1
+        code, lines = call_main(clone, "HEAD^1", GITHUB_EVENT_NAME="push")
+        if code != 0 or "skipped" not in lines[-1]:
+            print(f"FAIL done bullet in CI, on a push: exit {code}, printed {lines}")
             failures += 1
     return failures
 
@@ -432,8 +525,9 @@ def main():
         [
             "rule 'done bullet'",
             "(crates/x/src/m0.rs, crates/x/src/m1.rs, crates/x/src/m2.rs and 2 more)",
-            "at the end of '## Done' in docs/lanes/done/<lane>.md",
+            "one line that starts with '- ' at the end of '## Done' in docs/lanes/done/<lane>.md",
             "the lane whose '**Owns:**' line in docs/lanes/<lane>.md names the crate",
+            "for a crate that no line names",
             "(#N or [slug])",
             "changes/waivers/feature-x.md with the line 'done-bullet: <why>'",
             "this branch 'feature/x' with each / turned into -",
@@ -446,9 +540,58 @@ def main():
         "the Done bullet error on a detached HEAD",
     )
 
-    # A fork and a fold are exempt.
+    # A fork is exempt. A fold is not: a real fold changes no library code.
     failures += expect_clean(run(src, fork=True), "src changed in a fork")
-    failures += expect_clean(run({**fold, **src}, branch="fold"), "a fold that changes src")
+    failures += expect_one(run({**fold, **src}, branch="fold"), ["done bullet"], "a fold that changes src")
+
+    # What counts as a Done bullet: a line that starts with "- " and has text,
+    # under '## Done' of a done file.
+    for case, line in (
+        ("a line that is no bullet", "Another (#6).\n"),
+        ("a bullet with another marker", "* Another (#6).\n"),
+        ("an indented bullet", "  - Another (#6).\n"),
+        ("a bullet without text", "- \n"),
+        ("a bullet under another heading", "\n## Notes\n\n- Another (#6).\n"),
+    ):
+        failures += expect_one(
+            run({**src, "docs/lanes/done/lane.md": done + line}),
+            ["done bullet", "starts with '- '"],
+            f"src changed, {case}",
+        )
+
+    # A lane file whose name is not ASCII is read on both sides, so its old
+    # bullets do not count as appended.
+    accent = "docs/lanes/done/r" + chr(0xE9) + "serve.md"
+    accented = {**BASE, accent: "# R\n\n## Done\n\n- An old bullet (#3).\n"}
+    for ref in (False, True):
+        failures += expect_one(
+            run(src, base=accented, ref=ref), ["done bullet"], f"a done file with an accent, ref={ref}"
+        )
+        failures += expect_clean(
+            run({**src, accent: accented[accent] + "- A new bullet (#4).\n"}, base=accented, ref=ref),
+            f"a bullet appended to a done file with an accent, ref={ref}",
+        )
+        failures += expect(
+            run({accent: "# R\n\n## Done\n\n"}, base=accented, ref=ref),
+            "append-only",
+            f"a bullet removed from a done file with an accent, ref={ref}",
+        )
+    # The commit read as a ref gives what the working tree gives.
+    failures += expect_one(run(src, ref=True), ["done bullet"], "src changed, read as a ref")
+    failures += expect_clean(run({**src, **appended}, ref=True), "a Done bullet, read as a ref")
+    failures += expect_clean(run({**src, **waiver}, ref=True), "a waiver, read as a ref")
+
+    # A waiver the format's own words do not fill in, and one that an editor
+    # on Windows saved with a byte order mark.
+    failures += expect_one(
+        run({**src, "changes/waivers/feature-x.md": "done-bullet: <why>\n"}),
+        ["done bullet", "fold_changes.py --check"],
+        "src changed, a waiver with the placeholder for a reason",
+    )
+    failures += expect_clean(
+        run({**src, "changes/waivers/feature-x.md": chr(0xFEFF) + "done-bullet: a revert.\n"}),
+        "src changed, a waiver with a byte order mark",
+    )
 
     # A waiver file is a fragment: named for its branch, deleted by a fold,
     # and it waives only the diff that adds it.
@@ -476,6 +619,23 @@ def main():
         ["done bullet"],
         "a waiver at the base, edited",
     )
+    # The branch's own waiver path is taken at the base, or the branch's name
+    # cannot name a fragment: the error says so and gives no path that fails.
+    failures += expect_one(
+        run(src, branch="old-branch", base=old_waiver),
+        ["done bullet", "changes/waivers/old-branch.md, but that file is already on the base"],
+        "a waiver for this branch already at the base",
+    )
+    failures += expect_one(
+        run(src, branch="fix/a+b"),
+        ["done bullet", "this branch 'fix/a+b' can take no waiver", "changes/waivers/<slug>.md"],
+        "src changed on a branch whose name cannot name a fragment",
+    )
+    failures += expect(
+        run({**src, "changes/waivers/fix-a+b.md": "done-bullet: a revert.\n"}, branch="fix/a+b"),
+        "rename the branch first",
+        "a waiver on a branch whose name cannot name a fragment",
+    )
     failures += expect_clean(
         run({**fold, "changes/waivers/old-branch.md": None}, branch="fold", base=old_waiver),
         "a fold that deletes a waiver",
@@ -496,11 +656,18 @@ def main():
     failures += expect(run(src, base=bare, uncommitted=True), "done bullet", "src changed on a bare base")
     failures += expect_clean(run({**src, **waiver}, base=bare), "a waiver on a base without the folder")
 
+    # Every case above has been started; wait for them. The cases below call
+    # main(), which changes the process's folder, so they run alone.
+    failures += settle()
+
     # A stale origin/main.
     failures += stale_base_line()
 
     # The Done bullet rule through main(), on files git does not track yet.
     failures += done_bullet_from_main()
+
+    # The same rule in the shape of a CI run.
+    failures += done_bullet_in_ci()
 
     if failures:
         print(f"{failures} self-test case(s) failed")
