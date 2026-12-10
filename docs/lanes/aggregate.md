@@ -16,5 +16,4 @@ Finished items are in [done/aggregate.md](done/aggregate.md), which agents read 
 - #1329 a tower with pro rata limit allocation is stamped with a format version of its own
 - #1330 a deal scale's flat commission is written by the tower document, or cannot be set
 - #1332 the tower reader reads `null` as absent for every optional layer key
-- #1344 attritional losses from a loss ratio distribution and premium by class, each class with its own payment pattern
 - #1331 the event set reader refuses `format_version` 0 (the other readers are in the Probability and Reserving lanes)

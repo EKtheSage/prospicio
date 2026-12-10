@@ -7,6 +7,369 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+## 0.7.0 (2026-12-10)
+
+### Breaking changes
+
+- Rust: `Provenance` has a new public field, `build: Option<String>`, so a
+  struct literal of it needs `build: None` (or a value). `Provenance`'s
+  `==` now compares every field but `build` (#1323).
+- R: `provenance()` returns the random number seed as a character string
+  (`"42"`, or `NULL` without one), exact for every 64-bit value where a
+  double was exact only below 2^53, and `parameters`, `samplers` and
+  `versions` as data frames with character columns `name` and `value`,
+  one row per pair, where they were named lists, so two parameters of the
+  same name are both kept. Read a parameter with
+  `p$parameters$value[p$parameters$name == "copula"]` (#1321).
+- Rust, Python and R: `Truncated::new`, `PolicyLimits::new`, `Affine::new`
+  (for its inner severity), `Grid::local_moment`, `Grid::rounding`,
+  `Grid::lower`, the grid recommenders and audits, `AttritionalClass::new`,
+  the occurrence exceedance views and the pricing curves refuse a severity
+  that can be negative (an `Affine` with a negative shift, a generalised
+  Pareto from a negative location, or a mixture that holds one), where they
+  used to give the results of a loss from zero. A saved document that wraps
+  a generalised Pareto from a negative location is refused when read. The
+  `lev` and `stop_loss` of a generalised Pareto from a negative location are
+  those of the loss as it is, so `lev(l) + stop_loss(l)` is the mean (#1340,
+  #1359). Details under "Distributions and probability".
+
+### Guides
+
+- Revised 71 of the 93 actuarial guide and example files for clarity. The
+  Python and R guides now explain how to add IFRS 17 contracts to an open
+  group, interpret reserve error and coverage, and read the midpoint PIT
+  when losses tie. The worked calculations and recorded outputs are preserved
+  (#1304, #1307).
+- Documentation fixes for 0.6.1: corrected release installation minimums
+  (Rust 1.92, Python >= 3.9 wheels vs source builds, R >= 4.2.0 and S7 >=
+  1.0.0) and default Python/R neural-network (`nn`/CANN) binding coverage;
+  added a compact P&C task map across `README.md`, `python/README.md` and
+  `R/prospicio/pkgdown/index.md` and updated `choosing-a-method.md`;
+  clarified paid vs reported reserves, case outstanding/IBNR reconciliation,
+  and BF vs Cape Cod ELR sources in both reserving-methods guides; and
+  aligned ratemaking scope and the Werner-Modlin guides with the shipped
+  policy-earning API (`earned_exposure`) (#1299, #1300, #1301, #1302).
+- Worked Python (`docs/guides/logistic-credibility.md`) and R
+  (`docs/guides/logistic-credibility.qmd`) guides for the logistic credibility
+  with temporal decay models shipped in 0.6.0 (Morris 2026), covering response
+  and family choice, fitting on earlier periods, renewal pricing without
+  future-outcome leakage (including a missing policy year and an unseen
+  account), a hand-checked renewal blend, out-of-time scoring, and Bayesian
+  conservative rate quantiles versus future-outcome quantiles (#1305).
+
+### Aggregate and reinsurance
+
+- Attritional losses by class of business: `attritional_losses(classes,
+  copula, n_sims, seed)` in the new `prospicio_aggregate::attritional`
+  simulates one labelled column per class, each class (`AttritionalClass`)
+  a name, a premium and the distribution of its loss ratio, the classes
+  joined by an optional copula. The draws are those of `copula::simulate`
+  on the loss ratios scaled by the premiums, bit for bit; without a copula
+  the classes are independent. The result is an event set's aggregate part
+  (`EventSet::with_aggregate_part`), with the classes, the copula's
+  document (the new provided method `Copula::document`, `None` for a
+  copula without one, which is recorded by its dimension), the random
+  number seed and an input hash in its provenance.
+  Python `aggregate.attritional_losses(names, premiums, loss_ratios,
+  n_sims, seed, copula=None)` and R `attritional_losses()` (#1344).
+- The functions that read a loss from zero up refuse a severity that can
+  be negative, with the lower end of its support in the error:
+  `recommend_grid`, `fft_auto`, `recommend_portfolio_grid`, `audit_grid`,
+  `validate_grid`, `audit_portfolio_grid`, `AttritionalClass::new`,
+  `program_occurrence_exceedance` and the ceded and net views of
+  `program_occurrence_pml`. `CollectiveModel::mean` and `variance` are of
+  the losses as they are under such a severity (#1340).
+
+### Pricing
+
+- A paid pattern by class of business for the cash-flow engine:
+  `PatternDraws::from_classes(losses, dim, patterns, fallback_weights)`
+  gives each simulation the average of the class patterns weighted by its
+  class losses, which is exact because payments are linear in the losses,
+  for `CashflowTerms::run_with_patterns`; a simulation with no loss takes
+  the fallback weights. Only the ratios of the losses and of the weights
+  count, so a total too large for a number still blends, and each month
+  of a blend lies between the class patterns it averages. Python
+  `pricing.paid_patterns_by_class` and R `paid_patterns_by_class()` return
+  the rows for `paid_patterns` (#1344).
+- `SeverityCurve::new`, `TabulatedCurve::from_severity`, `ilf`,
+  `loss_elimination_ratio` and `InsuranceCharge::from_severity` refuse a
+  severity that can be negative, with the lower end of its support in the
+  error (#1340).
+
+### Distributions and probability
+
+- `prospicio.__version__` in Python, the installed package's version
+  (`importlib.metadata.version("prospicio")`); R has
+  `packageVersion("prospicio")` (#1323).
+- Provenance records name the build that made them when the release
+  number does not: `build` is `"git:"` and the commit a Python or R
+  library was built from, and none for a release build or a build without
+  git. It is in Python's `provenance()` dict (`None` when absent), R's
+  `provenance()` list (`NULL` when absent) and the saved documents, as the
+  key `build` written only when known; no format version changes. Records
+  that differ only in `build` compare equal in Rust and share streams. A
+  Rust program can set its own with `provenance::set_build` (#1323).
+- A copula saves and reloads as a versioned JSON document,
+  `risk_rs.copula`: `AnyCopula::to_json` and `AnyCopula::from_json` in
+  `prospicio_prob::copula_serial` (and a `to_json` on each of
+  `GaussianCopula`, `StudentTCopula`, `ArchimedeanCopula` and
+  `NestedArchimedeanCopula`). The Gaussian and Student t copulas save their
+  Cholesky factor, so the reload draws the same numbers bit for bit; a
+  hand-written document may give a `correlation` matrix instead. A nested
+  tree is saved to 63 levels (the nodes from the root to the deepest
+  node), the depth the JSON reader takes; `to_json` refuses a deeper one. Python
+  `to_json()` on each copula class and `risk.copula_from_json`; the R
+  binding is #1325 and vine copulas are #1318 (#1317).
+- A claim count saves and reloads as a versioned JSON document,
+  `risk_rs.count_distribution`: `CountDist::to_json` and `CountDist::from_json`
+  in `prospicio_prob::count_serial` for every count family (Poisson, negative
+  binomial, binomial, logarithmic, zero-modified, mixed Poisson, compound
+  Poisson and empirical, the zero-modified and compound ones nesting their
+  inner count), numbers bit for bit and each count rebuilt through its
+  validated constructor. A document nests at most 127 levels of JSON, the
+  depth the reader takes (a chain of 127 nested counts, the innermost
+  included, or of 126 when the innermost is a mixed Poisson or empirical
+  count); `to_json` returns a `Result` and refuses a longer chain. Python
+  `distributions.count_to_json` and `count_from_json`, and a `Count` now
+  pickles; the R binding is #1325 (#1316).
+- The excess of a quantile and of a tail value at risk over the mean, the
+  capital measure "the 99.5th percentile less the expected loss":
+  `Empirical::var_excess(p)` and `tvar_excess(p)` on a `Sampled` and on the
+  total of a `PredictiveDistribution`, with `var_excess_with` and
+  `tvar_excess_with` under a quantile or a TVaR method. A statistics table
+  reports them as the cells `"Percentile <q> - Mean"` and
+  `"TVaR <q> - Mean"`, chosen with `StatisticsGrid::var_excess_levels` and
+  `tvar_excess_levels` and placed after the percentiles and after the
+  TVaRs; a table without them is unchanged. The bootstrap's standard
+  errors, the items read at a driver's ranks (the reading less the table's
+  own mean) and a deal book's distribution (each deal less its own mean, so
+  the deals add up to the book read at the same ranks less its mean, which
+  is the book's own cell where the grid's method selects the same
+  simulations) carry the cells too. Python
+  `Sampled.var_excess`, `Sampled.tvar_excess`, the same on
+  `PredictiveDistribution`, and the keywords `var_excess_levels` and
+  `tvar_excess_levels` of `risk.statistics`, `risk.co_statistics`,
+  `risk.bootstrap_se` and `DealBook.distribution`. R `var_excess()` and
+  `tvar_excess()`, and the same two arguments on `statistics()`,
+  `co_statistics()`, `bootstrap_se()` and `book_distribution()` (#1343).
+- A correlation matrix between classes, expanded to the members of each
+  class: `expand_correlation` in `prospicio_prob::correlation` takes the
+  class matrix, the class of each member and the correlation between two
+  members of one class (one value per class), and returns the matrix
+  between the members with a unit diagonal. Whether it is positive
+  definite is reported and is not an error, with the reason in words when
+  it is not (a within-class correlation of 1, one too low for the size of
+  its class, or correlations between classes too strong for those within
+  them), so that `nearest_correlation` can repair it when the caller
+  chooses. Python `risk.expand_correlation` (class indices from zero) and R
+  `expand_correlation()` (class indices from one, or class names matched
+  against the dimension names of the class matrix) (#1342).
+- Hosking's four-parameter kappa distribution (Hosking 1994):
+  `Kappa::new(xi, alpha, k, h)`, with
+  `P(X <= x) = (1 - h (1 - k z)^(1/k))^(1/h)` at `z = (x - xi) / alpha` and
+  a closed quantile, so it samples by inverse transform. It holds the
+  generalised Pareto (`h = 1`), the generalised extreme value (`h = 0`) and
+  the generalised logistic (`h = -1`) distributions with the same `xi`,
+  `alpha` and `k`, and Mielke's kappa distribution (`h < 0`, `k < 0`, a
+  lower end at zero); `k` is minus the shape of `Gpd`. It has the ends of
+  its support (`lower_bound()`, `upper_bound()`), a quantile from the
+  probability above (`quantile_upper`), a log density (`ln_pdf`), a mean
+  and a standard deviation that keep their digits as `k` tends to zero,
+  and a skewness and an excess kurtosis; a moment that does not exist is
+  infinite (the mean with the sign of the heavy tail) or NaN. These
+  functions are tested for shapes that are zero or between `1e-300` and 50
+  in size, a scale from `1e-300` to `1e300` and a location up to `1e300`
+  in size, and every function returns NaN outside that range. It is a variant of `Dist`
+  and the family `kappa` of the saved distribution document, at format
+  version 1. Where its lower end is finite and neither shape is above 1 it
+  is a severity, with limited expected values and layers by quadrature of
+  its distribution function below the median and of its survival function
+  above it, under the rule for a severity that can be
+  negative when that end is below zero; these return NaN where an
+  argument divided by the scale leaves the floats' range, for a limit
+  at which a heavy tail (`j k < -0.9` for the moment of order `j`) has
+  underflowed, and for the expected excess, the tail value at risk and a
+  layer without a limit where the moment only just exists
+  (`j k < -0.952`) or the retention lies so far up the tail that the
+  survival function is below `1e-260` there (zero where the value is
+  below the smallest float); where its support has no lower
+  end (`h <= 0` with `k >= 0`) or a shape is above 1 it is a distribution
+  and not a severity, and is refused by name where a severity is asked
+  for. Python `distributions.Kappa(xi, alpha, k, h)`, R
+  `kappa_distribution(xi, alpha, k, h)`. The maximum likelihood fits and
+  `fit_targets` do not fit it, and there is no L-moment fit yet (#1338).
+- Fixed: the expected excess (`stop_loss`) of a bounded generalised
+  Pareto (`Gpd` with `xi < 0`), and its layers from an attachment above
+  the location that reach the end of the support, were NaN from many
+  retentions inside the support (`Gpd::new(-0.7, 1.0)` at
+  `0.0035714285714285718`, for one), where the width left to the end of the support rounded one unit short
+  of the end of the excess's own support (#1360).
+- The Kumaraswamy distribution, a second family on a bounded interval
+  beside the beta: `Kumaraswamy::new(a, b, scale)` on `[0, scale]`, with
+  `P(X <= x) = 1 - (1 - (x / scale)^a)^b` and a closed quantile, so it
+  samples by inverse transform. It has the limited expected values, layers
+  and moments of the other severities in closed form
+  (`E[X^k] = scale^k b B(1 + k/a, b)`), a skewness and an excess kurtosis,
+  and a log density, `Kumaraswamy::ln_pdf`; `a = 1` is the beta with shapes
+  1 and `b`, and `b = 1` the power distribution. It is a variant of `Dist`
+  and the family `kumaraswamy` of the saved distribution document, at
+  format version 1: a new family is a new `family` string, so a build from
+  before it refuses the document with "unknown family". Python
+  `distributions.Kumaraswamy(a, b, scale=1.0)`, R
+  `kumaraswamy_distribution(a, b, scale = 1)`. The maximum likelihood fits
+  and `fit_targets` do not fit it yet (#1337).
+- `prospicio_math::special::beta_fraction(a, b, x, y)`, the continued
+  fraction of the incomplete beta function without its front factor
+  (DiDonato and Morris 1992), for a product in which the beta function
+  cancels: built from `x` and `y = 1 - x`, it keeps its digits at a shape
+  of `1e13` away from the end of its domain. Just below that end it
+  takes about `5.5 a^(1/3)` terms at equal shapes `a` and is NaN past its
+  10,000, from shapes of about `7e9` each (#1337).
+- `Dist::skewness()` and `Dist::excess_kurtosis()` are NaN, for every
+  family that takes them from its moments, where the power of the
+  variance they divide by is below the smallest normal number (a
+  standard deviation below about `1e-103` and `1e-77`): a subnormal
+  divisor gave an excess kurtosis of -1.286 for the uniform on
+  `[0, 1e-80]`, where it is -1.2 (#1337).
+- `fit_targets` fits a lognormal, gamma, Weibull, Burr, Lomax, loglogistic or
+  exponential severity to target statistics, for when there are summary
+  figures and no data: a mean, standard deviation, coefficient of variation,
+  skewness, excess kurtosis or quantiles, each with a weight. The fit
+  minimises the weighted squared relative error and reports each statistic's
+  fitted value and error; a statistic that rounding would spoil is NaN.
+  Python `distributions.fit_targets` and `TargetFit`;
+  the R binding is #1325 (#1315).
+- The nearest correlation matrix, for a matrix that is not positive
+  definite: `nearest_correlation` and `nearest_correlation_with` in the new
+  `prospicio_prob::correlation`, by Higham's alternating projections with
+  Dykstra's correction and a floor on the eigenvalues (`1e-8` by default),
+  so that `GaussianCopula::new` and `StudentTCopula::new` accept the
+  result. It reports the Frobenius distance and the largest change of an
+  entry from the matrix given, the smallest eigenvalue before and after,
+  the sweeps run and whether they converged; a matrix that is valid already
+  comes back unchanged. The copula constructors still refuse an invalid
+  matrix: a repair is a step the caller takes. Python
+  `risk.nearest_correlation` and R `nearest_correlation()` (#1341).
+- `Affine` takes a negative shift, so a severity may have its origin below
+  zero (a lognormal or a gamma with three parameters): Python
+  `Affine(x, shift=-100.0)`, R `affine_distribution(x, shift = -100)`. Its
+  mean, variance, raw moments, distribution function, quantiles and draws
+  are those of the loss as it is, and so are `lev` and `stop_loss` at any
+  argument (`lev(l)` is `l` at or below the lower end of the support, and
+  `lev(l) + stop_loss(l)` is the mean), so `tvar` holds where the quantile
+  is negative. A layer attaches at zero or above: a negative attachment is
+  read as zero, as an `Affine` always read it, and the layer from zero
+  pays the positive part of the loss. The saved document reads a negative shift
+  back, and `fit_targets_wrapped` takes a fixed one in `Wrapper::Affine`
+  (the shift itself is not estimated, and a mean or a quantile target
+  stays positive). A shift that is not negative gives what it did (#1340).
+- `Distribution::lower_bound()` gives the lower end of a distribution's
+  support and `Distribution::require_non_negative(name)` fails for one
+  that can be negative, with an error that names the argument and gives
+  the lower end. Policy limits start at their lowest limit when it lies
+  below the base severity's lower end. Breaking: `Truncated::new`,
+  `PolicyLimits::new`, `Affine::new` (for its inner severity),
+  `Grid::local_moment`,
+  `Grid::rounding` and `Grid::lower` now refuse a distribution that can be
+  negative, which is an `Affine` with a negative shift, a generalised
+  Pareto from a negative location, a mixture that holds one, and for the
+  two grid builders that take any distribution a normal or draws with a
+  negative value. Until now the two wrappers and the grids took a
+  generalised Pareto from a negative location and gave the results of a
+  loss from zero. A saved document that holds `truncated`,
+  `policy_limits` or `affine` over a `generalized_pareto` with a negative
+  location, which a build before this one could write, is refused when
+  read (#1340).
+- Breaking: the `lev` and `stop_loss` of a generalised Pareto from a
+  negative location are those of the loss as it is. `lev` was the limited
+  value of the positive part, so `lev(l) + stop_loss(l)` was not the mean
+  (a unit exponential from -1 gave `exp(-1)` at `l = 1`, with a mean of
+  0). Its layers are unchanged, and its skewness and excess kurtosis are
+  now those of the same law from zero; those of a mixture that holds a
+  component which can be negative are NaN (#1340).
+- Fixed: a saved `PolicyLimits` distribution reloads with its weights bit
+  for bit. The reader no longer divides weights that already sum to 1 by
+  their sum again, which could move the last bit of a weight (for example
+  weights of 3, 3, 3 and 1).
+- `Provenance::to_json` and `Provenance::from_json` save the provenance
+  record as a JSON document of its own (`risk_rs.provenance`, version 1),
+  to keep apart from the draws: the object the predictive distribution
+  document nests, with `format` and `format_version` added. Python:
+  `PredictiveDistribution.provenance_to_json()` and
+  `provenance_from_json()`, which returns the dict `provenance()` returns;
+  R: `provenance_to_json()` and `provenance_from_json()` (#1321).
+- R bindings for the fit to target statistics and for the saved documents of
+  claim counts and copulas: `target_fit()` fits a lognormal, gamma, Weibull,
+  Burr, Lomax, loglogistic or exponential severity to a mean, standard
+  deviation, coefficient of variation, skewness, excess kurtosis or
+  quantiles, each with a weight, and returns the distribution, a table of
+  each target's fitted value and relative error, and the fitted
+  distribution's statistics; `count_to_json()` and `count_from_json()` save
+  and reload any claim count, and `copula_to_json()` and
+  `copula_from_json()` a Gaussian, Student t, Archimedean or nested
+  Archimedean copula, numbers bit for bit (#1325).
+- Fixed: `SizeOfLoss::layer_second_moment` and `layer_third_moment` return 0
+  for a limit below zero, as `layer` does, where they panicked.
+- `StreamRng::substream(k)` in `prospicio_core` returns sub-stream `k` of a
+  random number stream, which starts at ChaCha block `k * 2^32`: 2^32
+  sub-streams of 2^32 blocks each, so each piece of a simulation can draw
+  from its own range and adding draws to one piece never shifts another.
+  Sub-stream 0 is the stream itself. No draw changes (#1324).
+- `fit_targets_wrapped` fits a lognormal, gamma, Weibull, Burr, Lomax,
+  loglogistic or exponential severity under a fixed truncation, scale and
+  shift or policy limits to statistics of the wrapped loss (the mean and a
+  percentile of losses above a deductible and capped at a limit, say): the
+  wrappers' terms are given and the family's parameters are fitted, and
+  the fit reports the wrapped distribution, the fitted member of the family
+  and the wrappers. Python `fit_targets(..., wrappers=[...])` with
+  `TargetFit.inner` and `TargetFit.wrappers`; R
+  `target_fit(..., wrappers = list(...))` with `inner` and `wrappers` in
+  its result. A candidate under which a truncation's window holds less
+  than about 1e-8 of the probability on its side of the median is not a
+  fit, since the window then keeps too few digits (#1339).
+- Every severity reports a skewness and an excess kurtosis:
+  `Dist::skewness()` and `Dist::excess_kurtosis()`, Python `skewness()` and
+  `excess_kurtosis()` on the distribution classes, R `skewness()` and
+  `excess_kurtosis()`. The lognormal, gamma, Weibull, exponential, Burr and
+  loglogistic use closed forms; a truncated or capped severity, a mixture
+  and the other families go by their first four moments, with a quadrature
+  of the survival function where a moment has no closed form. The value is
+  NaN (`NA` in R) where the moment does not exist or cannot be given to
+  1e-6. `Severity::fourth_moment()` joins `third_moment()`, and `Truncated`
+  and `PolicyLimits` now have both, so `compound_moments` takes a truncated
+  or a capped severity (#1339).
+- `Severity::breaks()` lists the points inside a severity's support where
+  its survival function jumps or bends (policy limits, the band averages
+  of a size-of-loss table, the ends of a mixture's components, piecewise
+  Pareto thresholds, an ogive's boundaries, and a wrapped severity's own
+  points), empty by default, and
+  the quadratures of a survival function are split there.
+  `layer_third_moment` was wrong where its range held such a point: by
+  2.6e-4 for a mixture of two Paretos from different thresholds, and by up
+  to 4e-3 for a steep Pareto taken from below its threshold. So were the
+  mean and the variance of a `Truncated` on a window narrower than its
+  lower end over policy limits with a limit inside the window, by up to
+  8e-4 (#1339).
+- `Affine::third_moment()` is infinite, not NaN, when the inner third
+  moment diverges and the shift is zero, and the third moment of a
+  truncated Pareto keeps its digits as `alpha` nears 3 (#1339).
+- The mean and the variance of a `Truncated` on a window that holds little
+  of the inner probability no longer spend their quadrature on the
+  rounding of the distribution function: one evaluation that took 50 to
+  90 ms takes about 0.1 ms, to the same digits (#1339).
+- `Severity::survival_rounding()` states the rounding error of a
+  severity's survival function: zero by default, and for a `Truncated`
+  four units in the last place of `S(lower)` over the window's
+  probability, passed on by `Affine`, `PolicyLimits` and `Mixture`.
+  `layer_third_moment` and the other moment quadratures stop at it, and
+  the skewness and the excess kurtosis count it under any wrapper
+  (#1339).
+- `Truncated::quantile` above 50% on a window below the inner severity's
+  median is bisected on the distribution function. It used the survival
+  function, a difference of two values near 1 there: the 90% quantile of
+  a lognormal(7, 1.2) truncated to (0, 0.1] was 5e-4 off (#1339).
+
 ## 0.6.0 (2026-12-05)
 
 ### Breaking changes
