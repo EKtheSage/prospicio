@@ -919,6 +919,21 @@ what it is aiming for by v1.0.
 
 - Claim-level reserving (v0.8): parked until the user has thought through
   its design.
+- Three process items are on hold by the user's decision of 2026-12-10.
+  They were left open by the review that moved rules of `AGENTS.md` into
+  checks (2026-12-08 to 2026-12-10;
+  `knowledge/environment/agents-md-ablation.md` and
+  `knowledge/environment/item-docs-in-merged-prs.md`). No session starts
+  one, or changes the repository's settings on GitHub, until the user
+  takes it up:
+  - branch protection on `main`: "only the user merges" is a rule in
+    `AGENTS.md` that no setting enforces;
+  - mutation testing on one crate in the nightly run;
+  - a further test of the `Checks` section of `AGENTS.md` (a shorter
+    section, and the Bayesian parity bullet on a `prospicio-prob` task),
+    which first needs study runs that do not load the user's global
+    instructions and plugins, since those decided most of the cost and
+    behaviour of the last six runs.
 
 Decided 2026-10-07 (`architecture.md`, "Open decisions"): the name
 (prospicio for the repository, the Rust crates and the Python and R
