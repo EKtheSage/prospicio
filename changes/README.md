@@ -47,12 +47,36 @@ section, from one fragment or several, are merged in file-name order.
 
 A PR with no user-facing change adds no changelog fragment.
 
+## `changes/waivers/<slug>.md`
+
+A waiver lifts one rule of `validation/scripts/check_pr_diff.py` for the PR
+that adds the file, and says why. Most PRs add none. The one rule that takes
+a waiver now is `done-bullet`: a PR that changes a file under
+`crates/<crate>/src/` appends a Done bullet to `docs/lanes/done/<lane>.md`.
+Add a waiver only when the PR finishes no item: a mechanical change across
+lanes, a revert, or the lower PR of a stack whose Done bullet is in the PR
+above.
+
+Each line is `<rule>: <reason>`, with one space or more after the colon and
+a reason that is not empty. Blank lines are allowed. A line of another
+shape, a rule name that is not known and an empty reason all fail
+`fold_changes.py --check`.
+
+```markdown
+done-bullet: renames `Triangle::dev` to `Triangle::development` in every crate, which finishes no lane item.
+```
+
+File name: `claude-rename-dev.md`, for the branch `claude/rename-dev`.
+
+A waiver counts only in the PR that adds it. One that is already on `main`
+waives nothing for a later PR, and the fold deletes it.
+
 ## Checking and folding
 
 ```sh
 python3 validation/scripts/fold_changes.py --check      # CI runs this on every PR
 python3 validation/scripts/fold_changes.py --dry-run    # show the diff of a fold
-python3 validation/scripts/fold_changes.py              # fold, then delete the fragments
+python3 validation/scripts/fold_changes.py              # fold, then delete the fragments and the waivers
 ```
 
 The fold puts each knowledge fragment at the top of its date's section in
@@ -60,9 +84,11 @@ The fold puts each knowledge fragment at the top of its date's section in
 is missing; fragments of one date in file-name order), appends each
 changelog fragment's bullets to the end of the matching section of
 "Unreleased" (creating a missing section at the end), and deletes the
-folded files. It also deletes each lane's Next bullets whose id a Done
-bullet repeats (`check_lanes.py`), since a feature PR only appends its Done
-bullet (#853). Running it twice changes nothing the second time.
+folded files. It checks each waiver file under `changes/waivers/`, writes
+nothing from it to either log and deletes it too. It also deletes each
+lane's Next bullets whose id a Done bullet repeats (`check_lanes.py`), since
+a feature PR only appends its Done bullet (#853). Running it twice changes
+nothing the second time.
 
 Only one PR folds at a time. Between releases a session folds only when the
 user asks, in a small PR of its own that contains nothing else; until then,
