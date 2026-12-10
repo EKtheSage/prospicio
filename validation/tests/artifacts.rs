@@ -39,7 +39,7 @@ use prospicio_prob::count_families::{
 };
 use prospicio_prob::{
     Counting, Dist, Distribution, Gamma, Kappa, Kumaraswamy, Lognormal, Mixture, NegativeBinomial,
-    Pareto, SeverityDist,
+    Pareto, Provenance, SeverityDist,
 };
 use serde_json::Value;
 
@@ -293,6 +293,31 @@ fn counts() -> Vec<(&'static str, CountDist)> {
             )),
         ),
     ]
+}
+
+/// A provenance record of `risk_rs.provenance` version 1 with every field:
+/// two parameters of the same name, a random number seed above 2^53,
+/// samplers, two crate versions and an input hash. Built field by field, so
+/// neither this build's crate version nor its sampler table enters it.
+fn provenance() -> Provenance {
+    Provenance {
+        model: "collective".into(),
+        parameters: vec![
+            ("layer".into(), "1m xs 1m".into()),
+            ("layer".into(), "2m xs 2m".into()),
+            ("note".into(), "a \"quoted\" value".into()),
+        ],
+        seed: Some(18_446_744_073_709_551_557),
+        stream_scheme: Some("chacha20/sim-index/v1".into()),
+        samplers: Some(vec![("gamma".into(), "marsaglia-tsang/2026-10".into())]),
+        versions: vec![
+            ("prospicio-prob".into(), "0.6.0".into()),
+            ("prospicio-aggregate".into(), "0.6.0".into()),
+        ],
+        input_hash: Some(
+            "blake3:ed7cae0b254756dbb56c21f9e069020938edd8bd1ddab977a75662dac9e53380".into(),
+        ),
+    }
 }
 
 /// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
@@ -594,6 +619,16 @@ fn every_frozen_copula_loads_as_it_was_written() {
 }
 
 #[test]
+fn the_frozen_provenance_loads_as_it_was_written() {
+    let file = "provenance_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let p = Provenance::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(p, provenance(), "{file}: not the record it was written from");
+    same_document(file, &text, &p.to_json());
+}
+
+#[test]
 fn every_frozen_model_loads_and_predicts_as_a_refit() {
     let (d, _) = data();
     for fit in fits() {
@@ -637,6 +672,7 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Dist::from_json(&zero("distribution_v1_gamma.json")).is_err());
     assert!(CountDist::from_json(&zero("count_distribution_v1_mixed_poisson.json")).is_err());
     assert!(AnyCopula::from_json(&zero("copula_v1_gaussian.json")).is_err());
+    assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
 }
@@ -681,6 +717,7 @@ fn write_missing_artifacts() {
     for (name, c) in copulas() {
         write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
+    write("provenance_v1.json".into(), provenance().to_json(), 1);
     for fit in fits() {
         write(
             format!("{}_v{}.json", fit.name, fit.version),

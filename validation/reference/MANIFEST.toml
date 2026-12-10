@@ -98,6 +98,11 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "6df7aeaf6dc04af7d5a90b32e5e396affd9ddbf9330954b3328fcf9b68a087e7"
 
 [[file]]
+path = "artifacts/provenance_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "e4edcb8ce8f112f30ce0a2b6a48c1cee97d637e2b19bc710a65eb3d498baeccb"
+
+[[file]]
 path = "artifacts/tabular_net_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "6ee36729e297cda0ff8805fe33e6f7d0c75039cbb5d749195170d8f6087538cd"

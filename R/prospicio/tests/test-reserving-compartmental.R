@@ -441,8 +441,8 @@ stopifnot(
   length(default_two$value@refitted) >= 1
 )
 params2 <- provenance(default_two$value@cdr)$parameters
-stopifnot(identical(params2[["refit"]], "RefitFlagged"),
-          identical(params2[["light_refit"]], "4x150+250"))
+stopifnot(identical(params2$value[params2$name == "refit"], "RefitFlagged"),
+          identical(params2$value[params2$name == "light_refit"], "4x150+250"))
 expect_error_like(compartmental_one_year(tri, "paid", "premium", gm, incurred = "incurred",
                                          refit = "sometimes"), "should be one of")
 
@@ -460,12 +460,13 @@ stopifnot(
   length(light$value@refitted) == 4
 )
 params <- provenance(light$value@cdr)$parameters
-stopifnot(identical(params[["refit"]], "RefitFlagged"),
-          identical(params[["light_refit"]], "2x60+60"))
+stopifnot(identical(params$value[params$name == "refit"], "RefitFlagged"),
+          identical(params$value[params$name == "light_refit"], "2x60+60"))
 default_light <- suppressWarnings(compartmental_model_2_one_year(
   tri, "paid", "premium", gm2, incurred = "incurred", chains = 2, tune = 200, draws = 200,
   target_accept = 0.9, one_year_sims = 2, light_refit = TRUE))
-stopifnot(identical(provenance(default_light@cdr)$parameters[["light_refit"]], "4x150+250"))
+params <- provenance(default_light@cdr)$parameters
+stopifnot(identical(params$value[params$name == "light_refit"], "4x150+250"))
 expect_error_like(compartmental_one_year(tri, "paid", "premium", gm, incurred = "incurred",
                                          light_refit = c(2, 60)), "light_refit")
 

@@ -197,6 +197,43 @@ a result can be replayed years later (`replays_same_draws`); `join`'s
 check that independent parts do not share random numbers needs only the
 first (`shares_streams`). See `rng.md`, stability policy.
 
+The record is for telling two results apart: two results with the same
+model, parameters, random number seed, stream scheme, samplers, versions
+and input hash are the same result. It does not hold enough to run the
+model again: the parameters are text as the model reports them, and the
+inputs are only a hash.
+
+**The record as a document of its own** (#1321). `Provenance::to_json`
+and `Provenance::from_json` save the record apart from the draws, which
+can be hundreds of megabytes while the record is a few lines. The
+document is the object the predictive distribution document nests under
+`provenance`, with two keys added at the top: `format`
+(`"risk_rs.provenance"`) and `format_version` (1). Its keys are `model`,
+`parameters` (an array of `[name, value]` string pairs, in the model's
+order, so two parameters of the same name are both kept), `seed` (a
+decimal string, exact for every `u64`), `stream_scheme`, `samplers`
+(`[family, id]` pairs strictly sorted by family), `versions` and
+`input_hash`. The reader refuses another `format` and a `format_version`
+that is missing, 0 or newer than 1; a missing or `null` optional key
+(`seed`, `stream_scheme`, `samplers`, `input_hash`) reads as not recorded.
+As for the nested object, a new optional key is not a new version (the
+`samplers` precedent above). The nested object itself is unchanged: the
+predictive distribution document and the Arrow IPC metadata gain no
+envelope keys, so documents saved before keep their text. The IPC file's
+schema metadata key is also named `risk_rs.provenance`, but its value is
+the nested object, without `format` or `format_version`. A frozen
+`validation/reference/artifacts/provenance_v1.json` pins version 1.
+
+Bindings: Python's `PredictiveDistribution.provenance_to_json()` writes
+the document and `provenance_from_json(text)` reads it back to the dict
+`provenance()` returns (the random number seed an `int`, pairs as lists
+of tuples). R's `provenance_to_json(dist)` and `provenance_from_json(text)`
+do the same with the list `provenance()` returns, in which, since #1321,
+the random number seed is a character string (a double is exact only
+below 2^53) and `parameters`, `samplers` and `versions` are data frames
+with character columns `name` and `value`, one row per pair: a named list
+reached only the first of two parameters of the same name with `[[name]]`.
+
 ## Memory
 
 10,000 simulations × 100 components × 8 bytes = 8 MB, so v0.1 stores

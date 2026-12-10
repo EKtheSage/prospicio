@@ -845,28 +845,52 @@ impl PredictiveDistribution {
             .collect()
     }
 
-    /// Provenance as a named list.
+    /// Provenance as a list, pairs as `list(name, value)`: see
+    /// `provenance_to_robj`.
     fn provenance(&self) -> Robj {
-        let p = self.inner.provenance();
-        let pairs = |v: &[(String, String)]| -> Robj {
-            List::from_names_and_values(
-                v.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
-                v.iter().map(|(_, x)| x.clone()).collect::<Vec<_>>(),
-            )
-            .map(Robj::from)
-            .unwrap_or_else(|_| ().into())
-        };
+        provenance_to_robj(self.inner.provenance())
+    }
+
+    /// The provenance as a JSON document of its own
+    /// (`Provenance::to_json`).
+    fn provenance_to_json(&self) -> String {
+        self.inner.provenance().to_json()
+    }
+}
+
+/// A provenance record for R, which turns each pair list into a data frame:
+/// `parameters`, `samplers` (`NULL` when not recorded) and `versions` as
+/// `list(name, value)` of two character vectors, and the random number
+/// seed as a decimal string (`NULL` when absent), exact for every `u64`.
+fn provenance_to_robj(p: &Provenance) -> Robj {
+    let pairs = |v: &[(String, String)]| -> Robj {
         list!(
-            model = p.model.clone(),
-            parameters = pairs(&p.parameters),
-            seed = p.seed.map(|s| s as f64),
-            stream_scheme = p.stream_scheme.clone(),
-            samplers = p.samplers.as_deref().map_or_else(|| ().into(), pairs),
-            versions = pairs(&p.versions),
-            input_hash = p.input_hash.clone()
+            name = v.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            value = v.iter().map(|(_, x)| x.clone()).collect::<Vec<_>>()
         )
         .into()
-    }
+    };
+    list!(
+        model = p.model.clone(),
+        parameters = pairs(&p.parameters),
+        seed = p
+            .seed
+            .map_or_else(|| Robj::from(()), |s| Robj::from(s.to_string())),
+        stream_scheme = p.stream_scheme.clone(),
+        samplers = p.samplers.as_deref().map_or_else(|| ().into(), pairs),
+        versions = pairs(&p.versions),
+        input_hash = p.input_hash.clone()
+    )
+    .into()
+}
+
+/// A provenance record from a document written by
+/// `Provenance::to_json`, in the form of `provenance_to_robj`.
+#[extendr]
+fn provenance_from_json_rust(text: &str) -> Result<Robj> {
+    Ok(provenance_to_robj(
+        &Provenance::from_json(text).map_err(to_r)?,
+    ))
 }
 
 /// Blends predictive distributions with `weights`; see
@@ -1081,4 +1105,5 @@ extendr_module! {
     impl PredictiveDistribution;
     fn dist_to_json_rust;
     fn dist_from_json_rust;
+    fn provenance_from_json_rust;
 }

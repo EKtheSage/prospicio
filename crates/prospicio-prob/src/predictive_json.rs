@@ -307,6 +307,40 @@ mod tests {
         assert_eq!(back.to_json(), pd.to_json());
     }
 
+    /// The standalone provenance document (#1321) left the nested object
+    /// as it was: no envelope keys, and the predictive document's text is
+    /// the one written before it existed (the crate version and the sampler
+    /// id are this build's).
+    #[test]
+    fn the_nested_provenance_is_the_standalone_document_without_its_envelope() {
+        let pd = sample();
+        let doc: Value = serde_json::from_str(&pd.to_json()).unwrap();
+        let mut standalone: Value = serde_json::from_str(&pd.provenance().to_json()).unwrap();
+        let envelope = standalone.as_object_mut().unwrap();
+        assert_eq!(envelope.remove("format"), Some("risk_rs.provenance".into()));
+        assert_eq!(envelope.remove("format_version"), Some(1.into()));
+        assert_eq!(doc["provenance"], standalone);
+
+        let before = format!(
+            concat!(
+                r#"{{"components":[[{{"text":"Auto"}},{{"period":{{"grain":"Q","start":"2020-01"}}}},{{"int":1}}],"#,
+                r#"[{{"text":"Auto"}},{{"period":{{"grain":"Q","start":"2020-04"}}}},{{"int":1}}],"#,
+                r#"[{{"text":"Home"}},{{"period":{{"grain":"Y","start":"2019-01"}}}},{{"int":2}}]],"#,
+                r#""dims":["lob","origin","layer"],"#,
+                r#""draws":[1.0,0.30000000000000004,-0.0,2.2250738585072014e-308,5e-324,6.25,7.0,"#,
+                r#"1.7976931348623157e+308,9000000000000.0,3.141592653589793,11.0,-12.5],"#,
+                r#""format":"risk_rs.predictive_distribution","format_version":1,"n_sims":4,"#,
+                r#""provenance":{{"input_hash":"blake3:d6a6a9c1554558c074153a6de420d5bcbdda9983276f2df0a45ed8e93d3abd04","#,
+                r#""model":"test","parameters":[["note","a \"quoted\" value"]],"#,
+                r#""samplers":[["gamma","{sampler}"]],"seed":"18446744073709551615","#,
+                r#""stream_scheme":"chacha20/sim-index/v1","versions":[["prospicio-prob","{version}"]]}}}}"#,
+            ),
+            sampler = crate::provenance::GAMMA_SAMPLER,
+            version = env!("CARGO_PKG_VERSION"),
+        );
+        assert_eq!(pd.to_json(), before);
+    }
+
     #[test]
     fn refuses_other_documents() {
         let text = sample().to_json();

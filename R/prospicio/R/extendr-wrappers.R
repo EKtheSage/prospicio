@@ -573,6 +573,8 @@ pricing_trend_large_losses <- function(ids, accident, amount, threshold, rate, t
 
 product_limit_rust <- function(losses, reporting, censored, weights) rust_native_result(.Call(wrap__product_limit_rust, losses, reporting, censored, weights))
 
+provenance_from_json_rust <- function(text) rust_native_result(.Call(wrap__provenance_from_json_rust, text))
+
 pseudo_bma_weights_rust <- function(lpd, k, n_draws, seed) rust_native_result(.Call(wrap__pseudo_bma_weights_rust, lpd, k, n_draws, seed))
 
 pseudo_observations_rust <- function(x) rust_native_result(.Call(wrap__pseudo_observations_rust, x))
@@ -4618,6 +4620,8 @@ PredictiveDistribution$n_sims <- function() .Call(wrap__PredictiveDistribution__
 PredictiveDistribution$new <- function(dims, keys, draws, n_sims) rust_native_result(.Call(wrap__PredictiveDistribution__new, dims, keys, draws, n_sims))
 
 PredictiveDistribution$provenance <- function() .Call(wrap__PredictiveDistribution__provenance, self)
+
+PredictiveDistribution$provenance_to_json <- function() .Call(wrap__PredictiveDistribution__provenance_to_json, self)
 
 PredictiveDistribution$quantile <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__quantile, self, p))
 
