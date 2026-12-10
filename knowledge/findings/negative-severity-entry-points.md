@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Which entry points assume a loss from zero up, and what a severity with a negative origin gets from each
-description: "A severity can start below zero in two ways: an Affine with a negative shift and a generalised Pareto from a negative location (a mixture may hold either). Its mean, variance, raw moments, distribution function, quantiles, lev and stop_loss are of the loss as it is; their layer methods read a negative attachment as zero, so the layer from zero is of the positive part. The functions that read a loss from zero up refuse such a severity through Distribution::require_non_negative, whose error names the argument and gives the lower end of the support, lower_bound(): the three wrappers, the three grid builders, tail_moments at a negative threshold, the grid sizing and audit functions, an attritional class, the program views of the occurrence PML, the exposure curve of a severity, the increased limit factor, the loss elimination ratio and the insurance charge. No loss lies below lower_bound(): policy limits start at their lowest limit when it is below the base severity's lower end. compound_moments (signed raw moments), the collective model's layer methods and a layer's coefficient of variation (layers from zero or above) are right as they are. Each statement is asserted by a test; what was only read in the code is in negative-severity-unchecked-paths."
+description: "A severity can start below zero in three ways: an Affine with a negative shift, a generalised Pareto from a negative location and, since #1338, a kappa distribution whose finite lower end is negative (a mixture may hold any). Its mean, variance, raw moments, distribution function, quantiles, lev and stop_loss are of the loss as it is; their layer methods read a negative attachment as zero, so the layer from zero is of the positive part. The functions that read a loss from zero up refuse such a severity through Distribution::require_non_negative, whose error names the argument and gives the lower end of the support, lower_bound(): the three wrappers, the three grid builders, tail_moments at a negative threshold, the grid sizing and audit functions, an attritional class, the program views of the occurrence PML, the exposure curve of a severity, the increased limit factor, the loss elimination ratio and the insurance charge. No loss lies below lower_bound(): policy limits start at their lowest limit when it is below the base severity's lower end. compound_moments (signed raw moments), the collective model's layer methods and a layer's coefficient of variation (layers from zero or above) are right as they are. Each statement is asserted by a test; what was only read in the code is in negative-severity-unchecked-paths."
 tags: [prospicio-prob, prospicio-aggregate, prospicio-pricing, severity, affine, generalized-pareto, policy-limits, negative-shift, layers, guards]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-09T22:00:00Z }
@@ -88,6 +88,19 @@ severity is named. What was judged by reading the code alone is in
 * **Fit to targets:** `fit_targets_wrapped` under a fixed negative shift
   refuses a mean or a quantile target that is negative ("must be
   positive"), though the wrapped loss has such a mean or quantile.
+* **A kappa distribution (#1338):** `prospicio_prob::Kappa` with a finite
+  lower end below zero (location -2, scale 3, `k = -0.2`, `h = 0.5`, from
+  -3.94) is refused by `Truncated::new`, `PolicyLimits::new`,
+  `Affine::new` and `Grid::rounding` with the same error, each under the
+  name of its own argument, and one from 732
+  is taken by all four; its `lev` and `stop_loss` are of the loss as it is
+  and sum to the mean from the 1% quantile to the 99.9% quantile, and its
+  layers read a negative attachment as zero
+  (the unit tests of `crates/prospicio-prob/src/kappa.rs`, and
+  `validation/tests/probability_kappa.rs` for a mixture that holds one).
+  A kappa distribution without a lower end (`h <= 0` with `k >= 0`), or
+  with a shape above 1, is not a severity: `Dist::as_severity` gives
+  `None` for it.
 
 # Why
 

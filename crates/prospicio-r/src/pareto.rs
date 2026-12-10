@@ -695,6 +695,43 @@ severity_class!(KumaraswamyDist {
     }
 });
 
+/// Hosking's four-parameter kappa distribution.
+#[extendr]
+pub(crate) struct KappaDist {
+    pub(crate) inner: prospicio_prob::Kappa,
+}
+
+severity_class!(KappaDist {
+    fn new(xi: f64, alpha: f64, k: f64, h: f64) -> Result<Self> {
+        let inner = prospicio_prob::Kappa::new(xi, alpha, k, h).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn xi(&self) -> f64 {
+        self.inner.xi()
+    }
+
+    fn alpha(&self) -> f64 {
+        self.inner.alpha()
+    }
+
+    fn k(&self) -> f64 {
+        self.inner.k()
+    }
+
+    fn h(&self) -> f64 {
+        self.inner.h()
+    }
+
+    fn lower_bound(&self) -> f64 {
+        self.inner.lower_bound()
+    }
+
+    fn upper_bound(&self) -> f64 {
+        self.inner.upper_bound()
+    }
+});
+
 /// A severity conditioned on a window `(lower, upper]`.
 #[extendr]
 pub(crate) struct TruncatedDist {
@@ -1383,6 +1420,7 @@ extendr_module! {
     impl BurrDist;
     impl BetaDist;
     impl KumaraswamyDist;
+    impl KappaDist;
     impl TruncatedDist;
     impl AffineDist;
     impl SizeOfLossDist;

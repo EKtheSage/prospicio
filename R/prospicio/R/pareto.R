@@ -24,6 +24,7 @@ optional_arg <- function(x) if (is.null(x)) double() else as.double(x)
 #' [exponential_distribution],
 #' [inverse_gamma_distribution], [inverse_gaussian_distribution],
 #' [burr_distribution], [beta_distribution], [kumaraswamy_distribution],
+#' [kappa_distribution],
 #' [truncated_distribution], [affine_distribution], [size_of_loss],
 #' [policy_limits_distribution], [mixture_distribution] and
 #' [custom_distribution].
@@ -787,6 +788,93 @@ kumaraswamy_distribution <- S7::new_class(
   }
 )
 
+#' Hosking's four-parameter kappa distribution
+#'
+#' With `z = (x - xi) / alpha`,
+#' `P(X <= x) = (1 - h (1 - k z)^(1/k))^(1/h)`, where `(1 - k z)^(1/k)` is
+#' `exp(-z)` at `k = 0` and `(1 - h w)^(1/h)` is `exp(-w)` at `h = 0`
+#' (Hosking 1994). With `h = 1` it is the generalised Pareto distribution
+#' (the exponential at `k = 0`), with `h = 0` the generalised extreme value
+#' distribution (the Gumbel at `k = 0`) and with `h = -1` the generalised
+#' logistic (the logistic at `k = 0`). `k` has the sign opposite to the
+#' shape of [generalized_pareto]: a negative `k` is a heavy upper tail, with
+#' moments of order `-1 / k` and above infinite, and a positive `k` a
+#' support bounded above at `xi + alpha / k`. Mielke's kappa distribution is
+#' the case `h < 0`, `k < 0` with a lower end at zero. Properties: `d@xi`,
+#' `d@alpha`, `d@k`, `d@h`, and the ends of the support, `d@lower_bound`
+#' and `d@upper_bound`.
+#'
+#' The distribution function and the quantile are closed, so it is sampled
+#' by inverse transform. Where the lower end of the support is finite
+#' (`h > 0`, or `k < 0`) and neither shape is above 1 it supports the same
+#' operations as [pareto], its limited expected values and layers by
+#' quadrature of the survival function; if that end is negative, `lev()`
+#' and `stop_loss()` are of the loss as it is, a layer attaches at zero or
+#' above, and what needs a loss from zero up refuses it. With `h <= 0` and
+#' `k >= 0` the support has no lower end, and with a shape above 1 the
+#' quadrature loses its accuracy at an end of the support: the
+#' distribution then has its moments, distribution function, quantiles and
+#' draws, `lev()`, `stop_loss()` and the layer functions return `NaN`, and
+#' it is refused wherever a severity is asked for.
+#'
+#' The tests cover shapes that are zero or between `1e-300` and 50 in size,
+#' a scale between `1e-300` and `1e300` and a location up to `1e300` in
+#' size; outside that range every function returns `NaN`. The mean is
+#' `-Inf` where the lower tail is too heavy (`h < 0` and `k >= -1 / h`).
+#' `lev()`, `stop_loss()`, `TVaR()` and the layer functions also return
+#' `NaN` where their quadrature does not give the value to the accuracy the
+#' tests show: where a limit, a retention or an attachment less `xi`,
+#' divided by `alpha`, leaves the floats' range (a limit of `1e10` under a
+#' scale of `1e-300`); for a limit at which the survival function has
+#' underflowed under a tail too heavy for the moment (`j * k < -0.9` for
+#' the moment of order `j`, and a `k` nearer zero for a layer that attaches
+#' far up the tail); and for a moment without a limit (`stop_loss()`,
+#' `TVaR()`, a layer with an infinite limit) whose order is close to the
+#' last that exists (`j * k < -0.952`: `stop_loss()` and `TVaR()` for `k`
+#' between -1 and -0.952) or whose retention lies so far up the tail that
+#' the survival function is below `1e-260` there, where the result is 0 if
+#' the value is below the smallest float and `NaN` otherwise.
+#'
+#' @param xi Location, finite.
+#' @param alpha Scale, finite and positive.
+#' @param k,h Shapes, finite.
+#' @param ptr Internal: an existing object to wrap.
+#' @returns A `kappa_distribution` object, which inherits from
+#'   [distribution].
+#' @references Hosking, J. R. M. (1994). The four-parameter kappa
+#'   distribution. IBM Journal of Research and Development 38(3), 251-258.
+#' @export
+#' @examples
+#' # h = 1 and k = 0: the exponential distribution from 2 with mean 3.
+#' d <- kappa_distribution(2, 3, 0, 1)
+#' cdf(d, 5)
+#' mean(d)
+#' d@lower_bound
+#' # h = 0 and k = 0: the Gumbel distribution, on the whole line.
+#' g <- kappa_distribution(0, 1, 0, 0)
+#' quantile(g, 0.5)
+#' g@lower_bound
+kappa_distribution <- S7::new_class(
+  "kappa_distribution",
+  parent = distribution,
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("KappaDist"),
+    xi = S7::new_property(S7::class_double, getter = function(self) self@ptr$xi()),
+    alpha = S7::new_property(S7::class_double, getter = function(self) self@ptr$alpha()),
+    k = S7::new_property(S7::class_double, getter = function(self) self@ptr$k()),
+    h = S7::new_property(S7::class_double, getter = function(self) self@ptr$h()),
+    lower_bound = S7::new_property(S7::class_double, getter = function(self) self@ptr$lower_bound()),
+    upper_bound = S7::new_property(S7::class_double, getter = function(self) self@ptr$upper_bound())
+  ),
+  constructor = function(xi, alpha, k, h, ptr = NULL) {
+    if (is.null(ptr)) {
+      ptr <- rust_result(KappaDist$new(as.double(xi), as.double(alpha), as.double(k), as.double(h)))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
 #' Truncated severity and splicing
 #'
 #' `truncated_distribution()` conditions a severity on
@@ -1096,7 +1184,8 @@ S7::method(log_density, tweedie) <- function(dist, x, ...) dist@ptr$ln_pdf(as.do
 for (cls in list(pareto, piecewise_pareto, log_affine_pareto, generalized_pareto,
                  gamma_distribution, tweedie, weibull_distribution, loglogistic_distribution,
                  exponential_distribution, inverse_gamma_distribution, inverse_gaussian_distribution, burr_distribution,
-                 beta_distribution, kumaraswamy_distribution, truncated_distribution,
+                 beta_distribution, kumaraswamy_distribution, kappa_distribution,
+                 truncated_distribution,
                  affine_distribution, size_of_loss, policy_limits_distribution,
                  mixture_distribution, custom_distribution)) {
   S7::method(mean, cls) <- function(x, ...) x@ptr$mean()
@@ -1208,6 +1297,12 @@ S7::method(print, beta_distribution) <- function(x, ...) {
 S7::method(print, kumaraswamy_distribution) <- function(x, ...) {
   cat(sprintf("<kumaraswamy_distribution> a = %s, b = %s, scale = %s\n",
               format(x@a, digits = 15), format(x@b, digits = 15), format(x@scale, digits = 15)))
+  invisible(x)
+}
+S7::method(print, kappa_distribution) <- function(x, ...) {
+  cat(sprintf("<kappa_distribution> xi = %s, alpha = %s, k = %s, h = %s\n",
+              format(x@xi, digits = 15), format(x@alpha, digits = 15),
+              format(x@k, digits = 15), format(x@h, digits = 15)))
   invisible(x)
 }
 S7::method(print, truncated_distribution) <- function(x, ...) {
@@ -1401,6 +1496,7 @@ wrap_dist <- function(family, ptr) {
     inverse_gamma = inverse_gamma_distribution,
     inverse_gaussian = inverse_gaussian_distribution, burr = burr_distribution,
     beta = beta_distribution, kumaraswamy = kumaraswamy_distribution,
+    kappa = kappa_distribution,
     truncated = truncated_distribution,
     affine = affine_distribution, size_of_loss = size_of_loss,
     policy_limits = policy_limits_distribution, mixture = mixture_distribution,

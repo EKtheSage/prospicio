@@ -23789,6 +23789,366 @@ class JointGrid:
         """
 
 @final
+class Kappa:
+    """
+    Hosking's four-parameter kappa distribution with location ``xi``, scale
+    ``alpha`` and shapes ``k`` and ``h``: with ``z = (x - xi) / alpha``,
+    ``P(X <= x) = (1 - h * (1 - k * z) ** (1 / k)) ** (1 / h)``, where
+    ``(1 - k * z) ** (1 / k)`` is ``exp(-z)`` at ``k = 0`` and
+    ``(1 - h * w) ** (1 / h)`` is ``exp(-w)`` at ``h = 0``. With ``h = 1`` it
+    is the generalised Pareto distribution (the exponential at ``k = 0``),
+    with ``h = 0`` the generalised extreme value distribution (the Gumbel at
+    ``k = 0``) and with ``h = -1`` the generalised logistic (the logistic at
+    ``k = 0``). ``k`` has the sign opposite to the shape of
+    ``GeneralizedPareto``: a negative ``k`` is a heavy upper tail, with
+    moments of order ``-1 / k`` and above infinite, and a positive ``k`` a
+    support bounded above at ``xi + alpha / k``. Mielke's kappa distribution
+    is the case ``h < 0``, ``k < 0`` with a lower end at zero.
+    
+    The distribution function and the quantile are closed, so it is sampled
+    by inverse transform. Where the lower end of the support is finite
+    (``h > 0``, or ``k < 0``) and neither shape is above 1 it is a severity
+    like the other classes, its limited expected values and layers by
+    quadrature of the survival function; if that end is negative, ``lev``
+    and ``stop_loss`` are of the loss as it is, a layer attaches at zero or
+    above, and what needs a loss from zero up refuses it. With ``h <= 0``
+    and ``k >= 0`` the support has no lower end, and with a shape above 1
+    the quadrature loses its accuracy at an end of the support: the
+    distribution then has its moments, distribution function, quantiles
+    and draws, ``lev``, ``stop_loss``, ``tvar`` and the layer methods
+    return ``nan``, and it is refused wherever a severity is asked for.
+    
+    Parameters
+    ----------
+    xi : float
+        Location, finite.
+    alpha : float
+        Scale, finite and positive.
+    k : float
+        First shape, finite.
+    h : float
+        Second shape, finite.
+    
+    Raises
+    ------
+    ValueError
+        If a parameter is not finite, or ``alpha`` is not positive.
+    
+    Notes
+    -----
+    The tests cover shapes that are zero or between 1e-300 and 50 in size,
+    a scale between 1e-300 and 1e300 and a location up to 1e300 in size.
+    Outside that range every method returns ``nan``.
+    
+    ``lev``, ``stop_loss``, ``tvar`` and the layer methods also return
+    ``nan`` where their quadrature does not give the value to the accuracy
+    the tests show: where a limit, a retention or an attachment less
+    ``xi``, divided by ``alpha``, leaves the floats' range (a limit of 1e10
+    under a scale of 1e-300); for a limit at which the survival function
+    has underflowed under a tail too heavy for the moment
+    (``j * k < -0.9`` for the moment of order ``j``, and a ``k`` nearer
+    zero for a layer that attaches far up the tail); and for a moment
+    without a limit (``stop_loss``, ``tvar``, a layer with an infinite
+    limit) whose order is close to the last that exists
+    (``j * k < -0.952``: ``stop_loss`` and ``tvar`` for ``k`` between -1
+    and -0.952) or whose retention lies so far up the tail that the
+    survival function is below 1e-260 there, where the result is 0 if the
+    value is below the smallest float and ``nan`` otherwise.
+    
+    The mean is ``-inf`` where the lower tail is too heavy (``h < 0`` and
+    ``k >= -1 / h``), and ``skewness`` and ``excess_kurtosis`` are ``nan``
+    where the third or the fourth moment does not exist.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import Kappa
+    >>> d = Kappa(2.0, 3.0, 0.0, 1.0)  # the exponential from 2 with mean 3
+    >>> round(d.cdf(5.0), 12)
+    0.632120558829
+    >>> round(d.mean(), 12)
+    5.0
+    >>> d.lower_bound
+    2.0
+    >>> g = Kappa(0.0, 1.0, 0.0, 0.0)  # the Gumbel distribution
+    >>> round(g.quantile(0.5), 12)
+    0.366512920582
+    >>> g.lower_bound
+    -inf
+    """
+    def __getnewargs__(self, /) -> tuple[float, float, float, float]: ...
+    def __new__(cls, /, xi: float, alpha: float, k: float, h: float) -> Kappa: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def alpha(self, /) -> float:
+        """
+        Scale ``alpha``.
+        """
+    def cdf(self, /, x: float) -> float:
+        """
+        Distribution function ``P(X <= x)``.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def h(self, /) -> float:
+        """
+        Second shape ``h``: 1 for the generalised Pareto, 0 for the
+        generalised extreme value and -1 for the generalised logistic
+        distribution.
+        """
+    @property
+    def k(self, /) -> float:
+        """
+        First shape ``k``: negative for a heavy upper tail, positive for a
+        support bounded above.
+        """
+    def layer(self, /, limit: float, attachment: float) -> float:
+        """
+        Expected loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+            ``inf`` for an unlimited layer.
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_second_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Second moment of the loss to the layer ``limit`` xs
+        ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_third_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Third moment of the loss to the layer ``limit`` xs ``attachment``,
+        ``E[min(max(X - a, 0), l)^3]``, by quadrature of the survival
+        function (relative accuracy about 1e-10); ``limit = inf`` for the
+        unlimited layer, ``attachment = 0`` for the limited third moment.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_variance(self, /, limit: float, attachment: float) -> float:
+        """
+        Variance of the loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def lev(self, /, limit: float) -> float:
+        """
+        Limited expected value ``E[min(X, limit)]``.
+        
+        Parameters
+        ----------
+        limit : float
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def lower_bound(self, /) -> float:
+        """
+        Lower end of the support: ``xi + alpha * (1 - h ** -k) / k`` for
+        ``h > 0`` (``xi + alpha * log(h)`` at ``k = 0``), ``xi + alpha / k``
+        for ``h <= 0`` with ``k < 0``, and ``-inf`` otherwise.
+        """
+    def mean(self, /) -> float:
+        """
+        Mean of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+    def quantile(self, /, p: float) -> float:
+        """
+        Quantile: the smallest ``x`` with ``P(X <= x) >= p``.
+        
+        Parameters
+        ----------
+        p : float
+            Probability in ``[0, 1]``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
+    def sample(self, /, n: int, seed: int, stream: int = 0) -> list[float]:
+        """
+        ``n`` draws from stream ``stream`` of the generator keyed by
+        ``seed``.
+        
+        Parameters
+        ----------
+        n : int
+        seed : int
+        stream : int, default 0
+        
+        Returns
+        -------
+        list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
+    def std(self, /) -> float:
+        """
+        Standard deviation of the distribution.
+        
+        Returns
+        -------
+        float
+        """
+    def stop_loss(self, /, retention: float) -> float:
+        """
+        Expected excess over a retention, ``E[max(X - retention, 0)]``.
+        
+        Parameters
+        ----------
+        retention : float
+        
+        Returns
+        -------
+        float
+        """
+    def survival(self, /, x: float) -> float:
+        """
+        Survival function ``P(X > x)``, accurate far into the tail.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def tvar(self, /, p: float) -> float:
+        """
+        Tail value at risk at ``p`` in ``[0, 1)``, the mean of the worst
+        ``1 - p``: ``VaR(p) + E[(X - VaR(p))+] / (1 - p)``; ``inf`` where the
+        mean is.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def upper_bound(self, /) -> float:
+        """
+        Upper end of the support: ``xi + alpha / k`` for ``k > 0`` and
+        ``inf`` otherwise.
+        """
+    def var(self, /, p: float) -> float:
+        """
+        Value at risk, the lower quantile at ``p``: the same as ``quantile``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    def variance(self, /) -> float:
+        """
+        Variance of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def xi(self, /) -> float:
+        """
+        Location ``xi``.
+        """
+
+@final
 class Kumaraswamy:
     """
     Kumaraswamy distribution with shapes ``a`` and ``b`` on ``[0, scale]``:

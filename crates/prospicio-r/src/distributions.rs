@@ -94,9 +94,9 @@ impl Lognormal {
 pub(crate) fn dist_from_robj(obj: &Robj) -> Result<Dist> {
     use crate::pareto::{
         AffineDist, BetaDist, BurrDist, CustomDist, ExponentialDist, GammaDist, GeneralizedPareto,
-        InverseGammaDist, InverseGaussianDist, KumaraswamyDist, LogAffinePareto, LoglogisticDist,
-        MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist,
-        TweedieDist, WeibullDist,
+        InverseGammaDist, InverseGaussianDist, KappaDist, KumaraswamyDist, LogAffinePareto,
+        LoglogisticDist, MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist,
+        TruncatedDist, TweedieDist, WeibullDist,
     };
     if let Ok(d) = <&Lognormal>::try_from(obj) {
         return Ok(d.inner.into());
@@ -146,6 +146,9 @@ pub(crate) fn dist_from_robj(obj: &Robj) -> Result<Dist> {
     if let Ok(d) = <&KumaraswamyDist>::try_from(obj) {
         return Ok(d.inner.into());
     }
+    if let Ok(d) = <&KappaDist>::try_from(obj) {
+        return Ok(d.inner.into());
+    }
     if let Ok(d) = <&TruncatedDist>::try_from(obj) {
         return Ok(Dist::Truncated(d.inner.clone()));
     }
@@ -193,9 +196,9 @@ fn dist_from_json_rust(text: &str) -> Result<List> {
 pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
     use crate::pareto::{
         AffineDist, BetaDist, BurrDist, ExponentialDist, GammaDist, GeneralizedPareto,
-        InverseGammaDist, InverseGaussianDist, KumaraswamyDist, LogAffinePareto, LoglogisticDist,
-        MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist,
-        TweedieDist, WeibullDist,
+        InverseGammaDist, InverseGaussianDist, KappaDist, KumaraswamyDist, LogAffinePareto,
+        LoglogisticDist, MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist,
+        TruncatedDist, TweedieDist, WeibullDist,
     };
     Ok(match d {
         Dist::Lognormal(inner) => Lognormal { inner }.into(),
@@ -213,6 +216,7 @@ pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
         Dist::Burr(inner) => BurrDist { inner }.into(),
         Dist::Beta(inner) => BetaDist { inner }.into(),
         Dist::Kumaraswamy(inner) => KumaraswamyDist { inner }.into(),
+        Dist::Kappa(inner) => KappaDist { inner }.into(),
         Dist::Truncated(inner) => TruncatedDist { inner }.into(),
         Dist::Affine(inner) => AffineDist { inner }.into(),
         Dist::PolicyLimits(inner) => PolicyLimitsDist { inner }.into(),
@@ -230,8 +234,8 @@ pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
 
 /// The distributions accepted as a severity, for error messages.
 const SEVERITIES: &str = "lognormal, exponential, gamma, tweedie, weibull, loglogistic, inverse gamma, \
-                          inverse Gaussian, Burr, beta, Kumaraswamy, truncated, policy limits, \
-                          mixture, grid, \
+                          inverse Gaussian, Burr, beta, Kumaraswamy, kappa, truncated, policy \
+                          limits, mixture, grid, \
                           custom, or \
                           a Pareto-family distribution";
 
@@ -267,14 +271,21 @@ fn excess_kurtosis_rust(dist: Robj) -> Result<f64> {
 
 /// A severity accepted wherever a parametric or discretized loss
 /// distribution can be used: any distribution but a sampled one, which has
-/// no exact layer moments.
+/// no exact layer moments, and a kappa distribution that is not a severity
+/// (a support without a lower end, or a shape above 1).
 pub(crate) fn severity_from_robj(obj: &Robj) -> Result<SeverityDist> {
     let dist = dist_from_robj(obj)
         .map_err(|_| Error::Other(format!("expected a severity: {SEVERITIES}")))?;
-    SeverityDist::try_from(dist).map_err(|_| {
-        Error::Other(format!(
-            "expected a severity ({SEVERITIES}); a sampled distribution has no exact layer moments"
-        ))
+    SeverityDist::try_from(dist).map_err(|dist| {
+        let reason = match dist {
+            Dist::Kappa(_) => {
+                "a kappa distribution is a severity only where its support has a lower end \
+                 (h > 0, or k < 0), neither shape is above 1 and its parameters are in the \
+                 range its tests cover"
+            }
+            _ => "a sampled distribution has no exact layer moments",
+        };
+        Error::Other(format!("expected a severity ({SEVERITIES}); {reason}"))
     })
 }
 

@@ -114,6 +114,9 @@ pub(crate) fn shape_statistics(dist: &Dist) -> (f64, f64) {
         Dist::GeneralizedPareto(d) if d.location() < 0.0 => d
             .shifted(0.0)
             .map_or((f64::NAN, f64::NAN), |d| shape_statistics(&Dist::from(d))),
+        // The kappa's own, from its closed moments or from its quantile
+        // function, whatever its lower end.
+        Dist::Kappa(d) => (d.skewness(), d.excess_kurtosis()),
         Dist::Grid(d) => discrete(d.points(), d.mean()),
         Dist::SizeOfLoss(d) => discrete(d.points(), d.mean()),
         Dist::Sampled(d) => {

@@ -500,8 +500,15 @@ impl Severity for Gpd {
 /// `A = S(c) y`, which is also the `xi = 0` (exponential) case. For
 /// `c / beta` small both forms cancel, so the second uses its Taylor
 /// series there.
+///
+/// For `xi < 0` the support ends at `-beta / xi`, where `y` is zero. A `c`
+/// that is the end to rounding can fall one unit below `-beta / xi` while
+/// `xi c / beta` rounds to -1 or below it, and `ln y` is then of zero or of
+/// a negative number: such a `c` is read as the end, which it is to
+/// rounding (the part of each integral beyond a `y` of `2^-52` is of the
+/// order of `2^-52` of the whole or less for any `xi < 0`).
 fn gpd_partial_moments(xi: f64, beta: f64, c: f64) -> (f64, f64) {
-    let full = c == f64::INFINITY || (xi < 0.0 && c >= -beta / xi);
+    let full = c == f64::INFINITY || (xi < 0.0 && (c >= -beta / xi || xi * (c / beta) <= -1.0));
     if full {
         let k0 = if xi < 1.0 {
             beta / (1.0 - xi)
@@ -1162,5 +1169,43 @@ mod tests {
         let heavy = Gpd::riegel(1.0, 1.0, 0.9).unwrap();
         assert_eq!(heavy.stop_loss(10.0), f64::INFINITY);
         assert!(heavy.layer(10.0, 10.0).is_finite());
+    }
+
+    /// A bounded generalised Pareto (`xi < 0`) from a retention inside its
+    /// support: the excess above it is again a generalised Pareto, so the
+    /// expected excess is `S(r) (beta + xi r) / (1 - xi)`. The width left
+    /// to the end of the support, `-beta / xi - r`, and the end of the
+    /// excess's own support, `-(beta + xi r) / xi`, are equal but round
+    /// apart, and the logarithm of the last probability was then taken
+    /// of zero or of a negative number (NaN on one platform at the median
+    /// of `xi = -0.7`, found by the kappa distribution's tests, #1338).
+    #[test]
+    fn a_bounded_gpd_from_any_retention_has_an_expected_excess() {
+        let mut worst: f64 = 0.0;
+        for xi in [-0.7, -0.3, -1.0 / 3.0, -0.1, -1.0, -2.5, -1e-3] {
+            for beta in [1.0, 0.37, 1234.5] {
+                let g = Gpd::new(xi, beta).unwrap();
+                let end = -beta / xi;
+                for i in 1..4000 {
+                    let r = end * f64::from(i) / 4000.0;
+                    for r in [r, r.next_up(), r.next_down()] {
+                        let want = g.survival(r) * (beta + xi * r) / (1.0 - xi);
+                        let got = g.stop_loss(r);
+                        assert!(got.is_finite(), "{xi} {beta} {r}: {got}");
+                        let err = (got - want).abs() / want.max(f64::MIN_POSITIVE);
+                        worst = worst.max(err);
+                        assert!(err < 1e-12, "{xi} {beta} {r}: {got} {want}");
+                        // The limited value (right before the fix too)
+                        // and the expected excess sum to the mean, and a
+                        // layer that reaches the end is the unlimited one.
+                        assert!((g.lev(r) + got - g.mean()).abs() < 1e-13 * g.mean());
+                        assert_eq!(g.layer(2.0 * end, r).to_bits(), got.to_bits());
+                        let second = g.layer_second_moment(f64::INFINITY, r);
+                        assert!(second.is_finite() && second >= 0.0, "{xi} {beta} {r}");
+                    }
+                }
+            }
+        }
+        assert!(worst < 1e-12, "{worst}");
     }
 }

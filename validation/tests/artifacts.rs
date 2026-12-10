@@ -38,8 +38,8 @@ use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
 };
 use prospicio_prob::{
-    Counting, Dist, Distribution, Gamma, Kumaraswamy, Lognormal, Mixture, NegativeBinomial, Pareto,
-    SeverityDist,
+    Counting, Dist, Distribution, Gamma, Kappa, Kumaraswamy, Lognormal, Mixture, NegativeBinomial,
+    Pareto, SeverityDist,
 };
 use serde_json::Value;
 
@@ -248,9 +248,9 @@ fn towers() -> Vec<(u64, Tower)> {
 }
 
 /// Distributions of `risk_rs.distribution` version 1: a family, a
-/// spliced and a plain mixture of families, and a Kumaraswamy, a family
-/// that joined the format at version 1 (#1337): a new family is a new
-/// `family` string and not a new format version.
+/// spliced and a plain mixture of families, and a Kumaraswamy and a kappa,
+/// families that joined the format at version 1 (#1337, #1338): a new
+/// family is a new `family` string and not a new format version.
 fn distributions() -> Vec<(&'static str, Dist)> {
     let ln = Lognormal::from_mean_cv(1000.0, 0.5).unwrap();
     let sev = |d: Dist| SeverityDist::try_from(d).unwrap();
@@ -260,6 +260,7 @@ fn distributions() -> Vec<(&'static str, Dist)> {
             "kumaraswamy",
             Kumaraswamy::new(0.75, 3.5, 5000.0).unwrap().into(),
         ),
+        ("kappa", Kappa::new(-2.5, 1.5, -0.2, 0.5).unwrap().into()),
         (
             "mixture",
             Dist::Mixture(std::sync::Arc::new(

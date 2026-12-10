@@ -3365,6 +3365,50 @@ InverseGaussianDist$variance <- function() .Call(wrap__InverseGaussianDist__vari
 #' @export
 `[[.InverseGaussianDist` <- `$.InverseGaussianDist`
 
+KappaDist <- new.env(parent = emptyenv())
+
+KappaDist$alpha <- function() .Call(wrap__KappaDist__alpha, self)
+
+KappaDist$cdf <- function(x) .Call(wrap__KappaDist__cdf, self, x)
+
+KappaDist$h <- function() .Call(wrap__KappaDist__h, self)
+
+KappaDist$k <- function() .Call(wrap__KappaDist__k, self)
+
+KappaDist$layer <- function(limit, attachment) .Call(wrap__KappaDist__layer, self, limit, attachment)
+
+KappaDist$layer_second_moment <- function(limit, attachment) .Call(wrap__KappaDist__layer_second_moment, self, limit, attachment)
+
+KappaDist$layer_variance <- function(limit, attachment) .Call(wrap__KappaDist__layer_variance, self, limit, attachment)
+
+KappaDist$lev <- function(limit) .Call(wrap__KappaDist__lev, self, limit)
+
+KappaDist$lower_bound <- function() .Call(wrap__KappaDist__lower_bound, self)
+
+KappaDist$mean <- function() .Call(wrap__KappaDist__mean, self)
+
+KappaDist$new <- function(xi, alpha, k, h) .Call(wrap__KappaDist__new, xi, alpha, k, h)
+
+KappaDist$quantile <- function(p) .Call(wrap__KappaDist__quantile, self, p)
+
+KappaDist$sample <- function(n, seed, stream) .Call(wrap__KappaDist__sample, self, n, seed, stream)
+
+KappaDist$stop_loss <- function(retention) .Call(wrap__KappaDist__stop_loss, self, retention)
+
+KappaDist$survival <- function(x) .Call(wrap__KappaDist__survival, self, x)
+
+KappaDist$upper_bound <- function() .Call(wrap__KappaDist__upper_bound, self)
+
+KappaDist$variance <- function() .Call(wrap__KappaDist__variance, self)
+
+KappaDist$xi <- function() .Call(wrap__KappaDist__xi, self)
+
+#' @export
+`$.KappaDist` <- function (self, name) { func <- KappaDist[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.KappaDist` <- `$.KappaDist`
+
 KumaraswamyDist <- new.env(parent = emptyenv())
 
 KumaraswamyDist$a <- function() .Call(wrap__KumaraswamyDist__a, self)

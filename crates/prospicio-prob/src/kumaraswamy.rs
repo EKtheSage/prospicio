@@ -42,7 +42,7 @@ pub struct Kumaraswamy {
 
 /// `ln(1 - e^t)` for `t <= 0`: by `exp_m1` where `e^t` is above a half and
 /// by `ln_1p` below, so that neither end loses digits.
-fn ln_one_minus_exp(t: f64) -> f64 {
+pub(crate) fn ln_one_minus_exp(t: f64) -> f64 {
     if t > -std::f64::consts::LN_2 {
         (-t.exp_m1()).ln()
     } else {
