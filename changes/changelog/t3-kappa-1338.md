@@ -22,9 +22,13 @@
   its distribution function below the median and of its survival function
   above it, under the rule for a severity that can be
   negative when that end is below zero; these return NaN where an
-  argument divided by the scale leaves the floats' range, and for a limit
+  argument divided by the scale leaves the floats' range, for a limit
   at which a heavy tail (`j k < -0.9` for the moment of order `j`) has
-  underflowed; where its support has no lower
+  underflowed, and for the expected excess, the tail value at risk and a
+  layer without a limit where the moment only just exists
+  (`j k < -0.952`) or the retention lies so far up the tail that the
+  survival function is below `1e-260` there (zero where the value is
+  below the smallest float); where its support has no lower
   end (`h <= 0` with `k >= 0`) or a shape is above 1 it is a distribution
   and not a severity, and is refused by name where a severity is asked
   for. Python `distributions.Kappa(xi, alpha, k, h)`, R

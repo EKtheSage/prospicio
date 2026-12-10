@@ -76,14 +76,23 @@ use crate::severity::{Severity, adaptive, survival_moment};
 ///   value and the expected excess sum to the mean to `1e-10` of the two
 ///   integrals from the `1e-6` quantile to that of `1 - 1e-9`, and to
 ///   `1e-11` of the larger of the mean and one scale from 10 to `1e15`
-///   scales above the median; and to `1e-9` of the two integrals at `k`
-///   from -0.05 to -0.9 under `h` from -4 to -50, where the distribution
-///   function leaves the lower end in a power below 1;
+///   scales above the median, where the expected excess is not NaN as
+///   below (it is at `k = -0.05` from `1e15` scales); and to `1e-9` of
+///   the two integrals at `k` from -0.05 to -0.9 under `h` from -4 to
+///   -50, where the distribution function leaves the lower end in a power
+///   below 1;
 /// - at `h = 1` the limited value agrees with the generalised Pareto's
 ///   closed form to `1e-12` at limits of 1000 to `1e15` scales, for `k`
 ///   from -1.5 to 0 (without a mean too), and with the expected excess and
 ///   three layer moments to `1e-7` from the `1e-6` quantile to that of
 ///   `1 - 1e-9`, for `k` from -0.7 to 1;
+/// - at `h = 1` the expected excess and the second and third moments of a
+///   layer without a limit agree with the closed forms to `1e-11`
+///   (`4e-13` at worst) for `1 + j k` from 0.05 to 0.9, `j` the order of
+///   the moment, from the lower end to `1e6` scales; and from a retention
+///   or an attachment far up the tail, down to the survival probabilities
+///   named below, they agree with the closed forms and with mpmath at `h`
+///   of 0.5 and -1 to `1e-11` (`2.8e-13` at worst);
 /// - from a retention or an attachment at which the distribution function
 ///   is zero in floats, 38 to a million scales below the losses, the
 ///   expected excess and the unlimited layer moments are the moments
@@ -97,23 +106,66 @@ use crate::severity::{Severity, adaptive, survival_moment};
 ///   and under a location of `1e300` in size with a scale of `1e300`, each
 ///   value is right to `1e-9`, or NaN as below.
 ///
-/// They return NaN, since nothing shows a value there, where
+/// They return NaN where the quadrature does not give the value to that
+/// accuracy. With `S` the survival function of the standard distribution
+/// and `j` the order of the moment, that is where
 ///
 /// - `(x - xi) / alpha` is not finite for a finite limit, retention or
 ///   attachment `x`, or `limit / alpha` is not a normal number for a
 ///   finite limit (a limit of `1e10` under a scale of `1e-300`, or of
 ///   `1e-10` under `1e300`);
 /// - a limit, or the top of a layer, lies where the survival function is
-///   below the smallest normal number and the tail is heavy for the order
-///   `j` of the moment, `j k < -0.9` (a second layer moment under
-///   `k = -0.6` from a limit of `1e185` scales): the quadrature stops
-///   where the survival function is zero, and what lies beyond is not
-///   small;
+///   below the smallest normal number and the tail is heavy for the
+///   moment: `j k < -0.9` (a second layer moment under `k = -0.6` from a
+///   limit of `1e185` scales), or, for a layer that attaches at `a` up
+///   the tail, `(1 + j k) ln(S(a) / 5e-324) < ln 1e12` (a second moment
+///   under `k = -0.45` from the point where `S` is `1e-250`). The
+///   quadrature stops where the survival function is zero, and what lies
+///   beyond, about `(5e-324 / S(a))^(1 + j k)` of the layer, is not small;
+/// - a moment without a limit (the expected excess, the tail value at
+///   risk, a layer with an infinite limit) is of an order close to the
+///   last that exists, or starts far up the tail:
+///   `(1 + j k) ln(S(s) / max(1e-250 S(s), 2.2e-308)) < ln 1e12`, with `s`
+///   the retention or the attachment, or the median when that is above
+///   it. From the bulk that is `j k < -0.952`: the expected excess for
+///   `k` between -1 and -0.952, the second moment between -0.5 and
+///   -0.476, the third between -1/3 and -0.317; at `k = -0.95` the
+///   expected excess has a value up to the retention where `S` is
+///   `2e-68`. The crate's quadrature of an infinite range stops where the
+///   survival function has fallen to the larger of `1e-250` of its start
+///   and `2.2e-308`, and carries the integrand on as a power law; what it
+///   carries on was lost for some arguments (a second moment 56% low at
+///   `k = -0.4995` and `h = 0.5`) and infinite for a moment that exists
+///   where `1 + j k` is about `1e-7` and below. At or below the lower
+///   end the expected excess is the mean less the retention, in closed
+///   form;
+/// - a moment without a limit starts where the survival function is below
+///   `1e-260`, or a layer with a limit attaches where it is not a normal
+///   number: there the value is zero where the moment of the excess up to
+///   the end of the support, `alpha^j S(a) (1 - k a)^j j! / Π (1 + i k)`,
+///   is below the smallest positive float, and NaN otherwise (the
+///   exponential's expected excess from 599 to 745 scales, where it lies
+///   between `1e-260` and `1e-324` of a scale);
 /// - a limit lies more than `1e290` scales above the median under a tail
 ///   that has not underflowed there (`k` of about -0.9 and beyond);
 /// - the moment of a layer with a limit, or the power `j` of the distance
 ///   from an attachment below the median up to it, leaves the floats'
 ///   range.
+///
+/// What integrates the survival function with the crate's shared
+/// quadrature, and not with these methods, splits its range at the points
+/// of `breaks()` (where the distribution function leaves zero in floats,
+/// and the median): the fourth moment and the excess kurtosis of policy
+/// limits over a kappa distribution, and the third and fourth moments of
+/// a truncation of one. In the unit test (a loss 10,000 and a million
+/// scales above its lower end, and an ordinary one) they agree with
+/// mpmath to `1e-12`. A heavy tail is not covered there: with `4k < -0.9`
+/// and a limit at which the survival function has underflowed, the
+/// limited fourth moment behind policy limits is low (`7e-8` at
+/// `k = -0.245` under a limit of `1e81` scales, 16% at `k = -0.2499`
+/// under `1e100` and 51% under `1e200`), and it is infinite where the cube
+/// of the limit leaves the floats' range (`k = -0.5` under a limit of
+/// `1e150` scales).
 ///
 /// An end of the support other than `xi` is a rounded number, and within a
 /// few units in the last place of it nothing is claimed. With a lower end
@@ -164,10 +216,37 @@ const SHORT: f64 = 0.2;
 /// the quantile function then falls at least as `exp(-t / 10)` in each
 /// half. The same bound says where the quadrature of a finite layer may
 /// stop at the point where the survival function underflows: the part of
-/// the `j`-th layer moment beyond it is about
+/// the `j`-th moment of a layer that starts in the bulk beyond it is about
 /// `1e308^(-j k - 1) / (1 + j k)` of the whole, `2e-30` at `j k = -0.9`
-/// and 0.08 at `j k = -0.99`.
+/// and 0.08 at `j k = -0.99`. A layer that starts up the tail loses more
+/// ([`CARRIED`]).
 const LIGHT: f64 = 0.9;
+
+/// `ln 1e12`. A quadrature of `u^(j-1) S(a + u)` that stops where `S` has
+/// fallen to a part `c` of `S(a)` leaves out about `c^(1 + j k)` of the
+/// integral under a power tail (`k < 0`), and the `Severity` methods give
+/// no value where that is above `1e-12`, where
+/// `(1 + j k) ln(S(a) / cut) < ln 1e12`. For a layer with a limit the cut is
+/// the smallest positive float, where `S` is zero. For a moment without a
+/// limit it is where the shared quadrature stops and carries the integrand
+/// on as a power law, the larger of `1e-250 S(a)` and the smallest normal
+/// number: what it carries on is right for most arguments and lost for
+/// some (measured: all of it at `k = -0.4995`, `h = 0.5`, `j = 2`, a value
+/// 56% low), so the part must be small without it. From the bulk that is
+/// `j k < -0.952`.
+const CARRIED: f64 = 27.631_021_115_928_547;
+
+/// The survival probability at the start of a moment without a limit below
+/// which the shared quadrature has too few octaves before its cut at the
+/// smallest normal number, and carries on a tail that is not there: the
+/// exponential's expected excess was `6e-8` off from a point where the
+/// survival function is `1e-291` and 2% off at `1e-304`, and right to
+/// `2e-14` at `1e-260` (every shape).
+const FAINT: f64 = 1e-260;
+
+/// The logarithm of half the smallest positive float, less a margin for the
+/// rounding of a logarithm: a value below `exp` of this is zero in floats.
+const LN_ZERO: f64 = -745.2;
 
 /// Where the two halves of the quadrature of the quantile function stop, in
 /// `-ln F` and in `-ln(1 - F)`: an integrand that falls as `exp(-t / 10)`
@@ -1045,11 +1124,26 @@ impl Kappa {
     /// fraction of a scale, since the panels of the shared quadrature are
     /// laid out for an integrand that falls from its start.
     ///
-    /// NaN where a distance on either side of the median is below the
-    /// smallest normal number, where `(alpha D)^j` leaves the floats'
-    /// range, and for a finite width whose top lies where the survival
-    /// function is no longer a normal number under a tail too heavy for
-    /// the quadrature to stop there (`j k < -0.9`, [`LIGHT`]).
+    /// A distance to the median below the smallest normal number, on
+    /// either side, is read as none.
+    ///
+    /// NaN where `(alpha D)^j` leaves the floats' range, and where the
+    /// quadrature would leave out more than `1e-12` of the value
+    /// ([`CARRIED`]):
+    ///
+    /// - for a finite width whose top lies where the survival function is
+    ///   no longer a normal number, under a tail too heavy for the
+    ///   quadrature to stop there: `j k < -0.9` ([`LIGHT`]), or
+    ///   `(1 + j k) ln(S(a) / 5e-324) < ln 1e12` from a start up the tail;
+    /// - for an infinite width, where
+    ///   `(1 + j k) ln(S(s) / max(1e-250 S(s), 2.2e-308)) < ln 1e12`, with
+    ///   `s` the start of the quadrature (`a`, or the median above it):
+    ///   `j k < -0.952` from the bulk, and more from a start up the tail.
+    ///
+    /// From a start at which the survival function is not a normal number
+    /// (below `1e-260` for an infinite width, [`FAINT`]) the value is zero
+    /// where the moment up to the end of the support is below the smallest
+    /// positive float ([`Kappa::ln_far_moment`]), and NaN otherwise.
     fn excess_moment(&self, j: i32, a: f64, w: f64) -> f64 {
         if a.is_nan() || w.is_nan() {
             return f64::NAN;
@@ -1058,18 +1152,45 @@ impl Kappa {
             return 0.0;
         }
         let standard = self.standard();
-        if w.is_finite() && f64::from(j) * self.k < -LIGHT && !standard.survival(a + w).is_normal()
-        {
-            return f64::NAN;
-        }
         let m = self.standard_median();
+        let jf = f64::from(j);
+        // `1 + j k`, without the rounding of `j k`.
+        let room = jf.mul_add(self.k, 1.0);
+        let none = |d: &Self| {
+            if d.ln_far_moment(j, a) < LN_ZERO {
+                0.0
+            } else {
+                f64::NAN
+            }
+        };
+        if w == f64::INFINITY {
+            let start = standard.survival(a.max(m));
+            if start < FAINT {
+                return none(self);
+            }
+            let cut = (1e-250 * start).max(f64::MIN_POSITIVE);
+            if room * (start / cut).ln() < CARRIED {
+                return f64::NAN;
+            }
+        } else if !standard.survival(a + w).is_normal() {
+            if jf * self.k < -LIGHT {
+                return f64::NAN;
+            }
+            let start = standard.survival(a);
+            if !start.is_normal() {
+                return none(self);
+            }
+            if room * (start.ln() - f64::from_bits(1).ln()) < CARRIED {
+                return f64::NAN;
+            }
+        }
         let below = if a < m { (m - a).min(w) } else { 0.0 };
-        if below == 0.0 {
+        if below < f64::MIN_POSITIVE {
             return self.part(j, a, false, w);
         }
-        let above = w - below;
-        if !below.is_normal() || (above > 0.0 && above.is_finite() && !above.is_normal()) {
-            return f64::NAN;
+        let mut above = w - below;
+        if above < f64::MIN_POSITIVE {
+            above = 0.0;
         }
         let top = if above > 0.0 { m } else { a + w };
         let distance = self.alpha * below;
@@ -1089,6 +1210,25 @@ impl Kappa {
             }
         }
         total
+    }
+
+    /// The logarithm of `alpha^j S(a) (1 - k a)^j j! / Π_i (1 + i k)`, with
+    /// `i` from 1 to `j` and `S(a) = (1 - k a)^(1/k)`: the `j`-th moment of
+    /// the excess over the reduced point `a` up to the end of the support,
+    /// for a point so far up the tail that the survival function is
+    /// `(1 - k x)^(1/k)` to rounding from there on, whatever `h` is
+    /// (`S = w - (1 - h) w² / 2 + ...` in `w = (1 - k x)^(1/k)`), and for
+    /// `1 + j k > 0`. It bounds the moment of every layer from `a`, and
+    /// says only whether such a moment is zero in floats
+    /// ([`Kappa::excess_moment`]).
+    fn ln_far_moment(&self, j: i32, a: f64) -> f64 {
+        let stretch = (-self.k * a).ln_1p();
+        let mut ln = f64::from(j) * self.alpha.ln() + self.standard().ln_w(a);
+        for i in 1..=j {
+            let i = f64::from(i);
+            ln += stretch + i.ln() - i.mul_add(self.k, 1.0).ln();
+        }
+        ln
     }
 
     /// `E[X^n]` for `n` 3 or 4 from the mean, the standard deviation and
@@ -1300,9 +1440,10 @@ impl Severity for Kappa {
     /// them. The mean is not used, so a limit has its value without one.
     ///
     /// NaN where `(limit - xi) / alpha` is not finite for a finite limit,
-    /// or is within the smallest normal number of the lower end or of the
-    /// median, and for a limit at which the survival function is no longer
-    /// a normal number under a tail of `k < -0.9`.
+    /// or is within the smallest normal number of the lower end, and for a
+    /// limit at which the survival function is no longer a normal number
+    /// under a tail of `k < -0.9`. A limit within the smallest normal
+    /// number above the median is read as the median.
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() || !self.is_severity() {
             return f64::NAN;
@@ -1320,7 +1461,7 @@ impl Severity for Kappa {
             return self.mean();
         }
         let m = self.standard_median();
-        if l <= m {
+        if l - m < f64::MIN_POSITIVE {
             return limit - self.part(1, l, true, l - lower);
         }
         if self.k < -LIGHT && !standard.survival(l).is_normal() {
@@ -1332,8 +1473,16 @@ impl Severity for Kappa {
 
     /// `E[(X - retention)⁺] = ∫_retention^upper S(x) dx`, split at the
     /// median when the retention is below it, and `mean - retention` at or
-    /// below the lower end; infinite with the mean. NaN where
-    /// `(retention - xi) / alpha` is not finite for a finite retention.
+    /// below the lower end, formed as `alpha` times the difference at
+    /// scale 1, which keeps its digits under a location far larger than
+    /// the scale; infinite with the mean.
+    ///
+    /// NaN where `(retention - xi) / alpha` is not finite for a finite
+    /// retention, and above the lower end where the quadrature would leave
+    /// out more than `1e-12` of the value: a mean that only just exists
+    /// (`k < -0.952`, and a `k` nearer zero from a retention up the
+    /// tail), and a retention at which the survival function is below
+    /// `1e-260` unless the value is zero in floats.
     fn stop_loss(&self, retention: f64) -> f64 {
         if retention.is_nan() || !self.is_severity() {
             return f64::NAN;
@@ -1348,7 +1497,11 @@ impl Severity for Kappa {
             return f64::NAN;
         }
         if r <= Self::lower_bound(&standard) {
-            return mean - retention;
+            return if r.is_finite() {
+                self.alpha * (self.standard_mean() - r)
+            } else {
+                mean - retention
+            };
         }
         let upper = standard.upper_bound();
         if r >= upper {
@@ -1382,7 +1535,9 @@ impl Severity for Kappa {
         self.layer_moment(3, limit, attachment)
     }
 
-    /// `VaR(p) + E[(X - VaR(p))⁺] / (1 - p)`; infinite with the mean.
+    /// `VaR(p) + E[(X - VaR(p))⁺] / (1 - p)`; infinite with the mean, and
+    /// NaN where the expected excess is ([`Severity::stop_loss`]: a mean
+    /// that only just exists, `k < -0.952`).
     fn tvar(&self, p: f64) -> Result<f64> {
         if !(0.0..1.0).contains(&p) {
             return Err(invalid("p", p, "must be in [0, 1)"));
@@ -1395,6 +1550,25 @@ impl Severity for Kappa {
         }
         let var = self.quantile(p)?;
         Ok(var + self.stop_loss(var) / (1.0 - p))
+    }
+
+    /// The point where the distribution function leaves zero in floats
+    /// (`ln F = -700`) and the median: the survival function is smooth, and
+    /// the points are for what integrates it with the crate's shared
+    /// quadrature and not with the methods above (the limited fourth
+    /// moment behind policy limits, the moments of a truncation). Its
+    /// panels are laid out for an integrand that falls from its start, and
+    /// from a lower end many scales below the losses it was up to `1.5e-4`
+    /// off; from these two points it is not. Empty for a kappa
+    /// distribution that is not a severity.
+    fn breaks(&self) -> Vec<f64> {
+        if !self.is_severity() {
+            return Vec::new();
+        }
+        vec![
+            self.quantile_ln(-700.0),
+            self.quantile_ln(-std::f64::consts::LN_2),
+        ]
     }
 
     /// `μ³ + 3 μ σ² + skewness σ³`; infinite where `3k <= -1`.
@@ -2410,7 +2584,7 @@ mod tests {
         for size in sizes {
             values.extend([size, -size]);
         }
-        let (mut count, mut worst) = (0, 0.0f64);
+        let (mut count, mut refused, mut worst) = (0, 0, 0.0f64);
         for &k in &values {
             for &h in &values {
                 let d = kappa(0.0, 1.0, k, h);
@@ -2421,7 +2595,17 @@ mod tests {
                 let median = d.quantile(0.5).unwrap();
                 for e in [1, 2, 3, 4, 6, 9, 12, 15] {
                     let x = median + 10f64.powi(e);
-                    let (lev, excess) = (d.lev(x), d.stop_loss(x));
+                    let (lev, mut excess) = (d.lev(x), d.stop_loss(x));
+                    if excess.is_nan() {
+                        // The expected excess from a retention at which
+                        // the survival function is below 1e-260 and the
+                        // excess not zero in floats: k = -0.05 from 1e15
+                        // scales, where it is 5e-261. The limited value is
+                        // the mean there.
+                        assert!(d.survival(x) < 1e-260 && k == -0.05 && e == 15);
+                        excess = 0.0;
+                        refused += 1;
+                    }
                     let error = (lev + excess - mean).abs() / (1.0 + mean.abs());
                     assert!(error < 1e-11, "{k} {h} {e}: {lev} {excess} {mean}");
                     worst = worst.max(error);
@@ -2429,8 +2613,12 @@ mod tests {
                 }
             }
         }
-        // 1,528 values, the worst 2.2e-15.
-        assert!(count > 1500 && worst < 1e-12, "{count} {worst}");
+        // 1,528 values, the worst 2.2e-15; the expected excess of 17 of
+        // them is NaN.
+        assert!(
+            count > 1500 && refused < 20 && worst < 1e-12,
+            "{count} {refused} {worst}"
+        );
     }
 
     #[test]
@@ -2658,12 +2846,25 @@ mod tests {
                             // What the documentation gives as NaN: a
                             // reduced attachment or width that is not
                             // finite, a width below the normal range, a
-                            // top where the survival function is not a
-                            // normal number under a tail of j k < -0.9,
-                            // and a moment beyond the floats' range.
-                            let faded = f64::from(j) * k < -0.9
-                                && w.is_finite()
-                                && !d.standard().survival(a + w).is_normal();
+                            // quadrature that would leave out more than
+                            // 1e-12 of the value (a top where the survival
+                            // function is not a normal number under a tail
+                            // of j k < -0.9 or from an attachment up the
+                            // tail, a moment without a limit from an
+                            // attachment where the survival function is
+                            // below 1e-260), and a moment beyond the
+                            // floats' range.
+                            let standard = d.standard();
+                            let start = standard.survival(a);
+                            let room = 1.0 + f64::from(j) * k;
+                            let faded = if w.is_finite() {
+                                !standard.survival(a + w).is_normal()
+                                    && (f64::from(j) * k < -0.9
+                                        || !start.is_normal()
+                                        || room * (start.ln() + 744.44) < 27.63)
+                            } else {
+                                start < 1e-260
+                            };
                             let stated = !a.is_finite()
                                 || (limit.is_finite() && !w.is_normal())
                                 || faded
@@ -2707,7 +2908,8 @@ mod tests {
                     let got = d.stop_loss(retention);
                     let ln_want = truth(1, alpha, f64::INFINITY, retention);
                     if got.is_nan() {
-                        assert!(!(retention / alpha).is_finite());
+                        let r = retention / alpha;
+                        assert!(!r.is_finite() || d.standard().survival(r) < 1e-260);
                         nan += 1;
                     } else if ln_want.abs() < 700.0 {
                         assert!(
@@ -2719,7 +2921,7 @@ mod tests {
                 }
             }
         }
-        // Of 1,804 values 888 are right, the worst to 8.9e-14, 458 are
+        // Of 1,804 values 888 are right, the worst to 8.9e-14, 468 are
         // NaN and the others lie beyond the floats' range with their
         // truth.
         assert!(
@@ -2950,5 +3152,416 @@ mod tests {
         assert!(PolicyLimits::new(severity(positive), vec![1500.0], vec![1.0]).is_ok());
         assert!(Affine::new(severity(positive), 2.0, -100.0).is_ok());
         assert!(Grid::rounding(&positive, 10.0, 4096).is_ok());
+    }
+
+    #[test]
+    fn what_reads_the_survival_function_through_the_shared_quadrature_is_split_at_the_median() {
+        // The limited fourth moment behind policy limits and the third and
+        // fourth moments of a truncation integrate the survival function
+        // from zero or from the window's lower end with the crate's shared
+        // quadrature. Without the points of `breaks()` a loss around 10,000
+        // with a standard deviation of 1.28, whose lower end is zero, had
+        // its limited fourth moment at 10,010 above the unlimited one
+        // (1.5e-4 off), and a truncation to (0, 1e5) a third moment 6.3e-5
+        // off. The values are mpmath's, at 40 digits, from a quadrature
+        // with break points at steps that double away from the location.
+        let severity = |d: Kappa| SeverityDist::try_from(Dist::from(d)).unwrap();
+        let limited = |d: Kappa, l: f64| crate::severity::limited_fourth(&severity(d), l);
+        let window = |d: Kappa, a: f64, b: f64| {
+            let t = Truncated::new(severity(d), a, b).unwrap();
+            (t.third_moment().unwrap(), t.fourth_moment().unwrap())
+        };
+        let mut worst = 0.0f64;
+        let mut check = |got: f64, want: f64, at: &str| {
+            let error = rel(got, want);
+            assert!(error < 1e-12, "{at}: {got} {want}");
+            worst = worst.max(error);
+        };
+        let d = kappa(10_000.0, 1.0, -1e-4, 0.0);
+        assert_eq!(Kappa::lower_bound(&d), 0.0);
+        check(limited(d, 10_010.0), 1.000_231_026_241_848_5e16, "a");
+        check(limited(d, 10_000.0), 9.999_122_620_788_75e15, "b");
+        check(limited(d, 1e5), 1.000_231_044_573_023_7e16, "c");
+        assert!(limited(d, 10_010.0) < d.fourth_moment().unwrap());
+        for (a, b, third, fourth) in [
+            (
+                0.0,
+                1e5,
+                1.000_173_253_739_019_9e12,
+                1.000_231_044_573_023_7e16,
+            ),
+            (
+                9000.0,
+                1e5,
+                1.000_173_253_739_019_9e12,
+                1.000_231_044_573_023_7e16,
+            ),
+            (
+                5000.0,
+                10_001.0,
+                9.999_708_819_385_989e11,
+                9.999_611_843_934_566e15,
+            ),
+        ] {
+            let got = window(d, a, b);
+            check(got.0, third, "window third");
+            check(got.1, fourth, "window fourth");
+        }
+        // The same from 990,000, where the lower end is an end of the
+        // support far below the losses.
+        let d = kappa(1e6, 1.0, -1e-4, 0.0);
+        check(limited(d, 1_000_010.0), 1.000_002_309_087_476_2e24, "d");
+        check(limited(d, 1e6), 9.999_991_225_045_722e23, "e");
+        check(limited(d, 1e7), 1.000_002_309_270_190_3e24, "f");
+        let got = window(d, 999_000.0, 2e6);
+        check(got.0, 1.000_001_731_949_674_7e18, "g");
+        check(got.1, 1.000_002_309_270_190_3e24, "h");
+        // An ordinary loss from 732, which was right before.
+        let d = kappa(1000.0, 400.0, -0.1, 0.5);
+        check(limited(d, 1500.0), 2.710_551_474_153_992e12, "i");
+        check(limited(d, 1e5), 1.000_466_425_695_368e13, "j");
+        let got = window(d, 800.0, 2000.0);
+        check(got.0, 2.251_881_511_685_207e9, "k");
+        check(got.1, 3.283_839_899_496_387e12, "l");
+        // Policy limits take their fourth moment from the same function.
+        let capped = PolicyLimits::new(severity(d), vec![1500.0], vec![1.0]).unwrap();
+        check(
+            capped.fourth_moment().unwrap(),
+            2.710_551_474_153_992e12,
+            "m",
+        );
+        // The worst found is 6.0e-16.
+        assert!(worst < 1e-13, "{worst}");
+        // Two points for a severity, where F leaves zero in floats and the
+        // median, and none for a kappa that is no severity.
+        assert_eq!(d.breaks().len(), 2);
+        assert!(kappa(0.0, 1.0, 0.0, 0.0).breaks().is_empty());
+    }
+
+    /// The `j`-th moment of the excess over `a` of the generalised Pareto
+    /// from zero with scale 1 and Hosking's `k > -1/j`, up to the end of
+    /// its support: the excess over `a` is a generalised Pareto with scale
+    /// `1 - k a`, whose `j`-th moment is `(1 - k a)^j j! / Π_i (1 + i k)`,
+    /// and the survival function at `a` is `(1 - k a)^(1/k)` (`e^-a` at
+    /// `k = 0`).
+    fn pareto_excess(j: i32, k: f64, a: f64) -> f64 {
+        let stretch = (-k * a).ln_1p();
+        let mut value = if k == 0.0 {
+            (-a).exp()
+        } else {
+            ((1.0 / k + f64::from(j)) * stretch).exp()
+        };
+        for i in 1..=j {
+            value *= f64::from(i) / f64::from(i).mul_add(k, 1.0);
+        }
+        value
+    }
+
+    /// The expected excess and the second and third moments of the layer
+    /// without a limit from `a`.
+    fn unlimited(d: &Kappa, j: i32, a: f64) -> f64 {
+        match j {
+            1 => d.stop_loss(a),
+            2 => d.layer_second_moment(f64::INFINITY, a),
+            _ => d.layer_third_moment(f64::INFINITY, a),
+        }
+    }
+
+    #[test]
+    fn a_moment_without_a_limit_is_right_or_nan_near_the_order_at_which_it_ceases_to_exist() {
+        // The shared quadrature stops where S has fallen to 1e-250 of its
+        // start and carries the integrand on as a power law, which is
+        // (1e-250)^(1 + j k) of the integral. What it carries on was lost
+        // for some arguments: 56% of the second moment at k = -0.4995 and
+        // h = 0.5, 0.3% of the third at k = -0.33 and h = -1, and with
+        // 1 + j k below 1e-7 the result was infinite for a moment that
+        // exists. So the methods give a value where that part is below
+        // 1e-12, from 1 + j k = 0.048, and NaN below.
+        let mut worst = 0.0f64;
+        for j in 1..=3 {
+            for room in [0.9, 0.3, 0.1, 0.06, 0.05] {
+                let k = (room - 1.0) / f64::from(j);
+                let d = kappa(0.0, 1.0, k, 1.0);
+                for a in [0.0, 0.5, 10.0, 1e6] {
+                    let (got, want) = (unlimited(&d, j, a), pareto_excess(j, k, a));
+                    let error = rel(got, want);
+                    assert!(error < 1e-11, "{j} {room} {a}: {got} {want}");
+                    worst = worst.max(error);
+                }
+            }
+            for room in [0.047, 0.03, 0.01, 1e-3, 1e-5, 1e-7, 1e-8] {
+                let k = (room - 1.0) / f64::from(j);
+                let d = kappa(0.0, 1.0, k, 1.0);
+                assert!(d.exists(f64::from(j)), "{j} {room}");
+                for a in [0.5, 10.0, 1e6, 1e30] {
+                    assert!(unlimited(&d, j, a).is_nan(), "{j} {room} {a}");
+                }
+                // A layer with a limit has its value.
+                let layer = match j {
+                    1 => d.layer(10.0, 0.5),
+                    2 => d.layer_second_moment(10.0, 0.5),
+                    _ => d.layer_third_moment(10.0, 0.5),
+                };
+                assert!(layer > 0.0 && layer < 1000.0, "{j} {room}: {layer}");
+            }
+        }
+        // 60 values, the worst 4.0e-13.
+        assert!(worst < 1e-12, "{worst}");
+        // A mean that only just exists: finite and closed, and so is the
+        // expected excess at the lower end; above it the expected excess
+        // and the tail value at risk are NaN, where they were infinite.
+        let d = kappa(0.0, 1.0, -0.999_999_9, 1.0);
+        let mean = d.mean();
+        assert!(mean > 9.99e6 && mean < 1.001e7);
+        assert_eq!(d.stop_loss(0.0).to_bits(), mean.to_bits());
+        assert!(d.stop_loss(10.0).is_nan() && d.layer(f64::INFINITY, 1e6).is_nan());
+        assert!(d.tvar(0.99).unwrap().is_nan());
+        // The limited value, (1 - 11^((1 + k) / k)) / (1 + k) at h = 1, does
+        // not need the mean.
+        let k = d.k();
+        let want = -((1.0 + k) / k * (-k * 10.0).ln_1p()).exp_m1() / (1.0 + k);
+        assert!(rel(d.lev(10.0), want) < 1e-12);
+        let d = kappa(0.0, 1.0, -0.94, 1.0);
+        assert!(rel(d.stop_loss(10.0), pareto_excess(1, -0.94, 10.0)) < 1e-12);
+        let var = d.quantile(0.99).unwrap();
+        let tvar = var + pareto_excess(1, -0.94, var) / 0.01;
+        assert!(rel(d.tvar(0.99).unwrap(), tvar) < 1e-12);
+        // The rows that showed it, each beside one at the same h that is
+        // kept, against mpmath at 120 digits (the series of S in
+        // w = (1 - k x)^(1/k) integrated term by term, which a direct
+        // quadrature confirms): 1743.94 for 3994.01, and 2511.64 for
+        // 2519.98.
+        let inf = f64::INFINITY;
+        let d = kappa(0.0, 1.0, -0.4995, 0.5);
+        assert!(d.layer_second_moment(inf, 0.5).is_nan());
+        let d = kappa(0.0, 1.0, -0.47, 0.5);
+        assert!(rel(d.layer_second_moment(inf, 0.5), 61.029_512_151_398_82) < 1e-12);
+        let d = kappa(0.0, 1.0, -0.33, -1.0);
+        assert!(d.layer_third_moment(inf, 10.0).is_nan());
+        let d = kappa(0.0, 1.0, -0.31, -1.0);
+        assert!(rel(d.layer_third_moment(inf, 10.0), 237.692_971_012_282_65) < 1e-12);
+    }
+
+    #[test]
+    fn a_moment_without_a_limit_from_far_up_the_tail_is_right_zero_or_nan() {
+        // From a start at which S is below about 1e-58 the shared
+        // quadrature cuts at the smallest normal number, 2.2e-308, and not
+        // at 1e-250 of the start: fewer octaves, and a larger part carried
+        // on, (2.2e-308 / S(a))^(1 + j k). Below S(a) = 1e-260 it carries on
+        // a tail that is not there (the exponential's expected excess over
+        // 670 was 6e-8 off, over 700 2% off, and its third moment from 702
+        // infinite). So: a value where (1 + j k) ln(S(a) / 2.2e-308) is at
+        // least ln 1e12 and S(a) at least 1e-260, zero where the moment up
+        // to the end of the support is below the smallest float, and NaN
+        // between.
+        let inf = f64::INFINITY;
+        let mut worst = 0.0f64;
+        let mut right = |got: f64, want: f64, at: &str| {
+            let error = rel(got, want);
+            assert!(error < 1e-11, "{at}: {got} {want}");
+            worst = worst.max(error);
+        };
+        // The exponential: S(598) = 2.0e-260.
+        let d = kappa(0.0, 1.0, 0.0, 1.0);
+        for j in 1..=3 {
+            for a in [100.0, 500.0, 590.0, 598.0] {
+                right(unlimited(&d, j, a), pareto_excess(j, 0.0, a), "exponential");
+            }
+            for a in [599.0, 660.0, 700.0, 702.288_453_363_184, 744.0] {
+                assert!(unlimited(&d, j, a).is_nan(), "{j} {a}");
+            }
+            for a in [750.0, 1e3, 1e10, f64::MAX] {
+                assert_eq!(unlimited(&d, j, a), 0.0, "{j} {a}");
+            }
+        }
+        // Zero is of the value and not of the survival function: 800
+        // scales up, where S is zero in floats, the expected excess is
+        // 1e300 e^-800 = 3.7e-48 under a scale of 1e300.
+        assert!(
+            kappa(0.0, 1e300, 0.0, 1.0)
+                .stop_loss(800.0 * 1e300)
+                .is_nan()
+        );
+        assert_eq!(kappa(0.0, 1e-300, 0.0, 1.0).stop_loss(700.0 * 1e-300), 0.0);
+        // k = -0.5: S(1e129) = 4e-258. The expected excess over 1e150 was
+        // 8.7e-8 off, over 1e153 10% off and over 1e160 zero for 4e-160.
+        let d = kappa(0.0, 1.0, -0.5, 1.0);
+        for a in [1e60, 1e120, 1e129] {
+            right(d.stop_loss(a), pareto_excess(1, -0.5, a), "k = -0.5");
+        }
+        for a in [1e131, 1e145, 1e150, 1e153, 1e160, 1e200, f64::MAX] {
+            assert!(d.stop_loss(a).is_nan() && d.layer(inf, a).is_nan(), "{a}");
+        }
+        // k = -0.95, where 1 + k is 0.05: a value from S(a) of 2e-68 up
+        // (1e64 scales), NaN beyond (1.5% off at 1e289, and zero at the
+        // largest float for 1.2e-15).
+        let d = kappa(0.0, 1.0, -0.95, 1.0);
+        for a in [1e3, 1e30, 1e60] {
+            right(d.stop_loss(a), pareto_excess(1, -0.95, a), "k = -0.95");
+        }
+        for a in [1e70, 1e100, 1e289, 1.1e290, f64::MAX] {
+            assert!(d.stop_loss(a).is_nan(), "{a}");
+        }
+        // k = -0.3 from the point where S is 1e-305: 2.4% high, 157% high
+        // and infinite.
+        let d = kappa(0.0, 1.0, -0.3, 1.0);
+        for j in 1..=3 {
+            assert!(unlimited(&d, j, 1.054_092_553_389_467_2e92).is_nan(), "{j}");
+        }
+        // The second moment at k = -0.42 from the point where S is 1e-250,
+        // which was 8.2e-10 off (0.16 ln(1e-250 / 2.2e-308) = 21.2), and
+        // from where it is 1e-200 (39.7). Far up the tail the survival
+        // function is (1 - k x)^(1/k) to rounding at every h; the values
+        // are mpmath's, at 120 digits.
+        for h in [1.0, -1.0] {
+            let d = kappa(0.0, 1.0, -0.42, h);
+            assert!(
+                d.layer_second_moment(inf, 2.380_952_380_952_361_3e105)
+                    .is_nan()
+            );
+            right(
+                d.layer_second_moment(inf, 2.380_952_380_952_381e84),
+                2.155_172_413_793_066_3e-31,
+                "k = -0.42",
+            );
+        }
+        for h in [0.5, -1.0] {
+            // S(1e60) = 5.5e-199: the third moment's part is
+            // 0.1 ln(S / 2.2e-308) = 25.2, below ln 1e12.
+            let d = kappa(0.0, 1.0, -0.3, h);
+            right(d.stop_loss(1e60), 2.371_113_622_516_978_8e-139, "h");
+            right(
+                d.layer_second_moment(inf, 1e60),
+                3.556_670_433_775_467_6e-79,
+                "h",
+            );
+            assert!(d.layer_third_moment(inf, 1e60).is_nan());
+            let d = kappa(0.0, 1.0, -0.5, h);
+            right(d.stop_loss(1e120), 4e-120, "h");
+        }
+        let d = kappa(0.0, 1.0, 0.0, 0.5);
+        right(d.stop_loss(590.0), 5.837_886_901_742_308e-257, "h = 0.5");
+        right(
+            d.layer_third_moment(inf, 590.0),
+            3.502_732_141_045_384_7e-256,
+            "h = 0.5",
+        );
+        let d = kappa(0.0, 1.0, -1e-4, -1.0);
+        right(
+            d.layer_third_moment(inf, 590.0),
+            7.825_257_959_249_896e-249,
+            "h = -1",
+        );
+        // A positive k, whose support ends at 1 / k = 100: the quadrature
+        // runs to the end and carries nothing on, so it is right while the
+        // survival function at the start is a normal number (1e-200 at
+        // 99), and NaN or zero from there (2e-310 at 99.92, where the
+        // expected excess is 2e-313, and 1e-330 at 99.95, where it is
+        // zero in floats).
+        let d = kappa(0.0, 1.0, 0.01, 1.0);
+        for j in 1..=3 {
+            right(
+                unlimited(&d, j, 99.0),
+                pareto_excess(j, 0.01, 99.0),
+                "k > 0",
+            );
+            assert!(unlimited(&d, j, 99.92).is_nan(), "{j}");
+            assert_eq!(unlimited(&d, j, 99.95), 0.0, "{j}");
+        }
+        let d = kappa(0.0, 1.0, 0.2, 0.5);
+        right(
+            d.layer_second_moment(inf, 4.99),
+            1.523_809_523_808_999_7e-19,
+            "k = 0.2",
+        );
+        // The worst found is 2.8e-13.
+        assert!(worst < 1e-12, "{worst}");
+    }
+
+    #[test]
+    fn a_layer_from_up_the_tail_that_ends_beyond_the_underflow_is_right_zero_or_nan() {
+        // The quadrature of a layer with a limit stops where S is zero in
+        // floats, and leaves out (5e-324 / S(a))^(1 + j k) of the layer:
+        // little from the bulk for j k >= -0.9, more from an attachment up
+        // the tail. The second moment at k = -0.45 of a layer that ends at
+        // 1e200 was right to 5.5e-16 from the point where S is 1e-100 and
+        // to 5.2e-13 from 1e-200, and 5.2e-8, 5.2e-5 and 5.2e-3 off from
+        // 1e-250, 1e-280 and 1e-300. The values are mpmath's, at 120
+        // digits.
+        for h in [1.0, -1.0] {
+            let d = kappa(0.0, 1.0, -0.45, h);
+            assert_eq!(d.survival(1e200), 0.0);
+            let got = d.layer_second_moment(1e200, 2.222e45);
+            assert!(rel(got, 3.636_444_449_383_103_4e-9) < 1e-12, "{h}: {got}");
+        }
+        for h in [1.0, 0.5] {
+            let d = kappa(0.0, 1.0, -0.45, h);
+            // 0.1 ln(1e-200 / 5e-324) = 28.4.
+            let got = d.layer_second_moment(1e200, 2.222e90);
+            assert!(rel(got, 3.636_444_449_383_124e-19) < 1e-11, "{h}: {got}");
+            for a in [7.027e112, 2.222e126, 7.027e130, 2.222e135] {
+                assert!(d.layer_second_moment(1e200, a).is_nan(), "{h} {a}");
+            }
+        }
+        // The first moment at k = -0.85 of a layer that ends at 1e289,
+        // from the points where S is 1e-200 and 1e-250.
+        for h in [1.0, -1.0] {
+            let d = kappa(0.0, 1.0, -0.85, h);
+            let got = d.layer(1e289, 1.176_470_588_235_294_2e170);
+            assert!(rel(got, 6.666_666_666_666_585e-30) < 1e-12, "{h}: {got}");
+            assert!(d.layer(1e289, 3.72e212).is_nan());
+        }
+        // An attachment at which the survival function is not a normal
+        // number: NaN where the layer is not zero (the layer 1e200 xs
+        // 1e200 at k = -0.5 was 0 for 2e-200, and the layer from the point
+        // where S is 1e-320 at k = -0.1 was 5e-4 off), and zero where the
+        // whole tail above the attachment is below the smallest float.
+        assert!(kappa(0.0, 1.0, -0.5, 1.0).layer(1e200, 1e200).is_nan());
+        let d = kappa(0.0, 1.0, -0.1, 1.0);
+        assert!(d.survival(1e33) > 0.0 && d.survival(1e33) < f64::MIN_POSITIVE);
+        assert!(d.layer(1e33, 1e33).is_nan());
+        let d = kappa(0.0, 1.0, 0.0, 1.0);
+        assert!(d.layer(10.0, 740.0).is_nan());
+        assert_eq!(d.layer(10.0, 1000.0), 0.0);
+        assert_eq!(d.layer_third_moment(10.0, 1000.0), 0.0);
+        // A light tail from a start where S is a normal number: the layer
+        // 100 xs 700 of the exponential, e^-700 (1 - e^-100).
+        assert!(rel(d.layer(100.0, 700.0), (-700f64).exp()) < 1e-12);
+    }
+
+    #[test]
+    fn the_expected_excess_at_the_lower_end_and_beside_the_median_keeps_its_digits() {
+        // At or below the lower end the expected excess is the mean less
+        // the retention. Formed from the mean, it carried the rounding of
+        // the location: 1e-6 off for the uniform distribution on
+        // (1e300, 1e300 + 1e290), and 6% off with a location of 1e12 under
+        // a scale of 1e-3.
+        let d = kappa(1e300, 1e290, 1.0, 1.0);
+        assert!(rel(d.stop_loss(1e300), 5e289) < 1e-15);
+        let d = kappa(1e12, 1e-3, 1.0, 1.0);
+        assert!(rel(d.stop_loss(1e12), 5e-4) < 1e-15);
+        assert!(rel(d.stop_loss(1e12 - 1.0), 1.0005) < 1e-15);
+        assert_eq!(d.stop_loss(f64::NEG_INFINITY), f64::INFINITY);
+        // The generalised logistic with k = -0.5 from -2, whose median is
+        // zero: S(z) = 1 / (1 + (1 + z/2)²), so the expected excess over
+        // zero is π/2 and the mean π - 2. A retention or a limit within
+        // the smallest normal number of the median was NaN.
+        let d = kappa(0.0, 1.0, -0.5, -1.0);
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        assert_eq!(Kappa::lower_bound(&d), -2.0);
+        assert!(rel(d.mean(), std::f64::consts::PI - 2.0) < 1e-14);
+        for r in [
+            0.0,
+            -f64::MIN_POSITIVE,
+            -2.225_073_858_507_201e-308,
+            -1.5e-323,
+            5e-324,
+            f64::MIN_POSITIVE,
+        ] {
+            assert!(rel(d.stop_loss(r), half_pi) < 1e-14, "{r:e}");
+            assert!(rel(d.lev(r), half_pi - 2.0) < 1e-14, "{r:e}");
+        }
+        // A layer attaches at zero, the median, or above.
+        assert!(rel(d.layer(f64::INFINITY, 0.0), half_pi) < 1e-14);
     }
 }

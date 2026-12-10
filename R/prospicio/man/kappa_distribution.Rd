@@ -52,12 +52,19 @@ The tests cover shapes that are zero or between \code{1e-300} and 50 in size,
 a scale between \code{1e-300} and \code{1e300} and a location up to \code{1e300} in
 size; outside that range every function returns \code{NaN}. The mean is
 \code{-Inf} where the lower tail is too heavy (\code{h < 0} and \code{k >= -1 / h}).
-\code{lev()}, \code{stop_loss()} and the layer functions also return \code{NaN} where
-nothing shows their value: where a limit, a retention or an attachment
-less \code{xi}, divided by \code{alpha}, leaves the floats' range (a limit of
-\code{1e10} under a scale of \code{1e-300}), and for a limit at which the survival
-function has underflowed under a tail too heavy for the moment
-(\code{j * k < -0.9} for the moment of order \code{j}).
+\code{lev()}, \code{stop_loss()}, \code{TVaR()} and the layer functions also return
+\code{NaN} where their quadrature does not give the value to the accuracy the
+tests show: where a limit, a retention or an attachment less \code{xi},
+divided by \code{alpha}, leaves the floats' range (a limit of \code{1e10} under a
+scale of \code{1e-300}); for a limit at which the survival function has
+underflowed under a tail too heavy for the moment (\code{j * k < -0.9} for
+the moment of order \code{j}, and a \code{k} nearer zero for a layer that attaches
+far up the tail); and for a moment without a limit (\code{stop_loss()},
+\code{TVaR()}, a layer with an infinite limit) whose order is close to the
+last that exists (\code{j * k < -0.952}: \code{stop_loss()} and \code{TVaR()} for \code{k}
+between -1 and -0.952) or whose retention lies so far up the tail that
+the survival function is below \code{1e-260} there, where the result is 0 if
+the value is below the smallest float and \code{NaN} otherwise.
 }
 \examples{
 # h = 1 and k = 0: the exponential distribution from 2 with mean 3.

@@ -355,7 +355,7 @@ conversion reports the error it introduces.
     random parameters found it (`8.6e-5` of a value of `1e-300` at
     `k = 50`, `h = 0.033`, where the allowance for the argument alone was
     `4.7e-5`); the rows carry it where `l` is above `-ln 2`, and the last
-    53 of them lie where it is the larger part, kept up to an allowance of
+    54 of them lie where it is the larger part, kept up to an allowance of
     `1e-2` of the value (`1e-3` at most; the largest error among them is
     `2.1e-4` of the value, a fifth of its allowance). The severity
     methods are not in the table, and their ranges, which are narrower in
@@ -483,7 +483,8 @@ conversion reports the error it introduces.
     in floats where `S` is below `2^-53`, and then starts on a panel as
     wide as the layer (a layer of `1e120` scales from `1e10` under
     `k = -0.5` came out as `5e-105` for `4e-10`).
-    Where nothing shows a value the methods return NaN: where
+    Where the quadrature does not give a value to the accuracy stated
+    below, the methods return NaN: where
     `(x - xi) / alpha` is not finite for a finite limit, retention or
     attachment, or `limit / alpha` is not a normal number (a limit of
     `1e10` under a scale of `1e-300` was read as no limit, and gave an
@@ -492,14 +493,70 @@ conversion reports the error it introduces.
     normal number and the tail is heavy for the order of the moment
     (`j k < -0.9`: the quadrature stops where `S` is zero in floats, and
     what lies beyond is not small, about `1e308^(-j k - 1) / (1 + j k)` of
-    a moment that exists, `2e-30` at `j k = -0.9` and 0.08 at
-    `j k = -0.99`, and most of one that does not: the second moment of the
-    layer `1e200` xs 0 under `k = -0.6` was `9.2e65` for `6.5e67`); where a limit lies more than `1e290` scales above the
+    a layer from the bulk whose moment exists, `2e-30` at `j k = -0.9` and
+    0.08 at `j k = -0.99`, and most of one whose moment does not: the
+    second moment of the layer `1e200` xs 0 under `k = -0.6` was `9.2e65`
+    for `6.5e67`), or where such a layer attaches at a point `a` up the
+    tail with `(1 + j k) ln(S(a) / 5e-324) < ln 1e12`, since what lies
+    beyond is `(5e-324 / S(a))^(1 + j k)` of a layer that starts there (the
+    second moment at `k = -0.45` of a layer that ends at `1e200` was right
+    to `5.2e-13` from the point where `S` is `1e-200`, and `5.2e-8`,
+    `5.2e-5` and `5.2e-3` off from `1e-250`, `1e-280` and `1e-300`); where
+    a limit lies more than `1e290` scales above the
     median under a tail that has not underflowed there (the shared
     quadrature's first panel is no shorter than `1e-300` of a finite
     extent); and where the moment of a layer with a limit, or the power
     `j` of the distance from an attachment up to the median, leaves the
     floats' range.
+    A moment without a limit (the expected excess, the tail value at risk,
+    a layer with an infinite limit) has a rule of the same form. The
+    shared quadrature of an infinite range stops where the survival
+    function has fallen to the larger of `1e-250` of its value at the
+    start and `2.2e-308`, and carries the integrand on from there as a
+    power law, from the ratio of the last two octaves. Under a power tail
+    that part is `(cut / S(s))^(1 + j k)` of the integral from `s`, and it
+    was lost for some arguments: every large error of a comparison with
+    mpmath on 18,690 values was that part to two digits (a second moment
+    56% low at `k = -0.4995` and `h = 0.5`, a third `3.3e-3` low at
+    `k = -0.33` and `h = -1`, a second `8.2e-10` low at `k = -0.42` from
+    the point where `S` is `1e-250`), and with `1 + j k` of about `1e-7`
+    and below the result was infinite for a moment that exists (an
+    expected excess of plus infinity under a mean of `1e7`). So the
+    methods return NaN where that part could be above `1e-12`,
+    `(1 + j k) ln(S(s) / max(1e-250 S(s), 2.2e-308)) < ln 1e12`, with `s`
+    the retention or the attachment, or the median when that is above it:
+    from the bulk `j k < -0.952` (the expected excess for `k` between -1
+    and -0.952, the second moment between -0.5 and -0.476, the third
+    between -1/3 and -0.317), and more from a start up the tail (at
+    `k = -0.95` the expected excess has a value up to the retention where
+    `S` is `2e-68`). Of the 18,690 values the rule keeps 9,498, right to
+    `4e-13`, and refuses 9,192, of which 7,895 were right to `1e-11`. The
+    review that found it proposed `1 + j k < 1e-3`, which leaves the rows
+    above in. Under a light tail the failure is another: from a start at
+    which `S` is below about `1e-270` the quadrature has too few octaves
+    before its cut and carries on a tail that is not there (the
+    exponential's expected excess was `6e-8` off from 670 scales, 2% off
+    from 700, and its third moment from 702 infinite; all are right to
+    `2e-14` from a start at which `S` is `1e-260`). From a start at which
+    `S` is below `1e-260`, and for a layer with a limit from one at which
+    it is not a normal number, the methods return zero where the moment of
+    the excess up to the end of the support,
+    `alpha^j S(a) (1 - k a)^j j! / Π (1 + i k)` (far up the tail `S` is
+    `(1 - k x)^(1/k)` to rounding at every `h`), is below the smallest
+    positive float, and NaN otherwise: not zero wherever `S` is zero in
+    floats, which was the answer before and is wrong under a heavy tail
+    (the layer `1e200` xs `1e200` at `k = -0.5` is `2e-200`) or a large
+    scale. That closed form would also give the value in each of these
+    cases, by a quadrature up to the point where `S` is the power to
+    rounding and the closed tail from there, which is the lane's open
+    item `[kappa-closed-tail]`; this change only refuses.
+    At or below the lower end the expected excess is the mean less the
+    retention, formed as `alpha` times the difference at scale 1 (from the
+    mean itself it carried the rounding of the location, `1e-6` under a
+    location of `1e300` and a scale of `1e290`), and a retention or a
+    limit within the smallest normal number of the median is read as the
+    median (it was NaN, which only a median of zero can show: `h = -1`
+    with `xi = 0`).
     And a shape above 1 is no severity: with `k > 1` the survival function
     ends at the upper end in the power `1/k`, and with `h > 1` the
     distribution function starts at the lower end in the power `1/h`, a
@@ -514,7 +571,9 @@ conversion reports the error it introduces.
     (`1e-15` at worst) at every shape of zero and of `1e-300` to 1 in
     size, from the `1e-6` quantile to that of `1 - 1e-9`, and to `1e-11`
     of the larger of the mean and one scale (`2.2e-15` at worst) from 10
-    to `1e15` scales above the median; with both shapes negative and a
+    to `1e15` scales above the median, where the expected excess is not
+    NaN (it is for 17 of the 1,528 values, at `k = -0.05` from `1e15`
+    scales, where it is `5e-261`); with both shapes negative and a
     product above 1 (`k` from -0.05 to -0.9 under `h` of -4, -10 and
     -50), where `F` leaves the lower end in the power `1 / (k h)`, below 1,
     as Mielke's distribution does with `theta` below 1, they sum to the
@@ -536,13 +595,43 @@ conversion reports the error it introduces.
     that are not tied to the scale (the exponential and `k = -0.5` at
     `h = 1`, against closed forms written in the test) each of 1,804
     values is right to `1e-9` (888 of them, `8.9e-14` at worst), NaN as
-    stated above (458), or beyond the floats' range with its truth;
+    stated above (468), or beyond the floats' range with its truth;
+    at `h = 1` the expected excess and the second and third moments of a
+    layer without a limit agree with the closed forms to `1e-11` (`4e-13`
+    at worst) for `1 + j k` from 0.05 to 0.9, from the lower end to `1e6`
+    scales, and are NaN from 0.047 down to `1e-8`; from a start far up the
+    tail they agree with the closed forms, and with mpmath at `h` of 0.5
+    and -1, to `1e-11` (`2.8e-13` at worst) down to the survival
+    probabilities of the rule, and are NaN or zero beyond;
     and under a location of `1e300` in size and a scale of
     `1e300` they are those of the standard distribution moved and scaled.
     What integrates a kappa's survival function through the shared
-    quadrature itself (`severity::limited_fourth` for the fourth moment of
-    policy limits over one, the moments of a truncation of one) is as
-    before, and is not covered by these tests. The raw third and fourth moments come from the mean, the
+    quadrature itself (`severity::limited_fourth` for the fourth moment
+    and the excess kurtosis of policy limits over one, the third and
+    fourth moments of a truncation of one) starts from zero or from the
+    window's lower end, which can lie many scales below the losses, the
+    failure that the split at the median cures in the methods above: for a
+    loss around 10,000 with a standard deviation of 1.28 and a lower end
+    of zero the limited fourth moment at 10,010 was above the unlimited
+    one, `1.5e-4` off, and the third moment of the truncation to
+    `(0, 1e5)` `6.3e-5` off. `Kappa` therefore lists two points in
+    `Severity::breaks()`, where the distribution function leaves zero in
+    floats (`ln F = -700`) and the median, at which the shared quadrature
+    splits its range, though the survival function neither jumps nor bends
+    there. With them those values, the same from a lower end of 990,000
+    under a location of a million, and an ordinary loss agree with mpmath
+    to `1e-12` (`6e-16` at worst, 19 values). A heavy tail is not cured by
+    it and stays open as `[kappa-limited-fourth]`: the limited fourth
+    moment has none of the NaN rules above, and with `4k < -0.9` and a
+    limit at which the survival function has underflowed it is `7e-8` low
+    (`k = -0.245`, a limit of `1e81` scales), 16% and 51% low
+    (`k = -0.2499`, limits of `1e100` and `1e200`), `4.1e67` for `7.2e135`
+    (`k = -0.3`, a limit of `1e200`, where the unlimited moment does not
+    exist) and infinite for `8e300` where the cube of the limit leaves the
+    floats' range (`k = -0.5`, a limit of `1e150`); at `k = -0.24` and
+    `-0.23` under a limit of `1e200` it is right to `1.5e-13`. The cure is
+    a limited fourth moment of the family's own, which needs a method on
+    the shared `Severity` trait that policy limits would call. The raw third and fourth moments come from the mean, the
     standard deviation and the shape statistics, and are infinite where
     the upper tail is too heavy.
     With `h <= 0` and `k >= 0` the support has no lower end (the Gumbel,
