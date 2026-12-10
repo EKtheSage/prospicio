@@ -37,6 +37,43 @@ impl StreamRng {
         Self { inner }
     }
 
+    /// Sub-stream `k` of this stream: a new generator with the same key and
+    /// stream id that starts at ChaCha block `k * 2^32`.
+    ///
+    /// The position is absolute: it does not depend on what `self` has
+    /// drawn, and `self` is not changed. Sub-stream 0 is the stream's own
+    /// start, so `StreamRng::new(seed, stream).substream(0)` draws exactly
+    /// what `StreamRng::new(seed, stream)` draws. A model gives each piece
+    /// of a simulation its own sub-stream, so that adding draws to one piece
+    /// never shifts another (`docs/design/rng.md`, stream allocation,
+    /// item 3).
+    ///
+    /// Each sub-stream holds 2^32 blocks (256 GiB, 2^35 `u64` draws). A
+    /// sub-stream that draws past that runs on into the next one; this is
+    /// not checked, as a check would cost a branch on every draw. The
+    /// `u32` index is the layout's limit of 2^32 sub-streams.
+    ///
+    /// ```
+    /// use prospicio_core::StreamRng;
+    ///
+    /// let rng = StreamRng::new(42, 7);
+    /// let mut counts = rng.substream(0);
+    /// let mut sizes = rng.substream(1);
+    /// // Sub-stream 0 is the stream itself.
+    /// assert_eq!(counts.next_u64(), StreamRng::new(42, 7).next_u64());
+    /// // Sub-stream 1 starts at the same place however much 0 has drawn.
+    /// assert_eq!(sizes.next_u64(), rng.substream(1).next_u64());
+    /// ```
+    #[must_use]
+    pub fn substream(&self, k: u32) -> StreamRng {
+        let mut inner = ChaCha20Rng::from_seed(self.inner.get_seed());
+        inner.set_stream(self.inner.get_stream());
+        // Block `k * 2^32` at 16 words a block is word `k * 2^36`, below
+        // 2^68: the 64-bit block counter holds it for every `k`.
+        inner.set_word_pos(u128::from(k) << 36);
+        Self { inner }
+    }
+
     /// Next uniformly distributed 64-bit integer.
     pub fn next_u64(&mut self) -> u64 {
         self.inner.next_u64()
@@ -151,6 +188,80 @@ mod tests {
             first_draws(42, 5, 2),
             [2382546587937276428, 2377724087087505542]
         );
+    }
+
+    fn draws_of(rng: &mut StreamRng, n: usize) -> Vec<u64> {
+        (0..n).map(|_| rng.next_u64()).collect()
+    }
+
+    #[test]
+    fn substream_zero_is_the_stream() {
+        let fresh = StreamRng::new(3, 9);
+        assert_eq!(draws_of(&mut fresh.substream(0), 16), first_draws(3, 9, 16));
+        // Absolute, not relative to what the parent has drawn.
+        let mut used = StreamRng::new(3, 9);
+        draws_of(&mut used, 100);
+        assert_eq!(draws_of(&mut used.substream(0), 16), first_draws(3, 9, 16));
+    }
+
+    #[test]
+    fn substream_is_pinned() {
+        // Golden values from `validation/scripts/stream_rng_golden.py`:
+        // Python's `cryptography` ChaCha20 with the same SplitMix64 key and
+        // the 16-byte nonce = block counter `k * 2^32` || stream id, each
+        // little-endian. The same script reproduces `output_is_pinned`.
+        assert_eq!(
+            draws_of(&mut StreamRng::new(42, 0).substream(1), 3),
+            [
+                14914096788072456666,
+                10117184727267828348,
+                6060549549685340240
+            ]
+        );
+        assert_eq!(
+            draws_of(&mut StreamRng::new(42, 5).substream(u32::MAX), 3),
+            [
+                7004339486708218153,
+                5312305741460530368,
+                6949475710729791397
+            ]
+        );
+    }
+
+    #[test]
+    fn substream_starts_at_block_k_times_two_to_the_32() {
+        for k in [1u32, 2, 1000, u32::MAX] {
+            let mut by_hand = ChaCha20Rng::from_seed(expand_seed(8));
+            by_hand.set_stream(4);
+            // Block k * 2^32, 16 words a block.
+            by_hand.set_word_pos(u128::from(k) * (1u128 << 32) * 16);
+            let want: Vec<u64> = (0..8).map(|_| by_hand.next_u64()).collect();
+            let mut sub = StreamRng::new(8, 4).substream(k);
+            assert_eq!(draws_of(&mut sub, 8), want, "k = {k}");
+            assert_eq!(sub.inner.get_stream(), 4);
+        }
+    }
+
+    #[test]
+    fn substreams_differ() {
+        let a = draws_of(&mut StreamRng::new(1, 0).substream(1), 4);
+        let b = draws_of(&mut StreamRng::new(1, 0).substream(2), 4);
+        let c = draws_of(&mut StreamRng::new(1, 1).substream(1), 4);
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(b, c);
+        assert_ne!(a, first_draws(1, 0, 4));
+        assert_ne!(c, first_draws(1, 1, 4));
+    }
+
+    #[test]
+    fn substream_leaves_the_parent_where_it_was() {
+        let mut parent = StreamRng::new(5, 2);
+        draws_of(&mut parent, 7);
+        let mut twin = parent.clone();
+        let _ = parent.substream(3);
+        let _ = parent.substream(0);
+        assert_eq!(draws_of(&mut parent, 16), draws_of(&mut twin, 16));
     }
 
     #[test]

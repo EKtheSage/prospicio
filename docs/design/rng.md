@@ -17,12 +17,15 @@ simulation can be replayed from `(seed, stream id)`.
   this step, so a `rand_core` update cannot change it.
 - **Stream:** the stream id is the ChaCha nonce. Each stream holds 2^64
   blocks (2^70 bytes).
+- **Sub-streams:** `substream(k)` returns sub-stream `k` of the stream,
+  which starts at block `k · 2^32` (stream allocation, item 3).
 - **Uniforms:** `next_open01()` returns `(k + 0.5) / 2^53` for the top 53
   bits `k`, so values are strictly inside `(0, 1)` and safe for any quantile
   function.
 - **Tests:**
-  - golden values, reproduced independently with Python's `cryptography`
-    ChaCha20;
+  - golden values of streams and sub-streams, reproduced independently
+    with Python's `cryptography` ChaCha20 by
+    `validation/scripts/stream_rng_golden.py`;
   - the same results from Rayon pools of 1, 4 and 16 threads;
   - the same lognormal draws pinned in Rust, Python and R tests.
 
@@ -42,9 +45,33 @@ implementation can regenerate a stream for audit.
    with a scheme bump.
 3. **Sub-streams** for models that need independent pieces within one
    simulation (for example, per-event severities when the event count is
-   random). Proposed: `StreamRng::substream(k)` sets the block counter to
-   `k · 2^32`. That gives 2^32 sub-streams of 2^32 blocks (256 GiB) each,
-   so adding draws to one piece never shifts another.
+   random). Built (2026-12-10): `StreamRng::substream(k)`, `k` a `u32`,
+   returns a new generator with the same key and stream id whose block
+   counter starts at `k · 2^32` (word `k · 2^36` of `rand_chacha`'s
+   `set_word_pos`). That gives 2^32 sub-streams of 2^32 blocks (256 GiB,
+   2^35 `u64` draws) each, so adding draws to one piece never shifts
+   another. Decisions:
+   - The position is absolute: it does not depend on what the parent has
+     drawn, and the parent does not move, so a model can take its pieces
+     from one simulation's generator in any order.
+   - Sub-stream 0 is the stream's own start: `substream(0)` draws what
+     `StreamRng::new(seed, stream)` draws, so a model that keeps its first
+     piece on sub-stream 0 keeps that piece's draws.
+   - The index is a `u32`, so the limit of 2^32 sub-streams is a type,
+     not a check.
+   - A sub-stream that draws past its 2^32 blocks runs on into the next
+     one. This is documented, not checked (a check would cost a branch on
+     every draw); open question 3 keeps the width under review.
+   - Golden test: `rng::tests::substream_is_pinned`, reproduced
+     independently by `validation/scripts/stream_rng_golden.py` (the
+     `cryptography` package's 16-byte nonce is the 64-bit block counter
+     then the 64-bit stream id, the same layout), which also reproduces
+     `output_is_pinned`.
+
+   No model uses sub-streams yet, so no draw changes and the scheme name
+   stays `chacha20/sim-index/v1`; the next change moves the simulations
+   where a random count comes before other draws onto them, with a
+   stability-log entry.
 4. **Independent model components** (two lines simulated separately) use
    different seeds derived from the user seed with a documented label hash,
    never offsets of stream ids, so their stream ranges cannot collide.
