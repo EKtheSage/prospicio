@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Stream scheme and samplers, two records in a result's provenance
-description: Since 2026-10-08 a seeded result records the sampler versions (gamma = marsaglia-tsang/2026-10) apart from its stream scheme (chacha20/sim-index/v1); join's seed-reuse check compares seed and scheme only, replay also compares samplers, and results saved earlier carry no samplers, so whether their Gamma draws replay cannot be told from the file.
+description: Since 2026-10-08 a seeded result records the sampler versions (gamma = marsaglia-tsang/2026-10, and since 2026-12-10 hawkes_event_set = substreams/2026-12) apart from its stream scheme (chacha20/sim-index/v1); join's seed-reuse check compares seed and scheme only, replay also compares samplers, and results saved earlier carry no samplers, so whether their Gamma draws replay cannot be told from the file.
 tags: [probability, rng, provenance, reproducibility, arrow, gamma]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-10-08T20:00:00-07:00 }
@@ -47,9 +47,11 @@ both:[^code]
 * `stream_scheme`, unchanged.
 * `samplers`: `(family, sampler id)` pairs sorted by family, the build's
   table `provenance::SAMPLERS` as `Provenance::seed` records it, today
-  `[("gamma", "marsaglia-tsang/2026-10")]`. A family not listed draws by
-  its first sampler (inverse transform for a distribution, the documented
-  method for a copula's frailty). The table is every sampler the draws
+  `[("gamma", "marsaglia-tsang/2026-10"), ("hawkes_event_set",
+  "substreams/2026-12")]`. A family not listed draws by its first sampler
+  (inverse transform for a distribution, the documented method for a
+  copula's frailty), and a model not listed in the order it was released
+  with. The table is every sampler the draws
   may have used, not only those they did use: a closure passed to
   `simulate` can draw from anything, and a list that missed a family
   would claim a replay that fails. So a GLM's Gamma noise, drawn by
@@ -72,6 +74,16 @@ event loss table) records none, while one this build simulated
 (`simulate_events`, a risk profile) records the table. Without this,
 two event loss tables on the default seed 0 would have equal records and
 `replays_same_draws` would call them the same draws.
+
+A model's draw order is listed the same way, under the model's name, once
+it changes. The first was `hawkes_event_set` on 2026-12-10, when
+`Hawkes::event_set` moved its losses to a sub-stream of their own
+(`docs/design/rng.md`, stability log). A sub-stream is a range of blocks
+inside the simulation's own stream, so the scheme did not change. Because
+every seeded record lists the whole table, that entry also made
+`replays_same_draws` stop matching records saved by earlier builds for
+every model, not only Hawkes ones; such records still share streams, so
+`join` still refuses them next to a part on the same seed.
 
 `Provenance::shares_streams` compares seed and scheme and is what `join`
 uses; `Provenance::replays_same_draws` also compares the samplers. Parts on
