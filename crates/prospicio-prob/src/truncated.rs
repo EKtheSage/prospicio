@@ -50,8 +50,12 @@ pub struct Truncated {
 
 impl Truncated {
     /// `inner` conditioned on `lower < X <= upper`, for
-    /// `0 <= lower < upper <= ∞`; fails when the window has no probability.
+    /// `0 <= lower < upper <= ∞`; fails when the window has no probability,
+    /// and for an `inner` that can be negative
+    /// ([`Distribution::require_non_negative`]), whose moments on a window
+    /// from zero the layer moments here would not give.
     pub fn new(inner: SeverityDist, lower: f64, upper: f64) -> Result<Self> {
+        inner.require_non_negative("inner")?;
         if !(lower.is_finite() && lower >= 0.0) {
             return Err(Error::InvalidParameter {
                 name: "lower",

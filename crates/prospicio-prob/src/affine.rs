@@ -9,13 +9,29 @@ use crate::dist::{Dist, SeverityDist};
 use crate::distribution::{Distribution, check_probability};
 use crate::severity::Severity;
 
-/// `Y = scale · X + shift` for a severity `X`, `scale > 0` and
-/// `shift >= 0`, so that `Y` is a loss too.
+/// `Y = scale · X + shift` for a severity `X` that is not negative,
+/// `scale > 0` and any finite `shift`.
 ///
 /// Its distribution function is `F((y − shift) / scale)`, and its layer
 /// moments come from the inner severity's: below `shift` the survival is 1,
 /// and above it `S_Y(y) = S_X((y − shift) / scale)`, so a layer of `Y` is a
 /// length plus `scale` times a layer of `X`.
+///
+/// With a negative shift `Y` can be negative (a lognormal or a gamma with
+/// its origin below zero), and its support starts at
+/// [`lower_bound`](Distribution::lower_bound). The mean, the variance, the
+/// raw moments, the distribution function, the quantiles and the draws are
+/// those of `Y` as it is. So are [`lev`](Severity::lev) and
+/// [`stop_loss`](Severity::stop_loss) at any argument, negative or not:
+/// `lev(l) = shift + scale · lev_X((l − shift) / scale)`, which is `l`
+/// below the support, and `lev(l) + stop_loss(l) = mean()`, so the tail
+/// value at risk holds where the quantile is negative. A layer attaches at
+/// zero or above, as for every severity: a negative attachment is read as
+/// zero, the layer from zero pays the positive part of `Y`, and
+/// `layer(l, a) = lev(a + l) − lev(a)` for `a >= 0` (`lev(0)` is then
+/// negative). What needs a loss from zero up refuses such a severity
+/// ([`Distribution::require_non_negative`]): a truncation, policy limits,
+/// another `Affine` over it, and a discretisation onto a grid.
 ///
 /// ```
 /// use prospicio_prob::{Affine, Dist, Distribution, Lognormal, Severity, SeverityDist};
@@ -24,6 +40,12 @@ use crate::severity::Severity;
 /// let y = Affine::new(SeverityDist::try_from(Dist::from(x)).unwrap(), 10.0, 20.0).unwrap();
 /// assert!((y.mean() - (10.0 * x.mean() + 20.0)).abs() < 1e-9);
 /// assert!((y.layer(30.0, 40.0) - 10.0 * x.layer(3.0, 2.0)).abs() < 1e-9);
+///
+/// // A lognormal whose origin is at -100.
+/// let z = Affine::new(SeverityDist::try_from(Dist::from(x)).unwrap(), 1.0, -100.0).unwrap();
+/// assert_eq!(z.lower_bound(), -100.0);
+/// assert_eq!(z.lev(-150.0), -150.0);
+/// assert!((z.lev(-50.0) + z.stop_loss(-50.0) - z.mean()).abs() < 1e-12);
 /// ```
 #[derive(Debug, Clone)]
 pub struct Affine {
@@ -33,8 +55,10 @@ pub struct Affine {
 }
 
 impl Affine {
-    /// `scale · X + shift`, `scale` finite and positive, `shift` finite and
-    /// non-negative.
+    /// `scale · X + shift`, `scale` finite and positive, `shift` finite, of
+    /// either sign. Fails for an `inner` that can be negative itself (an
+    /// `Affine` with a negative shift, a generalised Pareto from a negative
+    /// location): give one `Affine` the whole shift.
     pub fn new(inner: SeverityDist, scale: f64, shift: f64) -> Result<Self> {
         if !(scale.is_finite() && scale > 0.0) {
             return Err(Error::InvalidParameter {
@@ -43,13 +67,15 @@ impl Affine {
                 reason: "must be finite and positive",
             });
         }
-        if !(shift.is_finite() && shift >= 0.0) {
+        if !shift.is_finite() {
             return Err(Error::InvalidParameter {
                 name: "shift",
                 value: shift,
-                reason: "must be finite and non-negative",
+                reason: "must be finite",
             });
         }
+        // The layers below take the survival as 1 below the shift.
+        inner.require_non_negative("inner")?;
         Ok(Self {
             inner,
             scale,
@@ -123,12 +149,28 @@ impl Distribution for Affine {
     fn is_parallel_safe(&self) -> bool {
         self.inner.is_parallel_safe()
     }
+
+    /// The inner severity's, scaled and shifted: negative under a negative
+    /// shift, unless the inner severity starts far enough above zero.
+    fn lower_bound(&self) -> f64 {
+        self.scale * self.inner.lower_bound() + self.shift
+    }
 }
 
 impl Severity for Affine {
+    /// `E[min(Y, limit)]` of the loss as it is. Under a negative shift it
+    /// is `shift + scale · lev_X(t)` with `t = (limit − shift) / scale`,
+    /// and the limit itself where no loss lies below it.
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;
+        }
+        if self.shift < 0.0 {
+            let t = (limit - self.shift) / self.scale;
+            if t <= 0.0 {
+                return limit;
+            }
+            return self.shift + self.scale * self.inner.lev(t);
         }
         if limit <= 0.0 {
             return limit;
@@ -136,9 +178,20 @@ impl Severity for Affine {
         self.layer(limit, 0.0)
     }
 
+    /// `E[(Y − retention)⁺]` of the loss as it is. Under a negative shift
+    /// it is `scale · stop_loss_X(t)` with `t = (retention − shift) / scale`,
+    /// from the inner severity's tail, and `mean − retention` where no loss
+    /// lies below the retention.
     fn stop_loss(&self, retention: f64) -> f64 {
         if retention.is_nan() {
             return f64::NAN;
+        }
+        if self.shift < 0.0 {
+            let t = (retention - self.shift) / self.scale;
+            if t <= 0.0 {
+                return self.mean() - retention;
+            }
+            return self.scale * self.inner.stop_loss(t);
         }
         if retention <= 0.0 {
             return self.mean() - retention;
@@ -146,7 +199,9 @@ impl Severity for Affine {
         self.layer(f64::INFINITY, retention)
     }
 
-    /// `(min(b, shift) − a)⁺ + scale · layer_X((hi − lo) / scale, (lo − shift) / scale)`.
+    /// `(min(b, shift) − a)⁺ + scale · layer_X((hi − lo) / scale, (lo − shift) / scale)`,
+    /// with a negative attachment read as zero: under a negative shift the
+    /// first term is zero and the layer from zero pays the positive part.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;
@@ -379,7 +434,9 @@ mod tests {
         let g = sev(Gamma::new(2.0, 500.0).unwrap());
         assert!(Affine::new(g.clone(), 0.0, 1.0).is_err());
         assert!(Affine::new(g.clone(), f64::INFINITY, 1.0).is_err());
-        assert!(Affine::new(g.clone(), 1.0, -1.0).is_err());
+        // A negative shift is a loss whose origin lies below zero (#1340).
+        assert!(Affine::new(g.clone(), 1.0, -1.0).is_ok());
+        assert!(Affine::new(g.clone(), 1.0, f64::NEG_INFINITY).is_err());
         assert!(Affine::new(g, 1.0, f64::NAN).is_err());
     }
 }

@@ -150,12 +150,17 @@ impl Grid {
     /// ```
     ///
     /// The grid's mean is exactly `LEV((n - 1)h)`.
+    ///
+    /// The grid starts at zero, so a `source` that can be negative is
+    /// refused ([`Distribution::require_non_negative`]), here and in
+    /// [`Grid::rounding`] and [`Grid::lower`].
     pub fn local_moment<D: Severity>(
         source: &D,
         step: f64,
         points: usize,
     ) -> Result<(Self, DiscretizationReport)> {
         check_shape(step, points)?;
+        source.require_non_negative("source")?;
         let lev: Vec<f64> = (0..points).map(|j| source.lev(j as f64 * step)).collect();
         // Above the mean, LEV is close to the mean and its differences
         // cancel; the stop-loss `mean - LEV` is small there and differences
@@ -203,6 +208,7 @@ impl Grid {
         points: usize,
     ) -> Result<(Self, DiscretizationReport)> {
         check_shape(step, points)?;
+        source.require_non_negative("source")?;
         let edges: Vec<f64> = (0..points.saturating_sub(1))
             .map(|j| source.cdf((j as f64 + 0.5) * step))
             .collect();
@@ -218,6 +224,7 @@ impl Grid {
         points: usize,
     ) -> Result<(Self, DiscretizationReport)> {
         check_shape(step, points)?;
+        source.require_non_negative("source")?;
         let edges: Vec<f64> = (1..points).map(|j| source.cdf(j as f64 * step)).collect();
         Self::finish(source, step, cells(&edges), Discretization::Lower)
     }

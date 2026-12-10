@@ -44,13 +44,15 @@ pub struct AttritionalClass {
 
 impl AttritionalClass {
     /// A class named `name` with premium `premium`, finite and positive,
-    /// and loss ratio distributed as `loss_ratio`. The name is the class's
+    /// and loss ratio distributed as `loss_ratio`, which cannot be negative
+    /// ([`Distribution::require_non_negative`]). The name is the class's
     /// label in the simulated losses and must not be empty.
     pub fn new(name: impl Into<String>, premium: f64, loss_ratio: SeverityDist) -> Result<Self> {
         let name = name.into();
         if name.is_empty() {
             return Err(Error::Data("a class needs a name".into()));
         }
+        loss_ratio.require_non_negative("loss_ratio")?;
         if !(premium.is_finite() && premium > 0.0) {
             return Err(Error::InvalidParameter {
                 name: "premium",
@@ -84,7 +86,7 @@ impl AttritionalClass {
     /// loss ratio scaled by the premium, with no shift.
     pub fn loss(&self) -> Affine {
         Affine::new(self.loss_ratio.clone(), self.premium, 0.0)
-            .expect("the premium was checked finite and positive")
+            .expect("the premium and the loss ratio were checked by `new`")
     }
 
     /// The loss ratio as text: its JSON document, or its family's name

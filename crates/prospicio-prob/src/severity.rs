@@ -6,20 +6,32 @@
 
 use crate::distribution::Distribution;
 
-/// A non-negative loss severity with exact limited moments.
+/// A loss severity with exact limited moments.
+///
+/// A loss is not negative, with two exceptions whose support starts below
+/// zero ([`Distribution::lower_bound`]): an [`Affine`](crate::Affine) with
+/// a negative shift and a generalised Pareto from a negative location
+/// ([`Gpd::shifted`](crate::evt::Gpd::shifted)), and a mixture that holds
+/// one. For those too, `lev` and `stop_loss` are of the loss as it is and
+/// the layer methods read a negative attachment as zero, so a layer from
+/// zero pays the positive part of the loss. What needs a loss from zero up
+/// refuses them ([`Distribution::require_non_negative`]).
 ///
 /// The first three methods are related by `lev(d) + stop_loss(d) = mean()`
-/// and `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. Implementations should
+/// and, for an attachment that is not negative,
+/// `layer(l, a) = stop_loss(a) - stop_loss(a + l)`. Implementations should
 /// compute `stop_loss` directly rather than as `mean() - lev(d)`, which
 /// loses all precision for retentions far in the tail.
 pub trait Severity: Distribution {
     /// Limited expected value `E[min(X, limit)]`.
     ///
-    /// `limit <= 0` gives `limit` (the loss is never below 0) and
+    /// A limit at or below the lower end of the support gives the limit
+    /// itself (`limit <= 0` for a loss that is never below 0), and
     /// `limit = +inf` gives the mean.
     fn lev(&self, limit: f64) -> f64;
 
-    /// Expected excess over a retention, `E[max(X - retention, 0)]`.
+    /// Expected excess over a retention, `E[max(X - retention, 0)]`:
+    /// `mean() - retention` at or below the lower end of the support.
     fn stop_loss(&self, retention: f64) -> f64 {
         if retention.is_nan() {
             return f64::NAN;
@@ -28,7 +40,8 @@ pub trait Severity: Distribution {
     }
 
     /// Expected loss to the layer `limit` xs `attachment`,
-    /// `E[min(max(X - attachment, 0), limit)]`.
+    /// `E[min(max(X - attachment, 0), limit)]`. A negative attachment is
+    /// read as zero, in this method and in the other layer methods.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;

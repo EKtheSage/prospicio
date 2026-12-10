@@ -108,6 +108,12 @@ pub(crate) fn shape_statistics(dist: &Dist) -> (f64, f64) {
         }
         // Both statistics are free of location and scale.
         Dist::Affine(d) => shape_statistics(d.inner().dist()),
+        // And so a generalised Pareto from a negative location has those
+        // of the one from zero: the moments below are of a loss from zero
+        // up.
+        Dist::GeneralizedPareto(d) if d.location() < 0.0 => d
+            .shifted(0.0)
+            .map_or((f64::NAN, f64::NAN), |d| shape_statistics(&Dist::from(d))),
         Dist::Grid(d) => discrete(d.points(), d.mean()),
         Dist::SizeOfLoss(d) => discrete(d.points(), d.mean()),
         Dist::Sampled(d) => {
@@ -261,8 +267,15 @@ fn lower_end(severity: &(dyn Severity + Send + Sync), start: f64, mean: f64) -> 
 /// mixture): once for the values and once for the quadrature, which stops
 /// at that error. A statistic in which the whole may exceed [`TOLERANCE`]
 /// is NaN.
+///
+/// A severity that can be negative (a mixture with a component whose
+/// origin lies below zero) has no statistic here: a layer attaches at zero
+/// or above, so its layer moments are those of the positive part.
 fn numerical(severity: &(dyn Severity + Send + Sync), start: f64) -> (f64, f64) {
     let nan = (f64::NAN, f64::NAN);
+    if start < 0.0 {
+        return nan;
+    }
     let noise = QUADRATURE_NOISE + 2.0 * severity.survival_rounding();
     let (mean, variance) = (severity.mean(), severity.variance());
     if !(mean.is_finite() && variance.is_finite() && variance > 0.0) {
@@ -316,7 +329,10 @@ impl Dist {
     /// Burr and the loglogistic when the coefficient of variation is below
     /// about 0.1%, and to a Burr whose `alpha` is above about `1e8`. An
     /// [`Affine`](crate::Affine) has the skewness of the severity it
-    /// scales and shifts. A [`Grid`](crate::Grid), a
+    /// scales and shifts, whatever the sign of the shift, and a generalised
+    /// Pareto from a negative location that of the one from zero; a mixture
+    /// that holds a component which can be negative has none (NaN). A
+    /// [`Grid`](crate::Grid), a
     /// [`SizeOfLoss`](crate::SizeOfLoss) and a [`Sampled`](crate::Sampled)
     /// sum the powers of the distance to the mean over their points.
     ///

@@ -135,7 +135,9 @@ pub enum Wrapper {
     Affine {
         /// The scale, positive.
         scale: f64,
-        /// The shift, not negative.
+        /// The shift, of either sign: a negative one puts the origin of
+        /// the family below zero. No other wrapper stands over a loss that
+        /// can then be negative.
         shift: f64,
     },
     /// `min(X, L)` with the limit `L` drawn by weight
@@ -359,16 +361,23 @@ impl<'a> Candidate<'a> {
             return f64::NAN;
         }
         let (dist, noise) = (self.dist, self.noise);
+        // A negative shift takes the mean towards zero and leaves the
+        // rounding error of the member's own mean as it was.
+        let shifted = negative_shift(dist);
         let v = match statistic {
-            Statistic::Mean => reliable(dist.mean(), noise),
+            Statistic::Mean if noise > 0.0 => reliable(dist.mean(), noise * shifted),
+            Statistic::Mean => dist.mean(),
             Statistic::StdDev | Statistic::Cv => {
                 let sd = dist.std_dev();
                 let cv = sd / dist.mean();
                 // The variance `m2 - m1^2` is `1 / (1 + 2 / cv^2)` of its terms'
                 // sizes; the square root halves the error and the mean adds its
-                // own.
+                // own. Under a negative shift the terms are those of the
+                // loss above the shift, whose coefficient of variation is
+                // the smaller, and the mean's error is the larger.
                 let lost = if noise > 0.0 {
-                    noise * (1.5 + 1.0 / (cv * cv))
+                    let above = cv / shifted;
+                    noise * (0.5 + shifted + 1.0 / (above * above))
                 } else {
                     0.0
                 };
@@ -429,6 +438,23 @@ fn limits_cancellation(dist: &Dist, outer: Option<f64>) -> f64 {
         Dist::Affine(d) => limits_cancellation(d.inner().dist(), None),
         Dist::Truncated(d) => limits_cancellation(d.inner().dist(), None),
         _ => 0.0,
+    }
+}
+
+/// By how much a negative shift magnifies the relative rounding error of
+/// the mean: the mean of the loss above the shift over the mean of `dist`,
+/// for a `dist` whose outermost wrapper is a scale and a negative shift
+/// (a mean of 5 left by a shift of -995 carries 200 times the error of the
+/// 1000 it came from), and exactly 1 for any other. It is also the ratio of
+/// the coefficient of variation of `dist` to that of the loss above the
+/// shift.
+fn negative_shift(dist: &Dist) -> f64 {
+    match dist {
+        Dist::Affine(d) if d.shift() < 0.0 => {
+            let mean = dist.mean();
+            ((mean - d.shift()) / mean).abs()
+        }
+        _ => 1.0,
     }
 }
 

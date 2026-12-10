@@ -44,7 +44,11 @@ impl PolicyLimits {
     /// `base` capped at `limits[j]` with weight `weights[j]`: limits
     /// positive (infinity for no limit), weights non-negative with a
     /// positive sum, normalized to 1 (counts of policies or of losses do).
+    /// Fails for a `base` that can be negative
+    /// ([`Distribution::require_non_negative`]): the limited moments are
+    /// taken from zero.
     pub fn new(base: SeverityDist, limits: Vec<f64>, weights: Vec<f64>) -> Result<Self> {
+        base.require_non_negative("base")?;
         if limits.is_empty() || limits.len() != weights.len() {
             return Err(Error::InvalidParameter {
                 name: "weights",
@@ -179,6 +183,11 @@ impl Distribution for PolicyLimits {
 
     fn is_parallel_safe(&self) -> bool {
         self.base.is_parallel_safe()
+    }
+
+    /// The base severity's, as `quantile(0)` gives.
+    fn lower_bound(&self) -> f64 {
+        self.base.lower_bound()
     }
 }
 

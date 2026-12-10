@@ -422,27 +422,42 @@ impl Severity for Gpd {
         Some(u.powi(4) + 4.0 * u.powi(3) * m1 + 6.0 * u * u * m2 + 4.0 * u * m3 + m4)
     }
 
+    /// `E[min(X, limit)]` of the loss as it is: from a negative location
+    /// `u` it is `u + ∫_u^limit S(x) dx`, and the limit itself below `u`
+    /// (as [`crate::Affine`] under a negative shift).
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;
         }
-        if limit <= 0.0 {
+        let floor = self.location.min(0.0);
+        if limit <= floor {
             return limit;
+        }
+        if floor < 0.0 {
+            return floor + self.excess_moments(floor, limit).0;
         }
         self.layer(limit, 0.0)
     }
 
+    /// `E[(X − retention)⁺]` of the loss as it is: `mean − retention` where
+    /// no loss lies below the retention, which from a negative location is
+    /// below the location and not below zero.
     fn stop_loss(&self, retention: f64) -> f64 {
         if retention.is_nan() {
             return f64::NAN;
         }
-        if retention <= 0.0 {
+        if retention <= self.location.min(0.0) {
             return self.mean() - retention;
+        }
+        if retention <= 0.0 {
+            return self.excess_moments(retention, f64::INFINITY).0;
         }
         self.layer(f64::INFINITY, retention)
     }
 
-    /// `∫_a^b S(x) dx`: the part below the location pays in full.
+    /// `∫_a^b S(x) dx`: the part below the location pays in full. A
+    /// negative attachment is read as zero, so from a negative location the
+    /// layer from zero pays the positive part of the loss.
     fn layer(&self, limit: f64, attachment: f64) -> f64 {
         if limit.is_nan() || attachment.is_nan() {
             return f64::NAN;

@@ -502,8 +502,9 @@ conversion reports the error it introduces.
   `1e-10` on TVaR and skewness). Python `Discrete`, R
   `discrete_distribution()`.
 - `prospicio_prob::Affine`, a severity scaled and shifted, `Y = scale · X
-  + shift` with `scale > 0` and `shift ≥ 0` (#318; `aggregate`'s
-  `10 * lognorm 1 + 20`). A `Dist` variant held in an `Arc`, like
+  + shift` with `scale > 0` and a finite shift of either sign (#318;
+  `aggregate`'s `10 * lognorm 1 + 20`; a negative shift since #1340,
+  "Decisions for `Severity`" below). A `Dist` variant held in an `Arc`, like
   `Truncated`, and saved as JSON with its inner severity. Below the shift
   `S_Y = 1`; above it `S_Y(y) = S_X((y − shift) / scale)`, so a layer is a
   length plus `scale` times a layer of `X`, and the layer's second moment
@@ -522,7 +523,7 @@ conversion reports the error it introduces.
 - `prospicio_prob::Normal`, on the whole real line (asset and log-return
   models), and `prospicio_prob::Ogive`, the piecewise linear distribution
   function of grouped data (#366). The normal is a `Distribution` but not a
-  `Severity`, whose losses are non-negative; it has a closed-form `tvar`
+  `Severity`, whose losses start at a finite lower end; it has a closed-form `tvar`
   (`μ + σ φ(z_p) / (1 − p)`, by the Mills ratio above the median) and a
   `pdf`. The ogive requires non-negative boundaries, so it is a `Severity`:
   its survival function is linear on each band, which makes the trapezoid
@@ -611,8 +612,85 @@ conversion reports the error it introduces.
   that difference cancels (Lognormal(0, 1) at d = 1135 keeps ~6 digits
   against ~14 for the direct form). `layer(l, a)` defaults to
   `stop_loss(a) - stop_loss(a + l)` for the same reason.
-- `lev(d)` for `d <= 0` is `d`, and `lev(inf)` is the mean: severities are
-  non-negative.
+- `lev(d)` for `d` at or below the lower end of the support is `d`, and
+  `lev(inf)` is the mean. The lower end is zero or above for every family,
+  so `lev(d) = d` for `d <= 0` there.
+- **A severity may start below zero in two ways only (#1340, decided
+  2026-12-09):** an `Affine` with a negative shift over a severity that is
+  not negative (a lognormal or a gamma with three parameters, whose
+  skewness at a given coefficient of variation is lower than the
+  two-parameter family's), and the generalised Pareto from a negative
+  location, which `Gpd::shifted` already took; a `Mixture` may hold either.
+  Of the three options of the issue this is the first: the shift is
+  allowed, and it is refused only where a method needs a loss that is not
+  negative. `Distribution::lower_bound()` gives the lower end of the
+  support (`quantile(0)`, which the quadratures already read as that; zero
+  for a `Custom` severity, without a call to its functions), and
+  `Distribution::require_non_negative(name)` is the one check of everything
+  that needs a loss from zero up. Its error names the argument and gives
+  the lower end: "invalid parameter severity = -100: needs a loss that is
+  not negative, and this distribution starts at the value given". Both are
+  provided methods of the trait, since the functions that check are generic
+  over `Severity` or `Distribution` and not over `SeverityDist`.
+  - **Of the loss as it is:** the mean, the variance, the raw third and
+    fourth moments, the distribution function, the quantile, the draws, and
+    `lev` and `stop_loss` at any argument:
+    `lev(l) = shift + scale · lev_X((l − shift) / scale)`, which is `l` at
+    or below the lower end, and `stop_loss(r) = scale · stop_loss_X((r −
+    shift) / scale)` from the inner tail, so `lev(l) + stop_loss(l)` is the
+    mean at any `l` and the default `tvar` holds where the quantile is
+    negative. The skewness and the excess kurtosis of an `Affine` are its
+    inner severity's, and those of a generalised Pareto from a negative
+    location are those of the same law from zero.
+  - **A layer attaches at zero or above.** Every family reads a negative
+    attachment as zero (`layer(inf, -1)` of a Tweedie is its mean, pinned
+    in `validation/tests/distributions_tweedie_layer_boundaries.rs`), and
+    the generalised Pareto from a negative location already paid, in its
+    layer from zero, the positive part of the loss (the same file). An
+    `Affine` with a negative shift follows that convention and makes no
+    second one: `layer`, `layer_second_moment`, `layer_third_moment` and
+    `layer_variance` at an attachment `a >= 0` are exact
+    (`layer(l, a) = lev(a + l) − lev(a)`, with `lev(0)` negative), and at
+    `a < 0` they are the layer from zero. The relation
+    `layer(l, a) = stop_loss(a) − stop_loss(a + l)` therefore holds for
+    `a >= 0`. The alternative, a layer from any attachment down to the
+    lower end, was not taken: it changes what every family returns for a
+    negative attachment or makes the rule depend on the sign of the lower
+    end, a mixture of components with different lower ends would need new
+    formulas for its second and third layer moments, and the default
+    `layer_third_moment` would change. At a shift that is not negative
+    nothing changed: the values of `10 L + 20` and `0.5 G + 800` are those
+    of the commit before, bit for bit where they were compared.
+  - **The precedent was brought to the same rule.** The generalised
+    Pareto from a negative location had `lev(l) = ∫_0^l S`, the limited
+    value of the positive part, beside `stop_loss(r) = mean − r` for
+    `r <= 0`, so `lev + stop_loss` was not the mean (a unit exponential
+    from -1: `lev(1) + stop_loss(1) = e⁻¹`, and the mean is 0). Its `lev`
+    and `stop_loss` are now of the loss as it is; its layers are unchanged.
+  - **Refused, with the error above:** `Truncated::new` and
+    `PolicyLimits::new` over a base that can be negative (their moments
+    are layer moments from zero); `Affine::new` over an inner severity that
+    can be negative (its layers take the inner survival as 1 below the
+    shift; one `Affine` takes the whole shift), which also refuses an
+    `Affine` over a generalised Pareto from a negative location, built
+    before with wrong layers; `Grid::local_moment`, `Grid::rounding` and
+    `Grid::lower` (the grid starts at zero, and the mass below it went to
+    its first point without a word), through which Panjer's recursion, the
+    FFT and the ruin functions take their severity; `tail_moments` at a
+    negative threshold; and the entry points of `prospicio-aggregate` and
+    `prospicio-pricing` that read a loss from zero (`aggregate.md`; the
+    list is `knowledge/findings/negative-severity-entry-points.md`). A
+    negative shift that leaves the support at or above zero (a Pareto from
+    150 less 100) is an ordinary loss and is refused nowhere.
+  - **NaN, not a wrong number:** the skewness and the excess kurtosis of a
+    mixture that holds a component which can be negative, since the route
+    by the moments above the lower end reads layer moments from there.
+  - **Out of scope:** estimating the shift (`fit_targets_wrapped` takes a
+    fixed negative shift, below), a layer from a negative attachment, and a
+    truncation, policy limits or a grid of a loss that can be negative.
+    The raw third and fourth moments of an `Affine` sum terms of both signs
+    under a negative shift and lose digits when the shift is large against
+    the standard deviation; the shape statistics do not read them.
 
 ### Decisions for `Sampled`
 
@@ -761,7 +839,9 @@ statistics use too.
   moved to `shape` unchanged, and `TargetFit::statistic` and
   `Dist::skewness` agree bit for bit, NaN included. An `Affine` returns
   the statistics of the severity it scales and shifts, which are free of
-  location and scale, so it is exact at any shift. A `Grid`, a
+  location and scale, so it is exact at any shift, negative ones included
+  (#1340); a generalised Pareto from a negative location returns those of
+  the same law from zero. A `Grid`, a
   `SizeOfLoss` and a `Sampled` sum the powers of the distance to the mean
   over their points. Every other severity goes by the first four moments
   of `Y = X - a`, with `a` the lower end of the support: `quantile(0)`
@@ -1107,10 +1187,19 @@ with no wrappers and returns what it did, bit for bit. Decided:
   caller gives the window, the limits and their weights, the scale and
   the shift. Estimating a wrapper's own term is not part of this: a
   truncation point is not identified by moments alone (the statistics of
-  the loss in a window say little about where the window ends), and a
-  fitted shift first needs the meaning of a negative shift settled, which
-  is #1340. The count rule and the scale rule are unchanged and count the
-  family's parameters.
+  the loss in a window say little about where the window ends). A fixed
+  shift may be negative since #1340 (`Wrapper::Affine { scale, shift }`
+  builds through `Affine::new`): the family then stands on an origin below
+  zero, and no other wrapper may follow it unless the support stays at or
+  above zero, by the constructors' own refusals. Estimating the shift
+  stays out of scope: with the shift free, a mean, a standard deviation
+  and a skewness fix a three-parameter lognormal or gamma, which is a
+  fit of its own with its own starts. The count rule and the scale rule
+  are unchanged and count the family's parameters. Under a negative shift
+  the rounding bound of a member's mean is taken at the mean above the
+  shift (a mean of 5 left by a shift of -995 carries 200 times the
+  relative error), and the cancellation of its variance at the
+  coefficient of variation above the shift, which is the smaller.
 - **Validation before any fitting.** Each wrapper is built by its own
   constructor, so its rules are `Truncated::new`'s, `Affine::new`'s and
   `PolicyLimits::new`'s. Since a constructor needs a severity, the

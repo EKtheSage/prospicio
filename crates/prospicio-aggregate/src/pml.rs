@@ -143,7 +143,8 @@ impl OccurrenceView {
 /// the gross survival at the largest gross loss whose view is at most `y`.
 /// The program's ceded and net functions of an occurrence are
 /// non-decreasing (shares at most 1, layers in a stage not overlapping), so
-/// that loss is found by bisection.
+/// that loss is found by bisection from zero up: a severity that can be
+/// negative is refused ([`Distribution::require_non_negative`]).
 pub fn program_occurrence_exceedance<N, X>(
     frequency: &N,
     severity: &X,
@@ -155,6 +156,7 @@ where
     N: Counting + ?Sized,
     X: Distribution + ?Sized,
 {
+    severity.require_non_negative("severity")?;
     let x = largest_at_most(severity, tower, view, y)?;
     Ok(1.0 - frequency.pgf(severity.cdf(x)))
 }
@@ -221,6 +223,8 @@ where
     if view == OccurrenceView::Gross {
         return Ok(gross);
     }
+    // The program's functions of an occurrence are read from zero up.
+    severity.require_non_negative("severity")?;
     let loss = view.of(tower, gross.loss)?;
     let right = largest_at_most(severity, tower, view, loss)?.max(gross.loss);
     let severity_survival = if right.is_infinite() {
