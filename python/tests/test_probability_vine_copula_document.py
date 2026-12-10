@@ -79,10 +79,14 @@ def test_a_bad_vine_document_is_a_value_error():
     for change in (
         {"trunc_level": 3},
         {"matrix": [[2, 2], [1, 0]]},
-        {"pairs": [[{"family": "gaussian", "parameter": 0.4, "rotation": 90}]]},
         {"family": "vine"},
     ):
         with pytest.raises(ValueError):
             copula_from_json(json.dumps({**good, **change}))
+    # A rotation of 90 on a Gaussian pair.
+    rotated = json.loads(json.dumps(good))
+    rotated["pairs"][0][3]["rotation"] = 90
+    with pytest.raises(ValueError, match="rotation"):
+        copula_from_json(json.dumps(rotated))
     with pytest.raises(ValueError, match="trunc_level"):
         copula_from_json(json.dumps({**good, "trunc_level": 1}))

@@ -123,10 +123,10 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   present, whatever it holds; any other key a family does not use is
   ignored. A reader does not know the family in advance, so
   the module adds `AnyCopula`, a `#[non_exhaustive]` enum over the four
-  types with `From` for each, the `Copula` trait by dispatch, `to_json` and
-  `from_json`; each type also has its own `to_json`, which returns a
-  `Result` for the enum and the nested type (the depth) and a `String` for
-  the other three. Every object is
+  types (six with the vines, below) with `From` for each, the `Copula`
+  trait by dispatch, `to_json` and `from_json`; each type also has its own
+  `to_json`, which returns a `Result` for the enum and the nested type (the
+  depth) and a `String` for the others. Every object is
   rebuilt through its validated constructor. Python `to_json()` on each
   class and `risk.copula_from_json(text)`, which returns the class of the
   document's family. R `copula_to_json(copula)` and
