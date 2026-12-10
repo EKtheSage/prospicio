@@ -19,8 +19,12 @@
   and the family `kappa` of the saved distribution document, at format
   version 1. Where its lower end is finite and neither shape is above 1 it
   is a severity, with limited expected values and layers by quadrature of
-  the survival function, under the rule for a severity that can be
-  negative when that end is below zero; where its support has no lower
+  its distribution function below the median and of its survival function
+  above it, under the rule for a severity that can be
+  negative when that end is below zero; these return NaN where an
+  argument divided by the scale leaves the floats' range, and for a limit
+  at which a heavy tail (`j k < -0.9` for the moment of order `j`) has
+  underflowed; where its support has no lower
   end (`h <= 0` with `k >= 0`) or a shape is above 1 it is a distribution
   and not a severity, and is refused by name where a severity is asked
   for. Python `distributions.Kappa(xi, alpha, k, h)`, R

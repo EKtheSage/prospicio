@@ -328,10 +328,11 @@ conversion reports the error it introduces.
     for shapes that are zero or between `1e-300` and 50 in size, a scale
     from `1e-300` to `1e300` and a location up to `1e300` in size, against
     mpmath at 80 to 1580 digits
-    (`validation/reference/kappa_mpmath.csv`, 7,824 rows: every pairing of
+    (`validation/reference/kappa_mpmath.csv`, 7,877 rows: every pairing of
     shapes of zero, `1e-300`, `1e-12`, `1e-4`, 0.2 or 0.3 and 50 in size
     and of both signs, the ends of the scale and of the location on four
-    pairs, and the moments at the shapes where their routes change). The
+    pairs, the moments at the shapes where their routes change, and points
+    near the lower end of a positive `h` under a large `k`). The
     constructor takes any finite parameters, as the item decided, and
     outside that range every function returns NaN (`Kappa::is_covered`
     tells): no test shows the accuracy there, and some of the forms above
@@ -342,7 +343,18 @@ conversion reports the error it introduces.
     side) agree to `1e-13` beside what the rounding of their argument moves
     them by, each row carrying that allowance; a value far in a tail, the
     exponential of a large number, is right to that many units in the last
-    place.
+    place. Near the lower end of a positive `h` the distribution function
+    is `(1 - e^l)^(1/h)` with `l = ln h + ln w`, and the two logarithms
+    cancel: their own rounding, `2^-51 (|ln h| + |ln w|)` at most, moves
+    `ln F` by that times `e^l / ((1 - e^l) h)`, about
+    `2^-51 |ln h| / (h |l|)`, whatever the rounding of the argument does
+    (under a large `k` it does little). No form in doubles avoids it, since
+    the value is as ill conditioned in `h` there as in `x`. A comparison on
+    random parameters found it (`8.6e-5` of a value of `1e-300` at
+    `k = 50`, `h = 0.033`, where the allowance for the argument alone was
+    `4.7e-5`); the rows carry it where `l` is above `-ln 2`, and the last
+    53 of them lie where it is the larger part, kept up to an allowance of
+    `1e-2` of the value (`1e-3` at most).
   - **Moments, by three routes.** With `y = (1 - F^h)/h` for a uniform
     `F`, `1 - k Z = y^k`, and `G(s) = ln E[y^s]` is Hosking's
     `-(1 + s) ln h + ln Γ(1 + s) + ln Γ(1/h) - ln Γ(1 + s + 1/h)` for
@@ -420,15 +432,69 @@ conversion reports the error it introduces.
     and has each refused over one from -3.94). The limited expected value,
     the expected excess and the layer moments are quadratures
     (`severity::survival_moment`), which the item chose over the closed
-    forms in incomplete beta functions. Three things were needed for them
+    forms in incomplete beta functions. Four things were needed for them
     to hold across the covered range, each found by a test at its ends.
     They integrate the standard distribution (location 0, scale 1) and
     scale the result, since the shared quadrature's absolute floors are
-    wrong for a scale of `1e-300` (`1e-8` off). The limited value is
-    `limit - ∫ F`, with `F` integrated down from the limit as the survival
-    function of the mirrored distribution, and not `lower + ∫ S`: the
-    lower end can lie far below the losses (`-3e90` at `h = 1e-300` with
-    `k = 0.3`, `-1e12` at `k = -1e-12`), where that sum cancelled to zero.
+    wrong for a scale of `1e-300` (`1e-8` off).
+    Every quadrature starts or ends at the median `m` of the standard
+    distribution: below it the distribution function is integrated down
+    from a point, as the survival function of the distribution seen from
+    above (a private `View`), and above it the survival function up from a
+    point, so each starts where its integrand is largest and falls from
+    there, which is what the panels of the shared quadrature are laid out
+    for. Up to the median the limited value is `limit - ∫ F`, and not
+    `lower + ∫ S`: the lower end can lie far below the losses (`-3e90` at
+    `h = 1e-300` with `k = 0.3`, `-1e12` at `k = -1e-12`), where that sum
+    cancelled to zero. Above the median it is the limited value at the
+    median and `∫_m^limit S`, without the mean, so that a limit has its
+    value where there is none (`k <= -1`). From a point `a` below the
+    median the expected excess and the layer moments take the part of the
+    1 in `S = 1 - F` in closed form, `D^j` over the distance `D` to the
+    top `t` of that part, the part of `F` as
+    `Σ_i (-1)^(i-1) C(j, i) D^(j-i) M_i` with
+    `M_i = i ∫_0^D v^(i-1) F(t - v) dv` (the binomial expansion of
+    `(D - v)^(j-1)`), and the part above the median as
+    `Σ_i C(j, i) D^(j-i) U_i` with `U_i = i ∫ s^(i-1) S(m + s) ds`. In one
+    piece from the limit or from the retention, an integrand that is flat
+    for thousands of scales and falls within a few was wrong by a fraction
+    of a scale, the lane's open item `[survival-moment-sharp-fall]`: the
+    exponential member's limited value at 5000 was 0.5, at `1e100` zero
+    and at the largest float NaN, where it is 1; the mean of policy limits
+    with one limit at `1e8` over a kappa with a mean of 1365 was 1109; the
+    expected excess over 1000 of a loss around 10,000 was 0.21 low.
+    The quadrature forms `v^(i-1)` times the integrand in a unit that is
+    the largest power of two at most the extent and at most 1, and the
+    result is multiplied by `alpha` times the unit `i` times in turn. In
+    the unit of the scale a narrow layer's power underflowed (the second
+    moment of the layer 1 xs 0 came out infinite under a scale of `1e160`
+    and NaN under `1e200`, where it is 1), with the extent as the unit a
+    wide layer's whole integral would, and a power of the scale leaves the
+    floats' range where the moment does not (`1.1e-5` off under `1e-160`).
+    And the quadrature is handed the distance over which its integrand
+    halves from the start, in the place of the mean excess that its other
+    callers give it. Without one it takes the width of its first panel
+    from quantiles that it asks for at `1 - S / 2` and below, which is 1
+    in floats where `S` is below `2^-53`, and then starts on a panel as
+    wide as the layer (a layer of `1e120` scales from `1e10` under
+    `k = -0.5` came out as `5e-105` for `4e-10`).
+    Where nothing shows a value the methods return NaN: where
+    `(x - xi) / alpha` is not finite for a finite limit, retention or
+    attachment, or `limit / alpha` is not a normal number (a limit of
+    `1e10` under a scale of `1e-300` was read as no limit, and gave an
+    infinite limited value for one of `4.9e-197`); where a limit or the
+    top of a layer lies where the survival function is below the smallest
+    normal number and the tail is heavy for the order of the moment
+    (`j k < -0.9`: the quadrature stops where `S` is zero in floats, and
+    what lies beyond is not small, about `1e308^(-j k - 1) / (1 + j k)` of
+    a moment that exists, `2e-30` at `j k = -0.9` and 0.08 at
+    `j k = -0.99`, and most of one that does not: the second moment of the
+    layer `1e200` xs 0 under `k = -0.6` was `9.2e65` for `6.5e67`); where a limit lies more than `1e290` scales above the
+    median under a tail that has not underflowed there (the shared
+    quadrature's first panel is no shorter than `1e-300` of a finite
+    extent); and where the moment of a layer with a limit, or the power
+    `j` of the distance from an attachment up to the median, leaves the
+    floats' range.
     And a shape above 1 is no severity: with `k > 1` the survival function
     ends at the upper end in the power `1/k`, and with `h > 1` the
     distribution function starts at the lower end in the power `1/h`, a
@@ -440,13 +506,33 @@ conversion reports the error it introduces.
     `1.8e-6` off at `k = 5` and `5.5e-7` off at `k = 50`. With both shapes
     at most 1, the limited value and the
     expected excess sum to the mean to `1e-10` of the two integrals
-    (`1.1e-12` at worst) at every shape of zero and of `1e-300` to 1 in
-    size, from the `1e-6` quantile to that of `1 - 1e-9`; they scale
-    exactly by a power of two; and at `h = 1` they and three layer moments
+    (`1e-15` at worst) at every shape of zero and of `1e-300` to 1 in
+    size, from the `1e-6` quantile to that of `1 - 1e-9`, and to `1e-11`
+    of the larger of the mean and one scale (`2.2e-15` at worst) from 10
+    to `1e15` scales above the median; they scale
+    exactly by a power of two; at `h = 1` the limited value agrees with
+    the closed form to `1e-12` at limits of 1000 to `1e15` scales for `k`
+    from -1.5 to 0, and they and three layer moments
     agree with the generalised Pareto's closed forms to `1e-7` (`3.2e-9` at
     worst, a layer at the top of the uniform distribution), for `k` from
-    -0.7 to 1; and under a location of `1e300` in size and a scale of
-    `1e300` they are those of the standard distribution moved and scaled. The raw third and fourth moments come from the mean, the
+    -0.7 to 1, from the `1e-6` quantile to that of `1 - 1e-9`; from a
+    point at which `F` is zero in floats, 38 to a million scales below the
+    losses, the expected excess and the unlimited layer moments are the
+    moments about that point to `1e-13` (six pairs of shapes); a layer's
+    three moments agree to `1e-11` (`3.8e-15` at worst) with those of the
+    unlimited layers from its two ends, below the median, across it and
+    above it (five pairs of shapes); under scales of `1e-300` to `1e300`
+    against limits of `1e-200` to `1e200` and attachments of 0 to `1e10`
+    that are not tied to the scale (the exponential and `k = -0.5` at
+    `h = 1`, against closed forms written in the test) each of 1,804
+    values is right to `1e-9` (888 of them, `8.9e-14` at worst), NaN as
+    stated above (458), or beyond the floats' range with its truth;
+    and under a location of `1e300` in size and a scale of
+    `1e300` they are those of the standard distribution moved and scaled.
+    What integrates a kappa's survival function through the shared
+    quadrature itself (`severity::limited_fourth` for the fourth moment of
+    policy limits over one, the moments of a truncation of one) is as
+    before, and is not covered by these tests. The raw third and fourth moments come from the mean, the
     standard deviation and the shape statistics, and are infinite where
     the upper tail is too heavy.
     With `h <= 0` and `k >= 0` the support has no lower end (the Gumbel,
@@ -463,8 +549,12 @@ conversion reports the error it introduces.
     because the trait is implemented for the type, return NaN. The
     moments, the distribution function, the quantile, the draws and the
     shape statistics are those of any kappa. `Kappa::is_severity()` is the
-    one predicate, so a change of the rule for negative severities
-    changes one line.
+    one predicate for which kappa is a severity. The rule that a layer
+    attaches at zero or above is in two more places, `Kappa::layer_moment`
+    (the larger of the attachment and zero) and the condition of
+    `layer_third_moment`'s shortcut to the raw moment (a lower end at or
+    above zero), so a change of the rule for negative severities changes
+    those three.
   - **The document.** Family `kappa` with the keys `xi`, `alpha`, `k` and
     `h`, at format version 1 under the rule below (a new family is a new
     `family` string), with the frozen file
@@ -486,8 +576,14 @@ conversion reports the error it introduces.
     written in incomplete beta functions. A lower end
     that Mielke's mapping puts at zero is a rounded number and can come
     out a unit in the last place below it, which the guards for a loss
-    from zero up then refuse: a constructor from Mielke's parameters that
-    pins the end is not built. All three are in the lane's Next list.
+    from zero up then refuse: of 10,000 parameter sets drawn with `a` and
+    `theta` from 0.2 to 5.2 and `b` from 0.5 to 1000, the end is zero for
+    7,910, above it for 1,041 and below it for 1,049, so about one of
+    Mielke's distributions in ten is refused by a truncation, policy
+    limits or a grid (a unit test counts them). A constructor from
+    Mielke's parameters that pins the end is not built: the pin would be
+    a fifth field of the saved document. All three are in the lane's Next
+    list.
   - **Bindings and tests.** Python `distributions.Kappa(xi, alpha, k, h)`
     with the properties `lower_bound` and `upper_bound`, R
     `kappa_distribution(xi, alpha, k, h)` with `@lower_bound` and
@@ -1297,9 +1393,10 @@ Done: `prospicio_prob::Dist` with the twenty-three severity variants
 `PolicyLimits` and `Mixture` each in an `Arc`) and `Sampled`. It implements `Distribution` by `match` (no
 vtable), names its `family()`, and `as_severity()` gives the `Severity`
 of every variant but `Sampled`, which has no exact layer moments (the
-compile-time absence above becomes a `None` at the boundary), and but a
-`Kappa` whose support has no lower end, which is a distribution on the
-whole line (#1338). `From` each
+compile-time absence above becomes a `None` at the boundary), and of a
+`Kappa` only where it is a severity: not of one whose support has no lower
+end, which is a distribution on the whole line, nor of one with a shape
+above 1 or with parameters outside the covered range (#1338). `From` each
 family. `SeverityDist` is a `Dist` known to be a severity, so it is a
 `Severity` by `match` too (`TryFrom<Dist>` hands a `Sampled`, or such a
 `Kappa`, back). The

@@ -52,6 +52,12 @@ The tests cover shapes that are zero or between \code{1e-300} and 50 in size,
 a scale between \code{1e-300} and \code{1e300} and a location up to \code{1e300} in
 size; outside that range every function returns \code{NaN}. The mean is
 \code{-Inf} where the lower tail is too heavy (\code{h < 0} and \code{k >= -1 / h}).
+\code{lev()}, \code{stop_loss()} and the layer functions also return \code{NaN} where
+nothing shows their value: where a limit, a retention or an attachment
+less \code{xi}, divided by \code{alpha}, leaves the floats' range (a limit of
+\code{1e10} under a scale of \code{1e-300}), and for a limit at which the survival
+function has underflowed under a tail too heavy for the moment
+(\code{j * k < -0.9} for the moment of order \code{j}).
 }
 \examples{
 # h = 1 and k = 0: the exponential distribution from 2 with mean 3.

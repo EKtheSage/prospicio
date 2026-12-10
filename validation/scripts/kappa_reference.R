@@ -178,7 +178,7 @@ kap_lmom_quad <- function(para) {
 }
 
 ## ---------------------------------------------------------------- parameter sets
-## A-F are the six requested sets; G-I complete the nine sign cases of (k, h).
+## A-F are the core sets; G-I complete the nine sign cases of (k, h).
 sets <- list(
   A = list(para = c(  0, 1.0, -0.2, -1.0), x = c(-1.0, 0.5,  4.0), note = "core; h<0,k<0 (generalised logistic)"),
   B = list(para = c( 10, 2.0,  0.3, -0.5), x = c( 5.0, 11.0, 15.0), note = "core; h<0,k>0"),

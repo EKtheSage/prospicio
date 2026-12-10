@@ -91,9 +91,11 @@ severity is named. What was judged by reading the code alone is in
 * **A kappa distribution (#1338):** `prospicio_prob::Kappa` with a finite
   lower end below zero (location -2, scale 3, `k = -0.2`, `h = 0.5`, from
   -3.94) is refused by `Truncated::new`, `PolicyLimits::new`,
-  `Affine::new` and `Grid::rounding` with the same error, and one from 732
+  `Affine::new` and `Grid::rounding` with the same error, each under the
+  name of its own argument, and one from 732
   is taken by all four; its `lev` and `stop_loss` are of the loss as it is
-  and sum to the mean, and its layers read a negative attachment as zero
+  and sum to the mean from the 1% quantile to the 99.9% quantile, and its
+  layers read a negative attachment as zero
   (the unit tests of `crates/prospicio-prob/src/kappa.rs`, and
   `validation/tests/probability_kappa.rs` for a mixture that holds one).
   A kappa distribution without a lower end (`h <= 0` with `k >= 0`), or

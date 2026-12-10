@@ -821,6 +821,12 @@ kumaraswamy_distribution <- S7::new_class(
 #' a scale between `1e-300` and `1e300` and a location up to `1e300` in
 #' size; outside that range every function returns `NaN`. The mean is
 #' `-Inf` where the lower tail is too heavy (`h < 0` and `k >= -1 / h`).
+#' `lev()`, `stop_loss()` and the layer functions also return `NaN` where
+#' nothing shows their value: where a limit, a retention or an attachment
+#' less `xi`, divided by `alpha`, leaves the floats' range (a limit of
+#' `1e10` under a scale of `1e-300`), and for a limit at which the survival
+#' function has underflowed under a tail too heavy for the moment
+#' (`j * k < -0.9` for the moment of order `j`).
 #'
 #' @param xi Location, finite.
 #' @param alpha Scale, finite and positive.

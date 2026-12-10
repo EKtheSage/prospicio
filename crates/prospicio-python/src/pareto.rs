@@ -1286,6 +1286,13 @@ severity_class!(PyKumaraswamy {
 /// a scale between 1e-300 and 1e300 and a location up to 1e300 in size.
 /// Outside that range every method returns ``nan``.
 ///
+/// ``lev``, ``stop_loss`` and the layer methods also return ``nan`` where
+/// nothing shows their value: where a limit, a retention or an attachment
+/// less ``xi``, divided by ``alpha``, leaves the floats' range (a limit of
+/// 1e10 under a scale of 1e-300), and for a limit at which the survival
+/// function has underflowed under a tail too heavy for the moment
+/// (``j * k < -0.9`` for the moment of order ``j``).
+///
 /// The mean is ``-inf`` where the lower tail is too heavy (``h < 0`` and
 /// ``k >= -1 / h``), and ``skewness`` and ``excess_kurtosis`` are ``nan``
 /// where the third or the fourth moment does not exist.
