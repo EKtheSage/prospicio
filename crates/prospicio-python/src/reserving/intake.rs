@@ -75,11 +75,14 @@ pub(crate) fn findings_table<'py>(
     )?;
     match pandas(py)? {
         Some(pd) => {
-            let frame = pd.call_method1("DataFrame", (out,))?;
             // Ages stay whole numbers, a missing one `<NA>`, not a float nan.
-            let age = frame.get_item("age")?.call_method1("astype", ("Int64",))?;
-            frame.set_item("age", age)?;
-            Ok(frame)
+            // The column is typed before the frame is built: setting it on the
+            // frame afterwards warns under pandas 3 (copy on write).
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("dtype", "Int64")?;
+            let age = pd.call_method("array", (out.get_item("age")?,), Some(&kwargs))?;
+            out.set_item("age", age)?;
+            pd.call_method1("DataFrame", (out,))
         }
         None => Ok(out.into_any()),
     }
