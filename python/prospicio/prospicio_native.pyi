@@ -11760,6 +11760,33 @@ class CompletedTriangle:
         Development ages in months, youngest first: the fit's ages and,
         with ``has_tail_age``, one more for the tail.
         """
+    def diagonal_outcome(self, /, closing: CompletedTriangle) -> DiagonalOutcome:
+        """
+        The outcome of the diagonals observed between this completed
+        triangle (the opening fit's) and ``closing``, the completed triangle
+        of a fit of the same measure on the triangle valued later
+        (``docs/design/reserving-v02.md``, decision 40): per origin the
+        expected and actual increments, actual less expected, the opening
+        and closing ultimates and the claims development result.
+        
+        Parameters
+        ----------
+        closing : CompletedTriangle
+            The closing fit's completed triangle. Origins are matched by
+            period and cells by age.
+        
+        Returns
+        -------
+        DiagonalOutcome
+        
+        Raises
+        ------
+        ValueError
+            The two columns differ, an opening origin is missing from the
+            closing triangle or observed there at an earlier age, the closing
+            triangle is not valued after the opening one, or a closing age
+            falls between two ages of the opening triangle.
+        """
     @property
     def has_tail_age(self, /) -> bool:
         """
@@ -13973,6 +14000,143 @@ class DevelopmentPatterns:
         """
         The label of each segment, a tuple of strings (empty for a fit of
         one segment).
+        """
+
+@final
+class DiagonalOutcome:
+    """
+    What a reserving roll-forward reports per origin when new diagonals
+    come in, from the opening fit's completed triangle and the closing
+    (refitted) one: the increment the opening fit expected, the increment
+    that came, actual less expected, the opening and closing ultimates and
+    the claims development result (``docs/design/reserving-v02.md``,
+    decision 40). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
+    
+    Signs: ``actual_less_expected = actual - expected``, positive when more
+    came than expected (adverse); ``cdr = opening_ultimate -
+    closing_ultimate``, negative when the ultimate rose (adverse). The rows
+    are the opening triangle's origins; an origin the closing triangle adds
+    is left out. Past the opening triangle's oldest age the opening
+    ultimate is expected (0 without a tail, the whole tail with one). An
+    origin the closing triangle observes at no later age has no actual:
+    ``actual`` and ``actual_less_expected`` are ``nan`` there and the totals
+    of actual and expected leave it out.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import ChainLadder, Triangle
+    >>> before = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+    >>> after = Triangle.from_long(
+    ...     [2020, 2020, 2021, 2021, 2022], [12, 24, 12, 24, 12],
+    ...     {"paid": [100.0, 150.0, 200.0, 280.0, 300.0]})
+    >>> opening = ChainLadder().fit(before, "paid").completed(before, "paid")
+    >>> closing = ChainLadder().fit(after, "paid").completed(after, "paid")
+    >>> out = opening.diagonal_outcome(closing)
+    >>> out.expected[1], out.actual[1], out.actual_less_expected[1], out.cdr[1]
+    (100.0, 80.0, -20.0, 20.0)
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def actual(self, /) -> list[float]:
+        """
+        The closing latest value less the opening one; ``nan`` with no
+        actual.
+        """
+    @property
+    def actual_less_expected(self, /) -> list[float]:
+        """
+        ``actual - expected``; ``nan`` with no actual.
+        """
+    @property
+    def cdr(self, /) -> list[float]:
+        """
+        The claims development result per origin, ``opening_ultimate -
+        closing_ultimate``.
+        """
+    @property
+    def closing_age(self, /) -> list[int]:
+        """
+        The age in months the increment runs to: the origin's latest age in
+        the closing triangle, or with no actual the age it reaches at the
+        closing valuation.
+        """
+    @property
+    def closing_ultimate(self, /) -> list[float]:
+        """
+        The closing fit's ultimate per origin.
+        """
+    @property
+    def column(self, /) -> str:
+        """
+        The measure column.
+        """
+    @property
+    def expected(self, /) -> list[float]:
+        """
+        The increment the opening fit expected from ``opening_age`` to
+        ``closing_age``.
+        """
+    @property
+    def opening_age(self, /) -> list[int]:
+        """
+        Each origin's latest age in months at the opening valuation, 0 for
+        an origin with no observed cell.
+        """
+    @property
+    def opening_latest(self, /) -> list[float]:
+        """
+        Each origin's latest value at the opening valuation.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        The opening fit's ultimate per origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        The opening triangle's origin periods, oldest first.
+        """
+    def to_frame(self, /) -> Any:
+        """
+        One row per origin: ``origin``, ``opening_age``, ``closing_age``,
+        ``opening_latest``, ``expected``, ``actual``,
+        ``actual_less_expected``, ``opening_ultimate``, ``closing_ultimate``
+        and ``cdr``. Needs pandas.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    @property
+    def total_actual(self, /) -> float:
+        """
+        The sum of ``actual`` over the origins with an actual.
+        """
+    @property
+    def total_actual_less_expected(self, /) -> float:
+        """
+        ``total_actual - total_expected``.
+        """
+    @property
+    def total_cdr(self, /) -> float:
+        """
+        The sum of the claims development results.
+        """
+    @property
+    def total_closing_ultimate(self, /) -> float:
+        """
+        The sum of the closing ultimates.
+        """
+    @property
+    def total_expected(self, /) -> float:
+        """
+        The sum of ``expected`` over the origins with an actual.
+        """
+    @property
+    def total_opening_ultimate(self, /) -> float:
+        """
+        The sum of the opening ultimates.
         """
 
 @final

@@ -205,6 +205,35 @@ impl PyCompletedTriangle {
         table_frame(py, self.inner.to_long())
     }
 
+    /// The outcome of the diagonals observed between this completed
+    /// triangle (the opening fit's) and ``closing``, the completed triangle
+    /// of a fit of the same measure on the triangle valued later
+    /// (``docs/design/reserving-v02.md``, decision 40): per origin the
+    /// expected and actual increments, actual less expected, the opening
+    /// and closing ultimates and the claims development result.
+    ///
+    /// Parameters
+    /// ----------
+    /// closing : CompletedTriangle
+    ///     The closing fit's completed triangle. Origins are matched by
+    ///     period and cells by age.
+    ///
+    /// Returns
+    /// -------
+    /// DiagonalOutcome
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     The two columns differ, an opening origin is missing from the
+    ///     closing triangle or observed there at an earlier age, the closing
+    ///     triangle is not valued after the opening one, or a closing age
+    ///     falls between two ages of the opening triangle.
+    fn diagonal_outcome(&self, closing: &PyCompletedTriangle) -> PyResult<PyDiagonalOutcome> {
+        let inner = self.inner.diagonal_outcome(&closing.inner).map_err(err)?;
+        Ok(PyDiagonalOutcome { inner })
+    }
+
     /// The grid as text: the origins down and the ages across, blank where
     /// a cell is missing, the values right of each origin's latest age the
     /// projected ones.
