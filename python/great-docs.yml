@@ -138,6 +138,8 @@ reference:
       - aggregate.EventLossTable
       - aggregate.read_ylt
       - aggregate.ylt_hash
+      - aggregate.ylt_to_json
+      - aggregate.ylt_from_json
       - aggregate.occurrence_exceedance
       - aggregate.occurrence_pml
       - aggregate.OccurrencePml
@@ -369,6 +371,8 @@ reference:
     desc: Payment patterns, the expected loss discounted to inception, and capital held over the payout so the cost of capital accrues over years.
     contents:
       - pricing.PaymentPattern
+      - pricing.monthly_patterns_to_json
+      - pricing.monthly_patterns_from_json
       - pricing.paid_patterns_by_class
       - pricing.price_over_payout
       - pricing.PayoutPrice

@@ -4,15 +4,26 @@
 //!
 //! The document holds the year offsets and the losses, and when present
 //! each loss's sum insured, time and labels, each year's aggregate part,
-//! the seed, the samplers and the input hash. Numbers round-trip bit for
-//! bit; a non-finite value is written as `"NaN"`, `"inf"` or `"-inf"`.
+//! the random number seed, the samplers, the stream scheme, the crate
+//! versions and the input hash. Numbers round-trip bit for bit; a
+//! non-finite value is written as `"NaN"`, `"inf"` or `"-inf"`.
 //!
 //! ```json
-//! {"format": "risk_rs.event_set", "format_version": 1,
-//!  "offsets": [0, 2, 3], "losses": [1.0, 2.0, 3.0], "seed": 7,
+//! {"format": "risk_rs.event_set", "format_version": 2,
+//!  "offsets": [0, 2, 3], "losses": [1.0, 2.0, 3.0], "seed": "7",
 //!  "sums_insured": null, "times": null, "labels": null,
-//!  "aggregate": null, "samplers": null, "input_hash": null}
+//!  "aggregate": null, "samplers": null, "stream_scheme": null,
+//!  "versions": null, "input_hash": null}
 //! ```
+//!
+//! Version 2 (#1322) added `stream_scheme` and `versions`, written as the
+//! provenance object of a predictive distribution writes them (a string,
+//! and `[crate, version]` pairs), and writes the random number seed as a
+//! string of its decimal digits, which a JavaScript `JSON.parse` keeps
+//! exact above 2^53. The reader takes version 1, where both keys are
+//! absent and read as `None`, and the seed as a string or a JSON number in
+//! either version (`docs/architecture.md`, "Random number seeds in
+//! documents").
 //!
 //! [`to_json`]: EventSet::to_json
 //! [`from_json`]: EventSet::from_json
@@ -25,9 +36,21 @@ use super::{AggregatePart, EventSet, Labels};
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.event_set";
 /// The format version this build writes and the newest it reads.
-const FORMAT_VERSION: u64 = 1;
+const FORMAT_VERSION: u64 = 2;
 
 type Parse<T> = std::result::Result<T, String>;
+
+/// The envelope's `format_version` checked by the shared rule
+/// (`prospicio_prob::serial::json::format_version`: missing, 0 and newer
+/// versions are refused), its message without the `invalid data` prefix.
+fn check_version(doc: &Value) -> std::result::Result<u64, String> {
+    let top = doc.as_object().ok_or("not a JSON object")?;
+    match prospicio_prob::serial::json::format_version(top, FORMAT_VERSION) {
+        Ok(version) => Ok(version),
+        Err(prospicio_core::Error::Data(msg)) => Err(msg),
+        Err(e) => Err(e.to_string()),
+    }
+}
 
 impl EventSet {
     /// These years as a JSON document; [`from_json`](Self::from_json)
@@ -56,16 +79,19 @@ impl EventSet {
                 "of_column": a.of_column,
                 "amounts": numbers(&a.amounts),
             })),
-            "seed": self.seed,
+            "seed": self.seed.to_string(),
             "samplers": self.samplers,
+            "stream_scheme": self.stream_scheme,
+            "versions": self.versions,
             "input_hash": self.input_hash,
         });
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
 
-    /// Reads a document written by [`to_json`](Self::to_json). Fails on
-    /// malformed JSON, another format, a newer format version, or parts
-    /// that do not fit together.
+    /// Reads a document written by [`to_json`](Self::to_json), of format
+    /// version 1 or 2. Fails on malformed JSON, another format, a newer
+    /// format version, a random number seed that is not a `u64` (as a
+    /// string or a JSON number), or parts that do not fit together.
     pub fn from_json(text: &str) -> Result<Self> {
         read(text).map_err(|msg| Error::Data(format!("event set JSON: {msg}")))
     }
@@ -76,10 +102,7 @@ fn read(text: &str) -> Parse<EventSet> {
     if doc.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!("format is not {FORMAT:?}"));
     }
-    match doc.get("format_version").and_then(Value::as_u64) {
-        Some(v) if v <= FORMAT_VERSION => {}
-        v => return Err(format!("format version {v:?} is not supported")),
-    }
+    let version = check_version(&doc)?;
     let field = |name: &str| doc.get(name).ok_or_else(|| format!("missing {name:?}"));
     let optional = |name: &str| field(name).map(|v| (!v.is_null()).then_some(v));
 
@@ -143,20 +166,24 @@ fn read(text: &str) -> Parse<EventSet> {
         })
         .transpose()?;
     let samplers = optional("samplers")?
-        .map(|v| -> Parse<Vec<(String, String)>> {
-            v.as_array()
-                .ok_or("\"samplers\" is not an array")?
-                .iter()
-                .map(|pair| {
-                    let p = strings(pair, "a sampler")?;
-                    match <[String; 2]>::try_from(p) {
-                        Ok([a, b]) => Ok((a, b)),
-                        Err(_) => Err("a sampler is not a pair of strings".to_string()),
-                    }
-                })
-                .collect::<Parse<Vec<_>>>()
-        })
+        .map(|v| pairs(v, "samplers"))
         .transpose()?;
+    // Absent from version 1, which did not record them.
+    let (stream_scheme, versions) = if version < 2 {
+        (None, None)
+    } else {
+        let stream_scheme = optional("stream_scheme")?
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or("\"stream_scheme\" is not a string")
+            })
+            .transpose()?;
+        let versions = optional("versions")?
+            .map(|v| pairs(v, "versions"))
+            .transpose()?;
+        (stream_scheme, versions)
+    };
     let input_hash = optional("input_hash")?
         .map(|v| {
             v.as_str()
@@ -171,12 +198,43 @@ fn read(text: &str) -> Parse<EventSet> {
         times,
         labels,
         aggregate,
-        seed: field("seed")?
-            .as_u64()
-            .ok_or("\"seed\" is not an unsigned integer")?,
+        seed: seed(field("seed")?)?,
         samplers,
+        stream_scheme,
+        versions,
         input_hash,
     })
+}
+
+/// The random number seed: a string of a `u64`'s decimal digits, as
+/// version 2 writes it (no sign, no leading zeros: the string must be the
+/// one the writer gives back), or a JSON number that is one, as version 1
+/// did.
+fn seed(v: &Value) -> Parse<u64> {
+    let bad = || format!("\"seed\" is {v}, not an unsigned 64-bit integer");
+    match v {
+        Value::String(s) => s
+            .parse::<u64>()
+            .ok()
+            .filter(|n| n.to_string() == *s)
+            .ok_or_else(bad),
+        _ => v.as_u64().ok_or_else(bad),
+    }
+}
+
+/// `[name, value]` pairs of strings, as the samplers and versions are
+/// written.
+fn pairs(v: &Value, what: &str) -> Parse<Vec<(String, String)>> {
+    v.as_array()
+        .ok_or_else(|| format!("{what:?} is not an array"))?
+        .iter()
+        .map(|pair| {
+            let p = strings(pair, what)?;
+            <[String; 2]>::try_from(p)
+                .map(|[a, b]| (a, b))
+                .map_err(|_| format!("{what:?} holds an entry that is not a pair of strings"))
+        })
+        .collect()
 }
 
 fn field_of<'a>(v: &'a Value, name: &str) -> Parse<&'a Value> {
@@ -261,6 +319,8 @@ mod tests {
             amounts: vec![1.0, 2.0, 0.0, 0.5, 3.0, 4.0],
         });
         e.samplers = Some(vec![("count".into(), "inverse".into())]);
+        e.stream_scheme = Some("chacha20/sim-index/v1".into());
+        e.versions = Some(vec![("prospicio-prob".into(), "0.6.0".into())]);
         e.input_hash = Some("abc".into());
         let back = EventSet::from_json(&e.to_json()).unwrap();
         assert_eq!(back, e);
@@ -274,7 +334,7 @@ mod tests {
         assert!(EventSet::from_json("{}").is_err());
         assert!(EventSet::from_json(&text.replace("risk_rs.event_set", "x")).is_err());
         assert!(
-            EventSet::from_json(&text.replace("\"format_version\":1", "\"format_version\":2"))
+            EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":3"))
                 .is_err()
         );
         assert!(EventSet::from_json(&text.replace("[0,2,3]", "[0,2,4]")).is_err());

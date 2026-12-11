@@ -23,6 +23,8 @@ use prospicio_core::{Error, Result};
 
 use crate::risk_load::{PremiumRule, Price};
 
+mod json;
+
 /// How a [`PaymentPattern`]'s cumulative share paid runs between its
 /// times ([`PaymentPattern::paid_by`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,6 +54,12 @@ pub struct PaymentPattern {
 impl PaymentPattern {
     /// From non-negative, strictly increasing times and non-negative shares
     /// that sum to 1 (to within 1e-9; they are rescaled to sum to 1).
+    /// Shares that already sum to 1 within `1e-12` (as returned by
+    /// [`shares`](Self::shares)) are kept as they are, so a pattern rebuilt
+    /// from its own times and shares equals it bit for bit. Dividing them
+    /// by their sum again can move the last bit, since normalised shares
+    /// need not sum to exactly 1 in floating point (`[0.3, 0.3, 0.3, 0.1]`
+    /// sum to `0.9999999999999999`).
     ///
     /// ```
     /// use prospicio_pricing::payout::PaymentPattern;
@@ -63,6 +71,15 @@ impl PaymentPattern {
     /// assert_eq!(p.duration(), 1.5);
     /// ```
     pub fn new(times: Vec<f64>, shares: Vec<f64>) -> Result<Self> {
+        Self::checked(times, shares, false)
+    }
+
+    /// [`new`](Self::new)'s checks, then, unless `keep` is set, the shares
+    /// rescaled to sum to 1 as `new` does. The saved document's reader sets
+    /// `keep`: a long pattern's normalised shares can sum to 1 only to
+    /// more than `1e-12`, and dividing them again would move their last
+    /// bits.
+    pub(crate) fn checked(times: Vec<f64>, shares: Vec<f64>, keep: bool) -> Result<Self> {
         if times.is_empty() || times.len() != shares.len() {
             return Err(Error::Data(format!(
                 "{} times and {} shares; a pattern needs at least one of each, as many times as shares",
@@ -92,7 +109,11 @@ impl PaymentPattern {
                 reason: "must sum to 1",
             });
         }
-        let shares = shares.iter().map(|s| s / total).collect();
+        let shares = if keep || (total - 1.0).abs() <= 1e-12 {
+            shares
+        } else {
+            shares.iter().map(|s| s / total).collect()
+        };
         Ok(Self { times, shares })
     }
 

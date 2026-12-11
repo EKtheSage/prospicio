@@ -370,11 +370,12 @@ fn floats(m: &Map<String, Value>, name: &str) -> Result<Vec<f64>> {
         .collect()
 }
 
-/// Helpers shared by the JSON document formats of this crate and
-/// `prospicio-aggregate` (`risk_rs.distribution`, `risk_rs.tower`): numbers
-/// with non-finite values as the strings `"NaN"`, `"inf"` and `"-inf"`, and
-/// the envelope's version check (#840). Internal: public only for that
-/// crate.
+/// Helpers shared by the JSON document formats of this crate,
+/// `prospicio-aggregate` and `prospicio-reserving` (`risk_rs.distribution`,
+/// `risk_rs.tower`, the event set, triangle and reserving fit documents):
+/// numbers with non-finite values as the strings `"NaN"`, `"inf"` and
+/// `"-inf"`, and the envelope's version check (#840), one rule for every
+/// reader. Internal: public only for those crates.
 #[doc(hidden)]
 pub mod json {
     use prospicio_core::{Error, Result};

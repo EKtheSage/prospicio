@@ -75,10 +75,13 @@ impl PredictiveDistribution {
         if doc.get("format").and_then(Value::as_str) != Some(FORMAT) {
             return Err(bad(format!("format is not {FORMAT:?}")));
         }
-        match doc.get("format_version").and_then(Value::as_u64) {
-            Some(v) if v <= FORMAT_VERSION => {}
-            v => return Err(bad(format!("format version {v:?} is not supported"))),
-        }
+        let top = doc
+            .as_object()
+            .ok_or_else(|| bad("not a JSON object".into()))?;
+        crate::serial::json::format_version(top, FORMAT_VERSION).map_err(|e| match e {
+            Error::Data(msg) => bad(msg),
+            e => e,
+        })?;
         let dims: Vec<String> = doc
             .get("dims")
             .and_then(Value::as_array)
@@ -231,12 +234,23 @@ pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance,
         .and_then(Value::as_str)
         .ok_or_else(|| String::from("provenance has no model"))?
         .to_string();
-    let seed = optional_str("seed")?
-        .map(|s| {
-            s.parse()
-                .map_err(|_| format!("provenance seed {s:?} is not a u64"))
-        })
-        .transpose()?;
+    // Written as a string of decimal digits (no sign, no leading zeros:
+    // the string must be the one the writer gives back); a JSON number
+    // that is a `u64` is read too, as every document's reader takes it
+    // (`docs/architecture.md`, "Random number seeds in documents").
+    let seed = match v.get("seed") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(
+            s.parse::<u64>()
+                .ok()
+                .filter(|n| n.to_string() == *s)
+                .ok_or_else(|| format!("provenance seed {s:?} is not a u64"))?,
+        ),
+        Some(n) => Some(
+            n.as_u64()
+                .ok_or_else(|| format!("provenance seed {n} is not a u64"))?,
+        ),
+    };
     // Absent from files written before samplers were recorded
     // (2026-10-08). Families must be strictly increasing, one id each, as
     // written, so that records equal as sets compare equal in
@@ -321,7 +335,7 @@ mod tests {
     /// The standalone provenance document (#1321) left the nested object
     /// as it was: no envelope keys, and the predictive document's text is
     /// the one written before it existed (the crate version and the sampler
-    /// id are this build's).
+    /// ids are this build's).
     #[test]
     fn the_nested_provenance_is_the_standalone_document_without_its_envelope() {
         let pd = sample();
@@ -343,10 +357,12 @@ mod tests {
                 r#""format":"risk_rs.predictive_distribution","format_version":1,"n_sims":4,"#,
                 r#""provenance":{{"input_hash":"blake3:d6a6a9c1554558c074153a6de420d5bcbdda9983276f2df0a45ed8e93d3abd04","#,
                 r#""model":"test","parameters":[["note","a \"quoted\" value"]],"#,
-                r#""samplers":[["gamma","{sampler}"]],"seed":"18446744073709551615","#,
+                r#""samplers":[["gamma","{sampler}"],["hawkes_event_set","{hawkes}"]],"#,
+                r#""seed":"18446744073709551615","#,
                 r#""stream_scheme":"chacha20/sim-index/v1","versions":[["prospicio-prob","{version}"]]}}}}"#,
             ),
             sampler = crate::provenance::GAMMA_SAMPLER,
+            hawkes = crate::provenance::HAWKES_EVENT_SET_SAMPLER,
             version = env!("CARGO_PKG_VERSION"),
         );
         assert_eq!(pd.to_json(), before);

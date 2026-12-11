@@ -568,6 +568,17 @@ impl Cashflow {
     fn premium(&self) -> f64 {
         self.inner.premium
     }
+
+    /// The terms as a `risk_rs.cashflow_terms` document.
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Terms read from a `risk_rs.cashflow_terms` document.
+    fn from_json(text: &str) -> Result<Self> {
+        let inner = CashflowTerms::from_json(text).map_err(to_r)?;
+        Ok(Self { inner })
+    }
 }
 
 impl Cashflow {

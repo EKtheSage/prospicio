@@ -1357,10 +1357,16 @@ mod tests {
         );
         assert_eq!(
             one.provenance().samplers,
-            Some(vec![(
-                "gamma".to_string(),
-                crate::provenance::GAMMA_SAMPLER.to_string()
-            )])
+            Some(vec![
+                (
+                    "gamma".to_string(),
+                    crate::provenance::GAMMA_SAMPLER.to_string()
+                ),
+                (
+                    "hawkes_event_set".to_string(),
+                    crate::provenance::HAWKES_EVENT_SET_SAMPLER.to_string()
+                ),
+            ])
         );
         assert!(
             one.provenance()

@@ -1474,6 +1474,42 @@ fn pricing_payment_pattern(times: &[f64], values: &[f64], from_development: bool
     ))
 }
 
+/// A payment pattern's `risk_rs.payment_pattern` document.
+#[extendr]
+fn pricing_payment_pattern_to_json(times: &[f64], shares: &[f64]) -> Result<String> {
+    let p = PaymentPattern::new(times.to_vec(), shares.to_vec()).map_err(to_r)?;
+    Ok(p.to_json())
+}
+
+/// A payment pattern read from its document: `list(times, shares, duration)`.
+#[extendr]
+fn pricing_payment_pattern_from_json(text: &str) -> Result<List> {
+    let p = PaymentPattern::from_json(text).map_err(to_r)?;
+    Ok(list!(
+        times = p.times().to_vec(),
+        shares = p.shares().to_vec(),
+        duration = p.duration()
+    ))
+}
+
+/// Monthly patterns' `risk_rs.monthly_patterns` document.
+#[extendr]
+fn pricing_monthly_patterns_to_json(
+    written: Vec<f64>,
+    earned: Vec<f64>,
+    paid: Vec<f64>,
+) -> Result<String> {
+    let p = MonthlyPatterns::new(written, earned, paid).map_err(to_r)?;
+    Ok(p.to_json())
+}
+
+/// Monthly patterns read from their document: `list(written, earned, paid)`.
+#[extendr]
+fn pricing_monthly_patterns_from_json(text: &str) -> Result<List> {
+    let p = MonthlyPatterns::from_json(text).map_err(to_r)?;
+    Ok(list!(written = p.written, earned = p.earned, paid = p.paid))
+}
+
 /// The pattern of what is unpaid at `age`, with times from `age`.
 #[extendr]
 fn pricing_pattern_unpaid(times: &[f64], shares: &[f64], age: f64) -> Result<List> {
@@ -2009,12 +2045,10 @@ fn frontier_rust(
     ))
 }
 
-/// A cat bond applied to simulated years: `years` an event set or a list of
-/// years, each a list of events' numeric values. `payout_x` and `payout_y`
-/// empty unless parametric; `weights` empty unless an index.
-#[extendr]
+/// A cat bond from the fields of `R/pricing.R`'s `cat_bond()`: `payout_x`
+/// and `payout_y` empty unless parametric, `weights` empty unless an index.
 #[allow(clippy::too_many_arguments)]
-fn cat_bond_rust(
+fn cat_bond_from_fields(
     trigger: &str,
     attachment: f64,
     exhaustion: f64,
@@ -2024,8 +2058,7 @@ fn cat_bond_rust(
     payout_y: &[f64],
     principal: f64,
     term_years: f64,
-    years: Robj,
-) -> Result<List> {
+) -> Result<prospicio_pricing::ils::CatBond> {
     use prospicio_pricing::ils::{CatBond, Tranche, TrancheBasis, Trigger};
     let t = match trigger {
         "indemnity" => Trigger::Indemnity,
@@ -2054,7 +2087,7 @@ fn cat_bond_rust(
         other => return Err(Error::Other(format!("unknown basis {other:?}"))),
     };
     let term = whole(term_years, "term_years")? as usize;
-    let bond = CatBond::new(
+    CatBond::new(
         t,
         Tranche {
             attachment,
@@ -2064,7 +2097,78 @@ fn cat_bond_rust(
     )
     .and_then(|b| b.principal(principal))
     .and_then(|b| b.term_years(term))
-    .map_err(to_r)?;
+    .map_err(to_r)
+}
+
+/// A cat bond's `risk_rs.cat_bond` document, from `cat_bond()`'s fields.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn cat_bond_to_json_rust(
+    trigger: &str,
+    attachment: f64,
+    exhaustion: f64,
+    basis: &str,
+    weights: &[f64],
+    payout_x: &[f64],
+    payout_y: &[f64],
+    principal: f64,
+    term_years: f64,
+) -> Result<String> {
+    Ok(cat_bond_from_fields(
+        trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years,
+    )?
+    .to_json())
+}
+
+/// A cat bond read from its document, as `cat_bond()`'s fields: `weights`
+/// and `payout_x`, `payout_y` empty when the trigger has none.
+#[extendr]
+fn cat_bond_from_json_rust(text: &str) -> Result<List> {
+    use prospicio_pricing::ils::{CatBond, TrancheBasis, Trigger};
+    let bond = CatBond::from_json(text).map_err(to_r)?;
+    let (trigger, weights, payout): (&str, &[f64], &[(f64, f64)]) = match bond.trigger() {
+        Trigger::Indemnity => ("indemnity", &[], &[]),
+        Trigger::ModelledLoss => ("modelled_loss", &[], &[]),
+        Trigger::IndustryIndex { weights } => ("industry_index", weights, &[]),
+        Trigger::Parametric { weights, payout } => ("parametric", weights, payout),
+    };
+    let t = bond.tranche();
+    Ok(list!(
+        trigger = trigger,
+        attachment = t.attachment,
+        exhaustion = t.exhaustion,
+        basis = match t.basis {
+            TrancheBasis::PerOccurrence => "occurrence",
+            TrancheBasis::AnnualAggregate => "aggregate",
+        },
+        weights = weights.to_vec(),
+        payout_x = payout.iter().map(|p| p.0).collect::<Vec<_>>(),
+        payout_y = payout.iter().map(|p| p.1).collect::<Vec<_>>(),
+        principal = bond.principal_amount(),
+        term_years = bond.term_length() as f64
+    ))
+}
+
+/// A cat bond applied to simulated years: `years` an event set or a list of
+/// years, each a list of events' numeric values. `payout_x` and `payout_y`
+/// empty unless parametric; `weights` empty unless an index.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn cat_bond_rust(
+    trigger: &str,
+    attachment: f64,
+    exhaustion: f64,
+    basis: &str,
+    weights: &[f64],
+    payout_x: &[f64],
+    payout_y: &[f64],
+    principal: f64,
+    term_years: f64,
+    years: Robj,
+) -> Result<List> {
+    let bond = cat_bond_from_fields(
+        trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years,
+    )?;
     let l = if let Ok(ev) = <&EventSet>::try_from(&years) {
         bond.apply_events(&ev.inner)
     } else {
@@ -2154,6 +2258,8 @@ extendr_module! {
     mod pricing;
     fn frontier_rust;
     fn cat_bond_rust;
+    fn cat_bond_to_json_rust;
+    fn cat_bond_from_json_rust;
     fn cat_bond_price_rust;
     fn cat_bond_returns_rust;
     fn cat_bond_basis_rust;
@@ -2162,6 +2268,10 @@ extendr_module! {
     fn pricing_development_pattern;
     fn pricing_as_if;
     fn pricing_payment_pattern;
+    fn pricing_payment_pattern_to_json;
+    fn pricing_payment_pattern_from_json;
+    fn pricing_monthly_patterns_to_json;
+    fn pricing_monthly_patterns_from_json;
     fn pricing_pattern_values;
     fn pricing_pattern_unpaid;
     fn pricing_pattern_monthly;

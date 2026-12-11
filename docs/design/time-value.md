@@ -2,7 +2,8 @@
 
 Status: **Implemented** · Depends on: `risk_load` prices · Lane: Aggregate ·
 Issues: #195, #480 (return metrics), #479 (the cash-flow engine), #490
-(a book of deals), #603 (a deal valued after binding)
+(a book of deals), #603 (a deal valued after binding), #1320 (saved
+inputs)
 
 ## Goal
 
@@ -23,7 +24,10 @@ validation checks closed forms instead.
 `prospicio_pricing::payout`:
 
 - `PaymentPattern::new(times, shares)`: the share of the ultimate loss
-  paid at each time, in years from the treaty's inception.
+  paid at each time, in years from the treaty's inception. Shares that
+  sum to 1 within `1e-9` are divided by their sum, unless they already
+  sum to 1 within `1e-12`: those are kept as given, so a pattern rebuilt
+  from its own `times()` and `shares()` equals it bit for bit (#1327).
   `PaymentPattern::from_development(ages, factors)` builds one from
   factors to ultimate, such as a paid chain ladder's `cdf`: the share paid
   by each age is one over its factor. `shifted(by)` moves it later.
@@ -109,7 +113,10 @@ they are built.
   year's reinstatement premium in the premium by default, decision 31),
   its inception
   in months from 1 January of the book's first year, its
-  `MonthlyPatterns`, and its investor's flows (`cashflows` from a
+  `MonthlyPatterns` (`patterns` returns a `Result` and checks them as
+  `MonthlyPatterns::new` does, since their fields are public and a run
+  must not write a document its reader refuses, #1328), and its
+  investor's flows (`cashflows` from a
   `CashflowTerms` and its `Cashflows`, or `flows` from any model).
 - `DealBook`: `select` and `shifted` by name, and four tables:
   `amounts` (every item by deal and in total, `["item", "deal"]`) with
@@ -634,6 +641,62 @@ frame).
       dim="class")` (`patterns` a dict by class) and R
       `paid_patterns_by_class()` (`patterns` a matrix with a row a class
       named by `rownames`, or a named list).
+40. **The inputs of a deal save as documents** (#1320): a deal's results
+    saved (`risk_rs.deal_run`, `risk_rs.deal_book`), and the monthly
+    patterns travelled inside the deal run, but the inputs that shape the
+    results did not save on their own. Four JSON documents now do, each
+    with `to_json` and `from_json` under the rules of the other saved
+    documents: a `format` tag and a `format_version` of 1, read by the
+    shared `prospicio_prob::serial::json::format_version` (missing, 0 and
+    newer versions refused), numbers bit for bit, and the value rebuilt
+    through its validated constructor, so a document holding a value the
+    constructor refuses is refused with the constructor's error. The
+    shared envelope and key readers are the private module
+    `prospicio_pricing::document`.
+    - `risk_rs.payment_pattern` (`PaymentPattern`): `{"times", "shares"}`
+      under `"pattern"`, read with `PaymentPattern::new`'s checks (the
+      sum within `1e-9`) and the shares kept as written, never divided by
+      their sum again. `new` alone keeps them only within `1e-12`
+      (above), which covers `[0.3, 0.3, 0.3, 0.1]` (sum
+      `0.9999999999999999`) but not a long pattern: 100 000 equal shares
+      sum to `1 + 3.9e-12`. So every saved pattern reloads equal by its
+      bits.
+    - `risk_rs.monthly_patterns` (`MonthlyPatterns`): `{"written",
+      "earned", "paid"}` under `"patterns"`, the object the deal run's
+      document nests, written and read by the same two functions for
+      both, so the two cannot drift apart.
+    - `risk_rs.cashflow_terms` (`CashflowTerms`): every public field
+      under `"terms"`, not only those `CashflowTerms::new` takes, since
+      equal terms need equal rules: both requirements (their terms a list
+      of `{"base", "load"}` in order, as a base may repeat), the premium
+      flow and its adjustments, the funding rule and source, the two
+      releases, the interest and the operating account with its buffer
+      and fee. Options are written by their canonical names (`Base::NAMES`
+      and the like) and each rule is an object with a `"kind"`, so
+      `Timing::Monthly` and `Timing::At(Dates::monthly())`, which release
+      alike, stay apart. Reading builds through `CashflowTerms::new` and
+      `TieredFee::new`, sets the other rules and runs the check `run`
+      makes, so an adjustment at commutation or a buffer longer than the
+      patterns is refused on reading with the error `run` gives. The
+      fields are public, so terms that `run` refuses can still be
+      written, and so can `MonthlyPatterns` built as a struct literal
+      that `MonthlyPatterns::new` refuses; either document is refused on
+      reading.
+    - `risk_rs.cat_bond` (`CatBond`, `pareto.md`, "Cat bonds", item (g)).
+    - Only an `Option` is optional: a requirement's `limit` and the
+      operating account's `fee` read as absent when missing or `null`;
+      every other key is required.
+    - Frozen files of the four formats are under
+      `validation/reference/artifacts/` and read by
+      `validation/tests/artifacts.rs`. Python: `PaymentPattern.to_json`
+      and `from_json`, `CashflowTerms.to_json` and `from_json`,
+      `monthly_patterns_to_json(written, earned, paid)` and
+      `monthly_patterns_from_json(text)` (a tuple, as `monthly_patterns`
+      gives). R: `payment_pattern_to_json()` and
+      `payment_pattern_from_json()`, `cashflow_patterns_to_json()` and
+      `cashflow_patterns_from_json()` (a list of `written`, `earned` and
+      `paid`), `cashflow_terms_to_json()` and
+      `cashflow_terms_from_json()`.
 
 ## Conventions left as settings (cash-flow engine)
 

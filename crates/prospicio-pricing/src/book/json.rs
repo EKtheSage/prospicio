@@ -6,7 +6,7 @@
 //! its monthly patterns and investor flows when it has them; a book holds
 //! its runs in order. Numbers round-trip bit for bit. Reading rebuilds
 //! through the same validated builders ([`DealRun::new`],
-//! [`MonthlyPatterns::new`],
+//! [`MonthlyPatterns::new`](crate::cashflow::MonthlyPatterns::new),
 //! [`DealRun::deduction`], [`DealRun::flows`], [`DealBook::new`]), so a
 //! document that would not build is refused.
 
@@ -14,7 +14,7 @@ use prospicio_core::{Error, Result};
 use serde_json::{Map, Value, json};
 
 use super::{DealBook, DealRun};
-use crate::cashflow::MonthlyPatterns;
+use crate::cashflow::{patterns_from, patterns_value};
 
 const RUN_FORMAT: &str = "risk_rs.deal_run";
 const BOOK_FORMAT: &str = "risk_rs.deal_book";
@@ -88,11 +88,7 @@ fn run_value(run: &DealRun) -> Value {
             "values": l.values,
         })).collect::<Vec<_>>(),
         "inception": run.inception,
-        "patterns": run.patterns.as_ref().map(|p| json!({
-            "written": p.written,
-            "earned": p.earned,
-            "paid": p.paid,
-        })),
+        "patterns": run.patterns.as_ref().map(patterns_value),
         "flows": run.flows.as_ref().map(|f| json!({
             "months": f.months,
             "flows": f.flows,
@@ -134,14 +130,7 @@ fn run_from(v: &Value) -> Result<DealRun> {
     }
     match field(o, "patterns")? {
         Value::Null => {}
-        p => {
-            let p = object(p, "patterns")?;
-            run = run.patterns(MonthlyPatterns::new(
-                floats(p, "written")?,
-                floats(p, "earned")?,
-                floats(p, "paid")?,
-            )?);
-        }
+        p => run = run.patterns(patterns_from(p)?)?,
     }
     Ok(run)
 }
@@ -218,6 +207,7 @@ impl DealBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cashflow::MonthlyPatterns;
 
     fn full_run() -> DealRun {
         DealRun::new("cat", vec![100.0, 100.1], vec![40.0, 0.1 + 0.2])
@@ -239,6 +229,7 @@ mod tests {
                 earned: vec![0.5, 1.0],
                 paid: vec![0.1, 0.4],
             })
+            .unwrap()
     }
 
     #[test]

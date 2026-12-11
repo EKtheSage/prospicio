@@ -354,7 +354,8 @@ pub struct DealScale {
     pub name: String,
     /// The layers whose loss ratios it reads together, by name.
     pub sections: Vec<String>,
-    /// The sliding-scale ceding commission, if any.
+    /// The ceding commission, if any: a sliding scale
+    /// ([`sliding_scale`](Self::sliding_scale)) or, set here, a flat rate.
     pub commission: Option<Commission>,
     /// Deficits and credits of the commission carried between the years of
     /// a term.

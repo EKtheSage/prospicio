@@ -245,15 +245,23 @@ impl DealRun {
     /// The deal's monthly patterns, for [`DealBook::calendar`]: the written
     /// and earned premium and the paid loss, cumulative at the end of each
     /// month from inception.
-    pub fn patterns(mut self, patterns: MonthlyPatterns) -> Self {
+    ///
+    /// Fails, as [`MonthlyPatterns::new`] does, if the three patterns are
+    /// empty, of different lengths, or hold a value that is not finite:
+    /// the fields are public, so a struct literal skips `new`'s checks,
+    /// and a run holding such patterns would write a document that
+    /// [`DealRun::from_json`] refuses.
+    pub fn patterns(mut self, patterns: MonthlyPatterns) -> Result<Self> {
+        patterns.check()?;
         self.patterns = Some(patterns);
-        self
+        Ok(self)
     }
 
     /// The investor's flows from [`CashflowTerms::run`], one simulation of
     /// `cashflows` for each of the deal's, and the terms' patterns.
     ///
-    /// Fails if `cashflows` has another number of simulations.
+    /// Fails if `cashflows` has another number of simulations, or if the
+    /// terms' patterns fail the check of [`patterns`](Self::patterns).
     pub fn cashflows(self, terms: &CashflowTerms, cashflows: &Cashflows) -> Result<Self> {
         self.flows(
             cashflows.months(),
@@ -261,7 +269,7 @@ impl DealRun {
             cashflows.funded().to_vec(),
             cashflows.opening().to_vec(),
         )
-        .map(|run| run.patterns(terms.patterns.clone()))
+        .and_then(|run| run.patterns(terms.patterns.clone()))
     }
 
     /// The investor's net flows in months `0..months` from inception, one
@@ -1648,7 +1656,8 @@ mod tests {
         let with = run("a", 1.0);
         let without = DealRun::new("b", vec![100.0; 6], vec![50.0; 6])
             .unwrap()
-            .patterns(terms().patterns.clone());
+            .patterns(terms().patterns.clone())
+            .unwrap();
         let book = DealBook::new(vec![with, without]).unwrap();
         let cal = book.calendar(2026).unwrap();
         let has = |item: &str| {

@@ -213,7 +213,12 @@ Bindings: Python `prospicio.aggregate.EventLossTable`,
     package are not installed in the build; Python `Hawkes`, `HawkesFit`,
     R `hawkes()`, `hawkes_simulate()`, `hawkes_counts()`,
     `hawkes_event_set()`, `hawkes_moments()`, `hawkes_log_likelihood()`
-    and `hawkes_fit()`.
+    and `hawkes_fit()`. (f) *An event set's losses on a sub-stream of their
+    own* (#1324, 2026-12-10): `event_set` draws a year's times from
+    sub-stream 0 of the year's stream and its losses from sub-stream 1, so
+    a change of the process's parameters leaves the losses both runs have
+    bit for bit; the draw order is the sampler id
+    `hawkes_event_set = substreams/2026-12` (`rng.md`, stability log).
 
 ### Event loss tables of several units (#777)
 
@@ -278,6 +283,59 @@ choice of bucket for an ELT (its tail check) is not repeated, and
 total keeps `fft`'s conventions*: the mass above the grid lumped onto the
 last node (`tail_mass`) and the wrap-around measured
 (`aliasing_error`), where `aggregate` leaves the mass out.
+
+### Saved loss tables (#1319)
+
+A catastrophe model's tables are a model's input, so they save as
+versioned documents like the other inputs: `EventLossTable::to_json` and
+`from_json` (`risk_rs.event_loss_table`), `UnitEventLossTables::to_json`
+and `from_json` (`risk_rs.unit_event_loss_tables`) and
+`YearLossTable::to_json` and `from_json` (`risk_rs.year_loss_table`), each
+at format version 1, read by the shared version check, so that version 0
+and newer versions are refused. Python `EventLossTable.to_json` and
+`from_json`, the same on `UnitEventLossTables`, and `ylt_to_json` and
+`ylt_from_json`; R `elt_to_json()`, `elt_from_json()`, `ylt_to_json()`
+and `ylt_from_json()`.
+
+Decisions:
+
+(a) *JSON, not Arrow*. The crate is in the WASM scope (no files and no C
+dependencies on its default path), every other document is JSON, and the
+workspace's JSON writer gives floats back bit for bit. Measured on
+100,000 rows of full-precision numbers
+(`validation/tests/aggregate_loss_table_documents.rs`), an event loss
+table's document is about 95 bytes a row (9.5 MB) and a year loss table's
+with slots about 30 bytes a row (3 MB), the test asserting under 110 and
+40. Uncompressed eight-byte columns, as an Arrow file holds them, take 40
+and 24 bytes a row, so JSON costs about two and a half times and one and
+a quarter times that, a few megabytes per 100,000 rows; an Arrow format
+stays possible later beside the JSON one and is not built here.
+(b) *A document holds what the constructor takes*, and loading rebuilds
+the table through the constructor and the `with_*` builders, so a
+document with a row they refuse is refused with their message. An event
+loss table keeps its independent and correlated standard deviations as
+given, not only their sum, so that the document can hold them; two tables
+with the same sums split differently are no longer equal. A year loss
+table writes its years from 1, `n_years` always, and the slots, times,
+labels and source hash only when set (an absent key and `null` both read
+as not set); labels are an ordered list of `{"dimension", "values"}`
+objects, since their order is part of the table. A table built by
+`from_negative_losses` holds its losses with the sign flipped, as `new`
+of those losses would, so the document needs no flag for it.
+(c) *The tables of several units are one long table*, the same five
+numeric columns as one table's document beside each row's event identifier
+and unit tag, read by the same function: nesting one table per unit would
+lose the event identifiers and the row order that `new` takes, so it could
+not rebuild an equal value.
+(d) *The bindings follow each language's tables*. Python's tables are
+classes and take methods; a year loss table has no class in either
+language (it is expanded into an event set at once), so `ylt_to_json`
+takes `EventSet.from_ylt`'s table arguments and `ylt_from_json` gives them
+back, for `EventSet.from_ylt(**ylt_from_json(text), n_sims=...)`. R's
+tables are lists, so `elt_to_json()` takes either kind and
+`elt_from_json()` gives back what the constructor would;
+`unit_event_loss_tables()` now keeps its long table as `columns`. R holds
+years and slots as doubles, exact up to 2^53.
 
 ## Validation
 

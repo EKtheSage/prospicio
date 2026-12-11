@@ -28,6 +28,16 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "072a48a948929f67730646f918f5bac83ad17248e4ef7b1718b6fb37c673a296"
 
 [[file]]
+path = "artifacts/cashflow_terms_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "429ce2ad9feec2765ab9afc60dd64092ca45c8f92082d76e36b682b40a6ae489"
+
+[[file]]
+path = "artifacts/cat_bond_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ce1cc0e76143115dccc49126f1f588b2b04ed15947e1ed298e29ac4b3cdea022"
+
+[[file]]
 path = "artifacts/copula_v1_gaussian.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "e1417ace3f3bf19f9b2cde0ae88dcb3a0d669933bb3f31454e3d91263527f351"
@@ -38,9 +48,19 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "818b7428037dbd59e29350070558d02fc773608e1936686da2b033363ffd1466"
 
 [[file]]
+path = "artifacts/copula_v1_r_vine.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "45b450a320ec193db64d9b35bcb6737fbd403f35e24971019127d5e6cf29698b"
+
+[[file]]
 path = "artifacts/copula_v1_student_t.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "a62cc1ea7b3b45d8c346f74cee5e8abbfdb9fa7663a220c078f7d39acf16e82d"
+
+[[file]]
+path = "artifacts/copula_v1_vine.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "041a1038da18fd769cfee6da7b10a467bb55db652df84d6802e57de0f3b8bef6"
 
 [[file]]
 path = "artifacts/count_distribution_v1_mixed_poisson.json"
@@ -83,6 +103,21 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "4a7fbd46801589dd7e632f2f56b513a561d8e8956b555f444b3aee1b77aaa1dc"
 
 [[file]]
+path = "artifacts/event_set_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "6f2b3fbcf0273f4861628bef11cdbd4b28cd262f53ca20ec16e89a9d8a593cb8"
+
+[[file]]
+path = "artifacts/event_set_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ac37ede6d27b95c5dc80ebcc27cf907551ecabf7c4c88ad20f407297f3a11c61"
+
+[[file]]
+path = "artifacts/event_loss_table_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "8011d6e254afaad94730711bba5422f102a213d7c5c8f276c5be29346c8430f4"
+
+[[file]]
 path = "artifacts/gam_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "5082533f6828f0e6eb06da7beaeabf9485b3d9bf8e69921cb5ab1cababafcdb9"
@@ -96,6 +131,16 @@ sha256 = "23e0e3629efe000bfb9edf743aba29264fe25860e6005c3e9275d0a60236de9d"
 path = "artifacts/glm_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "6df7aeaf6dc04af7d5a90b32e5e396affd9ddbf9330954b3328fcf9b68a087e7"
+
+[[file]]
+path = "artifacts/monthly_patterns_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "88d685092bd747d890f951f92cd8b831dce6a83ffd32e810f47331aa2bc771cd"
+
+[[file]]
+path = "artifacts/payment_pattern_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "837db0ec691e9a9a789151a1f75d0f7fcca79f36a153894f8f0a05585d71b07f"
 
 [[file]]
 path = "artifacts/provenance_v1.json"
@@ -116,6 +161,16 @@ sha256 = "94fde277c98ba59344c0c30ee373f86e8afb36610f21e474ac48e5930ed4cfaa"
 path = "artifacts/tower_v10.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "8d499ad4f5499e20c6e1106a206eb0c4caa58fb463286a1f7a72a31dc77c5c80"
+
+[[file]]
+path = "artifacts/tower_v14_flat_commission.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "cc3174cd2db60787431dc36b3eb74613f52d5bc41682504947cc1aab66da60da"
+
+[[file]]
+path = "artifacts/tower_v14_pro_rata.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "d6f7cdddeaf0acd13569bca0b35991c772e1a589148d24c44ab1c4ae7f624438"
 
 [[file]]
 path = "artifacts/tower_v2.json"
@@ -156,6 +211,16 @@ sha256 = "ef4c4d001894a17f17c9df2179eea19c03c01c2dea7a4d02f768d522c0694540"
 path = "artifacts/tower_v9.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "0e1a8e43f9eed286b0efb7838117dfa6a9dce32b3a94f7e38f8183e515c21914"
+
+[[file]]
+path = "artifacts/unit_event_loss_tables_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "9c229a449380bec1785bb0ba513f61edd07fe2a3f38a3a2c137d126ffabe8131"
+
+[[file]]
+path = "artifacts/year_loss_table_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "1c1b0fb7403baef7e0acdfd0eb5a7e9609d5beeeb65dcbdac35761d56f89dd73"
 
 [[file]]
 path = "bayes_glm_grid.csv"
