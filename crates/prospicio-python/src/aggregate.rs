@@ -1940,9 +1940,8 @@ pub(crate) fn simulate_events(
 /// simulation's paid pattern. Its provenance records each class's premium
 /// and loss ratio (``class:<name>``), the copula (``"independent"``, or its
 /// JSON document as ``to_json`` gives it), the random number seed and a
-/// hash of the classes and the copula. A vine copula has no document: it
-/// is recorded as ``"dimension d"``, and its parameters are not in the
-/// record or the hash.
+/// hash of the classes and the copula. A vine copula is recorded by its
+/// document too.
 ///
 /// Parameters
 /// ----------

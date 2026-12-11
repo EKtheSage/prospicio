@@ -37507,11 +37507,13 @@ class PredictiveDistribution:
         
         ``stream_scheme`` names how simulations map to random-number
         streams; ``samplers`` lists ``(family, sampler id)`` pairs, e.g.
-        ``[("gamma", "marsaglia-tsang/2026-10")]``: the sampler table of the
-        build that made the draws, so every sampler they may have used. A
-        family not listed uses its first sampler (inverse transform for a
-        distribution, the documented method for a copula's frailty). A
-        result replays only with the same seed, stream scheme and samplers.
+        ``[("gamma", "marsaglia-tsang/2026-10")]``, or a model's draw order
+        such as ``("hawkes_event_set", "substreams/2026-12")``: the sampler
+        table of the build that made the draws, so every sampler they may
+        have used. A family not listed uses its first sampler (inverse
+        transform for a distribution, the documented method for a copula's
+        frailty), and a model not listed its first draw order. A result
+        replays only with the same seed, stream scheme and samplers.
         ``samplers`` is ``None`` when not recorded: a result without draws,
         one computed from draws made elsewhere, or one made by a build from
         before samplers were recorded (2026-10-08).
@@ -38899,6 +38901,27 @@ class RVineCopula:
         Returns
         -------
         list of list of float
+        """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document (#1318): family ``r_vine``, its
+        R-vine ``matrix`` as the ``matrix`` property gives it (1-based, 0 in
+        the rows of the trees not kept), ``trunc_level`` and pair copulas,
+        numbers bit for bit. ``copula_from_json`` reads it back to an
+        ``RVineCopula`` that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import PairCopula, RVineCopula, copula_from_json
+        >>> g = PairCopula("gaussian", 0.5)
+        >>> v = RVineCopula([[2, 3, 3], [3, 2, 0], [1, 0, 0]], [[g, g]])
+        >>> back = copula_from_json(v.to_json())
+        >>> back.trunc_level, back.sample(2, seed=1) == v.sample(2, seed=1)
+        (1, True)
         """
     @property
     def trunc_level(self, /) -> int:
@@ -46743,6 +46766,27 @@ class VineCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document (#1318): family ``vine``, its
+        ``kind`` (``"canonical"`` or ``"drawable"``), ``order`` (0-based),
+        ``trunc_level`` and pair copulas, numbers bit for bit.
+        ``copula_from_json`` reads it back to a ``VineCopula`` that draws the
+        same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import PairCopula, VineCopula, copula_from_json
+        >>> v = VineCopula("c", [0, 1, 2], [[PairCopula("student", 0.5, nu=4.0),
+        ...                                  PairCopula("clayton", 1.5, 180)]])
+        >>> back = copula_from_json(v.to_json())
+        >>> type(back).__name__, back.sample(2, seed=1) == v.sample(2, seed=1)
+        ('VineCopula', True)
+        """
     def to_rvine(self, /) -> RVineCopula:
         """
         The same vine as an ``RVineCopula``, with its R-vine matrix.
@@ -47384,9 +47428,8 @@ def attritional_losses(names: Sequence[str], premiums: Sequence[float], loss_rat
     simulation's paid pattern. Its provenance records each class's premium
     and loss ratio (``class:<name>``), the copula (``"independent"``, or its
     JSON document as ``to_json`` gives it), the random number seed and a
-    hash of the classes and the copula. A vine copula has no document: it
-    is recorded as ``"dimension d"``, and its parameters are not in the
-    record or the hash.
+    hash of the classes and the copula. A vine copula is recorded by its
+    document too.
     
     Parameters
     ----------
@@ -48311,9 +48354,10 @@ def copula_from_json(text: str) -> Any:
     """
     A copula from a document written by a copula's ``to_json``, as the class
     a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
-    ``ArchimedeanCopula`` or ``NestedArchimedeanCopula``. A document written
-    by hand or by another program may give a ``correlation`` matrix in place
-    of the Cholesky ``factor`` (#1317).
+    ``ArchimedeanCopula``, ``NestedArchimedeanCopula``, ``VineCopula`` or
+    ``RVineCopula``. A document written by hand or by another program may
+    give a ``correlation`` matrix in place of the Cholesky ``factor``
+    (#1317). A C- or D-vine reloads as a ``VineCopula`` (#1318).
     
     Parameters
     ----------
@@ -48321,7 +48365,7 @@ def copula_from_json(text: str) -> Any:
     
     Returns
     -------
-    GaussianCopula, StudentTCopula, ArchimedeanCopula or NestedArchimedeanCopula
+    GaussianCopula, StudentTCopula, ArchimedeanCopula, NestedArchimedeanCopula, VineCopula or RVineCopula
     
     Raises
     ------

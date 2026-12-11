@@ -131,8 +131,9 @@ impl Copula for Independent {
 /// document, or the family's name for a `Custom`), the parameter `copula`,
 /// the random number seed and a hash of the same inputs. The copula enters
 /// the record and the hash as `"independent"` or as its JSON document
-/// ([`Copula::document`]), which has its family and parameters. A copula
-/// without a document (a vine, a caller's own type) enters as
+/// ([`Copula::document`]), which has its family and parameters (a vine's
+/// has its structure and pair copulas). A copula without a document (a
+/// caller's own type, a nested tree too deep to save) enters as
 /// `"dimension d"` only: two runs that differ only in such a copula's
 /// parameters have the same hash.
 ///
@@ -238,6 +239,7 @@ mod tests {
         StudentTCopula,
     };
     use prospicio_prob::copula_serial::AnyCopula;
+    use prospicio_prob::rvine::RVineCopula;
     use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
     use prospicio_prob::{Dist, Empirical, Gamma, Lognormal};
 
@@ -414,15 +416,38 @@ mod tests {
         assert_eq!(record(&nested).0, nested.to_json().unwrap());
         assert_eq!(record(&AnyCopula::from(nested.clone())), record(&nested));
         // A copula without a document is recorded by its dimension: a
-        // vine, and a caller's own.
+        // caller's own.
+        assert_eq!(record(&Unnamed(3)).0, "dimension 3");
+    }
+
+    #[test]
+    fn a_vine_is_recorded_by_its_document() {
+        let classes = three();
+        let record = |copula: &dyn Copula| {
+            let pd = attritional_losses(&classes, Some(copula), 10, 9).unwrap();
+            let p = pd.provenance();
+            assert_eq!(p.parameters.last().unwrap().0, "copula");
+            (
+                p.parameters.last().unwrap().1.clone(),
+                p.input_hash.clone().unwrap(),
+            )
+        };
+        // Two D-vines that differ in one pair's parameter: each is recorded
+        // by its document and the hashes differ.
         let pair = |theta: f64| PairCopula::new(PairFamily::Gumbel, theta, 0).unwrap();
         let vine = |theta: f64| {
             let pairs = vec![vec![pair(theta), pair(2.0)], vec![pair(1.5)]];
             VineCopula::new(VineKind::Drawable, vec![0, 1, 2], pairs).unwrap()
         };
-        assert_eq!(record(&vine(2.0)).0, "dimension 3");
-        assert_eq!(record(&vine(2.0)), record(&vine(3.0)));
-        assert_eq!(record(&Unnamed(3)).0, "dimension 3");
+        assert_eq!(record(&vine(2.0)).0, vine(2.0).to_json());
+        assert_ne!(record(&vine(2.0)).1, record(&vine(3.0)).1);
+        // The same vine as an R-vine has a document of its own, and the
+        // enum over the copulas is recorded as the vine it holds.
+        let r = RVineCopula::from(&vine(2.0));
+        assert_eq!(record(&r).0, r.to_json());
+        assert_ne!(record(&r).1, record(&vine(2.0)).1);
+        assert_eq!(record(&AnyCopula::from(vine(2.0))), record(&vine(2.0)));
+        assert_eq!(record(&AnyCopula::from(r.clone())), record(&r));
     }
 
     #[test]

@@ -745,8 +745,8 @@ nac_node <- function(theta, leaves = numeric(), children = list()) {
 
 #' Save and load copulas as JSON
 #'
-#' `copula_to_json()` writes a Gaussian, Student t, Archimedean or nested
-#' Archimedean copula as a versioned JSON document: its family and
+#' `copula_to_json()` writes a Gaussian, Student t, Archimedean, nested
+#' Archimedean or vine copula as a versioned JSON document: its family and
 #' parameters, numbers bit for bit. `copula_from_json()` reads it back as an
 #' equal copula, which draws the same numbers from the same random number
 #' seed.
@@ -757,11 +757,20 @@ nac_node <- function(theta, leaves = numeric(), children = list()) {
 #' itself, `correlation`, in place of the factor. A nested Archimedean tree
 #' is saved to 63 levels (the nodes from the root to the deepest node), the
 #' depth the reader takes: `copula_to_json()` stops with an error for a
-#' deeper one. Vine copulas have no document yet, and `copula_to_json()`
-#' stops with an error for one.
+#' deeper one.
+#'
+#' A C- or D-vine from [vine_copula()] is saved as family `vine` with its
+#' `kind` (`"canonical"` or `"drawable"`), its `order` (0-based, so one
+#' less than the `order` given to [vine_copula()]), `trunc_level`, the
+#' number of trees kept, and its pair copulas by tree; an R-vine from
+#' [rvine_copula()] as family `r_vine` with its R-vine `matrix` (1-based,
+#' as [rvine_structure()] gives it, 0 in the rows of the trees not kept),
+#' `trunc_level` and its pair copulas. A C- or D-vine reloads as itself,
+#' not as an R-vine.
 #'
 #' @param copula A [copula] from [gaussian_copula()], [t_copula()],
-#'   [archimedean_copula()] or [nested_archimedean_copula()].
+#'   [archimedean_copula()], [nested_archimedean_copula()], [vine_copula()]
+#'   or [rvine_copula()].
 #' @param text A document written by `copula_to_json()`.
 #' @returns `copula_to_json()`: a single string. `copula_from_json()`: the
 #'   [copula].
@@ -770,6 +779,10 @@ nac_node <- function(theta, leaves = numeric(), children = list()) {
 #' c3 <- archimedean_copula("clayton", 2, dim = 3)
 #' back <- copula_from_json(copula_to_json(c3))
 #' identical(copula_sample(back, 2, seed = 1), copula_sample(c3, 2, seed = 1))
+#' v <- vine_copula("c", 1:3, list(list(pair_copula("student", 0.5, nu = 4),
+#'                                      pair_copula("clayton", 1.5, 180))))
+#' identical(copula_sample(copula_from_json(copula_to_json(v)), 2, seed = 1),
+#'           copula_sample(v, 2, seed = 1))
 copula_to_json <- function(copula) {
   # The argument hides the class of its name, so the pointer is tested.
   # Other classes of the package (a tower, a panel, a GLM) have a `to_json`

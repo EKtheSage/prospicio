@@ -2057,9 +2057,10 @@ impl AnyCopula {
 
 /// A copula from a document written by a copula's ``to_json``, as the class
 /// a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
-/// ``ArchimedeanCopula`` or ``NestedArchimedeanCopula``. A document written
-/// by hand or by another program may give a ``correlation`` matrix in place
-/// of the Cholesky ``factor`` (#1317).
+/// ``ArchimedeanCopula``, ``NestedArchimedeanCopula``, ``VineCopula`` or
+/// ``RVineCopula``. A document written by hand or by another program may
+/// give a ``correlation`` matrix in place of the Cholesky ``factor``
+/// (#1317). A C- or D-vine reloads as a ``VineCopula`` (#1318).
 ///
 /// Parameters
 /// ----------
@@ -2067,7 +2068,7 @@ impl AnyCopula {
 ///
 /// Returns
 /// -------
-/// GaussianCopula, StudentTCopula, ArchimedeanCopula or NestedArchimedeanCopula
+/// GaussianCopula, StudentTCopula, ArchimedeanCopula, NestedArchimedeanCopula, VineCopula or RVineCopula
 ///
 /// Raises
 /// ------
@@ -2092,6 +2093,8 @@ pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>
         Saved::NestedArchimedean(inner) => {
             Py::new(py, PyNestedArchimedeanCopula { inner })?.into_any()
         }
+        Saved::Vine(inner) => Py::new(py, PyVineCopula { inner })?.into_any(),
+        Saved::RVine(inner) => Py::new(py, PyRVineCopula { inner })?.into_any(),
         _ => return Err(PyValueError::new_err("an unsupported copula family")),
     })
 }
@@ -3557,6 +3560,28 @@ impl PyVineCopula {
         py.detach(|| sample_rows(c, n, seed))
     }
 
+    /// The copula as a JSON document (#1318): family ``vine``, its
+    /// ``kind`` (``"canonical"`` or ``"drawable"``), ``order`` (0-based),
+    /// ``trunc_level`` and pair copulas, numbers bit for bit.
+    /// ``copula_from_json`` reads it back to a ``VineCopula`` that draws the
+    /// same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import PairCopula, VineCopula, copula_from_json
+    /// >>> v = VineCopula("c", [0, 1, 2], [[PairCopula("student", 0.5, nu=4.0),
+    /// ...                                  PairCopula("clayton", 1.5, 180)]])
+    /// >>> back = copula_from_json(v.to_json())
+    /// >>> type(back).__name__, back.sample(2, seed=1) == v.sample(2, seed=1)
+    /// ('VineCopula', True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
     /// The same vine as an ``RVineCopula``, with its R-vine matrix.
     ///
     /// Returns
@@ -3622,6 +3647,28 @@ impl PyRVineCopula {
     #[getter]
     fn dim(&self) -> usize {
         self.inner.dim()
+    }
+
+    /// The copula as a JSON document (#1318): family ``r_vine``, its
+    /// R-vine ``matrix`` as the ``matrix`` property gives it (1-based, 0 in
+    /// the rows of the trees not kept), ``trunc_level`` and pair copulas,
+    /// numbers bit for bit. ``copula_from_json`` reads it back to an
+    /// ``RVineCopula`` that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import PairCopula, RVineCopula, copula_from_json
+    /// >>> g = PairCopula("gaussian", 0.5)
+    /// >>> v = RVineCopula([[2, 3, 3], [3, 2, 0], [1, 0, 0]], [[g, g]])
+    /// >>> back = copula_from_json(v.to_json())
+    /// >>> back.trunc_level, back.sample(2, seed=1) == v.sample(2, seed=1)
+    /// (1, True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     /// The R-vine matrix (1-based).
