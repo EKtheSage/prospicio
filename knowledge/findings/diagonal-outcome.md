@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: The expected emergence of a completed triangle gives every method one actual-less-expected rule, and the CDR is the opening reserve less the actual and the closing reserve
-description: The completed triangle's projected cells give the chain ladder's latest (f - 1) and the Bornhuetter-Ferguson method's expected loss times the change in percent developed from one rule, reserve (1/CDF(k) - 1/CDF(l)) / (1 - 1/CDF(l)), so actual less expected for a new diagonal needs no method of its own; measuring the actual from the opening latest value makes CDR = opening reserve - actual - closing reserve exact per origin, restatements included. No call before #1388 gave these signed amounts.
+description: The completed triangle's projected cells give the chain ladder's latest (f - 1) and the Bornhuetter-Ferguson method's expected loss times the change in percent developed from one rule, reserve (1/CDF(k) - 1/CDF(l)) / (1 - 1/CDF(l)), so actual less expected for a new diagonal needs no method of its own; measuring the actual from the opening latest value makes CDR = opening reserve - actual - closing reserve exact per origin, restatements included. No call before issue 1388 gave these signed amounts.
 tags: [reserving, completed-triangle, cdr, actual-vs-expected, roll-forward, bornhuetter-ferguson, tail]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-11T00:00:00Z }
