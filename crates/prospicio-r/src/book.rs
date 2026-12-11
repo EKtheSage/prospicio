@@ -84,7 +84,7 @@ impl BookDeal {
     fn with_patterns(&self, written: Vec<f64>, earned: Vec<f64>, paid: Vec<f64>) -> Result<Self> {
         let p = MonthlyPatterns::new(written, earned, paid).map_err(to_r)?;
         Ok(BookDeal {
-            inner: self.inner.clone().patterns(p),
+            inner: self.inner.clone().patterns(p).map_err(to_r)?,
         })
     }
 
@@ -106,7 +106,7 @@ impl BookDeal {
         if !terms.is_null() {
             let terms = <&Cashflow>::try_from(&terms)
                 .map_err(|_| Error::Other("terms must be a cashflow_terms".into()))?;
-            run = run.patterns(terms.inner.patterns.clone());
+            run = run.patterns(terms.inner.patterns.clone()).map_err(to_r)?;
         }
         Ok(BookDeal { inner: run })
     }
