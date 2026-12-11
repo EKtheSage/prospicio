@@ -2064,9 +2064,9 @@ with a sliding scale stays at version 4; both keys, a rate outside [0,
 
 ### One occurrence across classes (#1383)
 
-Status: built in one branch (`t3/occurrence-ids-1383`). Decisions (a) to
-(k) are the Aggregate lane's proposals, open for the user; the ones marked
-*open* below are the questions the user has not answered yet.
+Status: done (#1406). Decisions (a) to (k) were the Aggregate lane's
+proposals; the user accepted the recommended answer to each of the
+eleven questions below on 2026-12-11.
 
 A cat event that hits several classes of one deal (marine cargo and
 property in one storm) is one occurrence to a per-occurrence layer, and
@@ -2079,8 +2079,8 @@ when the ids are set, so a tower run sorts nothing.
 
 Decisions:
 
-- (a) *Every layer on the loss basis reads occurrence totals* (*open*,
-  question 1): excess of loss, stop loss, quota share, franchise,
+- (a) *Every layer on the loss basis reads occurrence totals*: excess of
+  loss, stop loss, quota share, franchise,
   disappearing deductible, nth-event, top-and-drop and scoped layers. A
   surplus (`Basis::Surplus`) reads each risk, ids or not. The tower
   collapses each year's losses as the layer sees them (after its scope)
@@ -2093,7 +2093,7 @@ Decisions:
   loss, reinstatement premium and key equal by their bits to the same
   tower on the set with each occurrence rolled up into one loss; labelled
   and inuring results agree to rounding. Annual components (reinstatement
-  premiums, commissions) stay unlabelled, as before (*open*, question 8).
+  premiums, commissions) stay unlabelled, as before.
 - (b) *A year with no shared id runs the old path*, untouched: one class
   with unique ids, or ids all `None`, gives today's results bit for bit,
   and a result records `occurrence_ids` in its provenance only when the
@@ -2110,19 +2110,19 @@ Decisions:
   `filter`, timeline rebuilds and `ceded_events` keep each loss's id;
   `merge` keeps them when either set has them, and equal ids of the two
   sets in one year are one occurrence (the use: two classes' tables keyed
-  by one vendor catalogue; two unrelated id spaces must be re-keyed first,
-  *open*, question 5); `contract_years` renumbers each contract year's
+  by one vendor catalogue; two unrelated id spaces must be re-keyed
+  first); `contract_years` renumbers each contract year's
   occurrences by (simulated year, id), since two simulated years' ids may
-  repeat (*open*, question 6); the hours clause (`grouped*`) drops them,
+  repeat; the hours clause (`grouped*`) drops them,
   its windows being the occurrences. `maxima`, `Layer::trial_statistics`,
   the frontier's per-occurrence path and `CatBond::apply_events` read
-  occurrence totals (*open*, question 9); `counts` stays losses and
+  occurrence totals; `counts` stays losses and
   `occurrence_counts` counts occurrences.
 - (f) *Scope*: a layer scoped to labels reads its labels' part of each
   occurrence. It equals the same layer unscoped on `filter(...)` when each
   occurrence's losses are adjacent and at one time; otherwise the scoped
   layer orders and dates an occurrence by its first loss of any label.
-- (g) *Ids are whole numbers below 2^53* (*open*, question 4), exact in R,
+- (g) *Ids are whole numbers below 2^53*, exact in R,
   JavaScript and JSON numbers; a binding reads a file's column as given,
   never renumbered, so that two files keyed by one catalogue agree, and
   refuses a fractional value naming the row.
@@ -2130,8 +2130,8 @@ Decisions:
   table document version 2 with ids, `"occurrence_ids"` a number or
   `null` per loss; without ids both are written as before (versions 2 and
   1, the same bytes), and a version 2 (event set) or 1 (table) document
-  holding the key is refused. The event loss table documents do not move
-  (*open*, question 10): a table holds no simulated years, and the unit
+  holding the key is refused. The event loss table documents do not move:
+  a table holds no simulated years, and the unit
   tables hold their event ids already.
 - (i) *Year loss tables*: `YearLossTable::with_occurrence_ids` is opt-in,
   so `cat-inputs.md` decision 10 (rows that share a slot stay separate
@@ -2140,11 +2140,11 @@ Decisions:
   year, so a year drawn twice is fine).
 - (j) *Unit event loss tables*: `UnitEventLossTables::simulate` draws what
   `rolled()?.simulate` draws and splits each draw among its event's units
-  pro rata to their means, labelled `unit`, one id a draw (*open*,
-  question 3): a unit's part follows the rolled event's distribution, not
+  pro rata to their means, labelled `unit`, one id a draw: a unit's part
+  follows the rolled event's distribution, not
   its own table's (`cat-inputs.md` #777 decision (d)).
 - (k) *Per-risk layers with an event limit* stay a function before the
-  tower (#585 decision (a), *open*, question 2):
+  tower (#585 decision (a)):
   `per_risk::per_risk_inuring_events(layer, event_limit, events)` takes an
   event set of risk losses grouped into events by id, caps each event's
   recoveries, splits its cession back to the risks pro rata to their
@@ -2161,7 +2161,8 @@ changed: Excel would read an occurrence column in its year loss tables
 and switch `totals_and_maxima` to occurrence totals; JavaScript would bind
 `EventSet.withOccurrenceIds`.
 
-Open questions for the user (the lane's recommendation first):
+The questions, each decided by the user on 2026-12-11 for the first
+answer (the one built):
 
 1. Which layers read occurrence totals: every loss-basis layer (built), or
    only those with per-occurrence terms.

@@ -1,6 +1,6 @@
 ### Aggregate and reinsurance
 
-- Occurrence ids on event sets (#1383): `EventSet::with_occurrence_ids` makes
+- Occurrence ids on event sets (#1383, #1406): `EventSet::with_occurrence_ids` makes
   the losses of a year with one id one occurrence, a storm across two
   classes say. Every layer of `Tower::apply` on the loss basis (and the
   term, timeline and `ceded_events` paths) reads the occurrence's total and
