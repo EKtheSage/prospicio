@@ -29,6 +29,18 @@ const FORMAT_VERSION: u64 = 1;
 
 type Parse<T> = std::result::Result<T, String>;
 
+/// The envelope's `format_version` checked by the shared rule
+/// (`prospicio_prob::serial::json::format_version`: missing, 0 and newer
+/// versions are refused), its message without the `invalid data` prefix.
+fn check_version(doc: &Value) -> std::result::Result<(), String> {
+    let top = doc.as_object().ok_or("not a JSON object")?;
+    match prospicio_prob::serial::json::format_version(top, FORMAT_VERSION) {
+        Ok(_) => Ok(()),
+        Err(prospicio_core::Error::Data(msg)) => Err(msg),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 impl EventSet {
     /// These years as a JSON document; [`from_json`](Self::from_json)
     /// reads them back to an equal event set, every number bit for bit.
@@ -76,10 +88,7 @@ fn read(text: &str) -> Parse<EventSet> {
     if doc.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!("format is not {FORMAT:?}"));
     }
-    match doc.get("format_version").and_then(Value::as_u64) {
-        Some(v) if v <= FORMAT_VERSION => {}
-        v => return Err(format!("format version {v:?} is not supported")),
-    }
+    check_version(&doc)?;
     let field = |name: &str| doc.get(name).ok_or_else(|| format!("missing {name:?}"));
     let optional = |name: &str| field(name).map(|v| (!v.is_null()).then_some(v));
 
