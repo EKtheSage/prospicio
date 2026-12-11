@@ -26,7 +26,8 @@ odp_bootstrap(
   drop_high = 0,
   drop_low = 0,
   cells = FALSE,
-  cell_levels = c(0.05, 0.5, 0.95)
+  cell_levels = c(0.05, 0.5, 0.95),
+  exclude = NULL
 )
 }
 \arguments{
@@ -103,7 +104,7 @@ error. A supplied pattern lowers the reported uncertainty. With no
 (\code{pattern_tail} of \code{\link[=chain_ladder]{chain_ladder()}}), the same in every simulation
 unless \code{tail_std_err} is given.}
 
-\item{n_periods, drop_high, drop_low}{Which link ratios the volume-weighted
+\item{n_periods, drop_high, drop_low, exclude}{Which link ratios the volume-weighted
 chain ladder behind \code{\link[=odp_bootstrap]{odp_bootstrap()}} averages, as in \code{\link[=chain_ladder]{chain_ladder()}}
 (the bootstrap has no \code{average}). The fitted values are back-cast with
 the factors under the exclusions; an incremental cell has a residual

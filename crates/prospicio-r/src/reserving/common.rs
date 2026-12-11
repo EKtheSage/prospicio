@@ -169,13 +169,87 @@ pub(crate) fn development(
         n_periods,
         drop_high,
         drop_low,
+        exclude: link_exclusions(excl)?,
     })
+}
+
+/// The link ratios left out by name, from the `exclude` entry of the list
+/// `development_args()` in R makes: `NULL` for none, or a list of equal
+/// length vectors `kind` ("link", "origin" or "valuation"),
+/// `origin_year`, `origin_month`, `age`, `valuation_year` and
+/// `valuation_month`, `NA` where a kind does not use them
+/// (`reserving-v02.md` decision 40).
+pub(crate) fn link_exclusions(excl: &Robj) -> Result<Vec<LinkExclusion>> {
+    let list = List::try_from(excl)
+        .map_err(|_| Error::Other("the link ratio exclusions must be a list".into()))?;
+    let Some((_, frame)) = list.iter().find(|(name, _)| *name == "exclude") else {
+        return Ok(Vec::new());
+    };
+    if frame.is_null() {
+        return Ok(Vec::new());
+    }
+    let frame =
+        List::try_from(&frame).map_err(|_| Error::Other("exclude must be a data frame".into()))?;
+    let column = |name: &str| -> Result<Robj> {
+        frame
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v)
+            .ok_or_else(|| Error::Other(format!("exclude has no column {name}")))
+    };
+    let kinds: Vec<String> = column("kind")?
+        .as_str_vector()
+        .ok_or_else(|| Error::Other("exclude's kind must be character".into()))?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let numbers = |name: &str| -> Result<Vec<f64>> {
+        column(name)?
+            .as_real_vector()
+            .ok_or_else(|| Error::Other(format!("exclude's {name} must be numeric")))
+    };
+    let (oy, om, age, vy, vm) = (
+        numbers("origin_year")?,
+        numbers("origin_month")?,
+        numbers("age")?,
+        numbers("valuation_year")?,
+        numbers("valuation_month")?,
+    );
+    let month = |year: f64, month: f64, what: &str| -> Result<Month> {
+        if !year.is_finite() || !month.is_finite() {
+            return Err(Error::Other(format!("exclude: a {what} is missing")));
+        }
+        Month::new(year as i32, month as u8).map_err(|e| Error::Other(e.to_string()))
+    };
+    kinds
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| match kind.as_str() {
+            "link" => {
+                if !age[i].is_finite() || age[i] < 1.0 || age[i].fract() != 0.0 {
+                    return Err(Error::Other(
+                        "exclude: a link's age must be a whole number of months".into(),
+                    ));
+                }
+                Ok(LinkExclusion::Link {
+                    origin: month(oy[i], om[i], "link's origin")?,
+                    age: age[i] as Lag,
+                })
+            }
+            "origin" => Ok(LinkExclusion::Origin(month(oy[i], om[i], "origin")?)),
+            "valuation" => Ok(LinkExclusion::Valuation(month(vy[i], vm[i], "valuation")?)),
+            other => Err(Error::Other(format!(
+                "exclude: unknown kind {other:?}; expected \"link\", \"origin\" or \"valuation\""
+            ))),
+        })
+        .collect()
 }
 
 /// The link ratio exclusions as `development_args()` in R encodes them: a
 /// list of `n_periods` (`NULL` or a whole number), `drop_high` and
-/// `drop_low` (whole numbers from 0). Whether the combination is allowed
-/// for a method is the library's to say.
+/// `drop_low` (whole numbers from 0), and `exclude` ([`link_exclusions`]).
+/// Whether the combination is allowed for a method is the library's to
+/// say.
 pub(crate) fn exclusions(excl: &Robj) -> Result<(Option<usize>, usize, usize)> {
     let count = |value: &Robj, name: &str| -> Result<usize> {
         let x = value

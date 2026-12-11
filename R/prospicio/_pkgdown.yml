@@ -486,6 +486,7 @@ reference:
       - to_incremental
       - latest_diagonal
       - link_ratios
+      - kept_links
       - grain
       - max_age
       - chain_ladder_fit

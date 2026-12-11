@@ -506,6 +506,24 @@ impl Triangle {
         Ok(ChainLadderFit { inner })
     }
 
+    /// Which link ratios of `column` in a single-segment triangle the
+    /// averages keep (`Development::kept_links`) under `average`,
+    /// `sigma_interpolation` and the exclusions `excl`: a list of `kept`,
+    /// row-major over origins, and `n_links`, the links per origin.
+    fn kept_links(
+        &self,
+        column: &str,
+        average: &str,
+        sigma_interpolation: &str,
+        excl: Robj,
+    ) -> Result<Robj> {
+        let rows = development(average, sigma_interpolation, &excl, None)?
+            .kept_links(&self.inner, column)
+            .map_err(to_r)?;
+        let n_links = rows.first().map_or(0, Vec::len) as i32;
+        Ok(list!(kept = rows.concat(), n_links = n_links).into())
+    }
+
     /// A development curve (`development_curve()`) fitted to the estimated
     /// factors of `column`, averaged as `average` with the exclusions
     /// `excl`.
@@ -864,6 +882,7 @@ impl Triangle {
             n_periods,
             drop_high,
             drop_low,
+            exclude: link_exclusions(&excl)?,
             cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };

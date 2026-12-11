@@ -173,7 +173,126 @@ pub(crate) fn development(
         n_periods,
         drop_high,
         drop_low,
+        exclude: Vec::new(),
     })
+}
+
+/// The link ratios left out by name, from the ``exclude`` argument: ``None``
+/// for none, or a list of tuples ``("link", origin, age)``, ``("origin",
+/// origin)`` and ``("valuation", date)``, an origin an integer year or a
+/// date in its period, an age the months that start the link, a valuation
+/// a date (``reserving-v02.md`` decision 40).
+pub(crate) fn link_exclusions(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<LinkExclusion>> {
+    let Some(obj) = obj.filter(|o| !o.is_none()) else {
+        return Ok(Vec::new());
+    };
+    let shape = || {
+        PyTypeError::new_err(
+            "exclude must be a list of (\"link\", origin, age), (\"origin\", origin) and \
+             (\"valuation\", date) tuples",
+        )
+    };
+    if obj.is_instance_of::<PyString>() {
+        return Err(shape());
+    }
+    let mut out = Vec::new();
+    for item in obj.try_iter().map_err(|_| shape())? {
+        let item = item?;
+        if item.is_instance_of::<PyString>() {
+            return Err(shape());
+        }
+        let parts: Vec<Bound<'_, PyAny>> = item
+            .try_iter()
+            .map_err(|_| shape())?
+            .collect::<PyResult<_>>()?;
+        let kind: String = parts
+            .first()
+            .and_then(|k| k.extract().ok())
+            .ok_or_else(shape)?;
+        let exclusion = match (kind.as_str(), parts.as_slice()) {
+            ("link", [_, origin, age]) => {
+                let age: i64 = if age.is_instance_of::<PyBool>() {
+                    None
+                } else {
+                    age.extract().ok()
+                }
+                .ok_or_else(|| {
+                    PyTypeError::new_err(format!(
+                        "exclude: an age must be a whole number of months, got {}",
+                        py_repr(age)
+                    ))
+                })?;
+                LinkExclusion::Link {
+                    origin: month_of(origin, "exclude's origins")?,
+                    age: Lag::try_from(age).map_err(|_| {
+                        PyValueError::new_err(format!("exclude: {age} is not an age in months"))
+                    })?,
+                }
+            }
+            ("origin", [_, origin]) => {
+                LinkExclusion::Origin(month_of(origin, "exclude's origins")?)
+            }
+            ("valuation", [_, valuation]) => LinkExclusion::Valuation(valuation_month(valuation)?),
+            ("link" | "origin" | "valuation", _) => {
+                return Err(PyValueError::new_err(format!(
+                    "exclude: {} has the wrong number of parts for a {kind:?} exclusion",
+                    py_repr(&item)
+                )));
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "exclude: unknown kind {kind:?}; expected \"link\", \"origin\" or \"valuation\""
+                )));
+            }
+        };
+        out.push(exclusion);
+    }
+    Ok(out)
+}
+
+/// A month as Python's ``datetime.date`` on its first day.
+fn month_date<'py>(py: Python<'py>, m: Month) -> PyResult<Bound<'py, PyDate>> {
+    PyDate::new(py, m.year(), m.month(), 1)
+}
+
+/// The ``exclude`` argument as given back: a list of tuples with dates on
+/// the first of their month.
+pub(crate) fn link_exclusions_py<'py>(
+    py: Python<'py>,
+    exclude: &[LinkExclusion],
+) -> PyResult<Bound<'py, PyList>> {
+    let items = exclude
+        .iter()
+        .map(|e| -> PyResult<Bound<'py, PyTuple>> {
+            match *e {
+                LinkExclusion::Link { origin, age } => {
+                    ("link", month_date(py, origin)?, age).into_pyobject(py)
+                }
+                LinkExclusion::Origin(origin) => {
+                    ("origin", month_date(py, origin)?).into_pyobject(py)
+                }
+                LinkExclusion::Valuation(v) => ("valuation", month_date(py, v)?).into_pyobject(py),
+            }
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    PyList::new(py, items)
+}
+
+/// `, exclude=[...]` for a method's repr; empty without exclusions.
+pub(crate) fn exclude_arg_repr(exclude: &[LinkExclusion]) -> String {
+    if exclude.is_empty() {
+        return String::new();
+    }
+    let date = |m: Month| format!("datetime.date({}, {}, 1)", m.year(), m.month());
+    let items: Vec<String> = exclude
+        .iter()
+        .map(|e| match *e {
+            LinkExclusion::Link { origin, age } => format!("('link', {}, {age})", date(origin)),
+            LinkExclusion::Origin(origin) => format!("('origin', {})", date(origin)),
+            LinkExclusion::Valuation(v) => format!("('valuation', {})", date(v)),
+        })
+        .collect();
+    format!(", exclude=[{}]", items.join(", "))
 }
 
 fn pattern_kind(name: &str) -> PyResult<PatternKind> {
@@ -318,6 +437,7 @@ pub(crate) fn pattern_weight<'py>(
 /// set, then the selected pattern; empty at the defaults.
 pub(crate) fn development_arg_repr(d: &Development) -> String {
     let mut out = exclusions_arg_repr(d.n_periods, d.drop_high, d.drop_low);
+    out.push_str(&exclude_arg_repr(&d.exclude));
     out.push_str(&pattern_arg_repr(d.pattern.as_ref()));
     out
 }

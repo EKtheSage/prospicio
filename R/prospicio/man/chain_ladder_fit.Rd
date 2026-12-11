@@ -22,7 +22,8 @@ chain_ladder(
   drop_high = 0,
   drop_low = 0,
   development = NULL,
-  segment_map = NULL
+  segment_map = NULL,
+  exclude = NULL
 )
 }
 \arguments{
@@ -139,6 +140,20 @@ development from the source segment of the same label (a source of
 one segment serves every segment), or a named character vector from a
 segment of the latest valuation to one of the source, each label its key
 values joined by \code{" / "}.}
+
+\item{exclude}{\code{NULL} (the default), or link ratios to leave out by name,
+before \code{n_periods} and the drops (which rank only the rest): a data
+frame with a \code{kind} column and the columns its kinds need. \code{"link"}
+leaves out one origin's link from \code{age} months to the next age,
+\code{"origin"} every link of \code{origin}, \code{"valuation"} every link whose
+starting cell is valued at \code{valuation} (chainladder-python's
+\code{drop_valuation}). \code{origin} is a year or any Date in the origin's
+period, \code{valuation} a Date; unused columns are \code{NA}. For example
+\code{data.frame(kind = "link", origin = 1982, age = 12)}. \code{\link[=mack]{mack()}} and the
+bootstraps take the same argument, so the standard errors follow it.
+An exclusion that names no observed link ratio is an error, and so is
+an age left with none, unless \code{ldf} fully selects that age.
+\code{\link[=kept_links]{kept_links()}} shows which link ratios are kept.}
 }
 \value{
 A \code{chain_ladder_fit} object.
