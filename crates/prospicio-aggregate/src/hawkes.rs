@@ -26,6 +26,7 @@
 
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::optimize::{NelderMead, nelder_mead};
+use prospicio_prob::provenance::current_samplers;
 use prospicio_prob::{Counting, Distribution, Poisson};
 use rayon::prelude::*;
 
@@ -195,8 +196,21 @@ impl Hawkes {
     }
 
     /// `n_years` independent years of events, year `i` from stream `i` of
-    /// `seed`, with their times in `[0, 1)` and a loss from `severity` each,
-    /// drawn after the year's times from the same stream.
+    /// `seed`, with their times in `[0, 1)` and a loss from `severity` each.
+    ///
+    /// The year's times come from sub-stream 0 of `StreamRng::new(seed, i)`
+    /// (the stream's start, so the times and counts are those of
+    /// [`annual_counts`](Self::annual_counts)), and its losses from
+    /// sub-stream 1: loss `j` of the year, in time order, is
+    /// `severity.quantile` of that sub-stream's `j`-th uniform
+    /// (`StreamRng::substream`). So a change in the process's parameters,
+    /// which changes how many uniforms the times take, leaves the losses
+    /// that both runs have as they were, bit for bit: a comparison of two
+    /// frequencies shows their effect without fresh sampling noise. This
+    /// draw order is the sampler id `hawkes_event_set =
+    /// substreams/2026-12` (`docs/design/rng.md`, stability log); before
+    /// it the losses followed the times on the same stream. The result
+    /// records this build's samplers.
     ///
     /// ```
     /// use prospicio_aggregate::hawkes::Hawkes;
@@ -232,15 +246,18 @@ impl Hawkes {
         // whose callbacks must stay on this thread (an R function) runs
         // them in order.
         let years = flat_years(n_years, severity.is_parallel_safe(), |i, losses, times| {
-            let mut rng = StreamRng::new(seed, i);
-            let t = self.year(&mut rng, burn_in)?;
+            let rng = StreamRng::new(seed, i);
+            let t = self.year(&mut rng.substream(0), burn_in)?;
+            let mut draws = rng.substream(1);
             for _ in &t {
-                losses.push(severity.quantile(rng.next_open01())?);
+                losses.push(severity.quantile(draws.next_open01())?);
             }
             times.extend(t);
             Ok(())
         })?;
-        EventSet::from_flat(years.offsets, years.losses, seed)?.with_times(years.times)
+        EventSet::from_flat(years.offsets, years.losses, seed)?
+            .with_samplers(Some(current_samplers()))
+            .with_times(years.times)
     }
 
     /// The log-likelihood of event times, each period a sorted list of

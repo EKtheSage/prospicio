@@ -92,6 +92,7 @@ def test_a_bad_document_is_a_value_error():
         {"format_version": 0},
         {"format_version": 2},
         {"format": "risk_rs.distribution"},
+        {"family": "plackett"},
         {"family": "vine"},
         {"generator": "unknown"},
         {"theta": -1.0},

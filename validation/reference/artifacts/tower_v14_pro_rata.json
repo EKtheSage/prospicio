@@ -1,0 +1,21 @@
+{
+  "format": "risk_rs.tower",
+  "format_version": 14,
+  "stages": [
+    [
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": 20.0,
+        "allocation": "pro_rata",
+        "attachment": 5.0,
+        "basis": "loss",
+        "limit": 10.0,
+        "name": "pro rata",
+        "premium": 0.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 1.0
+      }
+    ]
+  ]
+}

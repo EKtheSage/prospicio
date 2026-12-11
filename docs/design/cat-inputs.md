@@ -213,7 +213,12 @@ Bindings: Python `prospicio.aggregate.EventLossTable`,
     package are not installed in the build; Python `Hawkes`, `HawkesFit`,
     R `hawkes()`, `hawkes_simulate()`, `hawkes_counts()`,
     `hawkes_event_set()`, `hawkes_moments()`, `hawkes_log_likelihood()`
-    and `hawkes_fit()`.
+    and `hawkes_fit()`. (f) *An event set's losses on a sub-stream of their
+    own* (#1324, 2026-12-10): `event_set` draws a year's times from
+    sub-stream 0 of the year's stream and its losses from sub-stream 1, so
+    a change of the process's parameters leaves the losses both runs have
+    bit for bit; the draw order is the sampler id
+    `hawkes_event_set = substreams/2026-12` (`rng.md`, stability log).
 
 ### Event loss tables of several units (#777)
 

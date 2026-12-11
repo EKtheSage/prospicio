@@ -1,0 +1,85 @@
+{
+  "family": "r_vine",
+  "format": "risk_rs.copula",
+  "format_version": 1,
+  "matrix": [
+    [
+      2,
+      2,
+      4,
+      5,
+      5
+    ],
+    [
+      3,
+      4,
+      5,
+      4,
+      0
+    ],
+    [
+      0,
+      0,
+      2,
+      0,
+      0
+    ],
+    [
+      0,
+      3,
+      0,
+      0,
+      0
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "pairs": [
+    [
+      {
+        "family": "gumbel",
+        "parameter": 1.6,
+        "rotation": 0
+      },
+      {
+        "family": "student",
+        "nu": 6.0,
+        "parameter": 0.3,
+        "rotation": 0
+      },
+      {
+        "family": "clayton",
+        "parameter": 0.8,
+        "rotation": 270
+      },
+      {
+        "family": "gaussian",
+        "parameter": 0.4,
+        "rotation": 0
+      }
+    ],
+    [
+      {
+        "family": "frank",
+        "parameter": 1.9,
+        "rotation": 0
+      },
+      {
+        "family": "joe",
+        "parameter": 1.4,
+        "rotation": 180
+      },
+      {
+        "family": "independence",
+        "parameter": 0.0,
+        "rotation": 0
+      }
+    ]
+  ],
+  "trunc_level": 2
+}

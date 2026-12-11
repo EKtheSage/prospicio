@@ -38,9 +38,19 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "818b7428037dbd59e29350070558d02fc773608e1936686da2b033363ffd1466"
 
 [[file]]
+path = "artifacts/copula_v1_r_vine.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "45b450a320ec193db64d9b35bcb6737fbd403f35e24971019127d5e6cf29698b"
+
+[[file]]
 path = "artifacts/copula_v1_student_t.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "a62cc1ea7b3b45d8c346f74cee5e8abbfdb9fa7663a220c078f7d39acf16e82d"
+
+[[file]]
+path = "artifacts/copula_v1_vine.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "041a1038da18fd769cfee6da7b10a467bb55db652df84d6802e57de0f3b8bef6"
 
 [[file]]
 path = "artifacts/count_distribution_v1_mixed_poisson.json"
@@ -116,6 +126,16 @@ sha256 = "94fde277c98ba59344c0c30ee373f86e8afb36610f21e474ac48e5930ed4cfaa"
 path = "artifacts/tower_v10.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "8d499ad4f5499e20c6e1106a206eb0c4caa58fb463286a1f7a72a31dc77c5c80"
+
+[[file]]
+path = "artifacts/tower_v14_flat_commission.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "cc3174cd2db60787431dc36b3eb74613f52d5bc41682504947cc1aab66da60da"
+
+[[file]]
+path = "artifacts/tower_v14_pro_rata.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "d6f7cdddeaf0acd13569bca0b35991c772e1a589148d24c44ab1c4ae7f624438"
 
 [[file]]
 path = "artifacts/tower_v2.json"

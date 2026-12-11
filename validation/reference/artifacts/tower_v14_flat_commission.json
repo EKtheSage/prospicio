@@ -1,0 +1,42 @@
+{
+  "deals": [
+    {
+      "ceding_commission": 0.2,
+      "name": "deal",
+      "sections": [
+        "A",
+        "B"
+      ]
+    }
+  ],
+  "format": "risk_rs.tower",
+  "format_version": 14,
+  "stages": [
+    [
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": "inf",
+        "attachment": 0.0,
+        "basis": "loss",
+        "limit": 50.0,
+        "name": "A",
+        "premium": 100.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 1.0
+      },
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": "inf",
+        "attachment": 50.0,
+        "basis": "loss",
+        "limit": 50.0,
+        "name": "B",
+        "premium": 100.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 1.0
+      }
+    ]
+  ]
+}

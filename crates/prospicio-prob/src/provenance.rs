@@ -46,6 +46,14 @@ pub const SIM_INDEX_SCHEME: &str = "chacha20/sim-index/v1";
 /// Marsaglia–Tsang.
 pub const GAMMA_SAMPLER: &str = "marsaglia-tsang/2026-10";
 
+/// Id of the draw order of `Hawkes::event_set` (`prospicio-aggregate`),
+/// listed under the model's name `hawkes_event_set`: the year's times from
+/// sub-stream 0 of its stream and its losses from sub-stream 1
+/// (`StreamRng::substream`), since 2026-12-10 (`docs/design/rng.md`,
+/// stability log); before, the losses followed the times on the same
+/// stream.
+pub const HAWKES_EVENT_SET_SAMPLER: &str = "substreams/2026-12";
+
 /// The samplers this build draws with, as `(family, sampler id)` pairs
 /// sorted by family, recorded by [`Provenance::seed`] (and
 /// [`current_samplers`]).
@@ -55,16 +63,22 @@ pub const GAMMA_SAMPLER: &str = "marsaglia-tsang/2026-10";
 /// sampler: inverse transform for every [`crate::Distribution`] and
 /// [`crate::Counting`] family (except the inverse gamma, which draws as
 /// one over a Gamma variate and so follows the `gamma` entry), the method documented in [`crate::copula`]
-/// for a copula's frailty (its Gamma variates included). Today only the
-/// Gamma distribution is listed (inverse transform until 2026-10-08).
+/// for a copula's frailty (its Gamma variates included), and for a model
+/// the draw order it was released with. Today the Gamma distribution is
+/// listed (inverse transform until 2026-10-08), and one model's draw
+/// order, `Hawkes::event_set`'s (its losses on the times' stream until
+/// 2026-12-10).
 ///
 /// A change to a sampler's draws on a given stream gives it a new id,
 /// `<method>/<year>-<month>` of the change (a second change in one month
 /// adds the day), with an entry in the stability log of
 /// `docs/design/rng.md`. Ids are compared as text and never reused. A
 /// change to a model's documented draw order is listed the same way under
-/// the model's name (none so far).
-pub const SAMPLERS: &[(&str, &str)] = &[("gamma", GAMMA_SAMPLER)];
+/// the model's name.
+pub const SAMPLERS: &[(&str, &str)] = &[
+    ("gamma", GAMMA_SAMPLER),
+    ("hawkes_event_set", HAWKES_EVENT_SET_SAMPLER),
+];
 
 /// Audit record carried by every [`crate::PredictiveDistribution`], so a
 /// result can be traced to its model and replayed from its seed.
@@ -75,7 +89,7 @@ pub const SAMPLERS: &[(&str, &str)] = &[("gamma", GAMMA_SAMPLER)];
 ///
 /// ```
 /// use prospicio_prob::Provenance;
-/// use prospicio_prob::provenance::{GAMMA_SAMPLER, SIM_INDEX_SCHEME};
+/// use prospicio_prob::provenance::{GAMMA_SAMPLER, HAWKES_EVENT_SET_SAMPLER, SIM_INDEX_SCHEME};
 ///
 /// let p = Provenance::new("odp_bootstrap").param("n_sims", 10_000);
 /// assert_eq!(p.model, "odp_bootstrap");
@@ -86,7 +100,10 @@ pub const SAMPLERS: &[(&str, &str)] = &[("gamma", GAMMA_SAMPLER)];
 /// let p = p.seed(42, SIM_INDEX_SCHEME);
 /// assert_eq!(
 ///     p.samplers,
-///     Some(vec![("gamma".to_string(), GAMMA_SAMPLER.to_string())])
+///     Some(vec![
+///         ("gamma".to_string(), GAMMA_SAMPLER.to_string()),
+///         ("hawkes_event_set".to_string(), HAWKES_EVENT_SET_SAMPLER.to_string()),
+///     ])
 /// );
 /// ```
 #[derive(Debug, Clone)]
@@ -434,7 +451,13 @@ mod tests {
                 .iter()
                 .all(|(f, id)| !f.is_empty() && !id.is_empty())
         );
-        assert_eq!(SAMPLERS, [("gamma", GAMMA_SAMPLER)]);
+        assert_eq!(
+            SAMPLERS,
+            [
+                ("gamma", GAMMA_SAMPLER),
+                ("hawkes_event_set", HAWKES_EVENT_SET_SAMPLER)
+            ]
+        );
     }
 
     #[test]

@@ -43,8 +43,7 @@ The result is what \code{\link[=with_aggregate_part]{with_aggregate_part()}} tak
 \code{\link[=provenance]{provenance()}} records each class's premium and loss ratio
 (\verb{class:<name>}), the copula (\code{"independent"}, or its JSON document as
 \code{\link[=copula_to_json]{copula_to_json()}} gives it), the random number seed and a hash of the
-classes and the copula. A vine copula has no document: it is recorded as
-\code{"dimension d"}, and its parameters are not in the record or the hash.
+classes and the copula. A vine copula is recorded by its document too.
 }
 \examples{
 losses <- attritional_losses(
