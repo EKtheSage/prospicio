@@ -22,7 +22,7 @@
 
 use std::path::PathBuf;
 
-use prospicio_aggregate::{Layer, LimitAllocation, LossSensitivePremium, Tower};
+use prospicio_aggregate::{EventSet, Layer, LimitAllocation, LossSensitivePremium, Tower};
 use prospicio_glm::gam::{Gam, GamFit, PSpline};
 use prospicio_glm::net::{ElasticNet, ElasticNetFit};
 use prospicio_glm::{Glm, GlmFit};
@@ -39,7 +39,11 @@ use prospicio_prob::count_families::{
 };
 use prospicio_prob::{
     Counting, Dist, Distribution, Gamma, Kappa, Kumaraswamy, Lognormal, Mixture, NegativeBinomial,
-    Pareto, Provenance, SeverityDist,
+    Pareto, PredictiveDistribution, Provenance, SeverityDist,
+};
+use prospicio_reserving::ifrs17::paa::{PaaGroup, PaaOptions};
+use prospicio_reserving::{
+    ChainLadder, ChainLadderFit, DevelopmentColumn, Grain, Long, Month, Triangle,
 };
 use serde_json::Value;
 
@@ -676,6 +680,44 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
+
+    // The readers with no frozen file (#1331): today's writer's document
+    // reads back at its version and is refused at version 0 by the shared
+    // rule, whose message names the version.
+    fn refused<T, E: std::fmt::Display>(text: String, read: impl Fn(&str) -> Result<T, E>) {
+        let mut doc: Value = serde_json::from_str(&text).unwrap();
+        assert!(read(&text).is_ok(), "{text}");
+        doc["format_version"] = Value::from(0);
+        let err = read(&doc.to_string()).err().expect("version 0 is refused");
+        let msg = err.to_string();
+        assert!(msg.contains("format_version 0; this build reads 1 to"), "{msg}");
+    }
+    let events = EventSet::from_years(vec![vec![1.0, 2.0], vec![], vec![3.0]], 7).unwrap();
+    refused(events.to_json(), EventSet::from_json);
+    let origin = [2020, 2020, 2021].map(Month::january);
+    let triangle = Triangle::from_long(&Long {
+        keys: &[],
+        origin: &origin,
+        development: DevelopmentColumn::Age(&[12, 24, 12]),
+        values: &[("paid", &[100.0, 150.0, 110.0])],
+        origin_grain: Grain::Year,
+        development_grain: Grain::Year,
+        cumulative: true,
+    })
+    .unwrap();
+    refused(triangle.to_json(), Triangle::from_json);
+    let fit = ChainLadder::default().fit(&triangle, "paid").unwrap();
+    refused(fit.to_json(), ChainLadderFit::from_json);
+    let group = PaaGroup::recognise(1_000.0, 100.0, PaaOptions::evenly(2)).unwrap();
+    refused(group.to_json(), PaaGroup::from_json);
+    let predictive = PredictiveDistribution::from_draws(
+        vec!["class".into()],
+        vec![vec!["motor".into()], vec!["home".into()]],
+        vec![6.0, 9.0, 3.0, 1.0],
+        Provenance::new("example"),
+    )
+    .unwrap();
+    refused(predictive.to_json(), PredictiveDistribution::from_json);
 }
 
 /// Writes the frozen files that do not exist yet; never rewrites one.
