@@ -7,6 +7,18 @@ use rayon::prelude::*;
 
 mod json;
 
+/// `p` with this crate's version after `prospicio-prob`'s, as every result
+/// on an event set records them.
+fn with_aggregate_version(p: Provenance) -> Provenance {
+    p.version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
+}
+
+/// The crate versions a set drawn by this build records: those its
+/// results' provenance records.
+fn drawn_versions() -> Vec<(String, String)> {
+    with_aggregate_version(Provenance::new("events")).versions
+}
+
 /// The years a parallel task of [`flat_years`] simulates at least: enough
 /// that a year of one or two draws is not swamped by the scheduling, and
 /// one buffer of losses serves them all instead of a vector per year.
@@ -137,6 +149,15 @@ pub struct EventSet {
     /// The samplers the losses were drawn with, for results' provenance:
     /// this build's when it drew them, `None` for years from elsewhere.
     samplers: Option<Vec<(String, String)>>,
+    /// The rule from the random number seed to each year's stream
+    /// ([`Provenance::stream_scheme`]), recorded with the samplers: this
+    /// build's when it drew the years, `None` for years from elsewhere and
+    /// for a version 1 document.
+    stream_scheme: Option<String>,
+    /// The crate versions that drew the years, as results' provenance
+    /// records them ([`Provenance::versions`]); `None` as for
+    /// `stream_scheme`.
+    versions: Option<Vec<(String, String)>>,
     /// A hash of the years' source, a year loss table's file say, kept as
     /// results' input hash.
     input_hash: Option<String>,
@@ -351,6 +372,8 @@ where
         aggregate: None,
         seed,
         samplers: Some(current_samplers()),
+        stream_scheme: Some(SIM_INDEX_SCHEME.into()),
+        versions: Some(drawn_versions()),
         input_hash: None,
     })
 }
@@ -500,6 +523,8 @@ where
         aggregate: None,
         seed,
         samplers: Some(current_samplers()),
+        stream_scheme: Some(SIM_INDEX_SCHEME.into()),
+        versions: Some(drawn_versions()),
         input_hash: None,
     };
     Ok((events, weights))
@@ -558,6 +583,8 @@ impl EventSet {
             aggregate: None,
             seed,
             samplers: None,
+            stream_scheme: None,
+            versions: None,
             input_hash: None,
         })
     }
@@ -910,6 +937,35 @@ impl EventSet {
         self.samplers.as_deref()
     }
 
+    /// The rule from the random number seed to each year's stream
+    /// ([`Provenance::stream_scheme`]), recorded when this build drew the
+    /// years (`simulate_events`, `simulate_events_weighted`) and kept
+    /// through the event set document from its version 2. `None` for
+    /// years from elsewhere and for a version 1 document.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{EventSet, simulate_events};
+    /// use prospicio_prob::provenance::SIM_INDEX_SCHEME;
+    /// use prospicio_prob::{Lognormal, Poisson};
+    ///
+    /// let freq = Poisson::new(2.0).unwrap();
+    /// let sev = Lognormal::from_mean_cv(10.0, 1.0).unwrap();
+    /// let events = simulate_events(&freq, &sev, 100, 7).unwrap();
+    /// assert_eq!(events.stream_scheme(), Some(SIM_INDEX_SCHEME));
+    /// assert_eq!(events.versions().unwrap()[1].0, "prospicio-aggregate");
+    /// assert_eq!(EventSet::from_years(vec![vec![5.0]], 0).unwrap().stream_scheme(), None);
+    /// ```
+    pub fn stream_scheme(&self) -> Option<&str> {
+        self.stream_scheme.as_deref()
+    }
+
+    /// The crate versions that drew the years, as `(crate, version)` pairs
+    /// starting with `prospicio-prob` ([`Provenance::versions`]), recorded
+    /// and kept as [`stream_scheme`](Self::stream_scheme) is.
+    pub fn versions(&self) -> Option<&[(String, String)]> {
+        self.versions.as_deref()
+    }
+
     /// The same events with a hash of their source, which results record
     /// as their provenance's `input_hash`: a year loss table's file hashed
     /// by [`crate::ylt::hash_bytes`], say. `merge` combines the two sets'
@@ -936,9 +992,8 @@ impl EventSet {
     /// Provenance for `model` on these years: the set's seed and stream
     /// scheme, and its samplers.
     pub(crate) fn provenance(&self, model: &str) -> Provenance {
-        let mut p = Provenance::new(model)
-            .version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
-            .seed(self.seed, SIM_INDEX_SCHEME);
+        let mut p =
+            with_aggregate_version(Provenance::new(model)).seed(self.seed, SIM_INDEX_SCHEME);
         p.samplers = self.samplers.clone();
         p.input_hash = self.input_hash.clone();
         if let Some(a) = &self.aggregate {
@@ -1209,6 +1264,8 @@ impl EventSet {
             }),
             seed: self.seed,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
         })
     }
@@ -1335,6 +1392,8 @@ impl EventSet {
             aggregate: None,
             seed: self.seed,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
         })
     }
@@ -1434,6 +1493,8 @@ impl EventSet {
             aggregate,
             seed: self.seed,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
         })
     }
@@ -1443,7 +1504,8 @@ impl EventSet {
     /// (when `aggregate` is set and the set has one), then its events.
     /// Events whose new amount is 0 are dropped with their times and
     /// labels; sums insured are dropped, since they belong to the original
-    /// losses; the samplers are cleared.
+    /// losses; the samplers, the stream scheme and the versions are
+    /// cleared.
     pub(crate) fn with_amounts(&self, amounts: &[f64], start: &[usize], aggregate: bool) -> Self {
         let m = self.aggregate.as_ref().map_or(0, |a| a.of_column.len());
         let keep_aggregate = aggregate && m > 0;
@@ -1509,6 +1571,8 @@ impl EventSet {
             aggregate,
             seed: self.seed,
             samplers: None,
+            stream_scheme: None,
+            versions: None,
             input_hash: self.input_hash.clone(),
         }
     }
@@ -1523,8 +1587,8 @@ impl EventSet {
     /// value in a dimension gets `""` (so a labelled catastrophe set merged
     /// with an unlabelled one leaves the other's losses labelled `""`).
     /// Either set's aggregate part is kept, and the two sets' columns
-    /// with the same labels are added. The seed is this set's; the samplers are kept only when the two
-    /// agree.
+    /// with the same labels are added. The seed is this set's; the samplers, the stream scheme
+    /// and the versions are each kept only when the two sets agree.
     ///
     /// ```
     /// use prospicio_aggregate::EventSet;
@@ -1674,6 +1738,16 @@ impl EventSet {
             seed: self.seed,
             samplers: if self.samplers == other.samplers {
                 self.samplers.clone()
+            } else {
+                None
+            },
+            stream_scheme: if self.stream_scheme == other.stream_scheme {
+                self.stream_scheme.clone()
+            } else {
+                None
+            },
+            versions: if self.versions == other.versions {
+                self.versions.clone()
             } else {
                 None
             },
@@ -1886,6 +1960,8 @@ impl EventSet {
             aggregate,
             seed: self.seed,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
         })
     }
@@ -1946,6 +2022,8 @@ impl EventSet {
             aggregate: None,
             seed: self.seed,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
         }
     }
@@ -1978,6 +2056,8 @@ impl EventSet {
             }),
             seed: self.seed,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
         }
     }

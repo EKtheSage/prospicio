@@ -367,6 +367,21 @@ fn event_set_v1() -> EventSet {
     .with_input_hash(Some("blake3:ab".into()))
 }
 
+/// An event set of `risk_rs.event_set` version 2: simulated by the build
+/// that wrote the file, so it records that build's stream scheme and crate
+/// versions, with times and a random number seed of 2^53 + 1, which the
+/// file holds as a string. Only the writer uses it: the test checks the
+/// file by its own values, since a simulation today records today's
+/// versions.
+fn event_set_v2() -> EventSet {
+    let freq = prospicio_prob::Poisson::new(1.5).unwrap();
+    let sev = Lognormal::from_mean_cv(100.0, 1.0).unwrap();
+    prospicio_aggregate::simulate_events(&freq, &sev, 3, (1 << 53) + 1)
+        .unwrap()
+        .with_uniform_times()
+        .with_input_hash(Some("blake3:cd".into()))
+}
+
 /// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
 /// (each saved by its Cholesky factor) and a nested Archimedean copula.
 fn copulas() -> Vec<(&'static str, AnyCopula)> {
@@ -692,6 +707,28 @@ fn the_frozen_event_set_v1_loads_as_it_was_written() {
     );
 }
 
+/// The frozen version 2 event set reads with the stream scheme, versions
+/// and random number seed it was written with, and today's writer gives
+/// the document back.
+#[test]
+fn the_frozen_event_set_v2_loads_as_it_was_written() {
+    let file = "event_set_v2.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 2, "{file}");
+    let e = EventSet::from_json(&text).unwrap_or_else(|err| panic!("{file}: {err}"));
+    assert_eq!(e.seed(), 9_007_199_254_740_993, "{file}");
+    assert_eq!(e.stream_scheme(), Some("chacha20/sim-index/v1"), "{file}");
+    let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+    assert_eq!(
+        e.versions(),
+        Some(&[pair("prospicio-prob", "0.6.0"), pair("prospicio-aggregate", "0.6.0")][..]),
+        "{file}"
+    );
+    assert_eq!(e.input_hash(), Some("blake3:cd"), "{file}");
+    assert!(e.has_times() && e.samplers().is_some(), "{file}");
+    same_document(file, &text, &e.to_json());
+}
+
 #[test]
 fn every_frozen_model_loads_and_predicts_as_a_refit() {
     let (d, _) = data();
@@ -820,7 +857,9 @@ fn write_missing_artifacts() {
         write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
     write("provenance_v1.json".into(), provenance().to_json(), 1);
-    write("event_set_v1.json".into(), event_set_v1().to_json(), 1);
+    // Today's writer stamps version 2, so `event_set_v1()` can no longer
+    // write the version 1 file; it stays to check the frozen one.
+    write("event_set_v2.json".into(), event_set_v2().to_json(), 2);
     for fit in fits() {
         write(
             format!("{}_v{}.json", fit.name, fit.version),

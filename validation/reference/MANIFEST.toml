@@ -88,6 +88,11 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "6f2b3fbcf0273f4861628bef11cdbd4b28cd262f53ca20ec16e89a9d8a593cb8"
 
 [[file]]
+path = "artifacts/event_set_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ac37ede6d27b95c5dc80ebcc27cf907551ecabf7c4c88ad20f407297f3a11c61"
+
+[[file]]
 path = "artifacts/gam_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "5082533f6828f0e6eb06da7beaeabf9485b3d9bf8e69921cb5ab1cababafcdb9"

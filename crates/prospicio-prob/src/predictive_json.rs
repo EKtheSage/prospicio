@@ -234,12 +234,20 @@ pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance,
         .and_then(Value::as_str)
         .ok_or_else(|| String::from("provenance has no model"))?
         .to_string();
-    let seed = optional_str("seed")?
-        .map(|s| {
+    // Written as a string; a JSON number that is a `u64` is read too, as
+    // every document's reader takes it (`docs/architecture.md`, "Random
+    // number seeds in documents").
+    let seed = match v.get("seed") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(
             s.parse()
-                .map_err(|_| format!("provenance seed {s:?} is not a u64"))
-        })
-        .transpose()?;
+                .map_err(|_| format!("provenance seed {s:?} is not a u64"))?,
+        ),
+        Some(n) => Some(
+            n.as_u64()
+                .ok_or_else(|| format!("provenance seed {n} is not a u64"))?,
+        ),
+    };
     // Absent from files written before samplers were recorded
     // (2026-10-08). Families must be strictly increasing, one id each, as
     // written, so that records equal as sets compare equal in
