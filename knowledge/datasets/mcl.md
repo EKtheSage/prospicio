@@ -41,4 +41,5 @@ sources:
 * R's default `est.sigma = "log-linear"` falls back to Mack's rule on these
   triangles with a warning, so R's default numbers are its Mack arm's. See
   [the parity finding](../findings/munich-chain-ladder-parity.md).
+
 [^intake]: Triangle intake report test
