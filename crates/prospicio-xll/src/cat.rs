@@ -116,7 +116,7 @@ fn occurrence_ids(g: &Grid, n: usize, kept: &[usize]) -> Result<Vec<Option<u64>>
     let read = cells(g, name)?;
     if read.len() != n {
         return Err(format!(
-            "{name} has {} cells for {n} years: give one per row",
+            "{name} has {} cells for the {n} cells of years: give one per row",
             read.len()
         ));
     }

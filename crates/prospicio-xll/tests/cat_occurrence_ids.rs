@@ -287,7 +287,7 @@ fn the_errors() {
     assert!(stats(six(1.5), none(), none()).contains("row 3: occurrence_ids are whole"));
     assert!(stats(six(-1.0), none(), none()).contains("got -1"));
     assert!(stats(six(2f64.powi(53)), none(), none()).contains("below 2^53"));
-    assert!(stats(ids(&[Some(1.0); 4]), none(), none()).contains("4 cells for 6 years"));
+    assert!(stats(ids(&[Some(1.0); 4]), none(), none()).contains("4 cells for the 6 cells of years"));
     let times = Grid::column(&[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
     assert!(stats(six(1.0), n(72.0), times).contains("not both"));
     let text = Grid::from_rows(vec![vec![Value::from("storm")]; 6]);

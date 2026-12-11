@@ -2111,7 +2111,7 @@ real Excel.
 
 70. **Occurrence ids in a year loss table** (#1383, the Aggregate lane's
     `[occurrence-ids-front-ends]`, `aggregate.md` "One occurrence across
-    classes"; the user's go-ahead of 2026-12-11). `PRO.CAP.YLT.STATS`,
+    classes"; taken up on 2026-12-11). `PRO.CAP.YLT.STATS`,
     `PRO.CAP.YLT.OEP` and `PRO.CAP.TOWER.APPLY` take a last, optional
     `occurrence_ids` column (decision 17), one cell per row beside `years`,
     passed to `YearLossTable::with_occurrence_ids`: losses of one year with
