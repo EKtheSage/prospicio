@@ -166,7 +166,7 @@ impl CompletedTriangle {
     /// ultimates and the expected cells are means of the simulations.
     ///
     /// Errors: the two columns differ, an opening origin is missing from
-    /// the closing triangle or observed there at an earlier age, the
+    /// the closing triangle or observed there at an earlier age or at none, the
     /// closing triangle is not valued after the opening one, or a closing
     /// age falls between two ages of the opening triangle.
     pub fn diagonal_outcome(&self, closing: &CompletedTriangle) -> Result<DiagonalOutcome> {
@@ -216,12 +216,19 @@ impl CompletedTriangle {
                         "origin {origin} of the opening triangle is not in the closing one"
                     ))
                 })?;
-            let (age0, latest0) = latest(self, o).unwrap_or((0, 0.0));
+            let opening_latest = latest(self, o);
+            let (age0, latest0) = opening_latest.unwrap_or((0, 0.0));
             let (age1, actual) = match latest(closing, c) {
                 Some((age, _)) if age < age0 => {
                     return Err(err(format!(
                         "origin {origin} is observed at {age0} months in the opening triangle \
                          but only at {age} in the closing one"
+                    )));
+                }
+                None if opening_latest.is_some() => {
+                    return Err(err(format!(
+                        "origin {origin} is observed at {age0} months in the opening triangle \
+                         but at no age in the closing one"
                     )));
                 }
                 Some((age, value)) if age > age0 => (age, value - latest0),
@@ -230,19 +237,23 @@ impl CompletedTriangle {
                     (Lag::try_from(months).unwrap_or(0), f64::NAN)
                 }
             };
-            let expected =
-                if age1 > oldest {
-                    self.ultimate[o] - latest0
-                } else {
-                    let d = self.development.iter().position(|&a| a == age1).ok_or_else(|| {
-                    err(format!(
-                        "origin {origin} runs to {age1} months, which is between two ages of \
-                         the opening triangle ({:?})",
-                        self.development
-                    ))
-                })?;
-                    self.get(o, d).map_or(f64::NAN, |v| v - latest0)
-                };
+            let between = || {
+                err(format!(
+                    "origin {origin} runs to {age1} months, which is between two ages of the \
+                     opening triangle ({:?})",
+                    self.development
+                ))
+            };
+            let expected = if age1 > oldest {
+                self.ultimate[o] - latest0
+            } else {
+                let d = self
+                    .development
+                    .iter()
+                    .position(|&a| a == age1)
+                    .ok_or_else(between)?;
+                self.get(o, d).map_or(f64::NAN, |v| v - latest0)
+            };
             out.opening_age.push(age0);
             out.closing_age.push(age1);
             out.opening_latest.push(latest0);

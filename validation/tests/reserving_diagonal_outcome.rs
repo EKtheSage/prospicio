@@ -19,7 +19,7 @@
 //! at the oldest age with no tail, 0.
 
 use prospicio_reserving::{
-    Apriori, BornhuetterFerguson, ChainLadder, CompletedTriangle, DevelopmentColumn,
+    Apriori, BornhuetterFerguson, CellStatus, ChainLadder, CompletedTriangle, DevelopmentColumn,
     DiagonalOutcome, Grain, Long, Month, Tail, TailConstant, Triangle,
 };
 
@@ -274,4 +274,13 @@ fn mismatched_triangles_are_refused() {
     // With every opening origin.
     let later: Vec<_> = closing_rows().into_iter().filter(|r| r.0 != 2020).collect();
     assert!(message(opening.diagonal_outcome(&completed(&cl, &later))).contains("origin 2020"));
+    // Observed in the closing triangle at an age no earlier than in the
+    // opening one: here 2021 is observed in the closing one at no age.
+    let mut unobserved = closing.clone();
+    let nd = unobserved.development.len();
+    let cell = nd + unobserved.latest_position[1];
+    unobserved.status[cell] = CellStatus::Missing;
+    unobserved.values[cell] = None;
+    let refused = message(opening.diagonal_outcome(&unobserved));
+    assert!(refused.contains("origin 2021") && refused.contains("at no age"), "{refused}");
 }

@@ -6864,8 +6864,10 @@ these signed amounts:
    an actual, exactly; the tests assert it.
 4. **Matching.** Origins by period, cells by age, never by position: the
    closing triangle may add an origin and an age. The two columns must be
-   the same, every opening origin must be in the closing triangle and not
-   observed there at an earlier age, and the closing triangle's latest
+   the same, every opening origin must be in the closing triangle and observed
+   there at an age no earlier than in the opening one (an origin the
+   opening triangle observes and the closing one observes at no age is
+   refused too), and the closing triangle's latest
    valuation must be after the opening one's; each is an error.
 5. **The window.** Each opening origin's increment runs from its opening
    latest age to its latest age in the closing triangle: one development

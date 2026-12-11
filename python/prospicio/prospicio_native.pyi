@@ -11783,8 +11783,8 @@ class CompletedTriangle:
         ------
         ValueError
             The two columns differ, an opening origin is missing from the
-            closing triangle or observed there at an earlier age, the closing
-            triangle is not valued after the opening one, or a closing age
+            closing triangle or observed there at an earlier age or at none,
+            the closing triangle is not valued after the opening one, or a closing age
             falls between two ages of the opening triangle.
         """
     @property
