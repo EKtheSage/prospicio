@@ -104,8 +104,8 @@ use prospicio_prob::{
 };
 
 use crate::bootstrap::{
-    Exclusions, TailDraw, component_sums, hash_segment, in_segment, origin_keys, pick_segment,
-    pool_at, push_moments, segment_sums, simulate_lifetime,
+    Exclusions, TailDraw, component_sums, hash_segment, in_segment, normalised, origin_keys,
+    pick_segment, pool_at, push_moments, segment_sums, simulate_lifetime,
 };
 use crate::bootstrap_cells::{CellLayout, cells_provenance, segment_cells, segment_part};
 use crate::chain_ladder::ChainLadderFit;
@@ -1161,12 +1161,24 @@ impl MackBootstrap {
         Ok(())
     }
 
+    /// The development settings as the provenance records them, with
+    /// `exclude` sorted and without repeats as the ODP bootstrap records
+    /// it, so that the same exclusions in another order give the same
+    /// record (they give the same draws).
+    fn development_provenance(&self) -> String {
+        let development = Development {
+            exclude: normalised(&self.development.exclude),
+            ..self.development.clone()
+        };
+        format!("{development:?}")
+    }
+
     fn lifetime_provenance(&self, column: &str, hasher: InputHasher) -> Provenance {
         self.with_tail(
             Provenance::new("mack_bootstrap")
                 .param("n_sims", self.n_sims)
                 .param("process", format!("{:?}", self.process))
-                .param("development", format!("{:?}", self.development))
+                .param("development", self.development_provenance())
                 .param("centre_residuals", self.centre_residuals),
         )
         .param("column", column)
@@ -1381,7 +1393,7 @@ impl MackBootstrap {
             Provenance::new("mack_bootstrap_one_year")
                 .param("n_sims", self.n_sims)
                 .param("process", format!("{:?}", self.process))
-                .param("development", format!("{:?}", self.development))
+                .param("development", self.development_provenance())
                 .param("centre_residuals", self.centre_residuals),
         )
         .param("column", column)
@@ -2648,6 +2660,29 @@ mod tests {
         let all = boot(10, 1, MackProcess::Gamma).model(&segment).unwrap().0;
         let some = excluding(Some(3), 0, 0).model(&segment).unwrap().0;
         assert_eq!(all.draw_positions(), some.draw_positions());
+    }
+
+    #[test]
+    fn the_provenance_does_not_depend_on_the_order_of_the_exclusions() {
+        let named = |exclude: Vec<crate::LinkExclusion>| MackBootstrap {
+            development: Development {
+                exclude,
+                ..Default::default()
+            },
+            ..boot(10, 1, MackProcess::Gamma)
+        };
+        let a = crate::LinkExclusion::Origin(Month::january(1983));
+        let b = crate::LinkExclusion::Link {
+            origin: Month::january(1982),
+            age: 12,
+        };
+        let one = named(vec![a, b]).fit(&raa(), "values").unwrap();
+        let other = named(vec![b, a, b]).fit(&raa(), "values").unwrap();
+        assert_eq!(one.reserves.provenance(), other.reserves.provenance());
+        assert_eq!(
+            bits(one.reserves.draw_matrix()),
+            bits(other.reserves.draw_matrix())
+        );
     }
 
     #[test]
