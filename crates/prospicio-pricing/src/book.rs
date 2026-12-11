@@ -260,7 +260,8 @@ impl DealRun {
     /// The investor's flows from [`CashflowTerms::run`], one simulation of
     /// `cashflows` for each of the deal's, and the terms' patterns.
     ///
-    /// Fails if `cashflows` has another number of simulations.
+    /// Fails if `cashflows` has another number of simulations, or if the
+    /// terms' patterns fail the check of [`patterns`](Self::patterns).
     pub fn cashflows(self, terms: &CashflowTerms, cashflows: &Cashflows) -> Result<Self> {
         self.flows(
             cashflows.months(),
