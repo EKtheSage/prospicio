@@ -462,6 +462,25 @@ fn errors() {
     assert!(selected.development.ldf[8].is_nan());
     assert_eq!(selected.development.n_links[8], 0);
     assert_eq!(selected.ldf()[8], 1.01);
+    // The exhibit's mask refuses what the fit refuses, and with the
+    // selection keeps no link at that age.
+    let only_1981 = |pattern| Development {
+        exclude: vec![LinkExclusion::Origin(Month::january(1981))],
+        pattern,
+        ..Default::default()
+    };
+    let refused = only_1981(None).kept_links(&triangle("raa"), "values");
+    assert!(
+        matches!(refused, Err(Error::Factor { age: 8, .. })),
+        "{refused:?}"
+    );
+    let kept = only_1981(Some(SelectedPattern::new(
+        PatternKind::AgeToAge,
+        vec![(108, 1.01)],
+    )))
+    .kept_links(&triangle("raa"), "values")
+    .unwrap();
+    assert!(kept.iter().all(|row| !row[8]));
     // Mack's closed-form one-year view, the Munich chain ladder and a
     // latest diagonal refuse any exclusion, as they refuse n_periods.
     let excluded = mack(link_1982());

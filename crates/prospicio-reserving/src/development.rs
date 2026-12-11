@@ -199,7 +199,7 @@ impl LinkExclusion {
 
 /// The reason of the [`Error::Factor`] at an age whose every observed link
 /// ratio [`Development::exclude`] leaves out.
-const ALL_EXCLUDED: &str = "every link ratio at this age is excluded";
+pub(crate) const ALL_EXCLUDED: &str = "every link ratio at this age is excluded";
 
 /// Development-factor estimator.
 ///
@@ -373,6 +373,9 @@ impl Development {
     /// where the link ratio is observed and kept by [`exclude`],
     /// `n_periods` and the drops, false where it is left out or not
     /// observed. An exhibit strikes out the observed ones that are false.
+    /// An error wherever fitting the same triangle and column with these
+    /// settings is one, such as an age whose every link ratio is excluded
+    /// without a selected factor for it.
     ///
     /// [`DevelopmentExhibit::link_ratios`]: crate::DevelopmentExhibit::link_ratios
     /// [`exclude`]: Self::exclude
@@ -396,6 +399,9 @@ impl Development {
     /// ```
     pub fn kept_links(&self, triangle: &Triangle, column: &str) -> Result<Vec<Vec<bool>>> {
         let segment = triangle.segment(column)?;
+        // A setting the fit refuses (an age left with no link ratio and no
+        // selected factor) has no averages to show: the same error.
+        self.fit_segment(&segment)?;
         let n_links = segment.n_dev.saturating_sub(1);
         let mask = self.kept_mask(&segment)?;
         Ok(if n_links == 0 {

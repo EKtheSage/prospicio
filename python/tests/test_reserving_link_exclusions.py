@@ -88,6 +88,9 @@ def test_errors(raa):
         ChainLadder(exclude=[("origin", 1975)]).fit(raa, "values")
     with pytest.raises(ValueError, match="every link ratio at this age is excluded"):
         ChainLadder(exclude=[("origin", 1981)]).fit(raa, "values")
+    # kept_links refuses what the fit refuses.
+    with pytest.raises(ValueError, match="every link ratio at this age is excluded"):
+        ChainLadder(exclude=[("origin", 1981)]).kept_links(raa, "values")
     with pytest.raises(ValueError, match="unknown kind"):
         ChainLadder(exclude=[("diagonal", 1988)])
     with pytest.raises(ValueError, match="wrong number of parts"):
