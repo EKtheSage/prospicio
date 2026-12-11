@@ -18,7 +18,8 @@ for (pd in list(plain, simulated)) {
 }
 p <- provenance(simulated)
 stopifnot(identical(p$seed, "11"),
-          identical(p$samplers, data.frame(name = "gamma", value = "marsaglia-tsang/2026-10")))
+          identical(p$samplers, data.frame(name = c("gamma", "hawkes_event_set"),
+                                           value = c("marsaglia-tsang/2026-10", "substreams/2026-12"))))
 # Pairs are data frames of two character columns, empty ones too.
 p <- provenance(plain)
 stopifnot(is.data.frame(p$parameters), identical(names(p$parameters), c("name", "value")),

@@ -15972,6 +15972,26 @@ class EventLossTable:
         """
         The expected annual loss, the sum of rate times mean.
         """
+    @staticmethod
+    def from_json(text: str) -> EventLossTable:
+        """
+        An event loss table from a document written by ``to_json``, rebuilt
+        through the constructor.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        EventLossTable
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, is of another version, or
+            holds a table the constructor refuses (with its message).
+        """
     def occurrence_pml(self, /, p: float) -> float:
         """
         The occurrence PML at annual probability ``p``: the loss whose
@@ -16063,6 +16083,24 @@ class EventLossTable:
         Returns
         -------
         tuple of (EventSet, list of list of int)
+        """
+    def to_json(self, /) -> str:
+        """
+        The table as a JSON document, ``risk_rs.event_loss_table`` version
+        1: the five columns the constructor takes, numbers bit for bit.
+        ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import EventLossTable
+        >>> elt = EventLossTable([0.01, 0.05], [800.0, 200.0], [200.0, 0.0], [100.0, 0.0], [2000.0, 500.0])
+        >>> back = EventLossTable.from_json(elt.to_json())
+        >>> back.to_json() == elt.to_json(), back.expected_annual_loss == elt.expected_annual_loss
+        (True, True)
         """
 
 @final
@@ -37469,11 +37507,13 @@ class PredictiveDistribution:
         
         ``stream_scheme`` names how simulations map to random-number
         streams; ``samplers`` lists ``(family, sampler id)`` pairs, e.g.
-        ``[("gamma", "marsaglia-tsang/2026-10")]``: the sampler table of the
-        build that made the draws, so every sampler they may have used. A
-        family not listed uses its first sampler (inverse transform for a
-        distribution, the documented method for a copula's frailty). A
-        result replays only with the same seed, stream scheme and samplers.
+        ``[("gamma", "marsaglia-tsang/2026-10")]``, or a model's draw order
+        such as ``("hawkes_event_set", "substreams/2026-12")``: the sampler
+        table of the build that made the draws, so every sampler they may
+        have used. A family not listed uses its first sampler (inverse
+        transform for a distribution, the documented method for a copula's
+        frailty), and a model not listed its first draw order. A result
+        replays only with the same seed, stream scheme and samplers.
         ``samplers`` is ``None`` when not recorded: a result without draws,
         one computed from draws made elsewhere, or one made by a build from
         before samplers were recorded (2026-10-08).
@@ -38861,6 +38901,27 @@ class RVineCopula:
         Returns
         -------
         list of list of float
+        """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document (#1318): family ``r_vine``, its
+        R-vine ``matrix`` as the ``matrix`` property gives it (1-based, 0 in
+        the rows of the trees not kept), ``trunc_level`` and pair copulas,
+        numbers bit for bit. ``copula_from_json`` reads it back to an
+        ``RVineCopula`` that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import PairCopula, RVineCopula, copula_from_json
+        >>> g = PairCopula("gaussian", 0.5)
+        >>> v = RVineCopula([[2, 3, 3], [3, 2, 0], [1, 0, 0]], [[g, g]])
+        >>> back = copula_from_json(v.to_json())
+        >>> back.trunc_level, back.sample(2, seed=1) == v.sample(2, seed=1)
+        (1, True)
         """
     @property
     def trunc_level(self, /) -> int:
@@ -46322,6 +46383,26 @@ class UnitEventLossTables:
         """
         The events' identifiers, in order of first appearance.
         """
+    @staticmethod
+    def from_json(text: str) -> UnitEventLossTables:
+        """
+        Unit event loss tables from a document written by ``to_json``,
+        rebuilt through the constructor.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        UnitEventLossTables
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, is of another version, or
+            holds tables the constructor refuses (with its message).
+        """
     def rolled(self, /) -> EventLossTable:
         """
         The portfolio's table, one row per event, its units' rows rolled up.
@@ -46330,6 +46411,27 @@ class UnitEventLossTables:
     def shared_events(self, /) -> int:
         """
         The number of events with rows on two or more units.
+        """
+    def to_json(self, /) -> str:
+        """
+        The tables as a JSON document, ``risk_rs.unit_event_loss_tables``
+        version 1: the long table the constructor takes, one row per event
+        and unit in the order given, numbers bit for bit. ``from_json``
+        reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import UnitEventLossTables
+        >>> t = UnitEventLossTables(["1", "2", "1"], ["A", "A", "B"], [0.01, 0.05, 0.01],
+        ...                         [800.0, 200.0, 300.0], [200.0, 0.0, 50.0],
+        ...                         [100.0, 0.0, 40.0], [2000.0, 500.0, 1000.0])
+        >>> back = UnitEventLossTables.from_json(t.to_json())
+        >>> back.units, back.events, back.to_json() == t.to_json()
+        (['A', 'B'], ['1', '2'], True)
         """
     def unit(self, /, name: str) -> EventLossTable:
         """
@@ -46663,6 +46765,27 @@ class VineCopula:
         Returns
         -------
         list of list of float
+        """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document (#1318): family ``vine``, its
+        ``kind`` (``"canonical"`` or ``"drawable"``), ``order`` (0-based),
+        ``trunc_level`` and pair copulas, numbers bit for bit.
+        ``copula_from_json`` reads it back to a ``VineCopula`` that draws the
+        same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import PairCopula, VineCopula, copula_from_json
+        >>> v = VineCopula("c", [0, 1, 2], [[PairCopula("student", 0.5, nu=4.0),
+        ...                                  PairCopula("clayton", 1.5, 180)]])
+        >>> back = copula_from_json(v.to_json())
+        >>> type(back).__name__, back.sample(2, seed=1) == v.sample(2, seed=1)
+        ('VineCopula', True)
         """
     def to_rvine(self, /) -> RVineCopula:
         """
@@ -47305,9 +47428,8 @@ def attritional_losses(names: Sequence[str], premiums: Sequence[float], loss_rat
     simulation's paid pattern. Its provenance records each class's premium
     and loss ratio (``class:<name>``), the copula (``"independent"``, or its
     JSON document as ``to_json`` gives it), the random number seed and a
-    hash of the classes and the copula. A vine copula has no document: it
-    is recorded as ``"dimension d"``, and its parameters are not in the
-    record or the hash.
+    hash of the classes and the copula. A vine copula is recorded by its
+    document too.
     
     Parameters
     ----------
@@ -48232,9 +48354,10 @@ def copula_from_json(text: str) -> Any:
     """
     A copula from a document written by a copula's ``to_json``, as the class
     a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
-    ``ArchimedeanCopula`` or ``NestedArchimedeanCopula``. A document written
-    by hand or by another program may give a ``correlation`` matrix in place
-    of the Cholesky ``factor`` (#1317).
+    ``ArchimedeanCopula``, ``NestedArchimedeanCopula``, ``VineCopula`` or
+    ``RVineCopula``. A document written by hand or by another program may
+    give a ``correlation`` matrix in place of the Cholesky ``factor``
+    (#1317). A C- or D-vine reloads as a ``VineCopula`` (#1318).
     
     Parameters
     ----------
@@ -48242,7 +48365,7 @@ def copula_from_json(text: str) -> Any:
     
     Returns
     -------
-    GaussianCopula, StudentTCopula, ArchimedeanCopula or NestedArchimedeanCopula
+    GaussianCopula, StudentTCopula, ArchimedeanCopula, NestedArchimedeanCopula, VineCopula or RVineCopula
     
     Raises
     ------
@@ -53894,6 +54017,37 @@ def year_fraction(year: int, month: int, day: int) -> float:
     2.5
     """
 
+def ylt_from_json(text: str) -> dict:
+    """
+    A year loss table from a document written by ``ylt_to_json``, as a dict
+    of the arguments of ``EventSet.from_ylt`` that describe it: ``years``,
+    ``losses``, ``slots``, ``times``, ``labels`` (a dict of dimension to
+    values, in the saved order), ``n_years`` and ``source_hash``, each
+    ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
+    n_sims=...)`` expands it.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    dict
+    
+    Raises
+    ------
+    ValueError
+        If the text is not such a document, is of another version, or holds
+        a table that the constructor or a builder refuses (with its
+        message).
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import ylt_from_json, ylt_to_json
+    >>> ylt_from_json(ylt_to_json([1, 2], [5.0, 7.0], source_hash="abc"))["source_hash"]
+    'abc'
+    """
+
 def ylt_hash(data: bytes) -> str:
     """
     A hash of a year loss table's file bytes, ``"blake3:<hex>"``, which
@@ -53912,6 +54066,55 @@ def ylt_hash(data: bytes) -> str:
     >>> from prospicio.aggregate import ylt_hash
     >>> ylt_hash(b"year,value").startswith("blake3:")
     True
+    """
+
+def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, source_hash: str |None = None, losses_negative: bool = False) -> str:
+    """
+    A year loss table as a JSON document, ``risk_rs.year_loss_table``
+    version 1: each row's year and loss, the number of years, and the
+    slots, times, labels and source hash when given, numbers bit for bit.
+    The arguments are those of ``EventSet.from_ylt`` that describe the
+    table; ``ylt_from_json`` reads the document back as those arguments.
+    
+    Parameters
+    ----------
+    years : sequence of int
+        Each row's year, from 1.
+    losses : sequence of float
+    slots : sequence of int, optional
+    times : sequence of float, optional
+        Each row's time of loss, a fraction of its year.
+    labels : dict of str to sequence of str, optional
+        A value per row for each dimension, in the dict's order.
+    n_years : int, optional
+        The number of years, at least the largest year; the largest year
+        without it.
+    source_hash : str, optional
+        A hash of the table's source (``ylt_hash``).
+    losses_negative : bool, default False
+        The losses are stored as negative numbers and are saved with their
+        sign flipped.
+    
+    Returns
+    -------
+    str
+    
+    Raises
+    ------
+    ValueError
+        If the table's constructor or one of its builders refuses it. The
+        checks that only ``EventSet.from_ylt`` makes (rows unique by year,
+        slot and labels, the ``expected`` values) are not run.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import EventSet, ylt_from_json, ylt_to_json
+    >>> text = ylt_to_json([2, 1, 2], [5.0, 1.0, 7.0], slots=[9, 1, 3], n_years=4)
+    >>> ylt = ylt_from_json(text)
+    >>> ylt["n_years"], ylt["slots"], ylt["labels"]
+    (4, [9, 1, 3], None)
+    >>> EventSet.from_ylt(**ylt, n_sims=8).events(1)
+    [7.0, 5.0]
     """
 
 def __getattr__(name: str) -> Incomplete: ...

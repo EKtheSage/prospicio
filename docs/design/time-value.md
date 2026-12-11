@@ -23,7 +23,10 @@ validation checks closed forms instead.
 `prospicio_pricing::payout`:
 
 - `PaymentPattern::new(times, shares)`: the share of the ultimate loss
-  paid at each time, in years from the treaty's inception.
+  paid at each time, in years from the treaty's inception. Shares that
+  sum to 1 within `1e-9` are divided by their sum, unless they already
+  sum to 1 within `1e-12`: those are kept as given, so a pattern rebuilt
+  from its own `times()` and `shares()` equals it bit for bit (#1327).
   `PaymentPattern::from_development(ages, factors)` builds one from
   factors to ultimate, such as a paid chain ladder's `cdf`: the share paid
   by each age is one over its factor. `shifted(by)` moves it later.
@@ -109,7 +112,10 @@ they are built.
   year's reinstatement premium in the premium by default, decision 31),
   its inception
   in months from 1 January of the book's first year, its
-  `MonthlyPatterns`, and its investor's flows (`cashflows` from a
+  `MonthlyPatterns` (`patterns` returns a `Result` and checks them as
+  `MonthlyPatterns::new` does, since their fields are public and a run
+  must not write a document its reader refuses, #1328), and its
+  investor's flows (`cashflows` from a
   `CashflowTerms` and its `Cashflows`, or `flows` from any model).
 - `DealBook`: `select` and `shifted` by name, and four tables:
   `amounts` (every item by deal and in total, `["item", "deal"]`) with

@@ -22,7 +22,12 @@
 
 use std::path::PathBuf;
 
-use prospicio_aggregate::{EventSet, Layer, LimitAllocation, LossSensitivePremium, Tower};
+use prospicio_aggregate::cat::EventLossTable;
+use prospicio_aggregate::ylt::YearLossTable;
+use prospicio_aggregate::{
+    Commission, DealScale, EventSet, Layer, LimitAllocation, LossSensitivePremium, Tower,
+    UnitEventLossTables,
+};
 use prospicio_glm::gam::{Gam, GamFit, PSpline};
 use prospicio_glm::net::{ElasticNet, ElasticNetFit};
 use prospicio_glm::{Glm, GlmFit};
@@ -37,6 +42,8 @@ use prospicio_prob::copula_serial::AnyCopula;
 use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
 };
+use prospicio_prob::rvine::RVineCopula;
+use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
 use prospicio_prob::{
     Counting, Dist, Distribution, Gamma, Kappa, Kumaraswamy, Lognormal, Mixture, NegativeBinomial,
     Pareto, PredictiveDistribution, Provenance, SeverityDist,
@@ -56,7 +63,10 @@ fn version_of(text: &str) -> u64 {
     doc["format_version"].as_u64().unwrap()
 }
 
-/// One tower per format version, each needing exactly that version.
+/// One tower per format version, each needing exactly that version when
+/// its file was written. The version 1 tower has a layer that allocates
+/// its limit pro rata, which today's writer stamps 14 (#1329): its file
+/// keeps version 1, and [`TODAY`] gives the stamp of its rewrite.
 fn towers() -> Vec<(u64, Tower)> {
     let xol = |name: &str| Layer::xol(name, 10.0, 5.0).unwrap();
     let rated = |name: &str, attachment: f64| {
@@ -251,6 +261,55 @@ fn towers() -> Vec<(u64, Tower)> {
     ]
 }
 
+/// The frozen tower files that today's writer stamps at a newer version
+/// than their own, with that version: `tower_v1.json` was written before
+/// version 14 stamped a pro rata limit allocation (#1329). Its document is
+/// otherwise the same, and it still reads to the tower it was made from.
+const TODAY: [(&str, u64); 1] = [("tower_v1.json", 14)];
+
+/// The version today's writer stamps on the tower of `file`, frozen at
+/// `version`.
+fn stamped_today(file: &str, version: u64) -> u64 {
+    TODAY
+        .iter()
+        .find(|(f, _)| *f == file)
+        .map_or(version, |&(_, v)| v)
+}
+
+/// Towers of format version 14 (#1329, #1330), one file per term that
+/// needs it, `tower_v14_<label>.json`.
+fn towers_v14() -> Vec<(&'static str, Tower)> {
+    let rated = |name: &str, attachment: f64| {
+        Layer::xol(name, 50.0, attachment)
+            .unwrap()
+            .premium_rate(1.0, 100.0)
+            .unwrap()
+    };
+    let mut flat = DealScale::new("deal", ["A", "B"]).unwrap();
+    flat.commission = Some(Commission::Flat(0.2));
+    vec![
+        (
+            "pro_rata",
+            Tower::new(vec![
+                Layer::xol("pro rata", 10.0, 5.0)
+                    .unwrap()
+                    .reinstatements(1)
+                    .unwrap()
+                    .allocation(LimitAllocation::ProRata)
+                    .unwrap(),
+            ])
+            .unwrap(),
+        ),
+        (
+            "flat_commission",
+            Tower::new(vec![rated("A", 0.0), rated("B", 50.0)])
+                .unwrap()
+                .deal_scale(flat)
+                .unwrap(),
+        ),
+    ]
+}
+
 /// Distributions of `risk_rs.distribution` version 1: a family, a
 /// spliced and a plain mixture of families, and a Kumaraswamy and a kappa,
 /// families that joined the format at version 1 (#1337, #1338): a new
@@ -382,9 +441,112 @@ fn event_set_v2() -> EventSet {
         .with_input_hash(Some("blake3:cd".into()))
 }
 
+/// An event loss table of `risk_rs.event_loss_table` version 1: rows with
+/// and without secondary uncertainty, the deviations split unevenly.
+fn event_loss_table() -> EventLossTable {
+    EventLossTable::new(
+        &[0.01, 0.05, 0.1 + 0.2],
+        &[800.0, 200.0, 1000.0 / 3.0],
+        &[200.0, 0.0, 30.0],
+        &[100.0, 0.0, 12.5],
+        &[2000.0, 500.0, 1500.0],
+    )
+    .unwrap()
+}
+
+/// Tables of two units of `risk_rs.unit_event_loss_tables` version 1, one
+/// event on both units.
+fn unit_event_loss_tables() -> UnitEventLossTables {
+    UnitEventLossTables::new(
+        &["1", "2", "1", "3"],
+        &["A", "A", "B", "B"],
+        &[0.01, 0.05, 0.01, 0.02],
+        &[800.0, 200.0, 300.0, 100.0],
+        &[200.0, 0.0, 50.0, 30.0],
+        &[100.0, 0.0, 40.0, 0.0],
+        &[2000.0, 500.0, 1000.0, 400.0],
+    )
+    .unwrap()
+}
+
+/// A year loss table of `risk_rs.year_loss_table` version 1 with every
+/// optional part: slots (one above 2^53), times, labels in two dimensions,
+/// more years than the largest year with a loss, and a source hash.
+fn year_loss_table() -> YearLossTable {
+    YearLossTable::new(&[2, 1, 2, 4], &[5.0, 1.0, 0.1 + 0.2, 7.0])
+        .unwrap()
+        .with_slots(vec![9, 1, 3, (1 << 53) + 1])
+        .unwrap()
+        .with_times(vec![0.5, 0.25, 0.75, 1.0 / 3.0])
+        .unwrap()
+        .with_labels(vec![
+            (
+                "peril".into(),
+                vec!["wind".into(), "quake".into(), "wind".into(), "flood".into()],
+            ),
+            (
+                "class".into(),
+                vec![
+                    "property".into(),
+                    "property".into(),
+                    "marine".into(),
+                    "property".into(),
+                ],
+            ),
+        ])
+        .unwrap()
+        .with_n_years(10)
+        .unwrap()
+        .with_source_hash("blake3:ed7cae0b254756dbb56c21f9e069020938edd8bd1ddab977a75662dac9e53380")
+}
+
 /// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
-/// (each saved by its Cholesky factor) and a nested Archimedean copula.
+/// (each saved by its Cholesky factor), a nested Archimedean copula, a
+/// 4-dimensional C-vine with a Student t, a rotated Clayton, a Frank and an
+/// independence pair, and a 5-dimensional R-vine truncated after two trees
+/// whose first tree is neither a star nor a path (1-2, 2-3, 2-4, 4-5).
 fn copulas() -> Vec<(&'static str, AnyCopula)> {
+    let pair = |f, p, r| PairCopula::new(f, p, r).unwrap();
+    let vine = VineCopula::new(
+        VineKind::Canonical,
+        vec![1, 3, 0, 2],
+        vec![
+            vec![
+                PairCopula::student(0.5, 4.0).unwrap(),
+                pair(PairFamily::Clayton, 1.2, 180),
+                pair(PairFamily::Frank, 3.0, 0),
+            ],
+            vec![
+                PairCopula::independence(),
+                pair(PairFamily::Clayton, 0.9, 90),
+            ],
+            vec![pair(PairFamily::Frank, -2.0, 0)],
+        ],
+    )
+    .unwrap();
+    let r_vine = RVineCopula::new(
+        vec![
+            vec![2, 2, 4, 5, 5],
+            vec![3, 4, 5, 4, 0],
+            vec![4, 5, 2, 0, 0],
+            vec![5, 3, 0, 0, 0],
+            vec![1, 0, 0, 0, 0],
+        ],
+        vec![
+            vec![
+                pair(PairFamily::Gumbel, 1.6, 0),
+                PairCopula::student(0.3, 6.0).unwrap(),
+                pair(PairFamily::Clayton, 0.8, 270),
+                pair(PairFamily::Gaussian, 0.4, 0),
+            ],
+            vec![
+                pair(PairFamily::Frank, 1.9, 0),
+                pair(PairFamily::Joe, 1.4, 180),
+                PairCopula::independence(),
+            ],
+        ],
+    )
+    .unwrap();
     let r = [
         1.0, 0.45, 0.2, -0.1, 0.45, 1.0, 0.35, 0.15, 0.2, 0.35, 1.0, 0.3, -0.1, 0.15, 0.3, 1.0,
     ];
@@ -408,6 +570,8 @@ fn copulas() -> Vec<(&'static str, AnyCopula)> {
             .unwrap()
             .into(),
         ),
+        ("vine", vine.into()),
+        ("r_vine", r_vine.into()),
     ]
 }
 
@@ -626,6 +790,23 @@ fn every_frozen_tower_loads_as_it_was_written() {
         assert_eq!(version_of(&text), version, "{file}");
         let tower = Tower::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
         assert_eq!(tower, built, "{file}: not the tower it was written from");
+        let rewritten = tower.to_json();
+        let today = stamped_today(&file, version);
+        assert_eq!(version_of(&rewritten), today, "{file}: today's stamp");
+        // Only the stamp may differ from the frozen document.
+        let rewritten = rewritten.replacen(
+            &format!("\"format_version\":{today}"),
+            &format!("\"format_version\":{version}"),
+            1,
+        );
+        same_document(&file, &text, &rewritten);
+    }
+    for (label, built) in towers_v14() {
+        let file = format!("tower_v14_{label}.json");
+        let text = read(&file);
+        assert_eq!(version_of(&text), 14, "{file}");
+        let tower = Tower::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(tower, built, "{file}: not the tower it was written from");
         same_document(&file, &text, &tower.to_json());
     }
 }
@@ -686,7 +867,11 @@ fn the_frozen_provenance_loads_as_it_was_written() {
     let text = read(file);
     assert_eq!(version_of(&text), 1, "{file}");
     let p = Provenance::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
-    assert_eq!(p, provenance(), "{file}: not the record it was written from");
+    assert_eq!(
+        p,
+        provenance(),
+        "{file}: not the record it was written from"
+    );
     same_document(file, &text, &p.to_json());
 }
 
@@ -727,6 +912,42 @@ fn the_frozen_event_set_v2_loads_as_it_was_written() {
     assert_eq!(e.input_hash(), Some("blake3:cd"), "{file}");
     assert!(e.has_times() && e.samplers().is_some(), "{file}");
     same_document(file, &text, &e.to_json());
+}
+
+#[test]
+fn the_frozen_loss_tables_load_as_they_were_written() {
+    let file = "event_loss_table_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = EventLossTable::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        event_loss_table(),
+        "{file}: not the table it was written from"
+    );
+    same_document(file, &text, &t.to_json());
+
+    let file = "unit_event_loss_tables_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = UnitEventLossTables::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        unit_event_loss_tables(),
+        "{file}: not the tables they were written from"
+    );
+    same_document(file, &text, &t.to_json());
+
+    let file = "year_loss_table_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = YearLossTable::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        year_loss_table(),
+        "{file}: not the table it was written from"
+    );
+    same_document(file, &text, &t.to_json());
 }
 
 #[test]
@@ -776,6 +997,9 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
+    assert!(EventLossTable::from_json(&zero("event_loss_table_v1.json")).is_err());
+    assert!(UnitEventLossTables::from_json(&zero("unit_event_loss_tables_v1.json")).is_err());
+    assert!(YearLossTable::from_json(&zero("year_loss_table_v1.json")).is_err());
 
     // The readers with no frozen file (#1331): today's writer's document
     // reads back at its version and is refused at version 0 by the shared
@@ -821,14 +1045,17 @@ fn format_version_0_is_refused_by_every_reader() {
 #[ignore = "run by hand to add a new format version's file"]
 fn write_missing_artifacts() {
     std::fs::create_dir_all(dir()).unwrap();
+    // An existing file is checked by the tests above, which also allow
+    // today's newer stamp (`TODAY`), so the version is asserted only for a
+    // file about to be written.
     let write = |file: String, text: String, version: u64| {
-        assert_eq!(
-            version_of(&text),
-            version,
-            "{file}: the writer stamps another version"
-        );
         let path = dir().join(&file);
         if !path.exists() {
+            assert_eq!(
+                version_of(&text),
+                version,
+                "{file}: the writer stamps another version"
+            );
             let pretty =
                 serde_json::to_string_pretty(&serde_json::from_str::<Value>(&text).unwrap())
                     .unwrap();
@@ -838,6 +1065,9 @@ fn write_missing_artifacts() {
     };
     for (version, tower) in towers() {
         write(format!("tower_v{version}.json"), tower.to_json(), version);
+    }
+    for (label, tower) in towers_v14() {
+        write(format!("tower_v14_{label}.json"), tower.to_json(), 14);
     }
     for (name, d) in distributions() {
         write(
@@ -860,6 +1090,21 @@ fn write_missing_artifacts() {
     // Today's writer stamps version 2, so `event_set_v1()` can no longer
     // write the version 1 file; it stays to check the frozen one.
     write("event_set_v2.json".into(), event_set_v2().to_json(), 2);
+    write(
+        "event_loss_table_v1.json".into(),
+        event_loss_table().to_json(),
+        1,
+    );
+    write(
+        "unit_event_loss_tables_v1.json".into(),
+        unit_event_loss_tables().to_json(),
+        1,
+    );
+    write(
+        "year_loss_table_v1.json".into(),
+        year_loss_table().to_json(),
+        1,
+    );
     for fit in fits() {
         write(
             format!("{}_v{}.json", fit.name, fit.version),

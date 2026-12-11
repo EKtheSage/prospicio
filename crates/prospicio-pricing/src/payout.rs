@@ -52,6 +52,12 @@ pub struct PaymentPattern {
 impl PaymentPattern {
     /// From non-negative, strictly increasing times and non-negative shares
     /// that sum to 1 (to within 1e-9; they are rescaled to sum to 1).
+    /// Shares that already sum to 1 within `1e-12` (as returned by
+    /// [`shares`](Self::shares)) are kept as they are, so a pattern rebuilt
+    /// from its own times and shares equals it bit for bit. Dividing them
+    /// by their sum again can move the last bit, since normalised shares
+    /// need not sum to exactly 1 in floating point (`[0.3, 0.3, 0.3, 0.1]`
+    /// sum to `0.9999999999999999`).
     ///
     /// ```
     /// use prospicio_pricing::payout::PaymentPattern;
@@ -92,7 +98,11 @@ impl PaymentPattern {
                 reason: "must sum to 1",
             });
         }
-        let shares = shares.iter().map(|s| s / total).collect();
+        let shares = if (total - 1.0).abs() <= 1e-12 {
+            shares
+        } else {
+            shares.iter().map(|s| s / total).collect()
+        };
         Ok(Self { times, shares })
     }
 

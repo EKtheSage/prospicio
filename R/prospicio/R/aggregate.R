@@ -275,8 +275,7 @@ simulate_events <- function(frequency, severity, n_sims, seed) {
 #' [provenance()] records each class's premium and loss ratio
 #' (`class:<name>`), the copula (`"independent"`, or its JSON document as
 #' [copula_to_json()] gives it), the random number seed and a hash of the
-#' classes and the copula. A vine copula has no document: it is recorded as
-#' `"dimension d"`, and its parameters are not in the record or the hash.
+#' classes and the copula. A vine copula is recorded by its document too.
 #'
 #' @param names The class names, not empty and all different.
 #' @param premiums One premium per class, finite and positive.
@@ -1454,8 +1453,10 @@ label_columns <- function(labels) {
 #' `rolled` is the portfolio's `event_loss_table`, each event's rows rolled
 #' up as `aggregate` does by default (the event's rate, which its rows must
 #' share; the means, exposures and correlated standard deviations summed,
-#' the independent ones in quadrature), and `units` one `event_loss_table`
-#' per unit, by tag. `elt_severity_moments()` gives the first three raw
+#' the independent ones in quadrature), `units` one `event_loss_table`
+#' per unit, by tag, and `columns` the long table as stored (each row with
+#' its event's first rate), which [elt_to_json()] saves.
+#' `elt_severity_moments()` gives the first three raw
 #' moments of one event's loss given that it occurs.
 #'
 #' `elt_oep()` gives the occurrence exceedance probability
@@ -1512,8 +1513,9 @@ unit_event_loss_tables <- function(event, unit, rate, mean, sd_independent, sd_c
   ))
   make <- function(cols) do.call(event_loss_table, cols)
   units <- stats::setNames(lapply(r$unit_columns, make), r$units)
-  list(rolled = make(r$rolled), units = units, events = r$events,
-       shared_events = r$shared_events)
+  structure(list(rolled = make(r$rolled), units = units, events = r$events,
+                 shared_events = r$shared_events, columns = r$long),
+            class = "unit_event_loss_tables")
 }
 
 #' @rdname event_loss_table
@@ -1522,6 +1524,97 @@ elt_severity_moments <- function(elt) {
   cols <- elt$columns
   rust_result(aggregate_elt_severity_moments(cols$rate, cols$mean, cols$sd_independent,
                                              cols$sd_correlated, cols$exposure))
+}
+
+#' Save and load loss tables as JSON
+#'
+#' `elt_to_json()` writes an [event_loss_table()] as a versioned JSON
+#' document (`risk_rs.event_loss_table`), or the tables of several units
+#' from [unit_event_loss_tables()] as one (`risk_rs.unit_event_loss_tables`,
+#' the long table, one row per event and unit in the order given): the
+#' columns the constructor takes, numbers bit for bit. `elt_from_json()`
+#' reads either back, rebuilt through the constructor, so a document whose
+#' table the constructor refuses is refused with its message.
+#'
+#' `ylt_to_json()` writes a year loss table (`risk_rs.year_loss_table`) from
+#' the columns [event_set_from_ylt()] takes: each row's year and loss, the
+#' number of years, and the slots, times, labels and source hash when
+#' given. `ylt_from_json()` reads it back as a list of those arguments,
+#' each `NULL` when not set, so that `do.call(event_set_from_ylt,
+#' c(ylt_from_json(text), list(n_sims = ...)))` expands it. R holds years
+#' and slots as doubles, which are whole numbers exactly up to 2^53.
+#'
+#' @param elt An [event_loss_table()] or the result of
+#'   [unit_event_loss_tables()].
+#' @param text A document written by `elt_to_json()` or `ylt_to_json()`.
+#' @param years,losses,slots,times,labels,n_years,source_hash,losses_negative
+#'   As for [event_set_from_ylt()]; a table stored with negative losses is
+#'   saved with their sign flipped.
+#' @returns `elt_to_json()` and `ylt_to_json()`: a single string.
+#'   `elt_from_json()`: an `event_loss_table`, or for a document of several
+#'   units the list [unit_event_loss_tables()] returns. `ylt_from_json()`: a
+#'   list with `years`, `losses`, `slots`, `times`, `labels` (a named list of
+#'   the values of each dimension, in the saved order), `n_years` and
+#'   `source_hash`.
+#' @seealso [read_ylt()] to read a year loss table's file.
+#' @export
+#' @examples
+#' elt <- event_loss_table(rate = c(0.01, 0.05), mean = c(800, 200),
+#'                         sd_independent = c(200, 0), sd_correlated = c(100, 0),
+#'                         exposure = c(2000, 500))
+#' back <- elt_from_json(elt_to_json(elt))
+#' identical(back$columns, elt$columns)
+#' tabs <- unit_event_loss_tables(c("1", "2", "1"), c("A", "A", "B"),
+#'                                rate = c(0.01, 0.05, 0.01), mean = c(800, 200, 300),
+#'                                sd_independent = c(200, 0, 50), sd_correlated = c(100, 0, 40),
+#'                                exposure = c(2000, 500, 1000))
+#' elt_from_json(elt_to_json(tabs))$shared_events
+#' text <- ylt_to_json(c(2, 1, 2), c(5, 1, 7), slots = c(9, 1, 3), n_years = 4,
+#'                     labels = list(peril = c("wind", "quake", "wind")))
+#' ylt <- ylt_from_json(text)
+#' ylt$n_years
+#' ev <- do.call(event_set_from_ylt, c(ylt, list(n_sims = 8)))
+#' events(ev, 2)
+elt_to_json <- function(elt) {
+  cols <- elt$columns
+  if (inherits(elt, "unit_event_loss_tables")) {
+    return(rust_result(do.call(aggregate_unit_elt_to_json, unname(cols))))
+  }
+  if (!inherits(elt, "event_loss_table")) {
+    stop("elt must be an event_loss_table() or unit_event_loss_tables()", call. = FALSE)
+  }
+  rust_result(aggregate_elt_to_json(cols$rate, cols$mean, cols$sd_independent,
+                                    cols$sd_correlated, cols$exposure))
+}
+
+#' @rdname elt_to_json
+#' @export
+elt_from_json <- function(text) {
+  text <- as.character(text)
+  unit <- grepl('"format"\\s*:\\s*"risk_rs\\.unit_event_loss_tables"', text)
+  cols <- rust_result(aggregate_elt_from_json(text, unit))
+  if (unit) do.call(unit_event_loss_tables, cols) else do.call(event_loss_table, cols)
+}
+
+#' @rdname elt_to_json
+#' @export
+ylt_to_json <- function(years, losses, slots = NULL, times = NULL, labels = NULL,
+                        n_years = NULL, source_hash = NULL, losses_negative = FALSE) {
+  l <- label_columns(labels)
+  null_or <- function(x) if (is.null(x)) NULL else as.double(x)
+  rust_result(aggregate_ylt_to_json(
+    as.double(years), as.double(losses), null_or(slots), null_or(times), l$dims, l$values,
+    null_or(n_years), source_hash, isTRUE(losses_negative)
+  ))
+}
+
+#' @rdname elt_to_json
+#' @export
+ylt_from_json <- function(text) {
+  r <- rust_result(aggregate_ylt_from_json(as.character(text)))
+  labels <- if (length(r$label_dims)) stats::setNames(r$label_values, r$label_dims)
+  list(years = r$years, losses = r$losses, slots = r$slots, times = r$times,
+       labels = labels, n_years = r$n_years, source_hash = r$source_hash)
 }
 
 # The means-alone rule in Excel's spelling (#956).

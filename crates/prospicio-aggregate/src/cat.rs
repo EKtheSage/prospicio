@@ -27,6 +27,7 @@ use crate::EventSet;
 use crate::monte_carlo::flat_years;
 
 mod grid;
+mod json;
 
 pub use grid::{EltBucketing, EltGridReport};
 
@@ -68,6 +69,10 @@ impl EventLoss {
 pub struct EventLossTable {
     rates: Vec<f64>,
     means: Vec<f64>,
+    /// The independent and correlated standard deviations as given, which
+    /// the table's document holds.
+    sd_independent: Vec<f64>,
+    sd_correlated: Vec<f64>,
     sds: Vec<f64>,
     exposures: Vec<f64>,
     losses: Vec<EventLoss>,
@@ -175,6 +180,8 @@ impl EventLossTable {
         Ok(Self {
             rates: rates.to_vec(),
             means: means.to_vec(),
+            sd_independent: sd_independent.to_vec(),
+            sd_correlated: sd_correlated.to_vec(),
             sds,
             exposures: exposures.to_vec(),
             losses,
@@ -231,6 +238,26 @@ impl EventLossTable {
     /// The expected annual loss, `Σ rate × mean`.
     pub fn expected_annual_loss(&self) -> f64 {
         self.rates.iter().zip(&self.means).map(|(r, m)| r * m).sum()
+    }
+
+    /// The rows' annual rates, as given.
+    pub fn rates(&self) -> &[f64] {
+        &self.rates
+    }
+
+    /// The rows' mean losses, as given.
+    pub fn means(&self) -> &[f64] {
+        &self.means
+    }
+
+    /// The rows' independent standard deviations, as given.
+    pub fn sd_independent(&self) -> &[f64] {
+        &self.sd_independent
+    }
+
+    /// The rows' correlated standard deviations, as given.
+    pub fn sd_correlated(&self) -> &[f64] {
+        &self.sd_correlated
     }
 
     /// Each event's total standard deviation, `σ_independent + σ_correlated`.
@@ -522,6 +549,26 @@ impl UnitEventLossTables {
         }
         let sdi: Vec<f64> = sdi2.iter().map(|v| v.sqrt()).collect();
         [rate, mean, sdi, sdc, exposure]
+    }
+
+    /// The long table, one row per event and unit in the order given: each
+    /// row's event identifier and unit tag, and its rate (its event's, as
+    /// on the event's first row), mean, independent and correlated standard
+    /// deviations and exposure. [`new`](Self::new) of these gives an equal
+    /// value.
+    pub fn long_columns(&self) -> (Vec<String>, Vec<String>, [Vec<f64>; 5]) {
+        let col = |f: fn(&UnitRow) -> f64| self.rows.iter().map(f).collect::<Vec<_>>();
+        (
+            self.rows.iter().map(|r| self.events[r.0].clone()).collect(),
+            self.rows.iter().map(|r| self.units[r.1].clone()).collect(),
+            [
+                col(|r| r.2),
+                col(|r| r.3),
+                col(|r| r.4),
+                col(|r| r.5),
+                col(|r| r.6),
+            ],
+        )
     }
 
     /// One unit's columns, as [`rolled_columns`](Self::rolled_columns), with

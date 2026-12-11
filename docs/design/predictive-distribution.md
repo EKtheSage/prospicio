@@ -181,7 +181,7 @@ origin in a reserve distribution and an origin in a triangle compare equal.
 | `model` | `"odp_bootstrap"` |
 | `parameters` | ordered key/value list (serializable) |
 | `seed`, `stream_scheme` | `42`, `"chacha20/sim-index/v1"` |
-| `samplers` | `[("gamma", "marsaglia-tsang/2026-10")]`, or none when not recorded |
+| `samplers` | `[("gamma", "marsaglia-tsang/2026-10"), ("hawkes_event_set", "substreams/2026-12")]`, or none when not recorded |
 | `versions` | crate version of `prospicio-prob` and the model's crate |
 | `input_hash` | `"blake3:<64 hex>"`: BLAKE3 over the input's fields, each tagged and length-prefixed (`InputHasher`, above) |
 | `build` | `"git:"` and the commit a Python or R library was built from, or none |

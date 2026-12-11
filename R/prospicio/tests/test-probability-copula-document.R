@@ -61,14 +61,13 @@ stopifnot(identical(copula_to_json(back), copula_to_json(c63)),
           identical(copula_sample(back, 5, seed = 2), copula_sample(c63, 5, seed = 2)))
 expect_error_like(copula_to_json(chain(64)), "64 levels")
 
-# Vine copulas have no document yet: a C- or D-vine and an R-vine are refused.
+# Vine copulas are saved too (#1318): a C- or D-vine and an R-vine reload,
+# with their own tests in test-probability-vine-copula-document.R.
 g <- pair_copula("gaussian", 0.5)
-expect_error_like(copula_to_json(vine_copula("d", 1:3, list(list(g, g), list(g)))),
-                  "vine copulas have no saved document yet")
-expect_error_like(
-  copula_to_json(rvine_copula(matrix(c(2, 3, 1, 3, 2, 0, 3, 0, 0), 3), list(list(g, g), list(g)))),
-  "vine copulas have no saved document yet"
-)
+for (v in list(vine_copula("d", 1:3, list(list(g, g), list(g))),
+               rvine_copula(matrix(c(2, 3, 1, 3, 2, 0, 3, 0, 0), 3), list(list(g, g), list(g))))) {
+  stopifnot(identical(copula_to_json(copula_from_json(copula_to_json(v))), copula_to_json(v)))
+}
 
 # What the writer refuses: anything that is not a copula, also an object
 # with a document of its own (a tower) and a severity or a count.
@@ -98,7 +97,9 @@ expect_error_like(copula_from_json(change('"format_version":1', '"format_version
                   "format_version")
 expect_error_like(copula_from_json(change('"format_version":1', '"format_version":2')),
                   "format_version")
-expect_error_like(copula_from_json(change('"family":"archimedean"', '"family":"vine"')), "vine")
+expect_error_like(copula_from_json(change('"family":"archimedean"', '"family":"plackett"')),
+                  "plackett")
+expect_error_like(copula_from_json(change('"family":"archimedean"', '"family":"vine"')), "kind")
 expect_error_like(copula_from_json(change('"generator":"clayton"', '"generator":"unknown"')),
                   "unknown")
 expect_error_like(copula_from_json(change('"theta":2.0', '"theta":-1.0')), "theta")

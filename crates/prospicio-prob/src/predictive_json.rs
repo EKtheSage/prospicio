@@ -335,7 +335,7 @@ mod tests {
     /// The standalone provenance document (#1321) left the nested object
     /// as it was: no envelope keys, and the predictive document's text is
     /// the one written before it existed (the crate version and the sampler
-    /// id are this build's).
+    /// ids are this build's).
     #[test]
     fn the_nested_provenance_is_the_standalone_document_without_its_envelope() {
         let pd = sample();
@@ -357,10 +357,12 @@ mod tests {
                 r#""format":"risk_rs.predictive_distribution","format_version":1,"n_sims":4,"#,
                 r#""provenance":{{"input_hash":"blake3:d6a6a9c1554558c074153a6de420d5bcbdda9983276f2df0a45ed8e93d3abd04","#,
                 r#""model":"test","parameters":[["note","a \"quoted\" value"]],"#,
-                r#""samplers":[["gamma","{sampler}"]],"seed":"18446744073709551615","#,
+                r#""samplers":[["gamma","{sampler}"],["hawkes_event_set","{hawkes}"]],"#,
+                r#""seed":"18446744073709551615","#,
                 r#""stream_scheme":"chacha20/sim-index/v1","versions":[["prospicio-prob","{version}"]]}}}}"#,
             ),
             sampler = crate::provenance::GAMMA_SAMPLER,
+            hawkes = crate::provenance::HAWKES_EVENT_SET_SAMPLER,
             version = env!("CARGO_PKG_VERSION"),
         );
         assert_eq!(pd.to_json(), before);
