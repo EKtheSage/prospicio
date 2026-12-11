@@ -234,14 +234,17 @@ pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance,
         .and_then(Value::as_str)
         .ok_or_else(|| String::from("provenance has no model"))?
         .to_string();
-    // Written as a string; a JSON number that is a `u64` is read too, as
-    // every document's reader takes it (`docs/architecture.md`, "Random
-    // number seeds in documents").
+    // Written as a string of decimal digits (no sign, no leading zeros:
+    // the string must be the one the writer gives back); a JSON number
+    // that is a `u64` is read too, as every document's reader takes it
+    // (`docs/architecture.md`, "Random number seeds in documents").
     let seed = match v.get("seed") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(
-            s.parse()
-                .map_err(|_| format!("provenance seed {s:?} is not a u64"))?,
+            s.parse::<u64>()
+                .ok()
+                .filter(|n| n.to_string() == *s)
+                .ok_or_else(|| format!("provenance seed {s:?} is not a u64"))?,
         ),
         Some(n) => Some(
             n.as_u64()

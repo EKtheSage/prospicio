@@ -2,7 +2,7 @@
 //! crate versions that drew the years, and the random number seed written
 //! as a string so that it stays exact above 2^53.
 
-use prospicio_aggregate::{EventSet, simulate_events};
+use prospicio_aggregate::{EventSet, Layer, Tower, simulate_events};
 use prospicio_prob::provenance::SIM_INDEX_SCHEME;
 use prospicio_prob::{Lognormal, Poisson};
 use serde_json::Value;
@@ -88,6 +88,9 @@ fn a_seed_that_is_not_a_u64_is_refused() {
         Value::from("1.5"),
         Value::from(""),
         Value::from(" 1"),
+        // Not the string the writer gives back: a sign or leading zeros.
+        Value::from("+1"),
+        Value::from("01"),
         Value::from(-1),
         Value::from(1.5),
         Value::Null,
@@ -132,6 +135,59 @@ fn the_provenance_reader_takes_the_seed_in_either_form() {
     assert_eq!(Provenance::from_json(&d.to_string()).unwrap().seed, Some(42));
     d["seed"] = Value::from(-1);
     assert!(Provenance::from_json(&d.to_string()).is_err());
+    d["seed"] = Value::from("+42");
+    assert!(Provenance::from_json(&d.to_string()).is_err());
+    d["seed"] = Value::from("042");
+    assert!(Provenance::from_json(&d.to_string()).is_err());
     d["seed"] = Value::from(1.5);
     assert!(Provenance::from_json(&d.to_string()).is_err());
+}
+
+fn simulated(seed: u64) -> EventSet {
+    let freq = Poisson::new(3.0).unwrap();
+    let sev = Lognormal::from_mean_cv(100.0, 1.0).unwrap();
+    simulate_events(&freq, &sev, 20, seed).unwrap()
+}
+
+#[test]
+fn a_merge_keeps_them_only_when_both_sets_agree() {
+    let a = simulated(5);
+    let both = a.merge(&simulated(6)).unwrap();
+    assert_eq!(both.stream_scheme(), Some(SIM_INDEX_SCHEME));
+    assert_eq!(both.versions(), a.versions());
+    // Years from elsewhere record neither, so the merge records neither,
+    // whichever side they are on.
+    let elsewhere = EventSet::from_years(vec![vec![1.0]; 20], 5).unwrap();
+    for m in [a.merge(&elsewhere).unwrap(), elsewhere.merge(&a).unwrap()] {
+        assert_eq!((m.stream_scheme(), m.versions()), (None, None));
+    }
+}
+
+#[test]
+fn a_results_amounts_clear_them() {
+    // A tower's ceded losses are amounts computed from the draws, not
+    // draws: the set of them records no stream scheme or versions, as it
+    // records no samplers.
+    let a = simulated(5);
+    let layer = Layer::xol("50x50", 50.0, 50.0).unwrap();
+    let ceded = Tower::new(vec![layer])
+        .unwrap()
+        .ceded_events(&a, &["50x50"])
+        .unwrap();
+    assert_eq!(ceded.samplers(), None);
+    assert_eq!((ceded.stream_scheme(), ceded.versions()), (None, None));
+}
+
+#[test]
+fn a_set_drawn_by_hand_in_this_build_records_them() {
+    let drawn = EventSet::from_years(vec![vec![1.0]], 2)
+        .unwrap()
+        .drawn_by_this_build();
+    let sim = simulated(2);
+    assert_eq!(drawn.samplers(), sim.samplers());
+    assert_eq!(drawn.stream_scheme(), sim.stream_scheme());
+    assert_eq!(drawn.versions(), sim.versions());
+    // Its results' provenance names the set's stream scheme.
+    let p = drawn.totals().unwrap().provenance().clone();
+    assert_eq!(p.stream_scheme.as_deref(), Some(SIM_INDEX_SCHEME));
 }

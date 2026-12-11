@@ -537,8 +537,9 @@ impl EventSet {
     /// of [`EventSet::with_uniform_times`]; give the one your simulation
     /// used, or 0. The samplers are not recorded (`None` in results'
     /// provenance), since the losses were not drawn here; a simulation in
-    /// this build that builds its years by hand records them with
-    /// [`EventSet::with_samplers`].
+    /// this build that builds its years by hand records them, with its
+    /// stream scheme and crate versions, by
+    /// [`EventSet::drawn_by_this_build`].
     ///
     /// ```
     /// use prospicio_aggregate::EventSet;
@@ -932,6 +933,29 @@ impl EventSet {
         self
     }
 
+    /// The same events, recorded as drawn by this build with the stream
+    /// scheme [`SIM_INDEX_SCHEME`] (year `i` from stream `i` of the
+    /// random number seed): this build's samplers, stream scheme and crate
+    /// versions, as [`simulate_events`] records them. For a simulation in
+    /// this build that builds its years by hand, as a risk profile's
+    /// simulation does.
+    ///
+    /// ```
+    /// use prospicio_aggregate::EventSet;
+    /// use prospicio_prob::provenance::{SIM_INDEX_SCHEME, current_samplers};
+    ///
+    /// let events = EventSet::from_years(vec![vec![5.0]], 4).unwrap().drawn_by_this_build();
+    /// assert_eq!(events.samplers(), Some(&current_samplers()[..]));
+    /// assert_eq!(events.stream_scheme(), Some(SIM_INDEX_SCHEME));
+    /// assert_eq!(events.versions().unwrap()[0].0, "prospicio-prob");
+    /// ```
+    pub fn drawn_by_this_build(mut self) -> Self {
+        self.samplers = Some(current_samplers());
+        self.stream_scheme = Some(SIM_INDEX_SCHEME.into());
+        self.versions = Some(drawn_versions());
+        self
+    }
+
     /// The samplers the losses were drawn with, if recorded.
     pub fn samplers(&self) -> Option<&[(String, String)]> {
         self.samplers.as_deref()
@@ -939,7 +963,8 @@ impl EventSet {
 
     /// The rule from the random number seed to each year's stream
     /// ([`Provenance::stream_scheme`]), recorded when this build drew the
-    /// years (`simulate_events`, `simulate_events_weighted`) and kept
+    /// years (`simulate_events`, `simulate_events_weighted`,
+    /// [`drawn_by_this_build`](Self::drawn_by_this_build)) and kept
     /// through the event set document from its version 2. `None` for
     /// years from elsewhere and for a version 1 document.
     ///
@@ -989,11 +1014,14 @@ impl EventSet {
         self.input_hash.as_deref()
     }
 
-    /// Provenance for `model` on these years: the set's seed and stream
-    /// scheme, and its samplers.
+    /// Provenance for `model` on these years: the set's seed, its stream
+    /// scheme (this build's, [`SIM_INDEX_SCHEME`], when the set records
+    /// none) and its samplers. The versions are this build's, which
+    /// computed the result; the set's own [`versions`](Self::versions)
+    /// name the build that drew the years.
     pub(crate) fn provenance(&self, model: &str) -> Provenance {
-        let mut p =
-            with_aggregate_version(Provenance::new(model)).seed(self.seed, SIM_INDEX_SCHEME);
+        let scheme = self.stream_scheme.as_deref().unwrap_or(SIM_INDEX_SCHEME);
+        let mut p = with_aggregate_version(Provenance::new(model)).seed(self.seed, scheme);
         p.samplers = self.samplers.clone();
         p.input_hash = self.input_hash.clone();
         if let Some(a) = &self.aggregate {

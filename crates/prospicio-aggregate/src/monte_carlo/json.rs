@@ -207,11 +207,17 @@ fn read(text: &str) -> Parse<EventSet> {
 }
 
 /// The random number seed: a string of a `u64`'s decimal digits, as
-/// version 2 writes it, or a JSON number that is one, as version 1 did.
+/// version 2 writes it (no sign, no leading zeros: the string must be the
+/// one the writer gives back), or a JSON number that is one, as version 1
+/// did.
 fn seed(v: &Value) -> Parse<u64> {
     let bad = || format!("\"seed\" is {v}, not an unsigned 64-bit integer");
     match v {
-        Value::String(s) => s.parse().map_err(|_| bad()),
+        Value::String(s) => s
+            .parse::<u64>()
+            .ok()
+            .filter(|n| n.to_string() == *s)
+            .ok_or_else(bad),
         _ => v.as_u64().ok_or_else(bad),
     }
 }
