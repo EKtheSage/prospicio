@@ -1,0 +1,48 @@
+{
+  "aggregate": null,
+  "format": "risk_rs.event_set",
+  "format_version": 2,
+  "input_hash": "blake3:cd",
+  "labels": null,
+  "losses": [
+    49.24865271709615,
+    45.56934183376038,
+    99.14876240739642,
+    204.7576558923056,
+    46.75473733068883,
+    88.11410676303375
+  ],
+  "offsets": [
+    0,
+    1,
+    2,
+    6
+  ],
+  "samplers": [
+    [
+      "gamma",
+      "marsaglia-tsang/2026-10"
+    ]
+  ],
+  "seed": "9007199254740993",
+  "stream_scheme": "chacha20/sim-index/v1",
+  "sums_insured": null,
+  "times": [
+    0.9236051666825187,
+    0.22189210076366045,
+    0.009338617141184835,
+    0.32098815806913333,
+    0.8274837719446122,
+    0.8347819027744148
+  ],
+  "versions": [
+    [
+      "prospicio-prob",
+      "0.6.0"
+    ],
+    [
+      "prospicio-aggregate",
+      "0.6.0"
+    ]
+  ]
+}

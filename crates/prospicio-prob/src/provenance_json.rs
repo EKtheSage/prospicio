@@ -72,7 +72,8 @@ impl Provenance {
     ///
     /// [`Error::Data`] for text that is not JSON, another `format`, a
     /// `format_version` that is missing, 0 or newer than 1, a random number
-    /// seed that is not a `u64` in a string, samplers not strictly sorted
+    /// seed that is not a `u64` (in a string, as written, or a JSON
+    /// number), samplers not strictly sorted
     /// by family, or a `parameters` or `versions` entry that is not a pair
     /// of strings.
     pub fn from_json(text: &str) -> Result<Self> {
@@ -181,7 +182,7 @@ mod tests {
                 m.insert("parameters".into(), serde_json::json!([["n_sims", 10000]]));
             }),
             edit(&|m| {
-                m.insert("seed".into(), serde_json::json!(42));
+                m.insert("seed".into(), serde_json::json!(-42));
             }),
             edit(&|m| {
                 m.insert("seed".into(), "18446744073709551616".into());

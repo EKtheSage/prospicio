@@ -103,6 +103,16 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "4a7fbd46801589dd7e632f2f56b513a561d8e8956b555f444b3aee1b77aaa1dc"
 
 [[file]]
+path = "artifacts/event_set_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "6f2b3fbcf0273f4861628bef11cdbd4b28cd262f53ca20ec16e89a9d8a593cb8"
+
+[[file]]
+path = "artifacts/event_set_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ac37ede6d27b95c5dc80ebcc27cf907551ecabf7c4c88ad20f407297f3a11c61"
+
+[[file]]
 path = "artifacts/event_loss_table_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "8011d6e254afaad94730711bba5422f102a213d7c5c8f276c5be29346c8430f4"
