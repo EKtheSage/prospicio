@@ -6881,8 +6881,10 @@ exclusion.
    mask by origin then link, the layout of
    `DevelopmentExhibit::link_ratios`, for an exhibit to strike out the
    observed link ratios that are false. It needs a single-segment
-   triangle. The exhibit itself gets no new field, so no struct literal
-   breaks (item 11).
+   triangle. It is an error wherever the fit is one with the same
+   settings (an age whose every link ratio is excluded, item 8), so it
+   never shows a mask for averages the fit would refuse. The exhibit
+   itself gets no new field, so no struct literal breaks (item 11).
 
 7. **An exclusion that names nothing is an error.** `Error::LinkExclusion`
    (new) when an exclusion names no observed link ratio of the segment
@@ -6901,17 +6903,21 @@ exclusion.
    only link of the oldest age. When a pattern fully selects that age, its
    own factor is missing (NaN, no sigma, no volume), as an age with no
    link ratio is (decision 15 item 1), and the methods that need it refuse
-   it as they do there.
+   it as they do there. The ratio development's additive differences
+   (`RatioDevelopment`) give the same error and reason, unless the
+   difference at that age is selected.
 
 9. **No saved document changes.** The development settings are not
    written to any document. A saved fit holds `DevelopmentFit`'s
    `n_links` and `excluded`, which already carry the effect, and a
    bootstrap's provenance gets the parameter `exclude` only when the list
    is not empty; `Development`'s `Debug` text, which the provenance
-   records, leaves the field out when it is empty. So no format version
-   moves and no frozen file is added, and every fit without an exclusion
-   is unchanged bit for bit (the crate's unit tests and the validation
-   tests run unchanged).
+   records, leaves the field out when it is empty. Both bootstraps record
+   the list sorted and without repeats, so the same exclusions in another
+   order, which give the same draws, give the same provenance. So no
+   format version moves and no frozen file is added, and every fit
+   without an exclusion is unchanged bit for bit (the crate's unit tests
+   and the validation tests run unchanged).
 
 10. **What it gives on RAA.** Leaving out 1982's link from 12 to 24
     months, the issue's example:
