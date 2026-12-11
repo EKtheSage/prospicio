@@ -5,6 +5,7 @@ description: The completed triangle's projected cells give the chain ladder's la
 tags: [reserving, completed-triangle, cdr, actual-vs-expected, roll-forward, bornhuetter-ferguson, tail]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-11T00:00:00Z }
+verified: { by: process:ci, at: 2026-12-11T00:00:00Z }
 sources:
   - id: design
     resource: ../docs/design/reserving-v02.md
