@@ -1,6 +1,6 @@
 ### Excel
 
-- Occurrence ids in the year loss tables on the sheet (#1383): a last,
+- Occurrence ids in the year loss tables on the sheet (#1383, #1408): a last,
   optional `occurrence_ids` column on `PRO.CAP.YLT.STATS`,
   `PRO.CAP.YLT.OEP` and `PRO.CAP.TOWER.APPLY`. Losses of one year with the
   same id are one occurrence, a storm across two classes say: the largest
