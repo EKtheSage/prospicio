@@ -69,10 +69,48 @@ implementation can regenerate a stream for audit.
      then the 64-bit stream id, the same layout), which also reproduces
      `output_is_pinned`.
 
-   No model uses sub-streams yet, so no draw changes and the scheme name
-   stays `chacha20/sim-index/v1`; the next change moves the simulations
-   where a random count comes before other draws onto them, with a
-   stability-log entry.
+   Used by (2026-12-10): `Hawkes::event_set`, whose year's times come
+   from sub-stream 0 (so the times and `annual_counts` are as before) and
+   its losses from sub-stream 1, loss `j` of the year from that
+   sub-stream's `j`-th uniform. The times take a random number of
+   uniforms (a Poisson count of immigrants, then a Poisson count of
+   children for each event), so before this a change of the baseline
+   moved the year's losses; now a change in the process's
+   parameters leaves the losses both runs have bit for bit (stability
+   log). The scheme name stays `chacha20/sim-index/v1` (stability
+   policy).
+
+   Left as they are, with the reason:
+   - `simulate_events`, `simulate_events_weighted` and
+     `EventLossTable::simulate` draw the count from one uniform (every
+     counting family samples by inverse transform) and then a fixed
+     number for each loss (one; two with a tail mixture or for an event
+     loss table's row pick and loss), so loss `j` already reads the same
+     uniforms whatever the frequency. Checked on two frequencies over
+     2,000 years, every shared loss equal bit for bit
+     (`aggregate_hawkes_substreams.rs`, the last test). Moving them
+     would change every pinned draw of the library for no gain.
+   - `RiskProfile::simulate` (`prospicio-pricing`): the count is one
+     uniform, but an event takes two or three uniforms by its band (three
+     when the band has sum-insured bounds), so a change in one band's
+     frequency moves the band picks and the later events' draws. A fixed
+     width or a sub-stream for each event is a pricing decision, known
+     and left for later.
+   - The ESG scenarios with a CIR rate (`prospicio-esg`): each step's
+     exact transition draws a Poisson mixture and Gamma variates by
+     rejection, a variable number of uniforms, before the Gaussian shocks
+     and the inflation of the same step. Known, left for later.
+   - The reinsurer default panels with a t or Clayton factor: the
+     factor's Gamma variate (rejection) comes before the reinsurers'
+     default draws. The variable width is the sampler's, not a count's;
+     known, left for later.
+   - The attritional classes, the DFA's copula and cycle draws and the
+     year loss table's draw have no random count before another
+     component. A t or Clayton copula's sample takes a variable number of
+     uniforms (its Gamma variate by rejection), so in the DFA, which draws
+     a year's copula samples one after another on one stream, a change of
+     the copula's parameters moves the later samples; the attritional
+     classes draw one sample a simulation, so nothing follows it.
 4. **Independent model components** (two lines simulated separately) use
    different seeds derived from the user seed with a documented label hash,
    never offsets of stream ids, so their stream ranges cannot collide.
@@ -96,13 +134,18 @@ large shapes, which made the reserving bootstraps' Gamma process slow.
   - **The stream scheme** (`stream_scheme`, now `chacha20/sim-index/v1`)
     names how simulations map to streams and which uniforms a stream
     yields: generator, key expansion, uniform conversion, and the
-    allocation of streams and sub-streams. A change to any of these bumps
-    it, e.g. `…/v2`. `PredictiveDistribution::join` compares seed and
+    allocation of simulations to streams. A change to any of these bumps
+    it, e.g. `…/v2`. How a model splits its simulation's stream into
+    sub-streams is not the scheme's: simulation `i` still draws only from
+    stream `i` (a sub-stream is a range of blocks inside it), so it is
+    part of the model's draw order, versioned by a sampler id under the
+    model's name. `PredictiveDistribution::join` compares seed and
     scheme, and nothing else, to refuse two independent parts that share
     random numbers (`Provenance::shares_streams`).
   - **The samplers** (`samplers`) name how those uniforms become draws:
     `(family, sampler id)` pairs sorted by family, now
-    `gamma = marsaglia-tsang/2026-10`, from the build's table
+    `gamma = marsaglia-tsang/2026-10` and
+    `hawkes_event_set = substreams/2026-12`, from the build's table
     `prospicio_prob::provenance::SAMPLERS`, recorded by every result
     whose draws this build made (`Provenance::seed`). A result computed
     from draws it did not make records their samplers, not the build's:
@@ -122,7 +165,8 @@ large shapes, which made the reserving bootstraps' Gamma process slow.
     adding the day for a second change in a month; ids are never
     reused), never a scheme bump.
     A change to a model's documented draw order does the same under the
-    model's name (no model has changed its order yet).
+    model's name (`hawkes_event_set`, 2026-12-10, the first); a model
+    missing from the table draws in the order it was released with.
   - Replaying a result (`Provenance::replays_same_draws`) needs the same
     seed, scheme and samplers. A sampler change therefore stops replay
     matching without weakening `join`'s seed check.
@@ -181,6 +225,26 @@ large shapes, which made the reserving bootstraps' Gamma process slow.
   once where the observations tie with replicates (counts); without ties
   it is unchanged (`validation/tests/models.rs`, `loo_pit_matches_loo`).
   No sampler and no other result changes.
+- **2026-12-10, `Hawkes::event_set`**: the losses move from the times'
+  stream to sub-stream 1 of the year's stream (`StreamRng::substream`),
+  loss `j` of the year from its `j`-th uniform; the times stay on
+  sub-stream 0, the stream's start (#1324). Every loss of
+  `Hawkes::event_set` changes (Python `Hawkes.event_set`, R
+  `hawkes_event_set()`); its times, its counts and `annual_counts` do
+  not, nor does any other model's draw. The event set now records the
+  build's samplers (it recorded none), and the draw order is versioned as
+  `hawkes_event_set = substreams/2026-12` in `SAMPLERS`. The scheme name
+  stays `chacha20/sim-index/v1`: simulation `i` still draws only from
+  stream `i`, so two results on the same random number seed still share
+  random numbers, which `join` reads the scheme for. Because every seeded
+  record lists the build's whole table, `replays_same_draws` no longer
+  matches a record saved by an earlier build, for every model, not only
+  Hawkes ones. Tests: `validation/tests/aggregate_hawkes_substreams.rs`
+  (a change of baseline leaves the shared losses bit for bit, which
+  failed before the change; the times and counts are the ones pinned
+  before it; loss `j` is the severity at sub-stream 1's `j`-th uniform;
+  the samplers are recorded), and the thread tests of
+  `aggregate_pricing_970_threads.rs`, unchanged.
 
 ## Front ends
 
