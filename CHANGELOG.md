@@ -7,7 +7,7 @@ under "Unreleased" until then.
 
 ## Unreleased
 
-## 0.7.0 (2026-12-10)
+## 0.7.0 (2026-12-11)
 
 ### Breaking changes
 
@@ -32,6 +32,22 @@ under "Unreleased" until then.
   `lev` and `stop_loss` of a generalised Pareto from a negative location are
   those of the loss as it is, so `lev(l) + stop_loss(l)` is the mean (#1340,
   #1359). Details under "Distributions and probability".
+- Rust: `DealRun::patterns` returns `Result<DealRun>` and refuses patterns
+  that `MonthlyPatterns::new` would refuse (empty, of different lengths,
+  or holding a value that is not finite), so a run built from a
+  `MonthlyPatterns` struct literal can no longer write a document that
+  `DealRun::from_json` refuses (#1328). Python and R are unchanged.
+- Every loss of a Hawkes event set changes at a fixed random number seed
+  (Rust `Hawkes::event_set`, Python `Hawkes.event_set`, R
+  `hawkes_event_set()`): the losses are drawn from a sub-stream of the
+  year's stream of their own, so a change of the process's parameters
+  leaves the losses two runs share as they were. The times and counts,
+  and `annual_counts`, do not change. The draw order is recorded as the
+  sampler id `hawkes_event_set = substreams/2026-12`, and every seeded
+  result now lists it in `Provenance::samplers`, so
+  `replays_same_draws` no longer matches a record saved by an earlier
+  build, for any model. The stream scheme stays
+  `chacha20/sim-index/v1` (#1324).
 
 ### Guides
 
@@ -79,6 +95,51 @@ under "Unreleased" until then.
   `program_occurrence_exceedance` and the ceded and net views of
   `program_occurrence_pml`. `CollectiveModel::mean` and `variance` are of
   the losses as they are under such a severity (#1340).
+- The event set document (`EventSet::to_json`, `risk_rs.event_set`) is at
+  format version 2: it records the stream scheme and the crate versions
+  that drew the years (`stream_scheme`, `versions`, as a predictive
+  distribution's provenance writes them), and writes the random number
+  seed as a string of its decimal digits, so a seed above 2^53 stays exact
+  in a JavaScript `JSON.parse`. `EventSet::stream_scheme` and
+  `EventSet::versions` return them: set by `simulate_events`,
+  `simulate_events_weighted` and a risk profile's simulation, and by the
+  new `EventSet::drawn_by_this_build` for years a simulation in this build
+  draws by hand; `None` for years from elsewhere and for a version 1
+  document, which still reads. A build older than this one
+  refuses a version 2 document (#1322).
+- Event loss tables and year loss tables save and reload as versioned JSON
+  documents, every number bit for bit: `EventLossTable::to_json` and
+  `from_json` (`risk_rs.event_loss_table`), `UnitEventLossTables::to_json`
+  and `from_json` (`risk_rs.unit_event_loss_tables`, the long table) and
+  `YearLossTable::to_json` and `from_json` (`risk_rs.year_loss_table`, with
+  the slots, times, labels and source hash when set), each at format
+  version 1. A loaded table is rebuilt through its constructor, so a
+  document it refuses is refused with its message. `EventLossTable` now
+  keeps the independent and correlated standard deviations as given, so
+  two tables with the same sums split differently are no longer equal.
+  Python `EventLossTable.to_json` and `from_json`, the same on
+  `UnitEventLossTables`, and `aggregate.ylt_to_json` and `ylt_from_json`
+  (the arguments of `EventSet.from_ylt`); R `elt_to_json()`,
+  `elt_from_json()`, `ylt_to_json()` and `ylt_from_json()`, and
+  `unit_event_loss_tables()` now keeps its long table as `columns` (#1319).
+- A Hawkes event set records the build's samplers in its provenance
+  (it recorded none) (#1324).
+- A tower document reads `null` as absent for every optional key, as it
+  already did for most: the layer keys `pro_rata_time`, `allocation`,
+  `ceding_commission` and `brokerage`, and a deduction's `inside_nmbf`,
+  refused it, so a document written with unset options as `null` (as
+  JavaScript's `JSON.stringify` writes them) now reads (#1332).
+- A tower whose layer allocates its limit pro rata (`"allocation":
+  "pro_rata"`) is saved at the new tower format version 14, with or
+  without a panel, so that an older build refuses the document rather
+  than apply the limit in event order without an error. A build that
+  reads up to version 13 refuses a document stamped 14; documents
+  written before keep reading (#1329).
+- A deal scale's flat commission (`DealScale::commission` set to
+  `Commission::Flat`) is saved in the tower document as the deal key
+  `"ceding_commission"`, at tower format version 14; it was dropped, so
+  the reloaded deal had no commission. A deal with both
+  `"ceding_commission"` and `"sliding_scale"` is refused (#1330).
 
 ### Pricing
 
@@ -96,6 +157,23 @@ under "Unreleased" until then.
   `loss_elimination_ratio` and `InsuranceCharge::from_severity` refuse a
   severity that can be negative, with the lower end of its support in the
   error (#1340).
+- Saved documents for the inputs of a deal, each with `to_json` and
+  `from_json` (format version 1, numbers bit for bit, rebuilt through the
+  validated constructor): `risk_rs.payment_pattern` (`PaymentPattern`),
+  `risk_rs.monthly_patterns` (`MonthlyPatterns`, the object a deal run
+  nests), `risk_rs.cashflow_terms` (`CashflowTerms` with its requirements,
+  funding and every other rule) and `risk_rs.cat_bond` (`CatBond`).
+  `CatBond::principal_amount` and `CatBond::term_length` read the principal
+  and the term. Python: `to_json` and `from_json` on `PaymentPattern`,
+  `CashflowTerms` and `CatBond` (which also gains `principal` and
+  `term_years`), and `monthly_patterns_to_json` and
+  `monthly_patterns_from_json`. R: `payment_pattern_to_json()`,
+  `cashflow_patterns_to_json()`, `cashflow_terms_to_json()` and
+  `cat_bond_to_json()`, each with a `_from_json()` twin (#1320).
+- `PaymentPattern::new` keeps shares that already sum to 1 within `1e-12`
+  as given, so a pattern rebuilt from its own `times()` and `shares()`
+  equals it bit for bit; other shares are still divided by their sum
+  (#1327).
 
 ### Distributions and probability
 
@@ -369,6 +447,34 @@ under "Unreleased" until then.
   median is bisected on the distribution function. It used the survival
   function, a difference of two values near 1 there: the 90% quantile of
   a lognormal(7, 1.2) truncated to (0, 0.1] was 5e-4 off (#1339).
+- One rule for the random number seed in saved documents, written down in
+  `docs/architecture.md`: writers write a string of its decimal digits,
+  readers take that string (no sign, no leading zeros) or a JSON number
+  that fits a `u64`. The provenance
+  reader (`Provenance::from_json` and the predictive distribution
+  document) now takes a JSON number too (#1322).
+- Vine copulas save and reload in the copula document, `risk_rs.copula`
+  version 1, as two new families: `vine` for a C- or D-vine
+  (`VineCopula`: `kind`, a 0-based `order`, `trunc_level` and the pair
+  copulas by tree) and `r_vine` for an R-vine (`RVineCopula`: its 1-based
+  R-vine `matrix` as vinecopulib writes it, `trunc_level` and the pair
+  copulas). `AnyCopula` gains `Vine` and `RVine`, both types have
+  `to_json`, and the reload draws the same numbers bit for bit. Python
+  `to_json()` on `VineCopula` and `RVineCopula` and `copula_from_json`
+  returning them; R `copula_to_json()` and `copula_from_json()` for vines.
+  Recorded output changes: `attritional_losses` with a vine copula now
+  records the vine's document in its provenance parameter `copula` and in
+  its input hash, where it recorded `dimension d`, so such a run's input
+  hash differs from before; its draws do not change (#1318).
+
+### Fixes
+
+- The readers of event sets, triangles, predictive distributions and
+  reserving fits (and so of the IFRS 17 group states, which read through
+  them) now refuse a document stamped `format_version` 0, as the other
+  readers already did; no writer ever wrote one. They share the other
+  readers' check, so a missing, 0 or newer version is refused with the
+  same message, `format_version 0; this build reads 1 to 1` (#1331).
 
 ## 0.6.0 (2026-12-05)
 
