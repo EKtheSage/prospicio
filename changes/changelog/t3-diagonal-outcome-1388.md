@@ -7,4 +7,4 @@
   ultimates and the claims development result (opening less closing, so
   negative is adverse). It works for every fit with a completed triangle.
   Python: `CompletedTriangle.diagonal_outcome(closing)` returning
-  `DiagonalOutcome`; R: `diagonal_outcome(opening, closing)` (#1388).
+  `DiagonalOutcome`; R: `diagonal_outcome(opening, closing)` (#1388, #1411).
