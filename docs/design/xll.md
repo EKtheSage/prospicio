@@ -2107,6 +2107,33 @@ real Excel.
       `harness/make_workbook.py` adds a `"Tower & Panel"` sheet with a
       runnable example and formula checks.
 
+70. **Any build system builds what CI ships** (user, 2026-12-04). A second
+    build system that works from a copy of the repository must produce
+    the bundle that `xll.yml` produces, without a copy of the workflow's
+    shell steps that would drift from it. So the steps are tasks:
+    - **`cargo xtask xll --strict`** fails, before it builds, when
+      `x86_64-w64-mingw32-gcc` or (off Windows) `wine` is missing.
+      Without the flag the task builds and skips the smoke test with a
+      note, which suits a developer's machine; in a pipeline that is an
+      add-in nobody tested behind a green job. `xll.yml` passes
+      `--strict`.
+    - **`cargo xtask xll bundle`** writes `target/xll/prospicio-xll`: the
+      add-in, the test workbook (`harness/make_workbook.py`, so it needs
+      Python with openpyxl: `python3`, `python` or `uv`, which fetches
+      it), the README and `prospicio.xll.sha256` in `sha256sum`'s
+      format. It is a task of its own because signing comes between the
+      build and the hash (decision 16): build, sign when there is a
+      certificate, bundle.
+
+    The bundle's four files, their names and the hash line are as they
+    were (decision 15), so the release job and the README's "Get it" are
+    unchanged. Signing, the upload and the release stay in the workflow:
+    they are each system's own. The compiler is not pinned: `xll.yml`
+    builds with the stable toolchain of the day and a second system names
+    its own, since a `rust-toolchain` file would change the compiler of
+    every lane's CI, a decision for a PR of its own. Each build is
+    smoke-tested where it is built, which is what `--strict` is for.
+
 ## Parity plan
 
 The user's direction (2026-10-16): move toward parity with the Python and

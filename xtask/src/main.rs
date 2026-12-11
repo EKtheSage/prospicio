@@ -42,6 +42,8 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "\
 usage: cargo xtask <task> [--check] [--no-tests]
        cargo xtask check [--changed] [--fast]
+       cargo xtask xll [--thin-lto] [--strict]
+       cargo xtask xll bundle
 
 tasks:
   python   build the Python extension and stubs, test, render its docs
@@ -54,6 +56,9 @@ tasks:
            pkgdown's index, without rendering the sites
   xll      build the 64-bit Excel add-in as target/xll/prospicio.xll and
            smoke-test it in a fake Excel when MinGW (and Wine) are found
+  xll bundle  after `xll` (and any signing): the add-in, its test workbook,
+           its README and a SHA-256 in target/xll/prospicio-xll, the files
+           CI keeps and a release carries (needs Python with openpyxl)
   wasm     build the JavaScript package as target/wasm/pkg (wasm-bindgen)
            and test it under Node
   check    the checks CI runs on a pull request, in one command: formatting,
@@ -70,6 +75,8 @@ tasks:
   --thin-lto  xll: thin link-time optimization on the default codegen units,
               a faster build of a slightly larger add-in (pull requests);
               without it, fat LTO on one unit, as a release is built
+  --strict    xll: fail before building when the smoke test's tools are
+              missing, where the default is to build and skip the test
 ";
 
 /// Generated files that are committed, per binding: the build must leave
@@ -90,12 +97,23 @@ fn main() -> ExitCode {
         tests: !args.iter().any(|a| a == "--no-tests"),
     };
     let thin_lto = args.iter().any(|a| a == "--thin-lto");
+    let strict = args.iter().any(|a| a == "--strict");
     let changed = args.iter().any(|a| a == "--changed");
     let fast = args.iter().any(|a| a == "--fast");
     let tasks: Vec<&str> = args
         .iter()
         .map(String::as_str)
-        .filter(|a| !["--check", "--no-tests", "--thin-lto", "--changed", "--fast"].contains(a))
+        .filter(|a| {
+            ![
+                "--check",
+                "--no-tests",
+                "--thin-lto",
+                "--strict",
+                "--changed",
+                "--fast",
+            ]
+            .contains(a)
+        })
         .collect();
     let result = match tasks.as_slice() {
         ["python"] => python(opts),
@@ -103,7 +121,8 @@ fn main() -> ExitCode {
         ["rust"] => rust(),
         ["docs"] => docs(opts),
         ["generated"] => generated(opts),
-        ["xll"] => xll(thin_lto),
+        ["xll"] => xll(thin_lto, strict),
+        ["xll", "bundle"] => xll_bundle(),
         ["wasm"] => wasm(opts),
         ["check"] => check::check(changed, fast),
         [] | ["help"] | ["-h"] | ["--help"] => {
@@ -1380,8 +1399,31 @@ fn found(program: &str) -> bool {
         .is_ok()
 }
 
-fn xll(thin_lto: bool) -> Result {
+/// The smoke test's tools that this machine lacks: MinGW's compiler for the
+/// fake Excel, and Wine to run it anywhere but on Windows.
+fn missing_smoke_tools() -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if !found(MINGW_GCC) {
+        missing.push(MINGW_GCC);
+    }
+    if !cfg!(windows) && !found("wine") {
+        missing.push("wine");
+    }
+    missing
+}
+
+fn xll(thin_lto: bool, strict: bool) -> Result {
     let root = root();
+    // A build that ships must have been smoke-tested (xll.md, decision 70):
+    // `--strict` refuses to build an add-in it could not test, and says so
+    // before the minutes of link-time optimization.
+    let missing = missing_smoke_tools();
+    if strict && !missing.is_empty() {
+        return Err(format!(
+            "xll --strict: the fake-Excel smoke test needs {}, not found on the path",
+            missing.join(" and ")
+        ));
+    }
     // MSVC on a Windows host; elsewhere the GNU target with MinGW's linker.
     let target = if cfg!(windows) {
         "x86_64-pc-windows-msvc"
@@ -1427,10 +1469,10 @@ fn xll(thin_lto: bool) -> Result {
 
     // The smoke test: a C host standing in for Excel (harness/fake_excel.c).
     let wine = !cfg!(windows);
-    if !found(MINGW_GCC) || (wine && !found("wine")) {
+    if !missing.is_empty() {
         println!(
-            "skipping the fake-Excel smoke test: needs {MINGW_GCC}{}",
-            if wine { " and wine" } else { "" }
+            "skipping the fake-Excel smoke test: no {} on the path",
+            missing.join(" and ")
         );
         return Ok(());
     }
@@ -1449,6 +1491,81 @@ fn xll(thin_lto: bool) -> Result {
         Command::new(&exe)
     };
     run(smoke.arg("prospicio.xll").current_dir(&out))
+}
+
+/// One line of `sha256sum`'s output for the add-in, from the digest that
+/// Python printed: 64 hexadecimal digits, two spaces, the file name. `sha256sum
+/// -c` reads it back.
+fn sha256_line(digest: &str) -> Result<String> {
+    let digest = digest.trim();
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("not a SHA-256 digest: {digest:?}"));
+    }
+    Ok(format!("{}  prospicio.xll\n", digest.to_ascii_lowercase()))
+}
+
+/// The bundle that CI keeps and a release carries (xll.md, decisions 15 and
+/// 70): the add-in that `cargo xtask xll` built, signed or not, the test
+/// workbook, the README and the add-in's SHA-256, in
+/// `target/xll/prospicio-xll`. A task of its own, since signing comes
+/// between the build and the hash.
+fn xll_bundle() -> Result {
+    let root = root();
+    let out = root.join("target/xll");
+    let xll = out.join("prospicio.xll");
+    if !xll.is_file() {
+        return Err(format!(
+            "{}: not found; run `cargo xtask xll` first",
+            xll.display()
+        ));
+    }
+    let py = check::find_python(Some(("openpyxl", "openpyxl")))
+        .ok_or("xll bundle: no Python with openpyxl (python3, python, uv)")?;
+
+    let bundle = out.join("prospicio-xll");
+    if bundle.exists() {
+        fs::remove_dir_all(&bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+    }
+    fs::create_dir_all(&bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+
+    step("test workbook");
+    let harness = root.join("crates/prospicio-xll/harness");
+    run(py
+        .command()
+        .arg(harness.join("make_workbook.py"))
+        .arg(bundle.join("prospicio-xll-test.xlsx")))?;
+
+    step("bundle");
+    let copy = |from: &Path, name: &str| {
+        fs::copy(from, bundle.join(name))
+            .map(drop)
+            .map_err(|e| format!("copy {}: {e}", from.display()))
+    };
+    copy(&xll, "prospicio.xll")?;
+    copy(&root.join("crates/prospicio-xll/README.md"), "README.md")?;
+
+    const DIGEST: &str =
+        "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())";
+    let hashed = py
+        .command()
+        .args(["-c", DIGEST])
+        .arg(bundle.join("prospicio.xll"))
+        .output()
+        .map_err(|e| format!("hashing the add-in: {e}"))?;
+    if !hashed.status.success() {
+        return Err(format!(
+            "hashing the add-in failed: {}",
+            String::from_utf8_lossy(&hashed.stderr)
+        ));
+    }
+    let sums = bundle.join("prospicio.xll.sha256");
+    fs::write(
+        &sums,
+        sha256_line(&String::from_utf8_lossy(&hashed.stdout))?,
+    )
+    .map_err(|e| format!("{}: {e}", sums.display()))?;
+    println!("bundled {}", bundle.display());
+    Ok(())
 }
 
 /// The npm package's name: `prospicio`, as on PyPI and crates.io (the
@@ -1644,8 +1761,20 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::{
         TocPage, TocSection, article, check_toc, executed, executed_r, fence_info, page, parse_toc,
-        r_articles_block, staged_name,
+        r_articles_block, sha256_line, staged_name,
     };
+
+    #[test]
+    fn the_hash_line_is_one_sha256sum_reads() {
+        let digest = "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
+        assert_eq!(
+            sha256_line(&format!("{digest}\r\n")).unwrap(),
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  prospicio.xll\n"
+        );
+        assert!(sha256_line("").is_err());
+        assert!(sha256_line(&digest[1..]).is_err());
+        assert!(sha256_line(&digest.replace('9', "g")).is_err());
+    }
 
     const TOC: &str = "# comment
 - section: One
