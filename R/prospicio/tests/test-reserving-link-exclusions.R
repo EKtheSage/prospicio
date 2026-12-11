@@ -66,3 +66,12 @@ expect_error_like(chain_ladder(raa, exclude = data.frame(kind = "origin", origin
 expect_error_like(chain_ladder(raa, exclude = data.frame(kind = "diagonal", origin = 1981)),
                   "unknown kind")
 expect_error_like(chain_ladder(raa, exclude = list(origin = 1981)), "kind")
+# A fractional origin year or an age past the largest is refused, not cut.
+expect_error_like(chain_ladder(raa, exclude = data.frame(kind = "origin", origin = 1982.5)),
+                  "whole numbers")
+expect_error_like(chain_ladder(raa, exclude = data.frame(kind = "link", origin = 1982,
+                                                         age = 1e12)),
+                  "whole number of months")
+# kept_links() refuses what the fit refuses.
+expect_error_like(kept_links(raa, exclude = data.frame(kind = "origin", origin = 1981)),
+                  "every link ratio at this age is excluded")
