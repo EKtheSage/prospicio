@@ -112,7 +112,10 @@ they are built.
   year's reinstatement premium in the premium by default, decision 31),
   its inception
   in months from 1 January of the book's first year, its
-  `MonthlyPatterns`, and its investor's flows (`cashflows` from a
+  `MonthlyPatterns` (`patterns` returns a `Result` and checks them as
+  `MonthlyPatterns::new` does, since their fields are public and a run
+  must not write a document its reader refuses, #1328), and its
+  investor's flows (`cashflows` from a
   `CashflowTerms` and its `Cashflows`, or `flows` from any model).
 - `DealBook`: `select` and `shifted` by name, and four tables:
   `amounts` (every item by deal and in total, `["item", "deal"]`) with

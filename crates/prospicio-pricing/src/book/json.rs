@@ -140,7 +140,7 @@ fn run_from(v: &Value) -> Result<DealRun> {
                 floats(p, "written")?,
                 floats(p, "earned")?,
                 floats(p, "paid")?,
-            )?);
+            )?)?;
         }
     }
     Ok(run)
@@ -239,6 +239,7 @@ mod tests {
                 earned: vec![0.5, 1.0],
                 paid: vec![0.1, 0.4],
             })
+            .unwrap()
     }
 
     #[test]
