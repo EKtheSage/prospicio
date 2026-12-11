@@ -22,8 +22,11 @@
 
 use std::path::PathBuf;
 
+use prospicio_aggregate::cat::EventLossTable;
+use prospicio_aggregate::ylt::YearLossTable;
 use prospicio_aggregate::{
     Commission, DealScale, EventSet, Layer, LimitAllocation, LossSensitivePremium, Tower,
+    UnitEventLossTables,
 };
 use prospicio_glm::gam::{Gam, GamFit, PSpline};
 use prospicio_glm::net::{ElasticNet, ElasticNetFit};
@@ -36,11 +39,11 @@ use prospicio_prob::copula::{
     Archimedean, Copula, GaussianCopula, NestedArchimedeanCopula, NestedNode, StudentTCopula,
 };
 use prospicio_prob::copula_serial::AnyCopula;
-use prospicio_prob::rvine::RVineCopula;
-use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
 use prospicio_prob::count_families::{
     CompoundPoisson, CountDist, MixedPoisson, Mixing, ZeroModified,
 };
+use prospicio_prob::rvine::RVineCopula;
+use prospicio_prob::vine::{PairCopula, PairFamily, VineCopula, VineKind};
 use prospicio_prob::{
     Counting, Dist, Distribution, Gamma, Kappa, Kumaraswamy, Lognormal, Mixture, NegativeBinomial,
     Pareto, PredictiveDistribution, Provenance, SeverityDist,
@@ -379,6 +382,65 @@ fn provenance() -> Provenance {
         ),
         build: None,
     }
+}
+
+/// An event loss table of `risk_rs.event_loss_table` version 1: rows with
+/// and without secondary uncertainty, the deviations split unevenly.
+fn event_loss_table() -> EventLossTable {
+    EventLossTable::new(
+        &[0.01, 0.05, 0.1 + 0.2],
+        &[800.0, 200.0, 1000.0 / 3.0],
+        &[200.0, 0.0, 30.0],
+        &[100.0, 0.0, 12.5],
+        &[2000.0, 500.0, 1500.0],
+    )
+    .unwrap()
+}
+
+/// Tables of two units of `risk_rs.unit_event_loss_tables` version 1, one
+/// event on both units.
+fn unit_event_loss_tables() -> UnitEventLossTables {
+    UnitEventLossTables::new(
+        &["1", "2", "1", "3"],
+        &["A", "A", "B", "B"],
+        &[0.01, 0.05, 0.01, 0.02],
+        &[800.0, 200.0, 300.0, 100.0],
+        &[200.0, 0.0, 50.0, 30.0],
+        &[100.0, 0.0, 40.0, 0.0],
+        &[2000.0, 500.0, 1000.0, 400.0],
+    )
+    .unwrap()
+}
+
+/// A year loss table of `risk_rs.year_loss_table` version 1 with every
+/// optional part: slots (one above 2^53), times, labels in two dimensions,
+/// more years than the largest year with a loss, and a source hash.
+fn year_loss_table() -> YearLossTable {
+    YearLossTable::new(&[2, 1, 2, 4], &[5.0, 1.0, 0.1 + 0.2, 7.0])
+        .unwrap()
+        .with_slots(vec![9, 1, 3, (1 << 53) + 1])
+        .unwrap()
+        .with_times(vec![0.5, 0.25, 0.75, 1.0 / 3.0])
+        .unwrap()
+        .with_labels(vec![
+            (
+                "peril".into(),
+                vec!["wind".into(), "quake".into(), "wind".into(), "flood".into()],
+            ),
+            (
+                "class".into(),
+                vec![
+                    "property".into(),
+                    "property".into(),
+                    "marine".into(),
+                    "property".into(),
+                ],
+            ),
+        ])
+        .unwrap()
+        .with_n_years(10)
+        .unwrap()
+        .with_source_hash("blake3:ed7cae0b254756dbb56c21f9e069020938edd8bd1ddab977a75662dac9e53380")
 }
 
 /// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
@@ -748,8 +810,48 @@ fn the_frozen_provenance_loads_as_it_was_written() {
     let text = read(file);
     assert_eq!(version_of(&text), 1, "{file}");
     let p = Provenance::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
-    assert_eq!(p, provenance(), "{file}: not the record it was written from");
+    assert_eq!(
+        p,
+        provenance(),
+        "{file}: not the record it was written from"
+    );
     same_document(file, &text, &p.to_json());
+}
+
+#[test]
+fn the_frozen_loss_tables_load_as_they_were_written() {
+    let file = "event_loss_table_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = EventLossTable::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        event_loss_table(),
+        "{file}: not the table it was written from"
+    );
+    same_document(file, &text, &t.to_json());
+
+    let file = "unit_event_loss_tables_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = UnitEventLossTables::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        unit_event_loss_tables(),
+        "{file}: not the tables they were written from"
+    );
+    same_document(file, &text, &t.to_json());
+
+    let file = "year_loss_table_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = YearLossTable::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        year_loss_table(),
+        "{file}: not the table it was written from"
+    );
+    same_document(file, &text, &t.to_json());
 }
 
 #[test]
@@ -799,6 +901,9 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
+    assert!(EventLossTable::from_json(&zero("event_loss_table_v1.json")).is_err());
+    assert!(UnitEventLossTables::from_json(&zero("unit_event_loss_tables_v1.json")).is_err());
+    assert!(YearLossTable::from_json(&zero("year_loss_table_v1.json")).is_err());
 
     // The readers with no frozen file (#1331): today's writer's document
     // reads back at its version and is refused at version 0 by the shared
@@ -886,6 +991,21 @@ fn write_missing_artifacts() {
         write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
     write("provenance_v1.json".into(), provenance().to_json(), 1);
+    write(
+        "event_loss_table_v1.json".into(),
+        event_loss_table().to_json(),
+        1,
+    );
+    write(
+        "unit_event_loss_tables_v1.json".into(),
+        unit_event_loss_tables().to_json(),
+        1,
+    );
+    write(
+        "year_loss_table_v1.json".into(),
+        year_loss_table().to_json(),
+        1,
+    );
     for fit in fits() {
         write(
             format!("{}_v{}.json", fit.name, fit.version),

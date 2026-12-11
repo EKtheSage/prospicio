@@ -138,6 +138,8 @@ reference:
       - aggregate.EventLossTable
       - aggregate.read_ylt
       - aggregate.ylt_hash
+      - aggregate.ylt_to_json
+      - aggregate.ylt_from_json
       - aggregate.occurrence_exceedance
       - aggregate.occurrence_pml
       - aggregate.OccurrencePml

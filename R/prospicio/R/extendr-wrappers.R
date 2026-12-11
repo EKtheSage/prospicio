@@ -11,17 +11,27 @@ NULL
 
 actual_vs_expected_rust <- function(periods, y, mu, weights, family_name, theta, power, dispersion) rust_native_result(.Call(wrap__actual_vs_expected_rust, periods, y, mu, weights, family_name, theta, power, dispersion))
 
+aggregate_elt_from_json <- function(text, unit) rust_native_result(.Call(wrap__aggregate_elt_from_json, text, unit))
+
 aggregate_elt_grid <- function(rate, mean, sd_independent, sd_correlated, exposure, step, points, bucketing, annual) rust_native_result(.Call(wrap__aggregate_elt_grid, rate, mean, sd_independent, sd_correlated, exposure, step, points, bucketing, annual))
 
 aggregate_elt_severity_moments <- function(rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_elt_severity_moments, rate, mean, sd_independent, sd_correlated, exposure))
 
 aggregate_elt_simulate <- function(rate, mean, sd_independent, sd_correlated, exposure, n_years, seed) rust_native_result(.Call(wrap__aggregate_elt_simulate, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed))
 
+aggregate_elt_to_json <- function(rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_elt_to_json, rate, mean, sd_independent, sd_correlated, exposure))
+
 aggregate_elt_units <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_elt_units, event, unit, rate, mean, sd_independent, sd_correlated, exposure))
 
 aggregate_elt_values <- function(rate, mean, sd_independent, sd_correlated, exposure, x, p) rust_native_result(.Call(wrap__aggregate_elt_values, rate, mean, sd_independent, sd_correlated, exposure, x, p))
 
 aggregate_layer_statistics_rust <- function(annual, share, limit, attachment) rust_native_result(.Call(wrap__aggregate_layer_statistics_rust, annual, share, limit, attachment))
+
+aggregate_unit_elt_to_json <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_unit_elt_to_json, event, unit, rate, mean, sd_independent, sd_correlated, exposure))
+
+aggregate_ylt_from_json <- function(text) rust_native_result(.Call(wrap__aggregate_ylt_from_json, text))
+
+aggregate_ylt_to_json <- function(years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative) rust_native_result(.Call(wrap__aggregate_ylt_to_json, years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative))
 
 ale_categorical_distance_rust <- function(codes, level, k) .Call(wrap__ale_categorical_distance_rust, codes, level, k)
 
