@@ -23,6 +23,8 @@ use prospicio_core::{Error, Result};
 
 use crate::risk_load::{PremiumRule, Price};
 
+mod json;
+
 /// How a [`PaymentPattern`]'s cumulative share paid runs between its
 /// times ([`PaymentPattern::paid_by`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,6 +71,15 @@ impl PaymentPattern {
     /// assert_eq!(p.duration(), 1.5);
     /// ```
     pub fn new(times: Vec<f64>, shares: Vec<f64>) -> Result<Self> {
+        Self::checked(times, shares, false)
+    }
+
+    /// [`new`](Self::new)'s checks, then, unless `keep` is set, the shares
+    /// rescaled to sum to 1 as `new` does. The saved document's reader sets
+    /// `keep`: a long pattern's normalised shares can sum to 1 only to
+    /// more than `1e-12`, and dividing them again would move their last
+    /// bits.
+    pub(crate) fn checked(times: Vec<f64>, shares: Vec<f64>, keep: bool) -> Result<Self> {
         if times.is_empty() || times.len() != shares.len() {
             return Err(Error::Data(format!(
                 "{} times and {} shares; a pattern needs at least one of each, as many times as shares",
@@ -98,7 +109,7 @@ impl PaymentPattern {
                 reason: "must sum to 1",
             });
         }
-        let shares = if (total - 1.0).abs() <= 1e-12 {
+        let shares = if keep || (total - 1.0).abs() <= 1e-12 {
             shares
         } else {
             shares.iter().map(|s| s / total).collect()

@@ -7300,6 +7300,25 @@ class CashflowTerms:
         """
         The month count ``T``: the deal commutes at the end of month ``T - 1``.
         """
+    @staticmethod
+    def from_json(text: str) -> CashflowTerms:
+        """
+        Reads a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        CashflowTerms
+        
+        Raises
+        ------
+        ValueError
+            For malformed JSON, another format, a ``format_version`` other
+            than 1, an unknown option, or terms the constructor refuses.
+        """
     @property
     def premium(self, /) -> float:
         """
@@ -7357,6 +7376,25 @@ class CashflowTerms:
         Returns
         -------
         Cashflows
+        """
+    def to_json(self, /) -> str:
+        """
+        The terms as a versioned JSON document (format
+        ``risk_rs.cashflow_terms``): every rule, the requirements and the fee
+        included, numbers bit for bit. ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.pricing import CashflowTerms, CollateralRequirement
+        >>> terms = CashflowTerms(100.0, 3, [1.0] * 3, [1 / 3, 2 / 3, 1.0], [1 / 3, 2 / 3, 1.0],
+        ...                       CollateralRequirement({"outstanding": 1.0}), annual_yield=0.04)
+        >>> back = CashflowTerms.from_json(terms.to_json())
+        >>> back.to_json() == terms.to_json(), back.run([1.2]).flows == terms.run([1.2]).flows
+        (True, True)
         """
     def trace(self, /, u: float, commission: float = 0.0, *, paid_pattern: Sequence[float] |None = None) -> dict:
         """
@@ -7720,6 +7758,26 @@ class CatBond:
         -------
         CatBondLosses
         """
+    @staticmethod
+    def from_json(text: str) -> CatBond:
+        """
+        Reads a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        CatBond
+        
+        Raises
+        ------
+        ValueError
+            For malformed JSON, another format, a ``format_version`` other
+            than 1, an unknown trigger or basis, or a bond the constructor
+            refuses.
+        """
     def index(self, /, values: Sequence[float]) -> float:
         """
         The index of an event with ``values``, one a component.
@@ -7731,6 +7789,35 @@ class CatBond:
         Returns
         -------
         float
+        """
+    @property
+    def principal(self, /) -> float:
+        """
+        The principal.
+        """
+    @property
+    def term_years(self, /) -> int:
+        """
+        The term in years.
+        """
+    def to_json(self, /) -> str:
+        """
+        The bond as a versioned JSON document (format ``risk_rs.cat_bond``):
+        its trigger, tranche, principal and term, numbers bit for bit.
+        ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import CatBond
+        >>> bond = CatBond("parametric", 0.1, 0.9, weights=[1.0, 0.5],
+        ...                payout=[(30.0, 0.0), (60.0, 1.0)], principal=50.0, term_years=2)
+        >>> back = CatBond.from_json(bond.to_json())
+        >>> back.to_json() == bond.to_json(), back.index([45.0, 60.0])
+        (True, 1.0)
         """
 
 @final
@@ -35539,6 +35626,25 @@ class PaymentPattern:
         -------
         PaymentPattern
         """
+    @staticmethod
+    def from_json(text: str) -> PaymentPattern:
+        """
+        Reads a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        PaymentPattern
+        
+        Raises
+        ------
+        ValueError
+            For malformed JSON, another format, a ``format_version`` other
+            than 1, or times and shares the constructor refuses.
+        """
     def outstanding(self, /, t: float) -> float:
         """
         The share not yet paid at time ``t``.
@@ -35586,6 +35692,23 @@ class PaymentPattern:
     def times(self, /) -> list[float]:
         """
         The times.
+        """
+    def to_json(self, /) -> str:
+        """
+        The pattern as a versioned JSON document (format
+        ``risk_rs.payment_pattern``), its times and shares bit for bit.
+        ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.pricing import PaymentPattern
+        >>> p = PaymentPattern([1.0, 2.0, 3.0, 4.0], [0.3, 0.3, 0.3, 0.1])
+        >>> PaymentPattern.from_json(p.to_json()).shares == p.shares
+        True
         """
     def to_monthly(self, /, months: int, interpolation: str = "linear") -> list[float]:
         """
@@ -51210,6 +51333,51 @@ def monthly_patterns(written: Sequence[float], pattern: PaymentPattern, policy_m
     >>> _, _, uy = monthly_patterns(even, p, accident_period="year")
     >>> round(uy[59], 12)
     1.0
+    """
+
+def monthly_patterns_from_json(text: str) -> tuple[list[float], list[float], list[float]]:
+    """
+    Reads a document written by ``monthly_patterns_to_json``.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    tuple of list of float
+        ``(written, earned, paid)``.
+    
+    Raises
+    ------
+    ValueError
+        For malformed JSON, another format, a ``format_version`` other than
+        1, or patterns that are empty, of different lengths or not finite.
+    """
+
+def monthly_patterns_to_json(written: Sequence[float], earned: Sequence[float], paid: Sequence[float]) -> str:
+    """
+    The monthly written, earned and paid patterns as a versioned JSON
+    document (format ``risk_rs.monthly_patterns``), numbers bit for bit:
+    the object a ``DealRun``'s document nests. ``monthly_patterns_from_json``
+    reads it back.
+    
+    Parameters
+    ----------
+    written, earned, paid : list of float
+        Cumulative monthly shares, finite and of one length, as
+        ``monthly_patterns`` returns them.
+    
+    Returns
+    -------
+    str
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import monthly_patterns_from_json, monthly_patterns_to_json
+    >>> text = monthly_patterns_to_json([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+    >>> monthly_patterns_from_json(text)
+    ([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
     """
 
 def murphy(y: Sequence[float], pred: Sequence[float], family: str = "gaussian", weights: Sequence[float] |None = None, theta: float |None = None, power: float |None = None) -> dict[str, float]:

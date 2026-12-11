@@ -497,6 +497,48 @@ impl PyCashflowTerms {
         Ok(PyCashflowTerms { inner: t })
     }
 
+    /// The terms as a versioned JSON document (format
+    /// ``risk_rs.cashflow_terms``): every rule, the requirements and the fee
+    /// included, numbers bit for bit. ``from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.pricing import CashflowTerms, CollateralRequirement
+    /// >>> terms = CashflowTerms(100.0, 3, [1.0] * 3, [1 / 3, 2 / 3, 1.0], [1 / 3, 2 / 3, 1.0],
+    /// ...                       CollateralRequirement({"outstanding": 1.0}), annual_yield=0.04)
+    /// >>> back = CashflowTerms.from_json(terms.to_json())
+    /// >>> back.to_json() == terms.to_json(), back.run([1.2]).flows == terms.run([1.2]).flows
+    /// (True, True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Reads a document written by ``to_json``.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// CashflowTerms
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For malformed JSON, another format, a ``format_version`` other
+    ///     than 1, an unknown option, or terms the constructor refuses.
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        Ok(PyCashflowTerms {
+            inner: CashflowTerms::from_json(text).map_err(to_py)?,
+        })
+    }
+
     /// The premium.
     #[getter]
     fn premium(&self) -> f64 {

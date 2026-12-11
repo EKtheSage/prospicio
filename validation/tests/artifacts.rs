@@ -52,6 +52,14 @@ use prospicio_reserving::ifrs17::paa::{PaaGroup, PaaOptions};
 use prospicio_reserving::{
     ChainLadder, ChainLadderFit, DevelopmentColumn, Grain, Long, Month, Triangle,
 };
+use prospicio_pricing::cashflow::{
+    Adjustment, AdjustmentBase, Base, Buffer, CashflowTerms, Dates, FeeBasis,
+    Funding, FundingRule, FundingSource, Interest, InterestBasis, MonthlyPatterns,
+    ObligationReference, Operating, PerformanceFee, PremiumFlow, Requirement, Term, Timing,
+};
+use prospicio_pricing::ils::{CatBond, Tranche, TrancheBasis, Trigger};
+use prospicio_pricing::payout::PaymentPattern;
+use prospicio_pricing::returns::TieredFee;
 use serde_json::Value;
 
 fn dir() -> PathBuf {
@@ -382,6 +390,99 @@ fn provenance() -> Provenance {
         ),
         build: None,
     }
+}
+
+/// A payment pattern of `risk_rs.payment_pattern` version 1, its shares
+/// summing to 1 only within rounding.
+fn payment_pattern() -> PaymentPattern {
+    PaymentPattern::new(vec![0.5, 1.5, 2.5, 3.5], vec![0.3, 0.3, 0.3, 0.1]).unwrap()
+}
+
+/// Monthly patterns of `risk_rs.monthly_patterns` version 1.
+fn monthly_patterns() -> MonthlyPatterns {
+    let ramp = |over: f64| (1..=8).map(|t| (f64::from(t) / over).min(1.0)).collect();
+    MonthlyPatterns::new(vec![1.0; 8], ramp(3.0), ramp(7.0)).unwrap()
+}
+
+/// Cash flow terms of `risk_rs.cashflow_terms` version 1 with every
+/// optional part set and every rule away from its default: a limit switch,
+/// adjustments, funding on listed months by the rise in the obligation, a
+/// release on an interval, interest, opening capital, a buffer and a fee.
+fn cashflow_terms() -> CashflowTerms {
+    let mut t = CashflowTerms::new(
+        100.0,
+        5,
+        monthly_patterns(),
+        Requirement::new(vec![
+            Term::new(Base::UnearnedPremium, 0.3),
+            Term::new(Base::Outstanding, 1.0 / 3.0),
+        ])
+        .with_floor(2.5)
+        .with_limit(1.2, 1.5),
+    )
+    .unwrap();
+    t.commutation_requirement = Requirement::new(vec![Term::new(Base::Fixed, 7.0)]);
+    t.premium_flow = PremiumFlow {
+        collected_rate: 0.9,
+        deduct_commission: true,
+        lag: 1,
+        adjustments: vec![Adjustment {
+            month: 3,
+            written_rate: 0.3,
+            less_commission: true,
+            base: AdjustmentBase::ToDate,
+        }],
+    };
+    t.funding = Funding {
+        dates: Dates::Months(vec![0, 2, 4]),
+        rule: FundingRule::ObligationIncrease {
+            premium_offset: 0.7,
+            reference: ObligationReference::RunningMax,
+        },
+        source: FundingSource::OperatingFirst,
+    };
+    t.collateral_release = Timing::At(Dates::quarterly());
+    t.interest = Interest {
+        annual_yield: 0.035,
+        basis: InterestBasis::Closing,
+    };
+    t.operating = Operating {
+        opening_fixed: 5.0,
+        opening_share: 0.1,
+        expense_rate: 0.01,
+        buffer: Buffer {
+            months: 2,
+            paid: true,
+            expenses: false,
+        },
+        release: Timing::AtCommutation,
+        fee: Some(PerformanceFee {
+            tiers: TieredFee::new(vec![0.0, 0.1], vec![0.1, 0.2]).unwrap(),
+            basis: FeeBasis::ProfitOverCapital,
+        }),
+    };
+    t
+}
+
+/// A cat bond of `risk_rs.cat_bond` version 1: a parametric trigger, an
+/// annual aggregate tranche, a principal and a term of three years.
+fn cat_bond() -> CatBond {
+    CatBond::new(
+        Trigger::Parametric {
+            weights: vec![0.1, 1.0 / 3.0],
+            payout: vec![(30.0, 0.0), (45.5, 0.25), (60.0, 1.0)],
+        },
+        Tranche {
+            attachment: 0.05,
+            exhaustion: 0.4,
+            basis: TrancheBasis::AnnualAggregate,
+        },
+    )
+    .unwrap()
+    .principal(250.0)
+    .unwrap()
+    .term_years(3)
+    .unwrap()
 }
 
 /// An event set of `risk_rs.event_set` version 1 with every part: sums
@@ -915,6 +1016,37 @@ fn the_frozen_event_set_v2_loads_as_it_was_written() {
 }
 
 #[test]
+fn every_frozen_pricing_input_loads_as_it_was_written() {
+    let file = "payment_pattern_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let p = PaymentPattern::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(p, payment_pattern(), "{file}: not the pattern it was written from");
+    same_document(file, &text, &p.to_json());
+
+    let file = "monthly_patterns_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let m = MonthlyPatterns::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(m, monthly_patterns(), "{file}: not the patterns it was written from");
+    same_document(file, &text, &m.to_json());
+
+    let file = "cashflow_terms_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let t = CashflowTerms::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(t, cashflow_terms(), "{file}: not the terms they were written from");
+    same_document(file, &text, &t.to_json());
+
+    let file = "cat_bond_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let b = CatBond::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(b, cat_bond(), "{file}: not the bond it was written from");
+    same_document(file, &text, &b.to_json());
+}
+
+#[test]
 fn the_frozen_loss_tables_load_as_they_were_written() {
     let file = "event_loss_table_v1.json";
     let text = read(file);
@@ -997,6 +1129,10 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
+    assert!(PaymentPattern::from_json(&zero("payment_pattern_v1.json")).is_err());
+    assert!(MonthlyPatterns::from_json(&zero("monthly_patterns_v1.json")).is_err());
+    assert!(CashflowTerms::from_json(&zero("cashflow_terms_v1.json")).is_err());
+    assert!(CatBond::from_json(&zero("cat_bond_v1.json")).is_err());
     assert!(EventLossTable::from_json(&zero("event_loss_table_v1.json")).is_err());
     assert!(UnitEventLossTables::from_json(&zero("unit_event_loss_tables_v1.json")).is_err());
     assert!(YearLossTable::from_json(&zero("year_loss_table_v1.json")).is_err());
@@ -1090,6 +1226,18 @@ fn write_missing_artifacts() {
     // Today's writer stamps version 2, so `event_set_v1()` can no longer
     // write the version 1 file; it stays to check the frozen one.
     write("event_set_v2.json".into(), event_set_v2().to_json(), 2);
+    write(
+        "payment_pattern_v1.json".into(),
+        payment_pattern().to_json(),
+        1,
+    );
+    write(
+        "monthly_patterns_v1.json".into(),
+        monthly_patterns().to_json(),
+        1,
+    );
+    write("cashflow_terms_v1.json".into(), cashflow_terms().to_json(), 1);
+    write("cat_bond_v1.json".into(), cat_bond().to_json(), 1);
     write(
         "event_loss_table_v1.json".into(),
         event_loss_table().to_json(),

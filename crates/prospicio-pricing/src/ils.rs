@@ -31,6 +31,8 @@ use prospicio_prob::distortion::{Family, calibrate};
 
 use crate::returns::{Irr, IrrOptions, irr};
 
+mod json;
+
 /// What turns an event into the index the tranche reads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trigger {
@@ -258,6 +260,18 @@ impl CatBond {
     /// The tranche.
     pub fn tranche(&self) -> Tranche {
         self.tranche
+    }
+
+    /// The principal, as [`principal`](Self::principal) set it (1 by
+    /// default).
+    pub fn principal_amount(&self) -> f64 {
+        self.principal
+    }
+
+    /// The term in years, as [`term_years`](Self::term_years) set it (1 by
+    /// default).
+    pub fn term_length(&self) -> usize {
+        self.term_years
     }
 
     /// The share of principal one year loses, from its events' index

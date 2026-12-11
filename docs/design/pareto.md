@@ -729,7 +729,8 @@ Decisions:
 ### Cat bonds (#570)
 
 Status: built; items (a) to (f) proposed by the Aggregate lane and accepted
-by the user on 2026-10-29 as built.
+by the user on 2026-10-29 as built; item (g), the saved document, built
+by #1320.
 
 `prospicio_pricing::ils::CatBond` is a tranche of principal on a trigger:
 `Trigger::Indemnity` and `ModelledLoss` read one loss an event,
@@ -778,6 +779,23 @@ Decisions:
   indemnity recovery in each simulated year (from its own tower), as the
   difference, the mean shortfall and excess, their spread, the
   correlation and the share of years with a need and no recovery.
+- (g) *A bond saves as a document* (#1320): `CatBond::to_json` writes
+  `risk_rs.cat_bond`, version 1, with the bond under `"bond"`: the
+  trigger as `{"kind", ...}` with the names the Python and R constructors
+  take (`"indemnity"`, `"modelled_loss"`, `"industry_index"` with its
+  `weights`, `"parametric"` with its `weights` and its `payout` as a list
+  of `[measure, share]` pairs), the tranche's attachment, exhaustion and
+  basis (`"occurrence"` or `"aggregate"`), the principal and the term.
+  `CatBond::from_json` rebuilds through `new`, `principal` and
+  `term_years`, so a document holding a value they refuse is refused
+  with their error; the envelope's rules are those of the other pricing
+  inputs (`time-value.md`, decision 40). `principal_amount()` and
+  `term_length()` read the principal and the term back, as the builders
+  hold those names. Python `CatBond.to_json`, `CatBond.from_json` and the
+  getters `principal` and `term_years`; R `cat_bond_to_json()`, which
+  checks the bond as `cat_bond_apply()` does, and `cat_bond_from_json()`,
+  which gives back the `cat_bond()` list with the payout as a data frame
+  of `measure` and `share`.
 
 ## Validation
 
