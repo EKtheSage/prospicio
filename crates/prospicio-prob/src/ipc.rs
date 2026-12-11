@@ -269,7 +269,9 @@ mod tests {
 
     use super::*;
     use crate::provenance::Provenance;
-    use crate::provenance::{GAMMA_SAMPLER, InputHasher, SIM_INDEX_SCHEME};
+    use crate::provenance::{
+        GAMMA_SAMPLER, HAWKES_EVENT_SET_SAMPLER, InputHasher, SIM_INDEX_SCHEME,
+    };
     use prospicio_core::{Grain, Month, Period};
 
     fn sample() -> PredictiveDistribution {
@@ -363,7 +365,13 @@ mod tests {
         assert_eq!(prov["seed"], json!(u64::MAX.to_string()));
         assert_eq!(prov["parameters"][0], json!(["n_sims", "4"]));
         assert_eq!(prov["stream_scheme"], json!(SIM_INDEX_SCHEME));
-        assert_eq!(prov["samplers"], json!([["gamma", GAMMA_SAMPLER]]));
+        assert_eq!(
+            prov["samplers"],
+            json!([
+                ["gamma", GAMMA_SAMPLER],
+                ["hawkes_event_set", HAWKES_EVENT_SET_SAMPLER]
+            ])
+        );
     }
 
     #[test]

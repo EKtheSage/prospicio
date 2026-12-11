@@ -39,7 +39,11 @@
 //! loss_ratio], …], "carry": {"deficit": …, "credit": …, "years": n},
 //! "brokerage": rate | "brokerage_scale": [[rate, loss_ratio], …],
 //! "brokerage_within_commission_range": true}, …]` beside the stages, each
-//! key but the name and sections only when set (format version 4).
+//! key but the name and sections only when set (format version 4). A
+//! deal's flat commission ([`DealScale::commission`] set to
+//! [`Commission::Flat`]) is `"ceding_commission": rate` in place of
+//! `"sliding_scale"`, as on a layer (format version 14); a deal holding
+//! both keys is refused, since a deal has one commission.
 //! A tower with a cover basis ([`Tower::cover_basis`]) has
 //! `"cover_basis": "losses_occurring" | "risks_attaching"` (format version
 //! 5); a document without one loads with none. A tower whose contracts
@@ -57,7 +61,20 @@
 //! "attachment": …}` (format version 9); a layer without the keys has none.
 //! A disappearing deductible ([`Layer::disappearing`]) is
 //! `"disappearing": end` (format version 10); a layer without the key has
-//! none.
+//! none. A layer that allocates its limit pro rata
+//! ([`Layer::allocation`]) has `"allocation": "pro_rata"` (format version
+//! 14, with or without a panel, since a reader from before the key would
+//! apply the limit in event order without an error); a layer without the
+//! key, or with `"event_order"`, allocates in event order. Documents
+//! written before version 14 with the key still read it.
+//!
+//! `null` reads as absent for every optional key, at every level of the
+//! document (the tower, a stage's layer, a deal, a deduction and the
+//! panel): a writer that spells an unset option as `null`, as JavaScript's
+//! `JSON.stringify` does for a property set to `null`, gives the same tower
+//! as one that leaves the key out. A required key (a layer's name, limit or
+//! basis, a deal's sections, ...) stays required, and `null` there is
+//! refused.
 //!
 //! # The panel
 //!
@@ -99,7 +116,8 @@
 //! other than the Gaussian, with or without a set-off, at panel version 3
 //! and tower version 13. An older reader so refuses the document rather
 //! than drop the set-off or the factor; without either they stay at 1 and
-//! 11. This build reads a `"factor"` at any version it reads. Loading
+//! 11. A tower whose own terms need version 14 is stamped 14 with any
+//! panel. This build reads a `"factor"` at any version it reads. Loading
 //! rebuilds the panel through [`Panel::new`], [`Panel::line`],
 //! [`Panel::driver`], the [`Setoff`] builders and [`Panel::factor`], so a
 //! panel those refuse is refused, and a loaded panel equals the saved one
@@ -122,7 +140,10 @@ use crate::timeline::CoverBasis;
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
-/// the oldest version that reads it: 13 with a panel that has a factor
+/// the oldest version that reads it: 14 when a layer allocates its limit
+/// pro rata ([`Layer::allocation`]) or a deal has a flat commission
+/// ([`DealScale::commission`]), with or without a panel, 13 with a
+/// panel that has a factor
 /// other than the Gaussian ([`Panel::factor`]), 12 with a panel that has a
 /// set-off ([`Panel::setoff`]), 11 with a panel
 /// ([`Tower::to_json_with_panel`]), 10 with a disappearing deductible, 9
@@ -131,7 +152,7 @@ const FORMAT: &str = "risk_rs.tower";
 /// deductions or a scale read before annual terms, 2 when a layer carries
 /// deficits or credits over a term (which older readers would drop), else
 /// 1.
-const FORMAT_VERSION: u64 = 13;
+const FORMAT_VERSION: u64 = 14;
 /// Value of a panel document's `format` field.
 const PANEL_FORMAT: &str = "risk_rs.panel";
 /// The newest panel format version this build reads: a panel is stamped 3
@@ -159,10 +180,25 @@ impl Tower {
         serde_json::to_string(&self.document()).expect("a JSON value serializes")
     }
 
+    /// Whether the document needs format version 14: a layer that
+    /// allocates its limit pro rata, which a reader from before the key
+    /// would apply in event order without an error, or a deal with a flat
+    /// commission, which such a reader would drop.
+    fn needs_version_14(&self) -> bool {
+        self.layers
+            .iter()
+            .any(|l| l.allocation == LimitAllocation::ProRata)
+            || self
+                .deals
+                .iter()
+                .any(|d| matches!(d.commission, Some(Commission::Flat(_))))
+    }
+
     /// The programme and its reinsurer panel as one JSON document: the
     /// tower's document ([`to_json`](Self::to_json)) with the panel under
     /// `"panel"`, at format version 11 (12 when the panel has a set-off, 13
-    /// when it has a factor other than the Gaussian).
+    /// when it has a factor other than the Gaussian), or at 14 when the
+    /// tower's own terms need it ([`to_json`](Self::to_json)).
     /// [`from_json_with_panel`](Self::from_json_with_panel) reads both
     /// back; [`from_json`](Self::from_json) reads the tower alone. The
     /// panel is written as it is: whether its lines name this tower's
@@ -189,7 +225,9 @@ impl Tower {
     /// ```
     pub fn to_json_with_panel(&self, panel: &Panel) -> String {
         let mut doc = self.document();
-        doc["format_version"] = Value::from(10 + panel_version(panel));
+        // The tower's own terms may need a newer version than the panel.
+        let tower = doc["format_version"].as_u64().unwrap_or(1);
+        doc["format_version"] = Value::from(tower.max(10 + panel_version(panel)));
         doc["panel"] = Value::Object(panel_json(panel));
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
@@ -203,10 +241,11 @@ impl Tower {
     /// `{panel: null}`) reads the same, as `null` reads as absent for the
     /// panel's own optional keys. The nested panel has no `format` or
     /// `format_version` of its own: the tower's version 11 (12 with a
-    /// set-off, 13 with a factor other than the Gaussian) covers it, and such
+    /// set-off, 13 with a factor other than the Gaussian, or 14 when the
+    /// tower's own terms need it) covers it, and such
     /// keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
-    /// `format_version` newer than 13), on a `"panel"` that is neither an
+    /// `format_version` newer than 14), on a `"panel"` that is neither an
     /// object nor `null` (a number, a list, text or a boolean), and on a
     /// panel that [`Panel::new`], [`Panel::line`], [`Panel::driver`], the
     /// [`Setoff`] builders or [`Panel::factor`] refuse.
@@ -249,7 +288,9 @@ impl Tower {
         });
         let mut doc = json!({
             "format": FORMAT,
-            "format_version": if self.layers.iter().any(|l| l.disappearing.is_some()) {
+            "format_version": if self.needs_version_14() {
+                14
+            } else if self.layers.iter().any(|l| l.disappearing.is_some()) {
                 10
             } else if self.layers.iter().any(|l| l.franchise || l.needs_event_order()) {
                 9
@@ -402,7 +443,9 @@ impl Panel {
 
 /// The oldest panel format version that reads a panel: 3 with a factor
 /// other than the Gaussian, 2 with a set-off, else 1. A tower's document
-/// carrying the panel is at 10 more (13, 12 or 11). A reader older than the
+/// carrying the panel is at 10 more (13, 12 or 11), or at 14 when the
+/// tower's own terms need it ([`Tower::to_json_with_panel`]). A reader
+/// older than the
 /// version would drop the factor or the set-off, so it refuses the
 /// document instead: version 2's reader refuses any `"factor"`, and version
 /// 1's would read the panel as Gaussian without a set-off.
@@ -632,8 +675,14 @@ fn deal_json(d: &DealScale) -> Value {
     let mut m = Map::new();
     m.insert("name".into(), json!(d.name));
     m.insert("sections".into(), json!(d.sections));
-    if let Some(Commission::SlidingScale(a)) = &d.commission {
-        m.insert("sliding_scale".into(), pairs_json(a));
+    match &d.commission {
+        Some(Commission::Flat(c)) => {
+            m.insert("ceding_commission".into(), num(*c));
+        }
+        Some(Commission::SlidingScale(a)) => {
+            m.insert("sliding_scale".into(), pairs_json(a));
+        }
+        None => {}
     }
     if let Some(cf) = &d.commission_carry {
         m.insert(
@@ -670,8 +719,30 @@ fn deal_from(m: &Map<String, Value>) -> Result<DealScale> {
         })
         .collect::<Result<Vec<_>>>()?;
     let mut deal = DealScale::new(name, sections)?;
-    if let Some(v) = m.get("sliding_scale").filter(|v| !v.is_null()) {
+    let flat = m.get("ceding_commission").filter(|v| !v.is_null());
+    let scale = m.get("sliding_scale").filter(|v| !v.is_null());
+    if flat.is_some() && scale.is_some() {
+        return Err(Error::Data(format!(
+            "deal {name:?} has both a ceding_commission and a sliding_scale: a deal has one \
+             commission"
+        )));
+    }
+    if let Some(v) = scale {
         deal = deal.sliding_scale(pairs_from(v, "sliding_scale")?)?;
+    }
+    // A flat commission (format version 14) has no builder; it is checked
+    // as `Layer::ceding_commission` checks a layer's. Before the carry,
+    // which needs a commission.
+    if flat.is_some() {
+        let rate = float(m, "ceding_commission")?;
+        if !(rate.is_finite() && (0.0..=1.0).contains(&rate)) {
+            return Err(Error::InvalidParameter {
+                name: "ceding_commission",
+                value: rate,
+                reason: "must be in [0, 1]",
+            });
+        }
+        deal.commission = Some(Commission::Flat(rate));
     }
     match m.get("carry") {
         None | Some(Value::Null) => {}
@@ -889,13 +960,13 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
     // After paid reinstatements, which set it from the limit.
     layer = layer.aggregate_limit(float(m, "aggregate_limit")?)?;
     match m.get("pro_rata_time") {
-        None | Some(Value::Bool(false)) => {}
+        None | Some(Value::Null | Value::Bool(false)) => {}
         Some(Value::Bool(true)) => layer = layer.pro_rata_as_to_time()?,
         Some(_) => return Err(Error::Data("pro_rata_time must be true or false".into())),
     }
     // Absent in documents written before it, and for event order.
     match m.get("allocation") {
-        None => {}
+        None | Some(Value::Null) => {}
         Some(Value::String(a)) if a == "event_order" => {}
         Some(Value::String(a)) if a == "pro_rata" => {
             layer = layer.allocation(LimitAllocation::ProRata)?;
@@ -921,7 +992,7 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
     }
     // Contract terms, after the premium they read; absent in documents
     // written before them.
-    if m.contains_key("ceding_commission") {
+    if m.get("ceding_commission").is_some_and(|v| !v.is_null()) {
         layer = layer.ceding_commission(float(m, "ceding_commission")?)?;
     }
     match m.get("sliding_scale") {
@@ -1005,7 +1076,7 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
         Some(_) => return Err(Error::Data("swing must be an object".into())),
     }
     // A deal's deductions, after the premium and commission they read.
-    if m.contains_key("brokerage") {
+    if m.get("brokerage").is_some_and(|v| !v.is_null()) {
         layer = layer.brokerage(float(m, "brokerage")?)?;
     }
     match m.get("brokerage_scale") {
@@ -1048,7 +1119,7 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
                 };
                 let mut deduction = Deduction::new(label, basis, float(d, "value")?)?;
                 match d.get("inside_nmbf") {
-                    None | Some(Value::Bool(true)) => {}
+                    None | Some(Value::Null | Value::Bool(true)) => {}
                     Some(Value::Bool(false)) => deduction = deduction.outside_nmbf(),
                     Some(_) => {
                         return Err(Error::Data("inside_nmbf must be a boolean".into()));
@@ -1490,7 +1561,7 @@ mod tests {
         assert!(Tower::from_json("not json").is_err());
         assert!(Tower::from_json(&good.replace("risk_rs.tower", "risk_rs.distribution")).is_err());
         assert!(
-            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":14"))
+            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":99"))
                 .is_err()
         );
         assert!(Tower::from_json(&good.replace("\"loss\"", "\"cat\"")).is_err());
