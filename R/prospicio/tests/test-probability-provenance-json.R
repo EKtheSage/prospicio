@@ -58,6 +58,6 @@ expect_error_like(provenance_from_json(sub("risk_rs.provenance", "risk_rs.copula
                                            fixed = TRUE)), "format")
 expect_error_like(provenance_from_json(sub('"format_version": 1', '"format_version": 0', doc(),
                                            fixed = TRUE)), "format_version")
-expect_error_like(provenance_from_json(doc(', "seed": 42')), "seed")
+expect_error_like(provenance_from_json(doc(', "seed": -42')), "seed")
 expect_error_like(provenance_from_json(doc(', "samplers": [["gamma", "a"], ["beta", "b"]]')),
                   "sorted")
