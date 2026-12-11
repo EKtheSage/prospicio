@@ -103,11 +103,15 @@ casualty_book_rust <- function(kinds, severities, limits, values, limit, premium
 
 cat_bond_basis_rust <- function(annual, principal, need) rust_native_result(.Call(wrap__cat_bond_basis_rust, annual, principal, need))
 
+cat_bond_from_json_rust <- function(text) rust_native_result(.Call(wrap__cat_bond_from_json_rust, text))
+
 cat_bond_price_rust <- function(annual, distortion) rust_native_result(.Call(wrap__cat_bond_price_rust, annual, distortion))
 
 cat_bond_returns_rust <- function(annual, term_years, coupon) rust_native_result(.Call(wrap__cat_bond_returns_rust, annual, term_years, coupon))
 
 cat_bond_rust <- function(trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years, years) rust_native_result(.Call(wrap__cat_bond_rust, trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years, years))
+
+cat_bond_to_json_rust <- function(trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years) rust_native_result(.Call(wrap__cat_bond_to_json_rust, trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years))
 
 claim_count_parameters <- function(mean, dispersion) rust_native_result(.Call(wrap__claim_count_parameters, mean, dispersion))
 
@@ -531,6 +535,10 @@ pricing_loss_elimination_ratio <- function(severity, deductible) rust_native_res
 
 pricing_moic <- function(released, funded, opening) rust_native_result(.Call(wrap__pricing_moic, released, funded, opening))
 
+pricing_monthly_patterns_from_json <- function(text) rust_native_result(.Call(wrap__pricing_monthly_patterns_from_json, text))
+
+pricing_monthly_patterns_to_json <- function(written, earned, paid) rust_native_result(.Call(wrap__pricing_monthly_patterns_to_json, written, earned, paid))
+
 pricing_npv <- function(flows, times, rate, unit) rust_native_result(.Call(wrap__pricing_npv, flows, times, rate, unit))
 
 pricing_pareto_extrapolation <- function(from, to, alpha, truncation_at) rust_native_result(.Call(wrap__pricing_pareto_extrapolation, from, to, alpha, truncation_at))
@@ -546,6 +554,10 @@ pricing_pattern_values <- function(times, shares, rate, t) rust_native_result(.C
 pricing_patterns_from_annual <- function(written, times, shares, policy_months, interpolation, accident_period, reading, written_timing) rust_native_result(.Call(wrap__pricing_patterns_from_annual, written, times, shares, policy_months, interpolation, accident_period, reading, written_timing))
 
 pricing_payment_pattern <- function(times, values, from_development) rust_native_result(.Call(wrap__pricing_payment_pattern, times, values, from_development))
+
+pricing_payment_pattern_from_json <- function(text) rust_native_result(.Call(wrap__pricing_payment_pattern_from_json, text))
+
+pricing_payment_pattern_to_json <- function(times, shares) rust_native_result(.Call(wrap__pricing_payment_pattern_to_json, times, shares))
 
 pricing_pentagon <- function(names, values) rust_native_result(.Call(wrap__pricing_pentagon, names, values))
 
@@ -1551,11 +1563,15 @@ Cashflow$deal_ave <- function(actual, u, paid, n_patterns, index, levels) rust_n
 
 Cashflow$forward <- function(month, amounts, flows, has_flows, reference, u, commission, conditioning) rust_native_result(.Call(wrap__Cashflow__forward, self, month, amounts, flows, has_flows, reference, u, commission, conditioning))
 
+Cashflow$from_json <- function(text) rust_native_result(.Call(wrap__Cashflow__from_json, text))
+
 Cashflow$new <- function(premium, commutation_month, written, earned, paid, bases, loads, floor, limit, commutation_bases, commutation_loads, commutation_floor, commutation_limit, collected_rate, deduct_commission, lag, adjustment_month, adjustment_rate, adjustment_less_commission, adjustment_base, funding_kind, funding_values, funding_rule, premium_offset, reference, funding_source, release_kind, release_values, annual_yield, interest_basis, opening_fixed, opening_share, expense_rate, buffer_months, buffer_paid, buffer_expenses, equity_kind, equity_values, fee_breakpoints, fee_slopes, fee_basis) rust_native_result(.Call(wrap__Cashflow__new, premium, commutation_month, written, earned, paid, bases, loads, floor, limit, commutation_bases, commutation_loads, commutation_floor, commutation_limit, collected_rate, deduct_commission, lag, adjustment_month, adjustment_rate, adjustment_less_commission, adjustment_base, funding_kind, funding_values, funding_rule, premium_offset, reference, funding_source, release_kind, release_values, annual_yield, interest_basis, opening_fixed, opening_share, expense_rate, buffer_months, buffer_paid, buffer_expenses, equity_kind, equity_values, fee_breakpoints, fee_slopes, fee_basis))
 
 Cashflow$premium <- function() .Call(wrap__Cashflow__premium, self)
 
 Cashflow$run <- function(u, commission, requirement, paid, n_patterns, index) rust_native_result(.Call(wrap__Cashflow__run, self, u, commission, requirement, paid, n_patterns, index))
+
+Cashflow$to_json <- function() .Call(wrap__Cashflow__to_json, self)
 
 Cashflow$trace <- function(u, commission, paid) rust_native_result(.Call(wrap__Cashflow__trace, self, u, commission, paid))
 

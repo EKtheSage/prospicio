@@ -269,6 +269,7 @@ reference:
       - risk_loaded_price
       - reinsurance_frontier
       - cat_bond
+      - cat_bond_to_json
       - price_with_reinstatements
       - capital_portfolio
       - natural_price
@@ -283,10 +284,13 @@ reference:
       - tower_quote
       - layer_quote
       - payment_pattern
+      - payment_pattern_to_json
       - payment_pattern_monthly
+      - cashflow_patterns_to_json
       - price_over_payout
       - npv
       - cashflow_terms
+      - cashflow_terms_to_json
       - cashflow_requirement
       - cashflow_adjustment
       - cashflow_valuation

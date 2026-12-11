@@ -212,8 +212,8 @@ mod prospicio_native {
     };
     #[pymodule_export]
     use super::payout::{
-        PyIrrResult, PyPaymentPattern, PyPayoutPrice, irr, leverage, moic, monthly_patterns, npv,
-        price_over_payout, tiered_fee,
+        PyIrrResult, PyPaymentPattern, PyPayoutPrice, irr, leverage, moic, monthly_patterns,
+        monthly_patterns_from_json, monthly_patterns_to_json, npv, price_over_payout, tiered_fee,
     };
     #[pymodule_export]
     use super::pnl::{

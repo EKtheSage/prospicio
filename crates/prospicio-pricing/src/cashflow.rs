@@ -47,6 +47,8 @@ use prospicio_prob::statistics::QuantileMethod;
 use crate::returns::{Irr, IrrOptions, TieredFee, TimeUnit, irr_rows, moic, npv_rows};
 
 mod class_patterns;
+mod json;
+pub(crate) use json::{patterns_from, patterns_value};
 
 /// Monthly cumulative shares of the premium written and earned and of the
 /// ultimate loss paid, each at the end of month `t = 0, 1, ...` from

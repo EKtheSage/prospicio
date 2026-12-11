@@ -23,6 +23,8 @@ use prospicio_core::{Error, Result};
 
 use crate::risk_load::{PremiumRule, Price};
 
+mod json;
+
 /// How a [`PaymentPattern`]'s cumulative share paid runs between its
 /// times ([`PaymentPattern::paid_by`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

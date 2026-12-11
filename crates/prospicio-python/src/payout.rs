@@ -125,6 +125,60 @@ pub(crate) fn monthly_patterns(
     Ok((p.written, p.earned, p.paid))
 }
 
+/// The monthly written, earned and paid patterns as a versioned JSON
+/// document (format ``risk_rs.monthly_patterns``), numbers bit for bit:
+/// the object a ``DealRun``'s document nests. ``monthly_patterns_from_json``
+/// reads it back.
+///
+/// Parameters
+/// ----------
+/// written, earned, paid : list of float
+///     Cumulative monthly shares, finite and of one length, as
+///     ``monthly_patterns`` returns them.
+///
+/// Returns
+/// -------
+/// str
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import monthly_patterns_from_json, monthly_patterns_to_json
+/// >>> text = monthly_patterns_to_json([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+/// >>> monthly_patterns_from_json(text)
+/// ([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+#[pyfunction]
+pub(crate) fn monthly_patterns_to_json(
+    written: Vec<f64>,
+    earned: Vec<f64>,
+    paid: Vec<f64>,
+) -> PyResult<String> {
+    Ok(MonthlyPatterns::new(written, earned, paid)
+        .map_err(to_py)?
+        .to_json())
+}
+
+/// Reads a document written by ``monthly_patterns_to_json``.
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// tuple of list of float
+///     ``(written, earned, paid)``.
+///
+/// Raises
+/// ------
+/// ValueError
+///     For malformed JSON, another format, a ``format_version`` other than
+///     1, or patterns that are empty, of different lengths or not finite.
+#[pyfunction]
+pub(crate) fn monthly_patterns_from_json(text: &str) -> PyResult<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let p = MonthlyPatterns::from_json(text).map_err(to_py)?;
+    Ok((p.written, p.earned, p.paid))
+}
+
 fn written_timing_arg(name: &str) -> PyResult<WrittenTiming> {
     match name {
         "through_month" => Ok(WrittenTiming::ThroughMonth),
@@ -211,6 +265,46 @@ impl PyPaymentPattern {
     fn new(times: Vec<f64>, shares: Vec<f64>) -> PyResult<Self> {
         Ok(Self {
             inner: PaymentPattern::new(times, shares).map_err(to_py)?,
+        })
+    }
+
+    /// The pattern as a versioned JSON document (format
+    /// ``risk_rs.payment_pattern``), its times and shares bit for bit.
+    /// ``from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.pricing import PaymentPattern
+    /// >>> p = PaymentPattern([1.0, 2.0, 3.0, 4.0], [0.3, 0.3, 0.3, 0.1])
+    /// >>> PaymentPattern.from_json(p.to_json()).shares == p.shares
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Reads a document written by ``to_json``.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// PaymentPattern
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For malformed JSON, another format, a ``format_version`` other
+    ///     than 1, or times and shares the constructor refuses.
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: PaymentPattern::from_json(text).map_err(to_py)?,
         })
     }
 

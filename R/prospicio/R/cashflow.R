@@ -258,6 +258,39 @@ cashflow_terms <- function(premium, commutation_month, written, earned, paid, re
   structure(list(ptr = ptr), class = "cashflow_terms")
 }
 
+#' Save and load cash flow terms
+#'
+#' `cashflow_terms_to_json()` writes [cashflow_terms()] as a versioned JSON
+#' document (format `risk_rs.cashflow_terms`): the premium, the commutation
+#' month, the monthly patterns, both requirements and every rule, the fee
+#' included, numbers bit for bit. `cashflow_terms_from_json()` reads it back
+#' through the same checks as [cashflow_terms()].
+#'
+#' @param terms A [cashflow_terms()].
+#' @param text A document written by `cashflow_terms_to_json()`.
+#' @returns `cashflow_terms_to_json()`: a single string.
+#'   `cashflow_terms_from_json()`: a `cashflow_terms`.
+#' @seealso [cashflow_terms()], [cashflow_patterns_to_json()].
+#' @export
+#' @examples
+#' terms <- cashflow_terms(100, 3, rep(1, 3), (1:3) / 3, (1:3) / 3,
+#'                         cashflow_requirement(c(outstanding = 1)), annual_yield = 0.04)
+#' text <- cashflow_terms_to_json(terms)
+#' back <- cashflow_terms_from_json(text)
+#' identical(cashflow_terms_to_json(back), text)
+#' identical(cashflow_run(back, 1.2)$flows, cashflow_run(terms, 1.2)$flows)
+cashflow_terms_to_json <- function(terms) {
+  if (!inherits(terms, "cashflow_terms")) stop("terms must be a cashflow_terms()")
+  terms$ptr$to_json()
+}
+
+#' @rdname cashflow_terms_to_json
+#' @export
+cashflow_terms_from_json <- function(text) {
+  structure(list(ptr = rust_result(Cashflow$from_json(as.character(text)))),
+            class = "cashflow_terms")
+}
+
 #' @export
 print.cashflow_terms <- function(x, ...) {
   cat(sprintf("<cashflow_terms> premium %s, commutation after %d months\n",
