@@ -165,7 +165,7 @@ impl PyDealRun {
     fn with_patterns(&self, written: Vec<f64>, earned: Vec<f64>, paid: Vec<f64>) -> PyResult<Self> {
         let p = MonthlyPatterns::new(written, earned, paid).map_err(to_py)?;
         Ok(PyDealRun {
-            inner: self.inner.clone().patterns(p),
+            inner: self.inner.clone().patterns(p).map_err(to_py)?,
         })
     }
 
