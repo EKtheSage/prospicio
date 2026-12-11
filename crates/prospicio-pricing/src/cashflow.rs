@@ -254,7 +254,7 @@ impl MonthlyPatterns {
         self.written.is_empty()
     }
 
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         let n = self.written.len();
         if n == 0 || self.earned.len() != n || self.paid.len() != n {
             return Err(Error::Data(format!(
