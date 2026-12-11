@@ -27,11 +27,13 @@ aggregate_elt_values <- function(rate, mean, sd_independent, sd_correlated, expo
 
 aggregate_layer_statistics_rust <- function(annual, share, limit, attachment) rust_native_result(.Call(wrap__aggregate_layer_statistics_rust, annual, share, limit, attachment))
 
+aggregate_unit_elt_simulate <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed) rust_native_result(.Call(wrap__aggregate_unit_elt_simulate, event, unit, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed))
+
 aggregate_unit_elt_to_json <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_unit_elt_to_json, event, unit, rate, mean, sd_independent, sd_correlated, exposure))
 
 aggregate_ylt_from_json <- function(text) rust_native_result(.Call(wrap__aggregate_ylt_from_json, text))
 
-aggregate_ylt_to_json <- function(years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative) rust_native_result(.Call(wrap__aggregate_ylt_to_json, years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative))
+aggregate_ylt_to_json <- function(years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative, occurrence_ids) rust_native_result(.Call(wrap__aggregate_ylt_to_json, years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative, occurrence_ids))
 
 ale_categorical_distance_rust <- function(codes, level, k) .Call(wrap__ale_categorical_distance_rust, codes, level, k)
 
@@ -476,6 +478,8 @@ pattern_prior_rust <- function(ages, values, sd, from_shares) rust_native_result
 pearson_dispersion_rust <- function(family_name, theta, power, y, mu, w) rust_native_result(.Call(wrap__pearson_dispersion_rust, family_name, theta, power, y, mu, w))
 
 pearson_terms_rust <- function(family_name, theta, power, y, mu, w) rust_native_result(.Call(wrap__pearson_terms_rust, family_name, theta, power, y, mu, w))
+
+per_risk_inuring_events_rust <- function(layer, events, event_limit) rust_native_result(.Call(wrap__per_risk_inuring_events_rust, layer, events, event_limit))
 
 per_risk_inuring_rust <- function(layer, years, event_limit, times, seed) rust_native_result(.Call(wrap__per_risk_inuring_rust, layer, years, event_limit, times, seed))
 
@@ -2685,15 +2689,17 @@ EventSet$events <- function(sim) rust_native_result(.Call(wrap__EventSet__events
 
 EventSet$filter <- function(label, values) rust_native_result(.Call(wrap__EventSet__filter, self, label, values))
 
-EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values))
+EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values, occurrence_ids))
 
 EventSet$from_years <- function(years, sums_insured, seed, times) rust_native_result(.Call(wrap__EventSet__from_years, years, sums_insured, seed, times))
 
-EventSet$from_ylt <- function(years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative) rust_native_result(.Call(wrap__EventSet__from_ylt, years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative))
+EventSet$from_ylt <- function(years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_ylt, years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative, occurrence_ids))
 
 EventSet$grouped <- function(window_hours, labels, by) rust_native_result(.Call(wrap__EventSet__grouped, self, window_hours, labels, by))
 
 EventSet$has_aggregate_part <- function() .Call(wrap__EventSet__has_aggregate_part, self)
+
+EventSet$has_occurrence_ids <- function() .Call(wrap__EventSet__has_occurrence_ids, self)
 
 EventSet$has_sums_insured <- function() .Call(wrap__EventSet__has_sums_insured, self)
 
@@ -2715,6 +2721,12 @@ EventSet$merge <- function(other) rust_native_result(.Call(wrap__EventSet__merge
 
 EventSet$n_sims <- function() .Call(wrap__EventSet__n_sims, self)
 
+EventSet$occurrence_counts <- function() .Call(wrap__EventSet__occurrence_counts, self)
+
+EventSet$occurrence_ids <- function(sim) rust_native_result(.Call(wrap__EventSet__occurrence_ids, self, sim))
+
+EventSet$occurrence_losses <- function(sim) rust_native_result(.Call(wrap__EventSet__occurrence_losses, self, sim))
+
 EventSet$permute <- function(index) rust_native_result(.Call(wrap__EventSet__permute, self, index))
 
 EventSet$seed <- function() .Call(wrap__EventSet__seed, self)
@@ -2735,9 +2747,13 @@ EventSet$with_aggregate_part <- function(part) rust_native_result(.Call(wrap__Ev
 
 EventSet$with_labels <- function(dims, values) rust_native_result(.Call(wrap__EventSet__with_labels, self, dims, values))
 
+EventSet$with_occurrence_ids <- function(ids) rust_native_result(.Call(wrap__EventSet__with_occurrence_ids, self, ids))
+
 EventSet$with_seasonal_times <- function(weights) rust_native_result(.Call(wrap__EventSet__with_seasonal_times, self, weights))
 
 EventSet$with_uniform_times <- function() .Call(wrap__EventSet__with_uniform_times, self)
+
+EventSet$without_occurrence_ids <- function() .Call(wrap__EventSet__without_occurrence_ids, self)
 
 #' @export
 `$.EventSet` <- function (self, name) { func <- EventSet[[name]]; environment(func) <- environment(); func }

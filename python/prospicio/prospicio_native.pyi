@@ -16410,7 +16410,7 @@ class EventSet:
             If the text is not such a document, or is from a newer version.
         """
     @staticmethod
-    def from_long(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], n_years: int, seed: int = 0, labels: dict |None = None) -> EventSet:
+    def from_long(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], n_years: int, seed: int = 0, labels: dict |None = None, occurrence_ids: Sequence[int |None] |None = None) -> EventSet:
         """
         Years of losses in long form, as a year loss table lists them: one
         row per loss with its year, an index from 0 to ``n_years - 1``.
@@ -16428,6 +16428,9 @@ class EventSet:
         labels : dict of str to list of str, optional
             Each row's labels, a list per label dimension (``{"peril":
             [...], "class": [...]}``), as ``with_labels`` takes them.
+        occurrence_ids : list of int or None, optional
+            Each row's occurrence id, ``None`` for a row that is an
+            occurrence of its own, as ``with_occurrence_ids`` takes them.
         
         Returns
         -------
@@ -16442,6 +16445,8 @@ class EventSet:
         >>> e = EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, labels={"peril": ["wind", "quake", "wind"]})
         >>> e.labels(0)
         {'peril': ['quake']}
+        >>> EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, occurrence_ids=[3, None, 3]).occurrence_losses(2)
+        [12.0]
         """
     @staticmethod
     def from_years(years: Sequence[Incomplete |Sequence[float]], sums_insured: Sequence[Incomplete |Sequence[float]] |None = None, seed: int = 0, times: Sequence[Incomplete |Sequence[float]] |None = None) -> EventSet:
@@ -16476,7 +16481,7 @@ class EventSet:
         ([2, 0, 1], [50.0])
         """
     @staticmethod
-    def from_ylt(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, n_sims: int |None = None, expand: str = "tile", seed: int = 0, unique_by: Sequence[str] |None = None, expected: dict |None = None, source_hash: str |None = None, losses_negative: bool = False) -> EventSet:
+    def from_ylt(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, n_sims: int |None = None, expand: str = "tile", seed: int = 0, unique_by: Sequence[str] |None = None, expected: dict |None = None, source_hash: str |None = None, losses_negative: bool = False, occurrence_ids: Sequence[int |None] |None = None) -> EventSet:
         """
         Years of losses from a year loss table's columns, checked and
         expanded to a run's simulations.
@@ -16527,6 +16532,12 @@ class EventSet:
         losses_negative : bool, default False
             The losses are stored as negative numbers, money going out: each
             must be at most 0 and is read with its sign flipped.
+        occurrence_ids : list of int or None, optional
+            Each row's occurrence id (below 2**53), ``None`` for a row that is
+            an occurrence of its own: rows of one year with the same id are
+            one occurrence, a vendor's event across classes, whose total an
+            occurrence layer reads. Without them each row is its own
+            occurrence.
         
         Returns
         -------
@@ -16593,6 +16604,11 @@ class EventSet:
     def has_labels(self, /) -> bool:
         """
         Whether the losses carry labels.
+        """
+    @property
+    def has_occurrence_ids(self, /) -> bool:
+        """
+        Whether the losses carry occurrence ids.
         """
     @property
     def has_sums_insured(self, /) -> bool:
@@ -16676,6 +16692,41 @@ class EventSet:
     def n_sims(self, /) -> int:
         """
         Number of simulated years.
+        """
+    def occurrence_counts(self, /) -> list[int]:
+        """
+        The number of occurrences in each year: ``counts()`` without ids,
+        fewer where losses share an id.
+        
+        Returns
+        -------
+        list of int
+        """
+    def occurrence_ids(self, /, sim: int) -> list[int |None] |None:
+        """
+        Year ``sim``'s occurrence ids, one per loss (``None`` for a loss
+        that is its own occurrence), or ``None`` without ids.
+        
+        Parameters
+        ----------
+        sim : int
+        
+        Returns
+        -------
+        list of int or None, or None
+        """
+    def occurrence_losses(self, /, sim: int) -> list[float]:
+        """
+        Year ``sim``'s occurrence totals, in the order of each occurrence's
+        first loss; the year's losses without ids.
+        
+        Parameters
+        ----------
+        sim : int
+        
+        Returns
+        -------
+        list of float
         """
     def permute(self, /, index: Sequence[int]) -> EventSet:
         """
@@ -16887,6 +16938,35 @@ class EventSet:
         >>> e.label_dims, e.label_combinations
         (['peril'], [['flood'], ['wind']])
         """
+    def with_occurrence_ids(self, /, ids: Sequence[int |None]) -> EventSet:
+        """
+        The same events with occurrence ids (#1383): losses of one year with
+        the same id are one occurrence, a storm across two classes say.
+        
+        Each layer of ``Tower.apply`` on the loss basis then reads the
+        occurrence's total and splits its cession back to the losses pro
+        rata to their parts, so ceded and net by label still add up to the
+        totals; a surplus reads each risk. Ids are local to a year. Without
+        a shared id every result is as without ids, bit for bit. Replaces
+        any ids the set had.
+        
+        Parameters
+        ----------
+        ids : list of int or None
+            One per loss, years in order as ``events`` lists them, each below
+            2**53; ``None`` for a loss that is an occurrence of its own.
+        
+        Returns
+        -------
+        EventSet
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import EventSet
+        >>> e = EventSet.from_years([[60.0, 40.0, 20.0]]).with_occurrence_ids([7, 7, None])
+        >>> e.occurrence_losses(0), e.occurrence_counts()
+        ([100.0, 20.0], [2])
+        """
     def with_seasonal_times(self, /, weights: Sequence[float]) -> EventSet:
         """
         The same events at times drawn from a seasonal density.
@@ -16934,6 +17014,15 @@ class EventSet:
         >>> t = e.times(0)
         >>> t == sorted(t) and e.has_times
         True
+        """
+    def without_occurrence_ids(self, /) -> EventSet:
+        """
+        The same events without occurrence ids: each loss an occurrence of
+        its own.
+        
+        Returns
+        -------
+        EventSet
         """
 
 @final
@@ -46535,6 +46624,37 @@ class UnitEventLossTables:
         """
         The number of events with rows on two or more units.
         """
+    def simulate(self, /, n_years: int, seed: int = 0) -> tuple[EventSet, list[list[int]]]:
+        """
+        Simulated years of occurrences split by unit (#1383).
+        
+        Draws exactly what ``rolled().simulate(n_years, seed)`` draws and
+        splits each occurrence's loss among its event's units pro rata to
+        their means: one loss per unit, labelled ``{"unit": tag}``, the
+        units of one draw sharing an occurrence id. A cat layer on the
+        result reads each occurrence whole and splits its recovery by unit.
+        
+        Parameters
+        ----------
+        n_years : int
+        seed : int, default 0
+        
+        Returns
+        -------
+        tuple of (EventSet, list of list of int)
+            The events, and each year's drawn events as indices into these
+            tables' own ``events`` (not into the returned EventSet).
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import UnitEventLossTables
+        >>> t = UnitEventLossTables(["1", "1"], ["A", "B"], [2.0, 2.0], [300.0, 100.0],
+        ...                         [0.0, 0.0], [0.0, 0.0], [1000.0, 1000.0])
+        >>> e, rows = t.simulate(100, seed=3)
+        >>> y = next(i for i in range(100) if e.events(i))
+        >>> e.events(y)[:2], e.occurrence_losses(y)[0]
+        ([300.0, 100.0], 400.0)
+        """
     def to_json(self, /) -> str:
         """
         The tables as a JSON document, ``risk_rs.unit_event_loss_tables``
@@ -51960,6 +52080,45 @@ def per_risk_inuring(layer: Layer, years: Sequence[Sequence[Sequence[float]]], e
     [15.0]
     """
 
+def per_risk_inuring_events(layer: Layer, events: EventSet, event_limit: float |None = None) -> dict:
+    """
+    ``per_risk_inuring`` on an event set whose losses are risks' losses and
+    whose occurrence ids (``EventSet.with_occurrence_ids``) group the risks
+    hit by one event (#1383); a risk without an id is an event of its own.
+    
+    Each risk's recovery is ``layer``'s occurrence terms on its loss; an
+    event's recoveries are summed and capped at ``event_limit``; the
+    layer's annual terms then use up the events' capped recoveries in order,
+    at its share. Each event's cession is split back to its risks pro rata
+    to their recoveries. The net keeps each risk's labels and id, so a cat
+    tower on it reads each event net across classes and splits its result
+    by class.
+    
+    Parameters
+    ----------
+    layer : Layer
+    events : EventSet
+        Without an aggregate part.
+    event_limit : float, optional
+        The most the layer recovers from one event, at 100%.
+    
+    Returns
+    -------
+    dict
+        ``ceded`` (each year's cession), ``ceded_events`` (each risk's
+        cession, risks ceding nothing left out) and ``net`` (each risk's
+        net loss), the last two ``EventSet``.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import EventSet
+    >>> from prospicio.reinsurance import Layer, per_risk_inuring_events
+    >>> e = EventSet.from_years([[12.0, 8.0, 15.0]]).with_occurrence_ids([1, 1, 1])
+    >>> r = per_risk_inuring_events(Layer("PR", 5.0, 5.0), e, event_limit=10.0)
+    >>> r["ceded"], r["net"].occurrence_losses(0)
+    ([10.0], [25.0])
+    """
+
 def permutation(n: int, seed: int, stream: int = 0) -> list[int]:
     """
     ``0..n`` shuffled with ``seed`` on stream ``stream``: the permutation
@@ -54190,8 +54349,8 @@ def ylt_from_json(text: str) -> dict:
     A year loss table from a document written by ``ylt_to_json``, as a dict
     of the arguments of ``EventSet.from_ylt`` that describe it: ``years``,
     ``losses``, ``slots``, ``times``, ``labels`` (a dict of dimension to
-    values, in the saved order), ``n_years`` and ``source_hash``, each
-    ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
+    values, in the saved order), ``n_years``, ``source_hash`` and
+    ``occurrence_ids``, each ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
     n_sims=...)`` expands it.
     
     Parameters
@@ -54236,7 +54395,7 @@ def ylt_hash(data: bytes) -> str:
     True
     """
 
-def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, source_hash: str |None = None, losses_negative: bool = False) -> str:
+def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, source_hash: str |None = None, losses_negative: bool = False, occurrence_ids: Sequence[int |None] |None = None) -> str:
     """
     A year loss table as a JSON document, ``risk_rs.year_loss_table``
     version 1: each row's year and loss, the number of years, and the
@@ -54262,6 +54421,9 @@ def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[f
     losses_negative : bool, default False
         The losses are stored as negative numbers and are saved with their
         sign flipped.
+    occurrence_ids : list of int or None, optional
+        Each row's occurrence id, ``None`` for a row that is its own
+        occurrence; the document is then version 2 (#1383).
     
     Returns
     -------

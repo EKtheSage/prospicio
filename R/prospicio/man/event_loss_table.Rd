@@ -35,7 +35,8 @@ columns, one value per event.}
 
 \item{event, unit}{Each row's event identifier and unit tag.}
 
-\item{elt}{An \code{event_loss_table}.}
+\item{elt}{An \code{event_loss_table}; for \code{simulate_elt()} also the result of
+\code{\link[=unit_event_loss_tables]{unit_event_loss_tables()}}.}
 
 \item{x}{Losses.}
 
@@ -51,7 +52,11 @@ columns, \code{rate} (their sum, the mean number of events a year) and
 \code{expected_annual_loss}. \code{elt_oep()}: a data frame with \code{x},
 \code{exceedance_frequency} and \code{oep}. \code{elt_occurrence_pml()}: the losses.
 \code{simulate_elt()}: a list with \code{events}, an \link{event_set}, and \code{ids}, a list
-per year of each loss's event row.
+per year of each loss's event row. On \code{\link[=unit_event_loss_tables]{unit_event_loss_tables()}} it draws
+what the rolled table draws and splits each draw among its event's units
+pro rata to their means (#1383): a loss per unit, labelled \code{unit}, the
+units of one draw sharing an occurrence id (\code{\link[=with_occurrence_ids]{with_occurrence_ids()}}),
+and \code{ids} each draw's event, an index into \code{elt$events}.
 }
 \description{
 A catastrophe model's event loss table with secondary uncertainty. Each
