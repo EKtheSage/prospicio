@@ -18,3 +18,4 @@ Finished items are in [done/aggregate.md](done/aggregate.md), which agents read 
 - #1332 the tower reader reads `null` as absent for every optional layer key
 - #1344 attritional losses from a loss ratio distribution and premium by class, each class with its own payment pattern
 - #1331 the event set reader refuses `format_version` 0 (the other readers are in the Probability and Reserving lanes)
+- [occurrence-ids-decisions] #1383 the user's answers to the open questions of `aggregate.md`, "One occurrence across classes (#1383)" (which layers read occurrence totals, a per-risk term inside the tower, the unit split of a simulated event, string ids, `contract_years` and `merge`), and the Excel and JavaScript lanes' occurrence ids if wanted
