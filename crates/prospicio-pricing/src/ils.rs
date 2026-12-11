@@ -318,7 +318,7 @@ impl CatBond {
             ));
         }
         let annual = (0..events.n_sims())
-            .map(|i| self.annual_loss(events.events(i)))
+            .map(|i| self.annual_loss(&events.occurrence_losses(i)))
             .collect();
         self.losses(annual)
     }

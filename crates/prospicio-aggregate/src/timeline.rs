@@ -709,7 +709,8 @@ impl Tower {
             return self.apply_term(&timeline.years(basis, exposure)?);
         }
         let (years, sources) = timeline.years_with_sources(basis, exposure)?;
-        let factors = interlocking_factors(&years, &sources);
+        let occurrences = timeline.events().global_occurrences();
+        let factors = interlocking_factors(&years, &sources, occurrences.as_deref());
         self.apply_term_with(&years, Some(&factors))
     }
 
@@ -762,28 +763,47 @@ impl Tower {
 }
 
 /// Each loss's interlocking factor: its share of its event's losses across
-/// all the years, in the order of each year's losses.
-fn interlocking_factors(years: &[EventSet], sources: &[Vec<usize>]) -> Vec<Vec<f64>> {
+/// all the years, in the order of each year's losses. With occurrence ids
+/// (`occurrence_of`, each source loss's occurrence across the timeline,
+/// #1383) the event is the occurrence, and each of its losses in a year
+/// takes the occurrence's part in that year over its total, so that every
+/// loss of an occurrence in a year has the occurrence's factor.
+fn interlocking_factors(
+    years: &[EventSet],
+    sources: &[Vec<usize>],
+    occurrence_of: Option<&[usize]>,
+) -> Vec<Vec<f64>> {
+    use std::collections::HashMap;
     let flat = |e: &EventSet| -> Vec<f64> {
         (0..e.n_sims())
             .flat_map(|j| e.events(j).iter().copied())
             .collect()
     };
     let losses: Vec<Vec<f64>> = years.iter().map(flat).collect();
-    let mut totals = std::collections::HashMap::<usize, f64>::new();
+    let key = |k: usize| occurrence_of.map_or(k, |o| o[k]);
+    let mut totals = HashMap::<usize, f64>::new();
     for (l, s) in losses.iter().zip(sources) {
         for (&x, &k) in l.iter().zip(s) {
-            *totals.entry(k).or_default() += x;
+            *totals.entry(key(k)).or_default() += x;
         }
     }
     losses
         .iter()
         .zip(sources)
         .map(|(l, s)| {
+            // Each occurrence's part in this year, with ids.
+            let parts: Option<HashMap<usize, f64>> = occurrence_of.map(|_| {
+                let mut parts = HashMap::new();
+                for (&x, &k) in l.iter().zip(s) {
+                    *parts.entry(key(k)).or_default() += x;
+                }
+                parts
+            });
             l.iter()
                 .zip(s)
-                .map(|(&x, k)| {
-                    let total = totals[k];
+                .map(|(&x, &k)| {
+                    let total = totals[&key(k)];
+                    let x = parts.as_ref().map_or(x, |p| p[&key(k)]);
                     // A loss of zero takes no limit; keep it whole.
                     if total > 0.0 { x / total } else { 1.0 }
                 })
