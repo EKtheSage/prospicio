@@ -1,6 +1,6 @@
 ### Reserving
 
-- An intake report for a triangle (#1386): `Triangle::validate` lists
+- An intake report for a triangle (#1386, #1409): `Triangle::validate` lists
   every finding with its severity, kind, segment, column, origin and age
   (negative increments, interior missing cells, empty origins, paid above
   incurred, cells valued after the latest diagonal), and
