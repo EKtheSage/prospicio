@@ -472,6 +472,32 @@ fn transforms_keep_or_renumber_the_ids() {
 }
 
 #[test]
+fn a_term_reads_occurrences_and_a_timeline_keeps_accident_years_apart() {
+    // A two-year term of the same years: with ids it cedes what the rolled
+    // up years cede, bit for bit (one stage, unlabelled).
+    let tower = Tower::new(vec![cat()]).unwrap();
+    let with_ids = [two_classes(), two_classes()];
+    let rolled = [rolled_up(), rolled_up()];
+    assert_eq!(
+        bits(tower.apply_term(&with_ids).unwrap().draw_matrix()),
+        bits(tower.apply_term(&rolled).unwrap().draw_matrix())
+    );
+    // Accident years whose ids repeat stay apart on the timeline's path:
+    // id 1 in year 1 and id 1 in year 2 are two occurrences.
+    let year = || {
+        EventSet::from_years(vec![vec![60.0, 40.0]], 0)
+            .unwrap()
+            .with_times(vec![0.5, 0.5])
+            .unwrap()
+            .with_occurrence_ids(vec![Some(1), Some(1)])
+            .unwrap()
+    };
+    let timeline = Timeline::from_years(&[year(), year()]).unwrap();
+    assert_eq!(timeline.events().occurrence_losses(0).as_ref(), [100.0, 100.0]);
+    assert_eq!(timeline.events().occurrence_counts(), [2]);
+}
+
+#[test]
 fn trial_statistics_read_occurrences() {
     let layer = Layer::xol("cat", 50.0, 50.0).unwrap();
     let a = layer.trial_statistics(&two_classes()).unwrap();

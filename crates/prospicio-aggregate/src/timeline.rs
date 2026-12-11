@@ -346,7 +346,10 @@ impl Timeline {
     /// `t`'s event at time `τ` is at `(t + τ) / T` of the term, in path
     /// `j` for its simulation `j`. The years can come from
     /// [`EventSet::term_years`] or [`EventSet::correlated_years`]. Labels
-    /// and sums insured are kept as [`EventSet::merge`] keeps them. Each
+    /// and sums insured are kept as [`EventSet::merge`] keeps them, and
+    /// occurrence ids too, renumbered so that each accident year's
+    /// occurrences stay apart from the other years' (the original ids are
+    /// not kept). Each
     /// year's aggregate part stays its accident year's, spread over its
     /// twelve months by the aggregate pattern; a year without one has none.
     ///
@@ -375,6 +378,10 @@ impl Timeline {
         };
         let t = years.len() as f64;
         let mut merged: Option<EventSet> = None;
+        // Occurrence ids are local to a simulated year: each accident year's
+        // are renumbered past the years before it, so that two years' ids
+        // never join into one occurrence on the path (#1383).
+        let mut base = 0u64;
         for (k, year) in years.iter().enumerate() {
             if !year.has_times() {
                 return Err(Error::Data(format!(
@@ -394,7 +401,8 @@ impl Timeline {
                 .flat_map(|s| year.times(s).unwrap_or_default().iter())
                 .map(|&tau| ((k as f64 + tau) / t).min(1.0))
                 .collect();
-            let shifted = year.clone().with_times(times)?;
+            let (shifted, next) = year.clone().with_times(times)?.with_ids_from(base);
+            base = next;
             merged = Some(match merged {
                 None => shifted,
                 Some(m) => m.merge(&shifted)?,

@@ -260,6 +260,22 @@ impl EventSet {
         Some(out)
     }
 
+    /// The same events with each loss's id replaced by `base` plus its
+    /// occurrence's index within its year, and the next free base: ids
+    /// that no other set given a later base can share, for joining several
+    /// accident years into one path without two years' ids meeting. A set
+    /// without ids is returned as it is, with `base` unchanged.
+    pub(crate) fn with_ids_from(mut self, base: u64) -> (Self, u64) {
+        let Some(o) = &mut self.occurrences else {
+            return (self, base);
+        };
+        for (id, &j) in o.ids.iter_mut().zip(&o.of_loss) {
+            *id = base + u64::from(j);
+        }
+        let next = base + o.per_year.iter().copied().max().map_or(0, u64::from);
+        (self, next)
+    }
+
     /// The ids of the losses `keep` (indices among all the losses), years
     /// `offsets` of the result: for a transform that keeps each loss with
     /// its id.
