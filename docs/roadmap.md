@@ -173,7 +173,9 @@ what it is aiming for by v1.0.
     a price, with capital held over the payout (#195,
     `docs/design/time-value.md`); catastrophe event loss tables with
     secondary uncertainty, year loss tables, merged event sets and the
-    hours clause (#196, `docs/design/cat-inputs.md`); two lines hit by the
+    hours clause (#196, `docs/design/cat-inputs.md`), and one cat event
+    across several classes as one occurrence, its recovery split back by
+    class (#1383); two lines hit by the
     same events, by a 2-D compound FFT, `aggregate`'s clash model, and
     the two lines' losses in an event coupled by a copula; renewal claim
     counts, with any law for the waits between claims, and their eventual

@@ -647,8 +647,8 @@ mod exports {
     udf!(pro_prc_quantreg_predict, data, response, terms, tau, newdata, method, weights, bandwidth, rearrange);
     udf!(pro_cap_cashflow, u, terms, patterns, requirement, commission, output, rate, commutation_requirement);
     udf!(pro_cap_pnl, values, probs, premium, expenses, covers, face, output, levels, expense_at_mean);
-    udf!(pro_cap_ylt_stats, years, losses, n_years, probabilities, quantile, times, hours, negative);
-    udf!(pro_cap_ylt_oep, years, losses, return_periods, amounts, n_years, quantile, times, hours, negative);
+    udf!(pro_cap_ylt_stats, years, losses, n_years, probabilities, quantile, times, hours, negative, occurrence_ids);
+    udf!(pro_cap_ylt_oep, years, losses, return_periods, amounts, n_years, quantile, times, hours, negative, occurrence_ids);
     udf!(pro_cap_elt_stats, rates, means, sd_independent, sd_correlated, exposures);
     udf!(pro_cap_elt_oep, rates, means, sd_independent, sd_correlated, exposures, return_periods, amounts);
     udf!(pro_cap_elt_agg, rates, means, sd_independent, sd_correlated, exposures, limit, attachment, probabilities, bucketing, step, points);
@@ -657,7 +657,7 @@ mod exports {
     udf!(pro_cap_stable_pareto, frequency, alpha, theta, sev_mean);
     udf!(pro_cap_allocate, draws, family, parameter, method, r0);
     udf!(pro_cap_allocate_total, draws, total, method, measure, level);
-    udf!(pro_cap_tower_apply, losses, layers, years, n_years, times, hours, output, probabilities, quantile);
+    udf!(pro_cap_tower_apply, losses, layers, years, n_years, times, hours, output, probabilities, quantile, occurrence_ids);
     udf_async!(pro_cap_tower_sim, count_mean, dispersion, family, p1, p2, p3, layers, sims, seed, output, probabilities, quantile);
     udf!(pro_cap_panel_apply, tower_result, reinsurers, lines, seed, output, probabilities, quantile, driver, factor, factor_param);
     udf!(pro_cap_panel_reinsurers, tower_result, reinsurers, lines, seed, output, probabilities, quantile, driver, factor, factor_param);

@@ -953,12 +953,14 @@ fn format_predictive(
 
 /// Applies a reinsurance tower to simulated years on the sheet:
 /// `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times], [hours],
-/// [output], [probabilities], [quantile])`.
+/// [output], [probabilities], [quantile], [occurrence_ids])`.
 ///
 /// With `years` omitted, `losses` is one annual gross loss per simulated year
 /// (`Tower::apply_annual`). With `years` given, `(years, losses)` is a year
 /// loss table of occurrences (`YearLossTable` + `Tower::apply`), with
-/// optional `n_years`, `times` and `hours`. `output` defaults to `"years"`
+/// optional `n_years`, `times` and `hours`, or `occurrence_ids` (#1383),
+/// whose shared ids make several losses one occurrence to each layer, its
+/// recovery split back pro rata. `output` defaults to `"years"`
 /// (the spilled year-by-year table that feeds `PRO.CAP.PANEL.APPLY`);
 /// `"summary"` returns each component's mean, SD, CV, min, max, VaR and TVaR.
 pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
@@ -974,6 +976,9 @@ pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
                 "n_years, times and hours apply to a year loss table: give years with losses"
                     .into(),
             );
+        }
+        if !args[9].is_blank() {
+            return Err("occurrence_ids apply to a year loss table: give years with losses".into());
         }
         let annual = series(&args[0], "losses")?;
         if out == Output::Years {
@@ -993,6 +998,7 @@ pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
             &args[4],
             &args[5],
             &Grid::missing(),
+            &args[9],
         )?;
         if out == Output::Years {
             check_years_spill(events.n_sims(), n_comp)?;

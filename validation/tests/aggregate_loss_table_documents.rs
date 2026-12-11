@@ -1,6 +1,7 @@
 //! Saved documents of event loss tables and year loss tables:
 //! `risk_rs.event_loss_table`, `risk_rs.unit_event_loss_tables` and
-//! `risk_rs.year_loss_table`, each version 1 (`docs/design/cat-inputs.md`,
+//! `risk_rs.year_loss_table`, each version 1, the year loss table version 2
+//! when it holds occurrence ids (#1383) (`docs/design/cat-inputs.md`,
 //! "Saved loss tables"). A table reloads equal to the one saved, every
 //! number bit for bit; a document whose table the constructor refuses is
 //! refused with the constructor's message; a newer version is refused.
@@ -229,7 +230,15 @@ fn a_newer_version_and_another_format_are_refused() {
         .to_string();
     assert!(msg.contains("format_version 2"), "{msg}");
     assert!(UnitEventLossTables::from_json(&newer(units().to_json())).is_err());
-    assert!(YearLossTable::from_json(&newer(ylt_full().to_json())).is_err());
+    // The year loss table's version 2 holds occurrence ids (#1383), so its
+    // newer version is one this build will never read.
+    let ylt_newer = ylt_full()
+        .to_json()
+        .replace("\"format_version\":1", "\"format_version\":99");
+    let msg = YearLossTable::from_json(&ylt_newer)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("format_version 99"), "{msg}");
     // Each reader takes only its own format.
     assert!(EventLossTable::from_json(&units().to_json()).is_err());
     assert!(YearLossTable::from_json(&elt().to_json()).is_err());
