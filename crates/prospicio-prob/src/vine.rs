@@ -700,6 +700,11 @@ impl Copula for VineCopula {
         self.order.len()
     }
 
+    /// The vine's document ([`copula_serial`](crate::copula_serial)).
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
+    }
+
     /// `d` uniforms from the stream in vine order, then the inverse
     /// Rosenblatt transform.
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
