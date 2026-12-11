@@ -715,6 +715,10 @@ trend_fit_rust <- function(times, values, kind) rust_native_result(.Call(wrap__t
 
 trended_present_rates_rust <- function(prior_indicated, prior_implemented, trend) .Call(wrap__trended_present_rates_rust, prior_indicated, prior_implemented, trend)
 
+triangle_report_rust <- function(key_names, keys, origin_year, origin_month, ages, valuation_year, valuation_month, development_is_valuation, names, values, origin_grain, development_grain, cumulative) rust_native_result(.Call(wrap__triangle_report_rust, key_names, keys, origin_year, origin_month, ages, valuation_year, valuation_month, development_is_valuation, names, values, origin_grain, development_grain, cumulative))
+
+triangle_validate_rust <- function(triangle, paid, incurred) rust_native_result(.Call(wrap__triangle_validate_rust, triangle, paid, incurred))
+
 tvar_threshold_rust <- function(values, probs, p) rust_native_result(.Call(wrap__tvar_threshold_rust, values, probs, p))
 
 tvar_weighted_rust <- function(values, probs, p) rust_native_result(.Call(wrap__tvar_weighted_rust, values, probs, p))

@@ -44671,6 +44671,40 @@ class Triangle:
         (['lob'], ['Auto', 'Home'], (2, 1, 2, 2))
         """
     @staticmethod
+    def from_frame_report(data: Any, origin: str, development: str, columns: Any, keys: Any |None = None, origin_grain: str = "Y", development_grain: str = "Y", cumulative: bool = True, development_is_valuation: bool = False) -> tuple[Triangle, Any]:
+        """
+        Builds a triangle from a data frame in long format as
+        ``from_frame`` does, and lists what an intake check finds in it, as
+        ``from_long_report`` does.
+        
+        Parameters
+        ----------
+        data, origin, development, columns, keys, origin_grain, development_grain, cumulative, development_is_valuation
+            As for ``from_frame``.
+        
+        Returns
+        -------
+        tuple of (Triangle, DataFrame or dict)
+        
+        Raises
+        ------
+        ValueError
+            As for ``from_long_report``.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> df = {
+        ...     "lob": ["Auto", "Auto", "Auto", "Home"],
+        ...     "year": [2020, 2020, 2021, 2020],
+        ...     "age": [12, 24, 12, 12],
+        ...     "paid": [100.0, 90.0, 110.0, 50.0],
+        ... }
+        >>> tri, findings = Triangle.from_frame_report(df, "year", "age", "paid", keys="lob")
+        >>> list(findings["lob"]), list(findings["kind"])
+        (['Auto', 'Home'], ['negative_increment', 'empty_origin'])
+        """
+    @staticmethod
     def from_json(text: str) -> Triangle:
         """
         A triangle from a document written by ``to_json``.
@@ -44763,6 +44797,46 @@ class Triangle:
         ... )
         >>> tri.origins, tri.development
         (['2021Q1', '2021Q2'], [3, 6])
+        """
+    @staticmethod
+    def from_long_report(origin: Any, development: Any, values: Any, keys: Any |None = None, origin_grain: str = "Y", development_grain: str = "Y", cumulative: bool = True, development_is_valuation: bool = False) -> tuple[Triangle, Any]:
+        """
+        Builds a triangle from the columns of a long table as ``from_long``
+        does, and lists what an intake check finds in it: the findings of
+        ``validate`` and the cells into which several rows with a value were
+        summed (kind ``"duplicate_rows"``, a note, with the number of rows
+        in its message). A late valuation is found from the rows, so in
+        incremental input too.
+        
+        Parameters
+        ----------
+        origin, development, values, keys, origin_grain, development_grain, cumulative, development_is_valuation
+            As for ``from_long``.
+        
+        Returns
+        -------
+        tuple of (Triangle, DataFrame or dict)
+            The triangle ``from_long`` builds, and the findings as
+            ``validate`` gives them.
+        
+        Raises
+        ------
+        ValueError
+            As for ``from_long``, or if a key is named as a column of the
+            findings.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> tri, findings = Triangle.from_long_report(
+        ...     origin=[2020, 2020, 2020, 2021],
+        ...     development=[12, 24, 24, 12],
+        ...     values={"paid": [100.0, 60.0, 90.0, 110.0]},
+        ... )
+        >>> tri.values[0][0][0]
+        [100.0, 150.0]
+        >>> list(findings["kind"]), list(findings["age"])
+        (['duplicate_rows'], [24])
         """
     def grain(self, /, origin_grain: str, development_grain: str |None = None) -> Triangle:
         """
@@ -45212,6 +45286,60 @@ class Triangle:
                  12     24
         2020  1,000  1,500
         2021  1,100
+        """
+    def validate(self, /, paid: str |None = None, incurred: str |None = None) -> Any:
+        """
+        What an intake check finds in the triangle, one row per finding,
+        sorted by segment, column, origin and age; no rows for a clean
+        triangle.
+        
+        Kinds (``kind``), each a ``"warning"`` (``severity``):
+        ``"negative_increment"`` (a cumulative value below the one before it
+        in its row, or a negative incremental value), ``"interior_missing"``
+        (a cell not observed between observed cells of its row),
+        ``"empty_origin"`` (an origin with no value in the segment and
+        column), ``"paid_above_incurred"`` (cumulative paid above
+        cumulative incurred in a cell) and ``"valuation_after_diagonal"``
+        (a cell valued after the latest diagonal of its segment and column,
+        the latest valuation at which two origins or more are observed). Summed rows (``"duplicate_rows"``, a
+        ``"note"``) are found only by ``from_long_report`` and
+        ``from_frame_report``.
+        
+        Parameters
+        ----------
+        paid, incurred : str, optional
+            The columns compared for paid above incurred; give both or
+            neither. By default the columns named ``paid`` and ``incurred``
+            (in any case), when the triangle has both.
+        
+        Returns
+        -------
+        DataFrame or dict
+            One column per key, then ``column`` (the paid column for paid
+            above incurred), ``origin`` (a period label, or ``None``),
+            ``age`` (in months, or ``None``), ``severity``, ``kind`` and
+            ``message``. A DataFrame when pandas is installed, its ``age``
+            a nullable ``Int64`` column (a missing age is ``<NA>``); a dict
+            of lists otherwise.
+        
+        Raises
+        ------
+        ValueError
+            If only one of ``paid`` and ``incurred`` is given, either is not
+            a column or both name one column, or a key is named as a column
+            of the findings.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> tri = Triangle.from_long(
+        ...     origin=[2020, 2020, 2021],
+        ...     development=[12, 24, 12],
+        ...     values={"paid": [100.0, 90.0, 110.0], "incurred": [150.0, 160.0, 100.0]},
+        ... )
+        >>> f = tri.validate()
+        >>> list(f["kind"]), list(f["origin"])
+        (['negative_increment', 'paid_above_incurred'], ['2020', '2021'])
         """
     @property
     def valuation(self, /) -> date:

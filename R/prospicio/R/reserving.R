@@ -143,45 +143,54 @@ triangle <- S7::new_class(
                          cumulative = TRUE, development_is_valuation = FALSE,
                          ptr = NULL) {
     if (!is.null(ptr)) return(S7::new_object(S7::S7_object(), ptr = ptr))
-    if (!is.data.frame(data)) stop("data must be a data.frame", call. = FALSE)
-    keys <- as.character(keys)
-    missing_cols <- setdiff(c(origin, development, columns, keys), names(data))
-    if (length(missing_cols)) {
-      stop("no columns named ", toString(missing_cols), " in data", call. = FALSE)
-    }
-    # as.double() would turn a factor into its level codes and a character
-    # column into NA with only a warning, so insist on numbers.
-    numeric_column <- function(name, what) {
-      x <- data[[name]]
-      if (!is.numeric(x)) {
-        stop(sprintf("%s column %s must be numeric, not %s", what, name, class(x)[1]), call. = FALSE)
-      }
-      as.double(x)
-    }
-    o <- year_month(data[[origin]], "origin", 1L)
-    if (isTRUE(development_is_valuation)) {
-      v <- year_month(data[[development]], "development", 12L)
-      ages <- double()
-    } else {
-      v <- list(year = integer(), month = integer())
-      ages <- numeric_column(development, "development")
-      if (anyNA(ages)) stop("development has missing values", call. = FALSE)
-    }
-    key_values <- lapply(keys, function(k) {
-      v <- as.character(data[[k]])
-      if (anyNA(v)) stop(sprintf("key column %s has missing values", k), call. = FALSE)
-      v
-    })
-    values <- unlist(lapply(columns, numeric_column, what = "value"))
-    ptr <- reserving_result(Triangle$from_long(
-      keys, as.character(unlist(key_values)), o$year, o$month,
-      ages, v$year, v$month, isTRUE(development_is_valuation),
-      as.character(columns), as.double(values),
-      as.character(origin_grain), as.character(development_grain), isTRUE(cumulative)
-    ))
+    args <- triangle_long_args(data, origin, development, columns, keys, origin_grain,
+                               development_grain, cumulative, development_is_valuation)
+    ptr <- reserving_result(do.call(Triangle$from_long, args))
     S7::new_object(S7::S7_object(), ptr = ptr)
   }
 )
+
+# The arguments of the Rust long-table builders (`Triangle$from_long()` and
+# `triangle_report_rust()`), checked, from the arguments of triangle().
+triangle_long_args <- function(data, origin, development, columns, keys, origin_grain,
+                               development_grain, cumulative, development_is_valuation) {
+  if (!is.data.frame(data)) stop("data must be a data.frame", call. = FALSE)
+  keys <- as.character(keys)
+  missing_cols <- setdiff(c(origin, development, columns, keys), names(data))
+  if (length(missing_cols)) {
+    stop("no columns named ", toString(missing_cols), " in data", call. = FALSE)
+  }
+  # as.double() would turn a factor into its level codes and a character
+  # column into NA with only a warning, so insist on numbers.
+  numeric_column <- function(name, what) {
+    x <- data[[name]]
+    if (!is.numeric(x)) {
+      stop(sprintf("%s column %s must be numeric, not %s", what, name, class(x)[1]), call. = FALSE)
+    }
+    as.double(x)
+  }
+  o <- year_month(data[[origin]], "origin", 1L)
+  if (isTRUE(development_is_valuation)) {
+    v <- year_month(data[[development]], "development", 12L)
+    ages <- double()
+  } else {
+    v <- list(year = integer(), month = integer())
+    ages <- numeric_column(development, "development")
+    if (anyNA(ages)) stop("development has missing values", call. = FALSE)
+  }
+  key_values <- lapply(keys, function(k) {
+    v <- as.character(data[[k]])
+    if (anyNA(v)) stop(sprintf("key column %s has missing values", k), call. = FALSE)
+    v
+  })
+  values <- unlist(lapply(columns, numeric_column, what = "value"))
+  list(
+    keys, as.character(unlist(key_values)), o$year, o$month,
+    ages, v$year, v$month, isTRUE(development_is_valuation),
+    as.character(columns), as.double(values),
+    as.character(origin_grain), as.character(development_grain), isTRUE(cumulative)
+  )
+}
 
 # A row-major (index, column, origin, development-like) vector as an R
 # array with the triangle's dimnames; NaN (unobserved) becomes NA.

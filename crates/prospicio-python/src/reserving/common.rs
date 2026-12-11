@@ -743,6 +743,23 @@ impl LongArgs {
     }
 
     pub(crate) fn build(&self, py: Python<'_>) -> PyResult<PyTriangle> {
+        let inner = self.with_long(py, Triangle::from_long).map_err(err)?;
+        Ok(PyTriangle { inner })
+    }
+
+    /// The triangle and the findings of its intake report (#1386).
+    pub(crate) fn build_report(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(PyTriangle, Vec<prospicio_reserving::Finding>)> {
+        let (inner, findings) = self
+            .with_long(py, Triangle::from_long_report)
+            .map_err(err)?;
+        Ok((PyTriangle { inner }, findings))
+    }
+
+    /// `f` on the long table, with the GIL released.
+    fn with_long<R: Send>(&self, py: Python<'_>, f: impl FnOnce(&Long<'_>) -> R + Send) -> R {
         let values: Vec<(&str, &[f64])> = self
             .values
             .iter()
@@ -772,7 +789,6 @@ impl LongArgs {
             development_grain: self.development_grain,
             cumulative: self.cumulative,
         };
-        let inner = py.detach(|| Triangle::from_long(&long)).map_err(err)?;
-        Ok(PyTriangle { inner })
+        py.detach(|| f(&long))
     }
 }

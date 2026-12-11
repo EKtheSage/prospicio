@@ -1,6 +1,6 @@
 # Design note: Triangle
 
-Status: **Implemented** in `crates/prospicio-reserving` (v0.1), except the Arrow feature; reading files (decision 6) built, its proposed items accepted by the user on 2026-10-28 · Depends on: `distributions.md`, `predictive-distribution.md` (period keys) · Replaced: the provisional root `src/` sandbox
+Status: **Implemented** in `crates/prospicio-reserving` (v0.1), except the Arrow feature; reading files (decision 6) built, its proposed items accepted by the user on 2026-10-28; the intake report (decision 7) built, its open items waiting for the user · Depends on: `distributions.md`, `predictive-distribution.md` (period keys) · Replaced: the provisional root `src/` sandbox
 
 ## Goal
 
@@ -678,3 +678,87 @@ root sandbox crate is deleted.
      `validation/data/clrd_comauto_353.csv`, in R from
      `validation/data/schedule_p_comauto_sample.csv`, groups 353 and 8672
      in the CAS layout written by `validation/scripts/schedule_p_sample.py`).
+7. **An intake report** (#1386, decided 2026-12-11; items marked *open*
+   wait for the user). `Triangle::validate(&self) -> Vec<Finding>` lists
+   what an intake check finds in a built triangle;
+   `Triangle::from_long_report(long) -> Result<(Triangle, Vec<Finding>)>`
+   builds the triangle `from_long` builds (one private builder with an
+   optional count of the rows in each cell, so the two give equal
+   triangles) and adds the cells into which several rows were summed;
+   `Triangle::validate_paid_incurred(paid, incurred)` names the pair of
+   columns compared. A finding is not an error: the hard errors stay
+   `from_long`'s, and the first one still stops it.
+   - **A finding** (`#[non_exhaustive]`) has a `FindingSeverity`
+     (`Note`, `Warning`), a `FindingKind`, the segment's `Label`, the
+     column, the origin `Period` and the age where they apply, and a
+     message with the values involved; `Display` writes it on one line.
+     The severity follows the kind. Findings are sorted by segment,
+     column, origin, age and kind. `FindingSeverity` rather than
+     `Severity`, which in this crate reads as claim severity.
+   - **Kinds.** `DuplicateRows` (a note: rows of a claims extract are
+     summed on purpose; one finding per cell with the number of rows, a
+     row counting only for the columns where it has a value);
+     `NegativeIncrement` (a cumulative value below the one observed before
+     it in its row, or a negative value of an incremental triangle);
+     `InteriorMissing` (an unobserved cell between the first and the last
+     observed cell of its row: a row that starts late is not reported,
+     since the data may begin after the origin's early valuations, and in
+     incremental input the fill makes a missing row a period without
+     movement); `EmptyOrigin` (an origin period with no value in a
+     segment and column, so per segment and column: a segment that starts
+     later than the others reports its early origins);
+     `PaidAboveIncurred` (cumulative paid above cumulative incurred in a
+     cell where both are observed, with a relative margin of `1e-9` for
+     the rounding of summed rows, reported on the paid column); and
+     `ValuationAfterDiagonal`.
+   - **The latest diagonal.** A triangle's valuation is its latest row's,
+     so no cell is ever after it. The check reads the latest diagonal of
+     each segment and column as the latest valuation at which two origins
+     or more have an observed cell (the latest of any cell when none has
+     two, so nothing is after it), and reports every observed cell valued
+     after it: a stray row valued a year late. Counting cells rather than
+     each origin's latest cell (a first version took the valuation that
+     most origins' latest cells reach) keeps the diagonal with the young
+     origins in incremental rows, where a mature origin without movement
+     has no recent row. *Open, a known limit pinned by a test:* a
+     diagonal loaded for two origins or more is not found, and the
+     newest origin's rows are found when the origins before it each end
+     on a different valuation; no rule on the cells alone tells those
+     from a stray row. On an
+     incremental triangle the fill observes every row up to the valuation,
+     so `validate` cannot see it; `from_long_report` reads the rows'
+     own cells and can.
+   - **Paid and incurred** are found by name: the columns `paid` and
+     `incurred` in any case, the names of the Schedule P loaders.
+     *Open:* whether `from_long_report` should take the pair too; now a
+     caller with other names runs `validate_paid_incurred` on the
+     returned triangle.
+   - **Python**: `Triangle.validate(paid=None, incurred=None)`,
+     `Triangle.from_long_report(...)` and `Triangle.from_frame_report(...)`
+     with `from_long`'s and `from_frame`'s arguments, returning
+     `(Triangle, findings)`. The findings are a table as `summary` gives
+     it (a DataFrame with pandas, a dict of lists without): one column
+     per key, then `column`, `origin`, `age`, `severity`, `kind` and
+     `message`; a key named as one of those is an error. In a DataFrame
+     `age` is pandas' nullable `Int64`, so a finding without an age is
+     `<NA>` and the ages stay whole numbers. **R**:
+     `validate_triangle(x, paid = NULL, incurred = NULL)` and
+     `triangle_report(data, ...)` with `triangle()`'s arguments, returning
+     `list(triangle, findings)`, the findings a data.frame with the same
+     columns (`validate` itself is S7's generic).
+   - *Open:* a report from the file readers (`read_csv`, `read_excel`),
+     which sum duplicate rows of a long file as `from_long` does.
+     Recommended: a `FileLayout` flag or `*_report` twins that name the
+     file lines of a summed cell, in a PR of its own.
+   - *Open:* collecting several hard errors (an age off the grid on many
+     rows) in one report rather than stopping at the first. Recommended:
+     not now; the hard errors make no triangle, and a report needs one.
+   - *Open:* the severities. Recommended as built: summed rows a note,
+     since a claims extract is summed on purpose (a cumulative extract
+     summed by claim too), and a negative incurred increment a warning
+     like a paid one, though case reserve releases make it common (Quarg
+     and Mack's incurred has them).
+   - **Tests.** `validation/tests/reserving_intake.rs` (each kind, a clean
+     triangle, RAA, the report's triangle equal to `from_long`'s, the
+     order), `python/tests/test_reserving_intake.py` and
+     `R/prospicio/tests/test-reserving-intake.R`.
