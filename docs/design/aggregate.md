@@ -1937,15 +1937,15 @@ Decisions:
 - (e) *The copula is recorded by its document* (`independent` without
   one): the helper takes any `&dyn Copula`, and the trait has a provided
   method `Copula::document() -> Option<String>` for this record, which
-  the Gaussian, Student t, Archimedean and nested Archimedean copulas and
-  the enum over them (`copula_serial::AnyCopula`) answer with their JSON
-  document (`to_json`, `risk.md`), family and parameters. Two runs that
-  differ in the copula's family or parameters therefore have different
-  input hashes, as their draws differ. A copula without a document (a
-  vine, a nested tree too deep to save, a caller's own type) keeps the
-  default `None` and is recorded as `dimension d`: two such runs that
-  differ only in the copula's parameters still share a hash, and the
-  bindings' documentation says so for the vines.
+  the Gaussian, Student t, Archimedean and nested Archimedean copulas, the
+  C-, D- and R-vines (since #1318) and the enum over them
+  (`copula_serial::AnyCopula`) answer with their JSON document (`to_json`,
+  `risk.md`), family and parameters. Two runs that differ in the copula's
+  family or parameters therefore have different input hashes, as their
+  draws differ. A copula without a document (a nested tree too deep to
+  save, a caller's own type) keeps the default `None` and is recorded as
+  `dimension d`: two such runs that differ only in the copula's
+  parameters still share a hash.
 - (f) *The bindings take plain lists* (names, premiums, loss ratio
   distributions and an optional copula): Python
   `aggregate.attritional_losses` and R `attritional_losses()`, each
@@ -1963,7 +1963,8 @@ bit for bit, with its mean within five standard errors of
 on the scaled marginals; the provenance and what moves the input hash
 (a premium, a loss ratio, a name, a copula); the copula's record (its
 document for the four families and the enum, two correlations hashing
-apart, the dimension for a vine and for a type without a document); a
+apart, the dimension for a type without a document; a vine's document,
+two vines hashing apart); a
 `Custom` loss ratio that must stay on its thread has every call of its
 functions on the calling thread (the same functions allowed on any
 thread are called off it), draws what those draw and is recorded by its

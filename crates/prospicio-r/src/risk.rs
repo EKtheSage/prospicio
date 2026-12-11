@@ -1013,19 +1013,15 @@ impl RiskCopula {
     }
 
     /// The copula as a JSON document (`copula_serial::AnyCopula::to_json`).
-    /// A vine has no document yet; a nested tree deeper than `from_json`
-    /// reads is refused by the core.
+    /// A nested tree deeper than `from_json` reads is refused by the core.
     fn to_json(&self) -> Result<String> {
         let saved: SavedCopula = match &self.inner {
             AnyCopula::Gaussian(c) => c.clone().into(),
             AnyCopula::StudentT(c) => c.clone().into(),
             AnyCopula::Archimedean(c) => c.clone().into(),
             AnyCopula::Nested(c) => c.clone().into(),
-            AnyCopula::Vine(_) | AnyCopula::RVine(_) => {
-                return Err(Error::Other(
-                    "vine copulas have no saved document yet".into(),
-                ));
-            }
+            AnyCopula::Vine(c) => c.clone().into(),
+            AnyCopula::RVine(c) => c.clone().into(),
         };
         saved.to_json().map_err(to_r)
     }
@@ -1037,6 +1033,8 @@ impl RiskCopula {
             SavedCopula::StudentT(c) => AnyCopula::StudentT(c),
             SavedCopula::Archimedean(c) => AnyCopula::Archimedean(c),
             SavedCopula::NestedArchimedean(c) => AnyCopula::Nested(c),
+            SavedCopula::Vine(c) => AnyCopula::Vine(c),
+            SavedCopula::RVine(c) => AnyCopula::RVine(c),
             _ => return Err(Error::Other("an unsupported copula family".into())),
         };
         Ok(Self { inner })
