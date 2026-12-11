@@ -28,7 +28,11 @@ use prospicio_aggregate::{
     Commission, DealScale, EventSet, Layer, LimitAllocation, LossSensitivePremium, Tower,
     UnitEventLossTables,
 };
+use prospicio_bayes::glm::{BayesGlm, BayesGlmFit};
+use prospicio_bayes::glmm::{BayesGlmm, BayesGlmmFit};
+use prospicio_bayes::nuts::{PosteriorDraws, Sampler};
 use prospicio_glm::gam::{Gam, GamFit, PSpline};
+use prospicio_glm::glmm::Grouping;
 use prospicio_glm::net::{ElasticNet, ElasticNetFit};
 use prospicio_glm::{Glm, GlmFit};
 use prospicio_models::{Design, Family, Fitted, Link, Model};
@@ -735,6 +739,102 @@ fn tabular() -> TabularNet {
     spec
 }
 
+/// A saved Bayesian document as a frozen file: its format name, its
+/// version and how to write one. NUTS draws differ in the last bits from
+/// one platform to another, so a frozen fit is checked by its own values,
+/// never against a refit.
+struct BayesDocument {
+    name: &'static str,
+    version: u64,
+    make: fn() -> String,
+}
+
+/// Counts in five groups and a covariate, for the Bayesian GLMM.
+fn grouped() -> (Design, Vec<Grouping>, Vec<f64>) {
+    let n = 40;
+    let x: Vec<f64> = (0..n).map(|i| ((i * 7) % 11) as f64 / 10.0 - 0.5).collect();
+    let g: Vec<String> = (0..n).map(|i| format!("g{}", i % 5)).collect();
+    let y: Vec<f64> = (0..n)
+        .map(|i| (1.0 + ((i * 13) % 7) as f64 + (i % 5) as f64 * 0.5).round())
+        .collect();
+    let d = Design::new(
+        vec!["(Intercept)".into(), "x".into()],
+        vec![vec![1.0; n], x],
+    )
+    .unwrap();
+    (d, vec![Grouping::new("g", g)], y)
+}
+
+/// A short NUTS run with the given random number seed.
+fn short_sampler(seed: u64) -> Sampler {
+    Sampler {
+        chains: 2,
+        tune: 60,
+        draws: 20,
+        seed,
+        ..Sampler::default()
+    }
+}
+
+/// Draws of two chains, one with a divergence and a non-finite draw.
+fn posterior_draws() -> String {
+    PosteriorDraws::from_chains(
+        vec!["mu".into(), "sigma".into()],
+        vec![vec![0.1, 1.0, 0.2, 1.1], vec![0.0, 0.9, f64::NAN, 1.2]],
+        vec![1, 0],
+    )
+    .unwrap()
+    .to_json()
+}
+
+fn bayes_glm_fit(seed: u64) -> String {
+    let (d, y) = data();
+    BayesGlm::new(Family::Gamma, Link::Log)
+        .sampler(short_sampler(seed))
+        .fit(&d, &y)
+        .unwrap()
+        .to_json()
+}
+
+fn bayes_glmm_fit(seed: u64) -> String {
+    let (d, groups, y) = grouped();
+    BayesGlmm::new(Family::Poisson)
+        .sampler(short_sampler(seed))
+        .fit(&d, &groups, &y)
+        .unwrap()
+        .to_json()
+}
+
+fn bayes_documents() -> Vec<BayesDocument> {
+    vec![
+        BayesDocument {
+            name: "posterior_draws",
+            version: 1,
+            make: posterior_draws,
+        },
+        BayesDocument {
+            name: "bayes_glm_fit",
+            version: 1,
+            make: || bayes_glm_fit(7),
+        },
+        BayesDocument {
+            name: "bayes_glmm_fit",
+            version: 1,
+            make: || bayes_glmm_fit(3),
+        },
+    ]
+}
+
+/// Reads a Bayesian document and writes it again with today's writer.
+fn rewrite_bayes(name: &str, text: &str) -> String {
+    match name {
+        "posterior_draws" => PosteriorDraws::from_json(text).unwrap().to_json(),
+        "bayes_glm_fit" => BayesGlmFit::from_json(text).unwrap().to_json(),
+        "bayes_glmm_fit" => BayesGlmmFit::from_json(text).unwrap().to_json(),
+        other => panic!("no reader for {other}"),
+    }
+}
+
 fn fits() -> Vec<Fit> {
     vec![
         Fit {
@@ -1116,6 +1216,24 @@ fn every_frozen_model_loads_and_predicts_as_a_refit() {
 }
 
 #[test]
+fn every_frozen_bayesian_document_loads_as_it_was_written() {
+    for doc in bayes_documents() {
+        let file = format!("{}_v{}.json", doc.name, doc.version);
+        let text = read(&file);
+        assert_eq!(version_of(&text), doc.version, "{file}");
+        same_document(&file, &text, &rewrite_bayes(doc.name, &text));
+    }
+    // A loaded fit predicts from its draws.
+    let (d, _) = data();
+    let fit = BayesGlmFit::from_json(&read("bayes_glm_fit_v1.json")).unwrap();
+    assert!(fit.predict(&d).unwrap().iter().all(|v| v.is_finite()));
+    let (d, groups, _) = grouped();
+    let fit = BayesGlmmFit::from_json(&read("bayes_glmm_fit_v1.json")).unwrap();
+    let mu = fit.predict(&d, &groups).unwrap();
+    assert!(mu.len() == d.n_rows() && mu.iter().all(|v| v.is_finite()));
+}
+
+#[test]
 fn format_version_0_is_refused_by_every_reader() {
     let zero = |file: &str| {
         let mut doc: Value = serde_json::from_str(&read(file)).unwrap();
@@ -1129,6 +1247,9 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
+    assert!(PosteriorDraws::from_json(&zero("posterior_draws_v1.json")).is_err());
+    assert!(BayesGlmFit::from_json(&zero("bayes_glm_fit_v1.json")).is_err());
+    assert!(BayesGlmmFit::from_json(&zero("bayes_glmm_fit_v1.json")).is_err());
     assert!(PaymentPattern::from_json(&zero("payment_pattern_v1.json")).is_err());
     assert!(MonthlyPatterns::from_json(&zero("monthly_patterns_v1.json")).is_err());
     assert!(CashflowTerms::from_json(&zero("cashflow_terms_v1.json")).is_err());
@@ -1258,6 +1379,13 @@ fn write_missing_artifacts() {
             format!("{}_v{}.json", fit.name, fit.version),
             (fit.make)(),
             fit.version,
+        );
+    }
+    for doc in bayes_documents() {
+        write(
+            format!("{}_v{}.json", doc.name, doc.version),
+            (doc.make)(),
+            doc.version,
         );
     }
 }
