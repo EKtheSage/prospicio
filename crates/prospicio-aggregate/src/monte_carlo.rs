@@ -1656,6 +1656,21 @@ impl EventSet {
         })
     }
 
+    /// This set with each loss replaced by `losses` (one per loss, in
+    /// order), every loss kept with its sum insured, time, labels and
+    /// occurrence id; the samplers, the stream scheme and the versions are
+    /// cleared, since the losses are no longer drawn.
+    pub(crate) fn with_losses(&self, losses: Vec<f64>) -> Self {
+        debug_assert_eq!(losses.len(), self.losses.len());
+        Self {
+            losses,
+            samplers: None,
+            stream_scheme: None,
+            versions: None,
+            ..self.clone()
+        }
+    }
+
     /// This set with each entry's amount replaced: year `i`'s amounts are
     /// `amounts[start[i]..start[i + 1]]`, its aggregate part's columns
     /// (when `aggregate` is set and the set has one), then its events.

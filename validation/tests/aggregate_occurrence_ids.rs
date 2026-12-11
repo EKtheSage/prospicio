@@ -2,8 +2,14 @@
 //! year with the same occurrence id are one occurrence to every layer on
 //! the loss basis, whose recovery is split back to the losses pro rata.
 
+use prospicio_aggregate::per_risk::{per_risk_inuring, per_risk_inuring_events};
 use prospicio_aggregate::timeline::{CoverBasis, Exposure, Timeline};
-use prospicio_aggregate::{EventSet, GroupLabels, Layer, PartialYears, Tower, simulate_events};
+use prospicio_aggregate::ylt::{Expansion, YearLossTable};
+use prospicio_aggregate::{
+    EventSet, GroupLabels, Layer, PartialYears, Tower, UnitEventLossTables, simulate_events,
+};
+use prospicio_pricing::frontier::{CededPrice, LayerKind, RetainedRisk, frontier_events};
+use prospicio_pricing::ils::{CatBond, Tranche, TrancheBasis, Trigger};
 use prospicio_prob::{Empirical, KeyValue, Lognormal, Poisson, PredictiveDistribution};
 
 fn key(parts: &[&str]) -> Vec<KeyValue> {
@@ -183,18 +189,19 @@ fn ceded_and_net_by_class_add_up_over_many_years() {
     }
     let gross = |c| draws(&labelled, &["gross", "ground_up", c]);
     let net = |c| draws(&labelled, &["net", "retained", c]);
-    let ceded: Vec<f64> = (0..base.n_sims())
-        .map(|y| {
-            ["QS", "cat", "top"]
-                .iter()
-                .map(|l| draws(&total, &["ceded", l])[y])
-                .sum()
-        })
+    let (gp, gm, np, nm) = (
+        gross("property"),
+        gross("marine"),
+        net("property"),
+        net("marine"),
+    );
+    let layers: Vec<Vec<f64>> = ["QS", "cat", "top"]
+        .iter()
+        .map(|l| draws(&total, &["ceded", l]))
         .collect();
-    for y in 0..base.n_sims() {
-        let g = gross("property")[y] + gross("marine")[y];
-        let n = net("property")[y] + net("marine")[y];
-        assert!(close(g - ceded[y], n, 1e-12), "year {y}");
+    for (y, (((gp, gm), np), nm)) in gp.iter().zip(&gm).zip(&np).zip(&nm).enumerate() {
+        let ceded: f64 = layers.iter().map(|l| l[y]).sum();
+        assert!(close(gp + gm - ceded, np + nm, 1e-12), "year {y}");
     }
 }
 
@@ -470,4 +477,205 @@ fn trial_statistics_read_occurrences() {
     let a = layer.trial_statistics(&two_classes()).unwrap();
     let b = layer.trial_statistics(&rolled_up()).unwrap();
     assert_eq!(a, b);
+}
+
+#[test]
+fn a_cat_bond_and_the_frontier_read_occurrences() {
+    let tranche = Tranche {
+        attachment: 50.0,
+        exhaustion: 150.0,
+        basis: TrancheBasis::PerOccurrence,
+    };
+    let bond = CatBond::new(Trigger::Indemnity, tranche)
+        .unwrap()
+        .principal(100.0)
+        .unwrap();
+    let a = bond.apply_events(&two_classes()).unwrap();
+    let b = bond.apply_events(&rolled_up()).unwrap();
+    assert_eq!(a.annual(), b.annual());
+    // Year 1's storm of 100 takes half the principal; apart it takes none.
+    assert_eq!(a.annual()[0], 0.5);
+    let apart = bond
+        .apply_events(&two_classes().without_occurrence_ids())
+        .unwrap();
+    assert_eq!(apart.annual()[0], 0.1);
+    let price = CededPrice::ExpectedValue { loading: 0.25 };
+    let frontier = |e: &EventSet| {
+        frontier_events(
+            e,
+            LayerKind::PerOccurrence,
+            &[20.0, 50.0],
+            &[50.0, f64::INFINITY],
+            &price,
+            RetainedRisk::Tvar(0.5),
+        )
+        .unwrap()
+    };
+    let (a, b) = (frontier(&two_classes()), frontier(&rolled_up()));
+    for (p, q) in a.points.iter().zip(&b.points) {
+        assert_eq!(p.expected_ceded, q.expected_ceded);
+    }
+}
+
+#[test]
+fn year_loss_table_ids_reach_the_events_tiled_or_resampled() {
+    let ylt = YearLossTable::new(&[1, 1, 1, 2], &[60.0, 5.0, 40.0, 9.0])
+        .unwrap()
+        .with_slots(vec![1, 2, 1, 4])
+        .unwrap()
+        .with_occurrence_ids(vec![Some(11), None, Some(11), Some(11)])
+        .unwrap();
+    // Rows in slot order: 60 and 40 (slot 1), then 5.
+    let tiled = ylt.events(Some(4), Expansion::Tile).unwrap();
+    assert_eq!(tiled.occurrence_ids(0).unwrap(), [Some(11), Some(11), None]);
+    assert_eq!(tiled.occurrence_losses(2).as_ref(), [100.0, 5.0]);
+    assert_eq!(tiled.occurrence_losses(1).as_ref(), [9.0]);
+    let resampled = ylt
+        .events(Some(50), Expansion::Resample { seed: 4 })
+        .unwrap();
+    for i in 0..50 {
+        let want: &[f64] = if resampled.events(i).len() == 3 {
+            &[100.0, 5.0]
+        } else {
+            &[9.0]
+        };
+        assert_eq!(resampled.occurrence_losses(i).as_ref(), want);
+    }
+    // Without ids each row stays a loss of its own, as before.
+    let plain = YearLossTable::new(&[1, 1, 1, 2], &[60.0, 5.0, 40.0, 9.0]).unwrap();
+    assert!(!plain.events(None, Expansion::Tile).unwrap().has_occurrence_ids());
+    assert!(ylt.clone().with_occurrence_ids(vec![None]).is_err());
+    let err = ylt
+        .with_occurrence_ids(vec![None, None, None, Some(1 << 53)])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("row 4") && err.contains("2^53"), "{err}");
+}
+
+#[test]
+fn the_documents_hold_the_ids_and_keep_their_old_versions_without() {
+    let version = |text: &str| -> u64 {
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        v["format_version"].as_u64().unwrap()
+    };
+    // Event sets: version 2 without ids, byte for byte; 3 with them.
+    let plain = two_classes().without_occurrence_ids();
+    assert_eq!(version(&plain.to_json()), 2);
+    assert!(!plain.to_json().contains("occurrence_ids"));
+    let e = two_classes();
+    assert_eq!(version(&e.to_json()), 3);
+    let back = EventSet::from_json(&e.to_json()).unwrap();
+    assert_eq!(back, e);
+    assert_eq!(back.occurrence_ids(0).unwrap(), [Some(1), Some(1), None]);
+    // Year loss tables: version 1 without ids, 2 with them.
+    let ylt = YearLossTable::new(&[1, 1, 2], &[60.0, 40.0, 9.0]).unwrap();
+    assert_eq!(version(&ylt.to_json()), 1);
+    let with = ylt
+        .clone()
+        .with_occurrence_ids(vec![Some(3), Some(3), None])
+        .unwrap();
+    let text = with.to_json();
+    assert_eq!(version(&text), 2);
+    assert_eq!(YearLossTable::from_json(&text).unwrap(), with);
+    // Version 1 may not hold ids; version 2 must.
+    assert!(YearLossTable::from_json(&text.replace("\"format_version\":2", "\"format_version\":1")).is_err());
+    assert!(
+        YearLossTable::from_json(&ylt.to_json().replace("\"format_version\":1", "\"format_version\":2"))
+            .is_err()
+    );
+    assert!(YearLossTable::from_json(&text.replace("[3,3,null]", "[3,3.5,null]")).is_err());
+}
+
+fn units() -> UnitEventLossTables {
+    UnitEventLossTables::new(
+        &["1", "2", "1", "3"],
+        &["A", "A", "B", "B"],
+        &[0.4, 0.5, 0.4, 0.3],
+        &[800.0, 200.0, 300.0, 100.0],
+        &[200.0, 0.0, 50.0, 30.0],
+        &[100.0, 0.0, 40.0, 0.0],
+        &[2000.0, 500.0, 1000.0, 400.0],
+    )
+    .unwrap()
+}
+
+#[test]
+fn unit_tables_simulate_the_rolled_draws_split_by_unit() {
+    let t = units();
+    let n = 20_000;
+    let (events, rows) = t.simulate(n, 5).unwrap();
+    let (rolled, rolled_rows) = t.rolled().unwrap().simulate(n, 5).unwrap();
+    assert_eq!(rows, rolled_rows);
+    assert_eq!(events.occurrence_counts(), rolled.counts());
+    for i in 0..n {
+        for (a, b) in events.occurrence_losses(i).iter().zip(rolled.events(i)) {
+            assert!(close(*a, *b, 1e-14), "year {i}: {a} {b}");
+        }
+    }
+    // Each unit's mean is near its expected annual loss under the rolled
+    // events' rates: A 0.4 * 800 + 0.5 * 200, B 0.4 * 300 + 0.3 * 100.
+    let by_unit = Tower::new(vec![Layer::quota_share("all", 1.0).unwrap()])
+        .unwrap()
+        .apply(&events)
+        .unwrap();
+    for (unit, want) in [("A", 420.0), ("B", 150.0)] {
+        let d = draws(&by_unit, &["gross", "ground_up", unit]);
+        let mean = d.iter().sum::<f64>() / n as f64;
+        let sd = (d.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64).sqrt();
+        assert!((mean - want).abs() < 5.0 * sd / (n as f64).sqrt(), "{unit}: {mean}");
+    }
+    // A cat layer cedes what it cedes on the rolled simulation, to rounding.
+    let cat = Tower::new(vec![Layer::xol("cat", 500.0, 600.0).unwrap()]).unwrap();
+    let a = draws(&cat.apply(&events).unwrap().aggregate(&["kind", "layer"]).unwrap(), &["ceded", "cat"]);
+    let b = draws(&cat.apply(&rolled).unwrap(), &["ceded", "cat"]);
+    for (x, y) in a.iter().zip(&b) {
+        assert!(close(*x, *y, 1e-12), "{x} {y}");
+    }
+}
+
+#[test]
+fn a_per_risk_layer_on_events_caps_each_occurrence_across_classes() {
+    // Year 1: one event hits property risks of 12 and 15 and a marine risk
+    // of 8; year 2: two events, 20 and 11 (marine, own id), then 30.
+    let events = EventSet::from_years(vec![vec![12.0, 8.0, 15.0], vec![20.0, 11.0, 30.0]], 0)
+        .unwrap()
+        .with_labels(class(&["property", "marine", "property", "property", "marine", "property"]))
+        .unwrap()
+        .with_occurrence_ids(vec![Some(1), Some(1), Some(1), Some(2), Some(2), None])
+        .unwrap();
+    let per_risk = Layer::xol("PR", 5.0, 5.0)
+        .unwrap()
+        .aggregate_limit(16.0)
+        .unwrap();
+    let r = per_risk_inuring_events(&per_risk, Some(10.0), &events).unwrap();
+    // As `per_risk_inuring` on the same events.
+    let years = vec![
+        vec![vec![12.0, 8.0, 15.0]],
+        vec![vec![20.0, 11.0], vec![30.0]],
+    ];
+    let old = per_risk_inuring(&per_risk, Some(10.0), &years, None, 0).unwrap();
+    assert_eq!(r.ceded, old.ceded);
+    assert_eq!(r.ceded, [10.0, 15.0]);
+    // Recoveries 5, 3, 5 capped at 10 and split 5:3:5; the marine risk
+    // cedes 30/13.
+    assert!(close(r.ceded_events.events(0)[1], 30.0 / 13.0, 1e-15));
+    assert_eq!(r.net.labels(0).unwrap()[1], ["marine"]);
+    assert_eq!(r.net.occurrence_ids(1).unwrap(), [Some(2), Some(2), None]);
+    for i in 0..2 {
+        let net = r.net.occurrence_losses(i);
+        for (a, b) in net.iter().zip(old.net.events(i)) {
+            assert!(close(*a, *b, 1e-15), "{a} {b}");
+        }
+    }
+    // A risk below the retention cedes nothing.
+    let small = EventSet::from_years(vec![vec![3.0, 20.0]], 0)
+        .unwrap()
+        .with_occurrence_ids(vec![Some(1), Some(1)])
+        .unwrap();
+    let s = per_risk_inuring_events(&per_risk, None, &small).unwrap();
+    assert_eq!(s.net.events(0), [3.0, 15.0]);
+    // Refusals as `per_risk_inuring`'s.
+    assert!(per_risk_inuring_events(&per_risk, Some(-1.0), &events).is_err());
+    let surplus = Layer::surplus("S", 1.0, 2.0).unwrap();
+    assert!(per_risk_inuring_events(&surplus, None, &events).is_err());
 }
