@@ -1,0 +1,92 @@
+{
+  "aggregate": {
+    "amounts": [
+      10.0,
+      0.5,
+      40.0,
+      0.0,
+      30.0,
+      2.25
+    ],
+    "of_column": [
+      0,
+      3
+    ]
+  },
+  "format": "risk_rs.event_set",
+  "format_version": 1,
+  "input_hash": "blake3:ab",
+  "labels": {
+    "combinations": [
+      [
+        "flood",
+        ""
+      ],
+      [
+        "flood",
+        "north"
+      ],
+      [
+        "flood",
+        "south"
+      ],
+      [
+        "wind",
+        ""
+      ],
+      [
+        "wind",
+        "north"
+      ],
+      [
+        "wind",
+        "south"
+      ]
+    ],
+    "dims": [
+      "peril",
+      "region"
+    ],
+    "of_loss": [
+      4,
+      2,
+      4,
+      5,
+      1
+    ]
+  },
+  "losses": [
+    1.5,
+    1e-310,
+    7.0,
+    2.0,
+    4.4942328371557893e+307
+  ],
+  "offsets": [
+    0,
+    2,
+    2,
+    5
+  ],
+  "samplers": [
+    [
+      "gamma",
+      "marsaglia-tsang/2026-10"
+    ]
+  ],
+  "seed": 18446744073709551557,
+  "sums_insured": [
+    2.0,
+    1.0,
+    10.0,
+    3.0,
+    1.7976931348623157e+308
+  ],
+  "times": [
+    0.1,
+    0.9,
+    0.0,
+    0.5,
+    1.0
+  ]
+}

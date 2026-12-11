@@ -325,6 +325,48 @@ fn provenance() -> Provenance {
     }
 }
 
+/// An event set of `risk_rs.event_set` version 1 with every part: sums
+/// insured, times, two label dimensions, an aggregate part by label,
+/// samplers, an input hash and a random number seed above 2^53. Built from
+/// literals, so neither this build's sampler table nor its crate version
+/// enters it.
+fn event_set_v1() -> EventSet {
+    let attritional = PredictiveDistribution::from_draws(
+        vec!["peril".into()],
+        vec![vec!["flood".into()], vec!["wind".into()]],
+        vec![10.0, 0.5, 40.0, 0.0, 30.0, 2.25],
+        Provenance::new("attritional"),
+    )
+    .unwrap();
+    EventSet::from_years(
+        vec![vec![1.5, 1e-310], vec![], vec![7.0, 2.0, f64::MAX / 4.0]],
+        18_446_744_073_709_551_557,
+    )
+    .unwrap()
+    .with_sums_insured(vec![2.0, 1.0, 10.0, 3.0, f64::MAX])
+    .unwrap()
+    .with_times(vec![0.1, 0.9, 0.0, 0.5, 1.0])
+    .unwrap()
+    .with_labels(vec![
+        (
+            "peril".into(),
+            ["wind", "flood", "wind", "wind", "flood"].map(String::from).to_vec(),
+        ),
+        (
+            "region".into(),
+            ["north", "south", "north", "south", "north"].map(String::from).to_vec(),
+        ),
+    ])
+    .unwrap()
+    .with_aggregate_part(&attritional)
+    .unwrap()
+    .with_samplers(Some(vec![(
+        "gamma".into(),
+        "marsaglia-tsang/2026-10".into(),
+    )]))
+    .with_input_hash(Some("blake3:ab".into()))
+}
+
 /// Copulas of `risk_rs.copula` version 1: a Gaussian and a Student t copula
 /// (each saved by its Cholesky factor) and a nested Archimedean copula.
 fn copulas() -> Vec<(&'static str, AnyCopula)> {
@@ -633,6 +675,23 @@ fn the_frozen_provenance_loads_as_it_was_written() {
     same_document(file, &text, &p.to_json());
 }
 
+/// The frozen version 1 event set reads back as the set it was written
+/// from, and today's writer and reader keep it equal. The writer may stamp
+/// a newer version, so the document itself is not compared.
+#[test]
+fn the_frozen_event_set_v1_loads_as_it_was_written() {
+    let file = "event_set_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let e = EventSet::from_json(&text).unwrap_or_else(|err| panic!("{file}: {err}"));
+    assert_eq!(e, event_set_v1(), "{file}: not the event set it was written from");
+    assert_eq!(
+        EventSet::from_json(&e.to_json()).unwrap(),
+        e,
+        "{file}: today's writer and reader do not keep it"
+    );
+}
+
 #[test]
 fn every_frozen_model_loads_and_predicts_as_a_refit() {
     let (d, _) = data();
@@ -761,6 +820,7 @@ fn write_missing_artifacts() {
         write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
     write("provenance_v1.json".into(), provenance().to_json(), 1);
+    write("event_set_v1.json".into(), event_set_v1().to_json(), 1);
     for fit in fits() {
         write(
             format!("{}_v{}.json", fit.name, fit.version),
