@@ -10,4 +10,4 @@
   `risk_rs.bayes_glmm_fit` (its sampler and both sets of draws),
   `risk_rs.cann_fit`, `risk_rs.attention_cann_fit` and
   `risk_rs.tabular_net_fit`. Version 1 documents still read; a build older
-  than this one refuses a version 2 document (#1322).
+  than this one refuses a version 2 document (#1322, #1404).
