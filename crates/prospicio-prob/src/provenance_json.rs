@@ -182,7 +182,7 @@ mod tests {
                 m.insert("parameters".into(), serde_json::json!([["n_sims", 10000]]));
             }),
             edit(&|m| {
-                m.insert("seed".into(), serde_json::json!(42));
+                m.insert("seed".into(), serde_json::json!(-42));
             }),
             edit(&|m| {
                 m.insert("seed".into(), "18446744073709551616".into());
