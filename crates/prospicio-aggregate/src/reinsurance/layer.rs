@@ -651,7 +651,11 @@ impl Layer {
     /// [`Tower::apply_term`] and [`Tower::apply_timeline`]; the grid and
     /// annual paths, which have no events, refuse it. A scope over every
     /// value equals no scope, and the scoped layer on the whole set equals
-    /// the unscoped one on [`EventSet::filter`]'s set.
+    /// the unscoped one on [`EventSet::filter`]'s set. With occurrence ids
+    /// (#1383) it reads its labels' part of each occurrence; the equality
+    /// with `filter` then holds when an occurrence's losses are adjacent
+    /// and at one time, since the scoped layer dates and orders an
+    /// occurrence by its first loss of any label.
     ///
     /// ```
     /// use prospicio_aggregate::{EventSet, Layer, Tower};

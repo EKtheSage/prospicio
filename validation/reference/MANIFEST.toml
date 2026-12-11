@@ -148,6 +148,11 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "ac37ede6d27b95c5dc80ebcc27cf907551ecabf7c4c88ad20f407297f3a11c61"
 
 [[file]]
+path = "artifacts/event_set_v3.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "b04c1c45ec56e71368c8fbc021a3d517d2da3ce49b7260f76d623636a1c32ea2"
+
+[[file]]
 path = "artifacts/gam_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "5082533f6828f0e6eb06da7beaeabf9485b3d9bf8e69921cb5ab1cababafcdb9"
@@ -266,6 +271,11 @@ sha256 = "9c229a449380bec1785bb0ba513f61edd07fe2a3f38a3a2c137d126ffabe8131"
 path = "artifacts/year_loss_table_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "1c1b0fb7403baef7e0acdfd0eb5a7e9609d5beeeb65dcbdac35761d56f89dd73"
+
+[[file]]
+path = "artifacts/year_loss_table_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "21703c184e7b6b1ddf18f4eec37d8b2877fb7f14eb5dc9fc3c76b48cd53370d4"
 
 [[file]]
 path = "bayes_glm_grid.csv"

@@ -204,7 +204,10 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   a missing value); `grouped` drops them, as it drops sums insured, since
   an occurrence may span labels, and `grouped_with` and `grouped_by` keep
   them (`cat-inputs.md` decision 14, #594); a term's years (`apply_term`)
-  ignore them.
+  ignore them. Losses of several labels can be one occurrence by
+  occurrence id ("One occurrence across classes (#1383)"): a layer on the
+  loss basis reads the occurrence's total and splits its cession back by
+  label pro rata.
 - **A reorder hands back its permutation** (#483, first part). A class's
   annual total reordered with others by `reorder_groups` or
   `reorder_groups_by_copula` must keep its events; the `_indexed` variants
@@ -1825,7 +1828,10 @@ Decisions:
   reinstatements pro rata as to time, an nth-event or top-and-drop cover
   or a scope, each of which reads whole events.
 - (d) *Times pass to the net events*; labels and sums insured do not, as
-  the input carries none.
+  the input carries none. `per_risk_inuring_events` (#1383) takes the
+  risks as an event set grouped into events by occurrence id, and its net
+  keeps each risk's labels, sums insured, times and id, so the cat tower
+  reads each event net across classes ("One occurrence across classes").
 
 ### Importance sampling of the tail (#566)
 
@@ -2055,6 +2061,136 @@ deal commission is stamped 14 and round trips, with a carry too; a deal
 with a sliding scale stays at version 4; both keys, a rate outside [0,
 1], `"inf"` and text are refused, and `null` reads as absent. Frozen file
 `tower_v14_flat_commission.json`.
+
+### One occurrence across classes (#1383)
+
+Status: done (#1406). Decisions (a) to (k) were the Aggregate lane's
+proposals; the user accepted the recommended answer to each of the
+eleven questions below on 2026-12-11.
+
+A cat event that hits several classes of one deal (marine cargo and
+property in one storm) is one occurrence to a per-occurrence layer, and
+its recovery must still split by class. `EventSet::with_occurrence_ids`
+takes one id per loss (`None` for a loss that is its own occurrence):
+losses of one simulated year with the same id are one occurrence. The ids
+are stored with, for each loss, its occurrence's index within its year
+(by first appearance) and each year's number of occurrences, computed once
+when the ids are set, so a tower run sorts nothing.
+
+Decisions:
+
+- (a) *Every layer on the loss basis reads occurrence totals*: excess of
+  loss, stop loss, quota share, franchise,
+  disappearing deductible, nth-event, top-and-drop and scoped layers. A
+  surplus (`Basis::Surplus`) reads each risk, ids or not. The tower
+  collapses each year's losses as the layer sees them (after its scope)
+  into occurrence totals, added in the losses' order, an occurrence dated
+  and given the limit factor of its first loss; runs the layer's existing
+  terms on them; and splits each occurrence's cession back to its losses
+  pro rata to their parts (a one-loss occurrence copies its value). An
+  inuring stage collapses again from the losses net of the stage before.
+  A one-stage tower on an unlabelled set then gives each layer's ceded
+  loss, reinstatement premium and key equal by their bits to the same
+  tower on the set with each occurrence rolled up into one loss; labelled
+  and inuring results agree to rounding. Annual components (reinstatement
+  premiums, commissions) stay unlabelled, as before.
+- (b) *A year with no shared id runs the old path*, untouched: one class
+  with unique ids, or ids all `None`, gives today's results bit for bit,
+  and a result records `occurrence_ids` in its provenance only when the
+  set carries ids.
+- (c) *A top-and-drop cover on a surplus is refused* when the events share
+  ids, since the surplus's limit is used up risk by risk and the cover's
+  occurrence by occurrence; checked before the years run in `apply`,
+  `apply_term`, `apply_timeline` and `ceded_events`.
+- (d) *Interlocking keys an underwriting year's share by occurrence*:
+  every loss of an occurrence in a contract year takes the occurrence's
+  part in that year over its total, so an occurrence across classes and
+  years uses at most one limit, as a single loss does.
+- (e) *Transforms*: `permute`, `slice`, `term_years`, `correlated_years`,
+  `filter`, timeline rebuilds and `ceded_events` keep each loss's id;
+  `merge` keeps them when either set has them, and equal ids of the two
+  sets in one year are one occurrence (the use: two classes' tables keyed
+  by one vendor catalogue; two unrelated id spaces must be re-keyed
+  first); `contract_years` renumbers each contract year's
+  occurrences by (simulated year, id), since two simulated years' ids may
+  repeat; the hours clause (`grouped*`) drops them,
+  its windows being the occurrences. `maxima`, `Layer::trial_statistics`,
+  the frontier's per-occurrence path and `CatBond::apply_events` read
+  occurrence totals; `counts` stays losses and
+  `occurrence_counts` counts occurrences.
+- (f) *Scope*: a layer scoped to labels reads its labels' part of each
+  occurrence. It equals the same layer unscoped on `filter(...)` when each
+  occurrence's losses are adjacent and at one time; otherwise the scoped
+  layer orders and dates an occurrence by its first loss of any label.
+- (g) *Ids are whole numbers below 2^53*, exact in R,
+  JavaScript and JSON numbers; a binding reads a file's column as given,
+  never renumbered, so that two files keyed by one catalogue agree, and
+  refuses a fractional value naming the row.
+- (h) *Documents*: the event set document is version 3 and the year loss
+  table document version 2 with ids, `"occurrence_ids"` a number or
+  `null` per loss; without ids both are written as before (versions 2 and
+  1, the same bytes), and a version 2 (event set) or 1 (table) document
+  holding the key is refused. The event loss table documents do not move:
+  a table holds no simulated years, and the unit
+  tables hold their event ids already.
+- (i) *Year loss tables*: `YearLossTable::with_occurrence_ids` is opt-in,
+  so `cat-inputs.md` decision 10 (rows that share a slot stay separate
+  losses) holds by default; the slots can serve as ids. `events` carries
+  the ids in the sorted row order, tiled or resampled (ids are local to a
+  year, so a year drawn twice is fine).
+- (j) *Unit event loss tables*: `UnitEventLossTables::simulate` draws what
+  `rolled()?.simulate` draws and splits each draw among its event's units
+  pro rata to their means, labelled `unit`, one id a draw: a unit's part
+  follows the rolled event's distribution, not
+  its own table's (`cat-inputs.md` #777 decision (d)).
+- (k) *Per-risk layers with an event limit* stay a function before the
+  tower (#585 decision (a)):
+  `per_risk::per_risk_inuring_events(layer, event_limit, events)` takes an
+  event set of risk losses grouped into events by id, caps each event's
+  recoveries, splits its cession back to the risks pro rata to their
+  recoveries, and returns the net with labels and ids for the cat stage.
+
+Bindings: Python `EventSet.with_occurrence_ids` and its accessors,
+`occurrence_ids=` on `from_long`, `from_ylt` and `ylt_to_json`,
+`read_ylt(occurrence=)`, `UnitEventLossTables.simulate` and
+`reinsurance.per_risk_inuring_events`; R `with_occurrence_ids()`,
+`occurrence_ids()`, `occurrence_counts()`, `occurrence_losses()`, the same
+arguments, `simulate_elt()` on unit tables and
+`per_risk_inuring_events()`. Excel reads an optional `occurrence_ids`
+column in `PRO.CAP.YLT.STATS`, `PRO.CAP.YLT.OEP` and
+`PRO.CAP.TOWER.APPLY`, its occurrence statistics then on occurrence
+totals (`xll.md` decision 70); JavaScript binds
+`EventSet.withOccurrenceIds`, `hasOccurrenceIds`, `occurrenceIds` and
+`occurrenceCounts` (`wasm.md` decision 16).
+
+The questions, each decided by the user on 2026-12-11 for the first
+answer (the one built):
+
+1. Which layers read occurrence totals: every loss-basis layer (built), or
+   only those with per-occurrence terms.
+2. Event limits on per-risk layers: a function before the tower (built),
+   or a per-risk term inside the tower (a new tower document version).
+3. The unit split of a simulated event: pro rata to the units' means
+   (built), or a copula split, or no `UnitEventLossTables::simulate`.
+4. Ids as numbers below 2^53 (built) or as strings.
+5. `merge` joins equal ids (built).
+6. `contract_years` renumbers (built), or keeps ids and refuses a clash.
+7. An occurrence's time is its first loss's (built), or unequal times are
+   refused.
+8. Annual components stay unlabelled (built), or split pro rata by class.
+9. `maxima` reads occurrence totals with ids (built).
+10. No new version for the event loss table documents (built).
+11. Provenance records `occurrence_ids` only with ids (built).
+
+Tested in `validation/tests/aggregate_occurrence_ids.rs` (the two-class
+storm against the rolled-up set and the split by class by hand, totals by
+class over 3,000 years with an inuring quota share, the bit-for-bit cases,
+scope, top-and-drop and nth-event, the surplus refusal, interlocking, the
+transforms, year loss tables, the documents, unit tables, the per-risk
+function, trial statistics, the cat bond and the frontier), frozen
+`event_set_v3.json` and `year_loss_table_v2.json` in `artifacts.rs`, and
+`python/tests/test_aggregate_occurrence_ids.py` and
+`R/prospicio/tests/test-aggregate-occurrence-ids.R`.
 
 ## Validation
 

@@ -19,7 +19,8 @@ ylt_to_json(
   labels = NULL,
   n_years = NULL,
   source_hash = NULL,
-  losses_negative = FALSE
+  losses_negative = FALSE,
+  occurrence_ids = NULL
 )
 
 ylt_from_json(text)
@@ -30,16 +31,17 @@ ylt_from_json(text)
 
 \item{text}{A document written by \code{elt_to_json()} or \code{ylt_to_json()}.}
 
-\item{years, losses, slots, times, labels, n_years, source_hash, losses_negative}{As for \code{\link[=event_set_from_ylt]{event_set_from_ylt()}}; a table stored with negative losses is
-saved with their sign flipped.}
+\item{years, losses, slots, times, labels, n_years, source_hash, losses_negative, occurrence_ids}{As for \code{\link[=event_set_from_ylt]{event_set_from_ylt()}}; a table stored with negative losses is
+saved with their sign flipped, and one with occurrence ids is a
+version 2 document (#1383).}
 }
 \value{
 \code{elt_to_json()} and \code{ylt_to_json()}: a single string.
 \code{elt_from_json()}: an \code{event_loss_table}, or for a document of several
 units the list \code{\link[=unit_event_loss_tables]{unit_event_loss_tables()}} returns. \code{ylt_from_json()}: a
 list with \code{years}, \code{losses}, \code{slots}, \code{times}, \code{labels} (a named list of
-the values of each dimension, in the saved order), \code{n_years} and
-\code{source_hash}.
+the values of each dimension, in the saved order), \code{n_years},
+\code{source_hash} and \code{occurrence_ids}.
 }
 \description{
 \code{elt_to_json()} writes an \code{\link[=event_loss_table]{event_loss_table()}} as a versioned JSON

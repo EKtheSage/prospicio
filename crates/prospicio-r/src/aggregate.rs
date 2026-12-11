@@ -548,7 +548,8 @@ impl EventSet {
 
     /// Years in long form: `years` from 1 to `n_years`, one per loss;
     /// labels `label_values[[d]]` in dimension `label_dims[d]`, one per row
-    /// (none when `label_dims` is empty).
+    /// (none when `label_dims` is empty); `occurrence_ids` NULL or one per
+    /// row, NA for a row that is its own occurrence.
     fn from_long(
         years: &[f64],
         losses: &[f64],
@@ -556,6 +557,7 @@ impl EventSet {
         seed: f64,
         label_dims: Vec<String>,
         label_values: List,
+        occurrence_ids: Robj,
     ) -> Result<Self> {
         let years = years
             .iter()
@@ -568,7 +570,15 @@ impl EventSet {
             })
             .collect::<Result<Vec<_>>>()?;
         let (n_years, seed) = (whole(n_years, "n_years")? as usize, whole(seed, "seed")?);
-        let inner = if label_dims.is_empty() {
+        let ids = occurrence_ids_from(&occurrence_ids)?;
+        let inner = if ids.is_some() {
+            let labels = if label_dims.is_empty() {
+                Vec::new()
+            } else {
+                labels_from(label_dims, label_values)?
+            };
+            EventSetInner::from_long_with(&years, losses, n_years, seed, labels, ids)
+        } else if label_dims.is_empty() {
             EventSetInner::from_long(&years, losses, n_years, seed)
         } else {
             let labels = labels_from(label_dims, label_values)?;
@@ -602,6 +612,7 @@ impl EventSet {
         expected_values: List,
         source_hash: Robj,
         losses_negative: bool,
+        occurrence_ids: Robj,
     ) -> Result<Self> {
         use prospicio_aggregate::ylt::Expansion;
         let seed = whole(seed, "seed")?;
@@ -626,6 +637,7 @@ impl EventSet {
             n_years,
             source_hash,
             losses_negative,
+            occurrence_ids,
         )?;
         if has_slots {
             let by: Vec<String> = if unique_by.is_null() {
@@ -973,6 +985,48 @@ impl EventSet {
 
     fn counts(&self) -> Vec<f64> {
         self.inner.counts().into_iter().map(|c| c as f64).collect()
+    }
+
+    /// The same events with occurrence ids (#1383), one per loss, `NA` for
+    /// a loss that is its own occurrence.
+    fn with_occurrence_ids(&self, ids: Robj) -> Result<Self> {
+        let ids = occurrence_ids_from(&ids)?
+            .ok_or_else(|| Error::Other("give one occurrence id per loss".into()))?;
+        Ok(Self {
+            inner: self.inner.clone().with_occurrence_ids(ids).map_err(to_r)?,
+        })
+    }
+
+    fn without_occurrence_ids(&self) -> Self {
+        Self {
+            inner: self.inner.clone().without_occurrence_ids(),
+        }
+    }
+
+    fn has_occurrence_ids(&self) -> bool {
+        self.inner.has_occurrence_ids()
+    }
+
+    /// Year `sim`'s occurrence ids (1-based `sim`), `NULL` without ids.
+    fn occurrence_ids(&self, sim: f64) -> Result<Robj> {
+        let sim = year_index(&self.inner, sim)?;
+        Ok(occurrence_ids_robj(
+            self.inner.occurrence_ids(sim).as_deref(),
+        ))
+    }
+
+    fn occurrence_counts(&self) -> Vec<f64> {
+        self.inner
+            .occurrence_counts()
+            .into_iter()
+            .map(|c| c as f64)
+            .collect()
+    }
+
+    /// Year `sim`'s occurrence totals (1-based `sim`).
+    fn occurrence_losses(&self, sim: f64) -> Result<Vec<f64>> {
+        let sim = year_index(&self.inner, sim)?;
+        Ok(self.inner.occurrence_losses(sim).into_owned())
     }
 
     fn totals(&self) -> Result<PredictiveDistribution> {
@@ -1455,6 +1509,60 @@ fn aggregate_elt_units(
     ))
 }
 
+/// A 1-based year of `events` as an index, or an error out of range.
+fn year_index(events: &EventSetInner, sim: f64) -> Result<usize> {
+    let sim = whole(sim, "sim")? as usize;
+    if sim == 0 || sim > events.n_sims() {
+        return Err(Error::Other(format!(
+            "year {sim} out of range for {} simulated years",
+            events.n_sims()
+        )));
+    }
+    Ok(sim - 1)
+}
+
+/// Occurrence ids from R (#1383): `NULL` for none, otherwise a double
+/// vector, `NA` for a loss that is an occurrence of its own and whole
+/// numbers for the rest (the core refuses one at or above 2^53).
+fn occurrence_ids_from(ids: &Robj) -> Result<Option<Vec<Option<u64>>>> {
+    if ids.is_null() {
+        return Ok(None);
+    }
+    let values = ids
+        .as_real_vector()
+        .ok_or_else(|| Error::Other("occurrence ids must be numeric or NULL".into()))?;
+    values
+        .iter()
+        .enumerate()
+        .map(|(k, &x)| {
+            if x.is_nan() {
+                Ok(None)
+            } else if x.is_finite() && x >= 0.0 && x.fract() == 0.0 {
+                Ok(Some(x as u64))
+            } else {
+                Err(Error::Other(format!(
+                    "occurrence id {} is {x}, not a non-negative whole number or NA",
+                    k + 1
+                )))
+            }
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
+}
+
+/// Occurrence ids for R: `NULL` for none, otherwise doubles with `NA` for
+/// a loss that is its own occurrence (every id is below 2^53, so exact).
+fn occurrence_ids_robj(ids: Option<&[Option<u64>]>) -> Robj {
+    match ids {
+        None => NULL.into(),
+        Some(ids) => Doubles::from_values(
+            ids.iter()
+                .map(|id| id.map_or(Rfloat::na(), |i| Rfloat::from(i as f64))),
+        )
+        .into(),
+    }
+}
+
 /// A year loss table from R's columns, as `EventSet$from_ylt` and
 /// `aggregate_ylt_to_json` take them.
 #[allow(clippy::too_many_arguments)]
@@ -1468,6 +1576,7 @@ fn ylt_table(
     n_years: Nullable<f64>,
     source_hash: Robj,
     losses_negative: bool,
+    occurrence_ids: Robj,
 ) -> Result<prospicio_aggregate::ylt::YearLossTable> {
     use prospicio_aggregate::ylt::YearLossTable;
     let years = years
@@ -1513,6 +1622,9 @@ fn ylt_table(
             .ok_or_else(|| Error::Other("source_hash must be a string or NULL".into()))?;
         ylt = ylt.with_source_hash(h);
     }
+    if let Some(ids) = occurrence_ids_from(&occurrence_ids)? {
+        ylt = ylt.with_occurrence_ids(ids).map_err(to_r)?;
+    }
     Ok(ylt)
 }
 
@@ -1530,6 +1642,7 @@ fn aggregate_ylt_to_json(
     n_years: Nullable<f64>,
     source_hash: Robj,
     losses_negative: bool,
+    occurrence_ids: Robj,
 ) -> Result<String> {
     Ok(ylt_table(
         years,
@@ -1541,13 +1654,15 @@ fn aggregate_ylt_to_json(
         n_years,
         source_hash,
         losses_negative,
+        occurrence_ids,
     )?
     .to_json())
 }
 
 /// A year loss table document's columns: `years`, `losses`, `slots` and
 /// `times` (NULL when not set), `label_dims` and `label_values` (the values
-/// of each dimension), `n_years`, and `source_hash` (NULL when not set).
+/// of each dimension), `n_years`, `source_hash` and `occurrence_ids` (NULL
+/// when not set).
 #[extendr]
 fn aggregate_ylt_from_json(text: &str) -> Result<List> {
     let ylt = prospicio_aggregate::ylt::YearLossTable::from_json(text).map_err(to_r)?;
@@ -1592,7 +1707,8 @@ fn aggregate_ylt_from_json(text: &str) -> Result<List> {
         label_dims = dims,
         label_values = values,
         n_years = ylt.n_years() as f64,
-        source_hash = hash
+        source_hash = hash,
+        occurrence_ids = occurrence_ids_robj(ylt.occurrence_ids())
     ))
 }
 
@@ -1741,6 +1857,46 @@ fn aggregate_elt_simulate(
     seed: f64,
 ) -> Result<List> {
     let t = elt(rate, mean, sd_independent, sd_correlated, exposure)?;
+    let (inner, ids) = t
+        .simulate(whole(n_years, "n_years")? as usize, whole(seed, "seed")?)
+        .map_err(to_r)?;
+    let ids = List::from_values(
+        ids.into_iter()
+            .map(|y| y.into_iter().map(|k| k as i32 + 1).collect::<Vec<i32>>()),
+    );
+    Ok(list!(events = EventSet { inner }, ids = ids))
+}
+
+/// Simulated years from event loss tables of several units (#1383): the
+/// rolled table's draws split by unit pro rata to their means, labelled
+/// `unit`, the units of one draw sharing an occurrence id; `list(events,
+/// ids)` with `ids` a list per year of each draw's event, from 1, in the
+/// order of the tables' events.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn aggregate_unit_elt_simulate(
+    event: Vec<String>,
+    unit: Vec<String>,
+    rate: &[f64],
+    mean: &[f64],
+    sd_independent: &[f64],
+    sd_correlated: &[f64],
+    exposure: &[f64],
+    n_years: f64,
+    seed: f64,
+) -> Result<List> {
+    let ev: Vec<&str> = event.iter().map(String::as_str).collect();
+    let un: Vec<&str> = unit.iter().map(String::as_str).collect();
+    let t = prospicio_aggregate::UnitEventLossTables::new(
+        &ev,
+        &un,
+        rate,
+        mean,
+        sd_independent,
+        sd_correlated,
+        exposure,
+    )
+    .map_err(to_r)?;
     let (inner, ids) = t
         .simulate(whole(n_years, "n_years")? as usize, whole(seed, "seed")?)
         .map_err(to_r)?;
@@ -2039,6 +2195,7 @@ extendr_module! {
     fn aggregate_elt_severity_moments;
     fn aggregate_elt_grid;
     fn aggregate_elt_simulate;
+    fn aggregate_unit_elt_simulate;
 }
 
 /// Labels from dimension names and a list of character vectors.
