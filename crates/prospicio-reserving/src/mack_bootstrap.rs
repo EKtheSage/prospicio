@@ -1237,9 +1237,7 @@ impl MackBootstrap {
         let exclusions =
             Exclusions::of(&self.development).for_method(&method.chain_ladder().development)?;
         let mut boot = self.clone();
-        boot.development.n_periods = exclusions.n_periods;
-        boot.development.drop_high = exclusions.drop_high;
-        boot.development.drop_low = exclusions.drop_low;
+        exclusions.apply(&mut boot.development);
         boot.development.pattern = self
             .one_year_pattern
             .resolve(self.development.pattern.as_ref(), method.pattern())?;

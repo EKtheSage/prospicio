@@ -51,7 +51,7 @@ use crate::bootstrap_cells::{CellLayout, cells_provenance, segment_cells, segmen
 use crate::chain_ladder::{ChainLadder, ChainLadderFit};
 use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::dependence::{Resample, SegmentDependence, synchronize};
-use crate::development::Development;
+use crate::development::{Development, LinkExclusion};
 use crate::error::{Error, Result};
 use crate::one_year_bootstrap::Failures;
 use crate::pattern::{Blend, OneYearPattern, SelectedPattern};
@@ -233,6 +233,15 @@ pub struct OdpBootstrap {
     /// Leave out the `drop_low` lowest link ratios; see
     /// [`drop_high`](Self::drop_high).
     pub drop_low: usize,
+    /// Link ratios left out by name, as
+    /// [`Development::exclude`](crate::Development::exclude) leaves them
+    /// out: before `n_periods` and the drops, which rank the rest. They
+    /// change the fit as [`drop_high`](Self::drop_high) says, and the
+    /// simulations keep the same link ratios. In the one-year view, as the
+    /// other exclusions, the bootstrap takes the method's list when it sets
+    /// none of its own, and must set the method's (in any order) when it
+    /// does. Empty, the default, leaves out nothing.
+    pub exclude: Vec<LinkExclusion>,
     /// The percentile levels, each in `[0, 1]`, at which the lifetime fits
     /// summarise each projected cell's simulated cumulative value into the
     /// fit's `cell_summary` (or `cell_summaries` over segments), with its
@@ -262,6 +271,7 @@ impl Default for OdpBootstrap {
             n_periods: None,
             drop_high: 0,
             drop_low: 0,
+            exclude: Vec::new(),
             cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
@@ -662,8 +672,13 @@ impl OdpBootstrap {
         let segment = triangle.segment(column)?;
         let ages = &segment.ages;
         let exclusions = self.exclusions();
-        let (fit, pool) =
-            prepare_selected(&segment, ages, self.tail, self.pattern.as_ref(), exclusions)?;
+        let (fit, pool) = prepare_selected(
+            &segment,
+            ages,
+            self.tail,
+            self.pattern.as_ref(),
+            &exclusions,
+        )?;
         let kept = exclusions.kept(&segment)?;
         let tail = self.tail_draw(&fit.chain_ladder)?;
         let blend = Blend::of(&fit.chain_ladder.development);
@@ -802,7 +817,7 @@ impl OdpBootstrap {
         let mut prepared = fit_each(triangle, column, |s| {
             let exclusions = self.exclusions();
             let (fit, pool) =
-                prepare_selected(s, &s.ages, self.tail, self.pattern.as_ref(), exclusions)?;
+                prepare_selected(s, &s.ages, self.tail, self.pattern.as_ref(), &exclusions)?;
             let kept = exclusions.kept(s)?;
             let tail = self.tail_draw(&fit.chain_ladder)?;
             let blend = Blend::of(&fit.chain_ladder.development);
@@ -960,6 +975,7 @@ impl OdpBootstrap {
             n_periods: self.n_periods,
             drop_high: self.drop_high,
             drop_low: self.drop_low,
+            exclude: normalised(&self.exclude),
         }
     }
 
@@ -974,9 +990,14 @@ impl OdpBootstrap {
             0 => provenance,
             n => provenance.param("drop_high", n),
         };
-        match self.drop_low {
+        let provenance = match self.drop_low {
             0 => provenance,
             n => provenance.param("drop_low", n),
+        };
+        if self.exclude.is_empty() {
+            provenance
+        } else {
+            provenance.param("exclude", format!("{:?}", normalised(&self.exclude)))
         }
     }
 
@@ -1006,14 +1027,24 @@ impl OdpBootstrap {
     }
 }
 
+/// `exclude` sorted and without repeats, so that two lists that leave out
+/// the same link ratios compare equal whatever their order.
+pub(crate) fn normalised(exclude: &[LinkExclusion]) -> Vec<LinkExclusion> {
+    let mut out = exclude.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The link ratio exclusions of a bootstrap: [`Development`]'s
-/// `n_periods`, `drop_high` and `drop_low` for the volume-weighted chain
-/// ladder it is centred on.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// `n_periods`, `drop_high`, `drop_low` and `exclude` (sorted, without
+/// repeats) for the volume-weighted chain ladder it is centred on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Exclusions {
     pub(crate) n_periods: Option<usize>,
     pub(crate) drop_high: usize,
     pub(crate) drop_low: usize,
+    pub(crate) exclude: Vec<LinkExclusion>,
 }
 
 impl Exclusions {
@@ -1023,12 +1054,21 @@ impl Exclusions {
             n_periods: development.n_periods,
             drop_high: development.drop_high,
             drop_low: development.drop_low,
+            exclude: normalised(&development.exclude),
         }
     }
 
     /// Whether none is set.
-    pub(crate) fn is_none(self) -> bool {
-        self == Self::default()
+    pub(crate) fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Sets these exclusions on `development`.
+    pub(crate) fn apply(&self, development: &mut Development) {
+        development.n_periods = self.n_periods;
+        development.drop_high = self.drop_high;
+        development.drop_low = self.drop_low;
+        development.exclude.clone_from(&self.exclude);
     }
 
     /// The exclusions a bootstrap simulates the one-year view of a method
@@ -1036,38 +1076,43 @@ impl Exclusions {
     /// must set the method's, since the re-reserving that closes
     /// each simulation would otherwise move the mean of the claims
     /// development result for a reason the user did not choose.
-    pub(crate) fn for_method(self, method: &Development) -> Result<Self> {
+    pub(crate) fn for_method(&self, method: &Development) -> Result<Self> {
         let theirs = Self::of(method);
-        if self.is_none() || self == theirs {
+        if self.is_none() || *self == theirs {
             return Ok(theirs);
         }
-        let write = |e: Self| {
-            format!(
+        let write = |e: &Self| {
+            let mut text = format!(
                 "n_periods = {:?}, drop_high = {}, drop_low = {}",
                 e.n_periods, e.drop_high, e.drop_low
-            )
+            );
+            if !e.exclude.is_empty() {
+                text.push_str(&format!(", exclude = {:?}", e.exclude));
+            }
+            text
         };
         Err(Error::ExclusionsMismatch {
             bootstrap: write(self),
-            method: write(theirs),
+            method: write(&theirs),
         })
     }
 
     /// The volume-weighted [`Development`] with these exclusions and
     /// `pattern`.
-    fn development(self, pattern: Option<&SelectedPattern>) -> Development {
+    fn development(&self, pattern: Option<&SelectedPattern>) -> Development {
         Development {
             pattern: pattern.cloned(),
             n_periods: self.n_periods,
             drop_high: self.drop_high,
             drop_low: self.drop_low,
+            exclude: self.exclude.clone(),
             ..Default::default()
         }
     }
 
     /// The link ratios the chain ladder keeps, indexed by `origin * (n_dev
     /// - 1) + link` ([`Development::kept_mask`]).
-    pub(crate) fn kept(self, segment: &Segment) -> Result<Vec<bool>> {
+    pub(crate) fn kept(&self, segment: &Segment) -> Result<Vec<bool>> {
         self.development(None).kept_mask(segment)
     }
 }
@@ -1254,7 +1299,7 @@ pub(crate) fn prepare(
     ages: &[Lag],
     tail: Tail,
 ) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
-    prepare_selected(segment, ages, tail, None, Exclusions::default())
+    prepare_selected(segment, ages, tail, None, &Exclusions::default())
 }
 
 /// [`prepare`] with a selected pattern, which the chain ladder projects
@@ -1268,7 +1313,7 @@ pub(crate) fn prepare_selected(
     ages: &[Lag],
     tail: Tail,
     pattern: Option<&SelectedPattern>,
-    exclusions: Exclusions,
+    exclusions: &Exclusions,
 ) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
     let (no, nd) = (segment.n_origins, segment.n_dev);
     if segment.is_latest_diagonal_only() {
@@ -2016,9 +2061,10 @@ mod tests {
             n_periods: Some(3),
             drop_high: 1,
             drop_low: 0,
+            exclude: Vec::new(),
         };
         let (fit, pool) =
-            prepare_selected(&segment, &segment.ages, Tail::default(), None, exclusions).unwrap();
+            prepare_selected(&segment, &segment.ages, Tail::default(), None, &exclusions).unwrap();
         let kept = exclusions.kept(&segment).unwrap();
         let sim = Simulation {
             segment: &segment,
