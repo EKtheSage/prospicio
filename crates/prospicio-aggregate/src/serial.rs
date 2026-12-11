@@ -116,7 +116,8 @@
 //! other than the Gaussian, with or without a set-off, at panel version 3
 //! and tower version 13. An older reader so refuses the document rather
 //! than drop the set-off or the factor; without either they stay at 1 and
-//! 11. This build reads a `"factor"` at any version it reads. Loading
+//! 11. A tower whose own terms need version 14 is stamped 14 with any
+//! panel. This build reads a `"factor"` at any version it reads. Loading
 //! rebuilds the panel through [`Panel::new`], [`Panel::line`],
 //! [`Panel::driver`], the [`Setoff`] builders and [`Panel::factor`], so a
 //! panel those refuse is refused, and a loaded panel equals the saved one
@@ -240,7 +241,8 @@ impl Tower {
     /// `{panel: null}`) reads the same, as `null` reads as absent for the
     /// panel's own optional keys. The nested panel has no `format` or
     /// `format_version` of its own: the tower's version 11 (12 with a
-    /// set-off, 13 with a factor other than the Gaussian) covers it, and such
+    /// set-off, 13 with a factor other than the Gaussian, or 14 when the
+    /// tower's own terms need it) covers it, and such
     /// keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
     /// `format_version` newer than 14), on a `"panel"` that is neither an
@@ -441,7 +443,9 @@ impl Panel {
 
 /// The oldest panel format version that reads a panel: 3 with a factor
 /// other than the Gaussian, 2 with a set-off, else 1. A tower's document
-/// carrying the panel is at 10 more (13, 12 or 11). A reader older than the
+/// carrying the panel is at 10 more (13, 12 or 11), or at 14 when the
+/// tower's own terms need it ([`Tower::to_json_with_panel`]). A reader
+/// older than the
 /// version would drop the factor or the set-off, so it refuses the
 /// document instead: version 2's reader refuses any `"factor"`, and version
 /// 1's would read the panel as Gaussian without a set-off.
