@@ -183,7 +183,7 @@ origin in a reserve distribution and an origin in a triangle compare equal.
 | `seed`, `stream_scheme` | `42`, `"chacha20/sim-index/v1"` |
 | `samplers` | `[("gamma", "marsaglia-tsang/2026-10")]`, or none when not recorded |
 | `versions` | crate version of `prospicio-prob` and the model's crate |
-| `input_hash` | hash of the canonical input bytes (Arrow IPC of the triangle) |
+| `input_hash` | `"blake3:<64 hex>"`: BLAKE3 over the input's fields, each tagged and length-prefixed (`InputHasher`, above) |
 | `build` | `"git:"` and the commit a Python or R library was built from, or none |
 
 `stream_scheme` names the rule in `rng.md` that maps simulations to
