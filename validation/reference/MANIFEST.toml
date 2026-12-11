@@ -23,9 +23,39 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "9ccfab0c32237811b0c49567cf60ca8b75a240aee6b88fcb8cac0ae0a1112ae5"
 
 [[file]]
+path = "artifacts/attention_cann_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "1806fbb374a81c3aa81baa7be8873792cb3a8030f3c785efa6d3748d9067041f"
+
+[[file]]
+path = "artifacts/bayes_glm_fit_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "6e147856c0007da6175d233ebdd9dc4997ce3809e67fca5e68cdd16c34028138"
+
+[[file]]
+path = "artifacts/bayes_glm_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "2731ad763d905b3e50154b1e32b74b91b6bc99eef79616e830fc6a5e9274bd53"
+
+[[file]]
+path = "artifacts/bayes_glmm_fit_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "588d6c21c5856037536b4389db3d150a15511c00f30ced02468c483a6d1ec01e"
+
+[[file]]
+path = "artifacts/bayes_glmm_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "fae27038334935ad2abbf68f6e73ff2606a9d7187c31ad8a9c6919bbd0c09957"
+
+[[file]]
 path = "artifacts/cann_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "072a48a948929f67730646f918f5bac83ad17248e4ef7b1718b6fb37c673a296"
+
+[[file]]
+path = "artifacts/cann_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "c21356542bcfe9f633237f7737c217e5faf156d98e883f4c825704140969ce2b"
 
 [[file]]
 path = "artifacts/cashflow_terms_v1.json"
@@ -148,6 +178,16 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "837db0ec691e9a9a789151a1f75d0f7fcca79f36a153894f8f0a05585d71b07f"
 
 [[file]]
+path = "artifacts/posterior_draws_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "8527d88675fbbde236a5f2656a15a0db85a91f6f45b5c80d02a8a0fe7a766995"
+
+[[file]]
+path = "artifacts/posterior_draws_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ca6b5799b490b4467e11d0041cecfe5d235fe11dae8e152c8cdeba17796af0c8"
+
+[[file]]
 path = "artifacts/provenance_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "e4edcb8ce8f112f30ce0a2b6a48c1cee97d637e2b19bc710a65eb3d498baeccb"
@@ -156,6 +196,11 @@ sha256 = "e4edcb8ce8f112f30ce0a2b6a48c1cee97d637e2b19bc710a65eb3d498baeccb"
 path = "artifacts/tabular_net_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "6ee36729e297cda0ff8805fe33e6f7d0c75039cbb5d749195170d8f6087538cd"
+
+[[file]]
+path = "artifacts/tabular_net_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "2b4df624a94f18d883eca4c3069385e5642113c5317adb67d029ed8ce70452d4"
 
 [[file]]
 path = "artifacts/tower_v1.json"
