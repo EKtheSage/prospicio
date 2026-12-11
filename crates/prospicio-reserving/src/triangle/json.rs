@@ -31,6 +31,19 @@ const FORMAT: &str = "risk_rs.triangle";
 /// The format version this build writes and the newest it reads.
 const FORMAT_VERSION: u64 = 1;
 
+/// The envelope's `format_version`, from 1 to `newest`, checked by the
+/// shared rule (`prospicio_prob::serial::json::format_version`: missing, 0
+/// and newer versions are refused), its message without the `invalid data`
+/// prefix. The reserving fit documents use it too.
+pub(crate) fn check_version(doc: &Value, newest: u64) -> std::result::Result<(), String> {
+    let top = doc.as_object().ok_or("not a JSON object")?;
+    match prospicio_prob::serial::json::format_version(top, newest) {
+        Ok(_) => Ok(()),
+        Err(prospicio_core::Error::Data(msg)) => Err(msg),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 impl Triangle {
     /// This triangle as a JSON document; [`from_json`](Self::from_json)
     /// reads it back to an equal triangle, every stored value bit for bit.
@@ -87,10 +100,7 @@ fn read(text: &str) -> std::result::Result<Triangle, String> {
     if doc.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!("format is not {FORMAT:?}"));
     }
-    match doc.get("format_version").and_then(Value::as_u64) {
-        Some(v) if v <= FORMAT_VERSION => {}
-        v => return Err(format!("format version {v:?} is not supported")),
-    }
+    check_version(&doc, FORMAT_VERSION)?;
     let field = |name: &str| doc.get(name).ok_or_else(|| format!("missing {name:?}"));
     let array = |name: &str| {
         field(name)?

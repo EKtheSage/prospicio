@@ -78,7 +78,9 @@ from .prospicio_native import (
     stack,
     wiener_hopf,
     year_correlation_for_ratio,
+    ylt_from_json,
     ylt_hash,
+    ylt_to_json,
     day_hour_times,
 )
 
@@ -113,7 +115,9 @@ __all__ = [
     "Exposure",
     "read_ylt",
     "year_correlation_for_ratio",
+    "ylt_from_json",
     "ylt_hash",
+    "ylt_to_json",
     "day_hour_times",
     "occurrence_exceedance",
     "occurrence_pml",

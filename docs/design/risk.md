@@ -123,23 +123,58 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   present, whatever it holds; any other key a family does not use is
   ignored. A reader does not know the family in advance, so
   the module adds `AnyCopula`, a `#[non_exhaustive]` enum over the four
-  types with `From` for each, the `Copula` trait by dispatch, `to_json` and
-  `from_json`; each type also has its own `to_json`, which returns a
-  `Result` for the enum and the nested type (the depth) and a `String` for
-  the other three. Every object is
+  types (six with the vines, below) with `From` for each, the `Copula`
+  trait by dispatch, `to_json` and `from_json`; each type also has its own
+  `to_json`, which returns a `Result` for the enum and the nested type (the
+  depth) and a `String` for the others. Every object is
   rebuilt through its validated constructor. Python `to_json()` on each
   class and `risk.copula_from_json(text)`, which returns the class of the
   document's family. R `copula_to_json(copula)` and
   `copula_from_json(text)` (#1325), which returns the package's one
   `copula` class; the R crate's own enum over its copulas also holds the
-  vines, so it converts to and from `AnyCopula` and `copula_to_json()`
-  refuses a vine with an error. Vine copulas have no document yet (#1318).
+  vines, so it converts to and from `AnyCopula`.
   The `Copula` trait has a provided method `document() -> Option<String>`
   (#1344) for code that holds a `&dyn Copula` and records what it
-  simulated: the four types and `AnyCopula` return their document (`None`
+  simulated: the six types and `AnyCopula` return their document (`None`
   for a nested tree too deep to save), and any other copula keeps the
   default `None`. `prospicio_aggregate::attritional_losses` writes it to
   its provenance and its input hash.
+- The vines' saved document (#1318): two more families of the same
+  document at format version 1. A new family is a new `family` string and
+  not a new version, as for the severity document (`distributions.md`): a
+  reader that does not know it refuses it by name. `vine`, a C- or D-vine
+  (`VineCopula`): `kind` (`canonical` or `drawable`, as `VineKind`, not
+  Python's `"c"` and `"d"`), `order` (0-based, as `VineCopula::new` takes
+  it), `trunc_level` and `pairs`. `r_vine` (`RVineCopula`): `matrix`, a
+  list of `d` rows of `d` integers in vinecopulib's convention, 1-based,
+  as `RVineCopula::matrix()` gives it and `RVineCopula::new` takes it, 0
+  in the rows of the trees not kept, so a matrix pasted from pyvinecopulib
+  reads as it is; `trunc_level` and `pairs`. The reader does not read the
+  rows of the trees not kept or the entries below the antidiagonal, so a
+  full matrix with a lower `trunc_level` is accepted and written back with
+  0 there. Each takes the index base of
+  its constructor rather than one convention for both. `pairs` is a list
+  per tree of pair objects `{"family", "parameter", "rotation"}` with
+  `family` as `PairFamily::name` and `nu` added for `student`; every pair
+  writes all three keys (independence parameter 0 and rotation 0).
+  `trunc_level` is the number of trees in `pairs`, redundant but checked:
+  a document where the two differ is refused, so a hand-edited one that
+  drops a tree fails loudly. No `dim` key: the order or the matrix gives
+  it. Every object is rebuilt through its validated constructor
+  (`PairCopula::new`, `PairCopula::student(parameter, nu)` for the
+  Student t, whose `nu` is required and whose rotation must be 0, then
+  `VineCopula::new` or `RVineCopula::new`); integers are non-negative
+  whole numbers, rotations fit 16 bits, and anything else is an error
+  that names the key. A C- or D-vine reloads as a `VineCopula`; the reader
+  converts nothing between the two families. A vine is at most four levels
+  of JSON deep, so both types' `to_json` return a `String`. Both implement
+  `Copula::document`, which changes recorded output and not draws:
+  `attritional_losses` with a vine copula records the vine's document in
+  its provenance and its input hash, where it recorded `dimension d`.
+  Python `to_json()` on `VineCopula` and `RVineCopula`, and
+  `copula_from_json` returns the class of the family; R `copula_to_json()`
+  writes a vine and `copula_from_json()` reads one into the package's
+  `copula` class. A fitted vine (`VineFit`) has no document.
 - The nearest correlation matrix (#1341, `prospicio_prob::correlation`).
   `nearest_correlation(matrix, dim)` and `nearest_correlation_with(matrix,
   dim, min_eigenvalue, tolerance, max_iterations)` return a

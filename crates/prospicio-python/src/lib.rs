@@ -93,7 +93,8 @@ mod prospicio_native {
         fft, fft_auto, fft_bivariate, finite_horizon_ruin, lattice_bucket, lattice_candidates,
         layer_loss_picks, occurrence_exceedance, occurrence_pml, panjer, recommend_grid,
         recommend_portfolio_grid, round_bucket, simulate_events, simulate_events_weighted,
-        validate_grid, wiener_hopf, year_correlation_for_ratio, ylt_hash,
+        validate_grid, wiener_hopf, year_correlation_for_ratio, ylt_from_json, ylt_hash,
+        ylt_to_json,
     };
     #[pymodule_export]
     use super::bayes_logistic_credibility::{

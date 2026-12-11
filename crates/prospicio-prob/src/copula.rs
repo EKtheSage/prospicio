@@ -41,8 +41,8 @@ pub trait Copula: Sync {
     /// The copula as text that names its family and its parameters, for a
     /// record of what was simulated ([`Provenance`]): the JSON document of
     /// [`copula_serial`](crate::copula_serial) for the copulas that have
-    /// one. `None`, the default, for a copula without a document: a vine,
-    /// a nested tree too deep to save, or a caller's own type.
+    /// one, vines included. `None`, the default, for a copula without a
+    /// document: a nested tree too deep to save, or a caller's own type.
     fn document(&self) -> Option<String> {
         None
     }

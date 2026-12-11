@@ -14,6 +14,8 @@ use prospicio_prob::provenance::InputHasher;
 
 use crate::EventSet;
 
+mod json;
+
 /// The most years a table may number without the rows to go with them:
 /// beyond 2^24 years the largest year may be at most 1,000 times the row
 /// count (#832).
@@ -233,6 +235,32 @@ impl YearLossTable {
     pub fn with_source_hash(mut self, hash: impl Into<String>) -> Self {
         self.source_hash = Some(hash.into());
         self
+    }
+
+    /// Each row's year, from 1, as given.
+    pub fn years(&self) -> Vec<usize> {
+        self.years.iter().map(|y| y + 1).collect()
+    }
+
+    /// Each row's loss, as given (with its sign flipped by
+    /// [`from_negative_losses`](Self::from_negative_losses)).
+    pub fn losses(&self) -> &[f64] {
+        &self.losses
+    }
+
+    /// Each row's event slot, if given.
+    pub fn slots(&self) -> Option<&[u64]> {
+        self.slots.as_deref()
+    }
+
+    /// Each row's time of loss, if given.
+    pub fn times(&self) -> Option<&[f64]> {
+        self.times.as_deref()
+    }
+
+    /// The rows' labels, one `(dimension, values)` pair per dimension.
+    pub fn labels(&self) -> &[(String, Vec<String>)] {
+        &self.labels
     }
 
     /// The table's number of years.
