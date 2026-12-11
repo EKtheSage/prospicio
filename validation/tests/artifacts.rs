@@ -22,7 +22,9 @@
 
 use std::path::PathBuf;
 
-use prospicio_aggregate::{Layer, LimitAllocation, LossSensitivePremium, Tower};
+use prospicio_aggregate::{
+    Commission, DealScale, Layer, LimitAllocation, LossSensitivePremium, Tower,
+};
 use prospicio_glm::gam::{Gam, GamFit, PSpline};
 use prospicio_glm::net::{ElasticNet, ElasticNetFit};
 use prospicio_glm::{Glm, GlmFit};
@@ -265,21 +267,38 @@ fn stamped_today(file: &str, version: u64) -> u64 {
         .map_or(version, |&(_, v)| v)
 }
 
-/// Towers of format version 14 (#1329), one file per term that needs it,
-/// `tower_v14_<label>.json`.
+/// Towers of format version 14 (#1329, #1330), one file per term that
+/// needs it, `tower_v14_<label>.json`.
 fn towers_v14() -> Vec<(&'static str, Tower)> {
-    vec![(
-        "pro_rata",
-        Tower::new(vec![
-            Layer::xol("pro rata", 10.0, 5.0)
+    let rated = |name: &str, attachment: f64| {
+        Layer::xol(name, 50.0, attachment)
+            .unwrap()
+            .premium_rate(1.0, 100.0)
+            .unwrap()
+    };
+    let mut flat = DealScale::new("deal", ["A", "B"]).unwrap();
+    flat.commission = Some(Commission::Flat(0.2));
+    vec![
+        (
+            "pro_rata",
+            Tower::new(vec![
+                Layer::xol("pro rata", 10.0, 5.0)
+                    .unwrap()
+                    .reinstatements(1)
+                    .unwrap()
+                    .allocation(LimitAllocation::ProRata)
+                    .unwrap(),
+            ])
+            .unwrap(),
+        ),
+        (
+            "flat_commission",
+            Tower::new(vec![rated("A", 0.0), rated("B", 50.0)])
                 .unwrap()
-                .reinstatements(1)
-                .unwrap()
-                .allocation(LimitAllocation::ProRata)
+                .deal_scale(flat)
                 .unwrap(),
-        ])
-        .unwrap(),
-    )]
+        ),
+    ]
 }
 
 /// Distributions of `risk_rs.distribution` version 1: a family, a

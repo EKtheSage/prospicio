@@ -1,9 +1,12 @@
 //! Tower document format version 14: a document is stamped 14 when a layer
 //! allocates its limit pro rata (#1329), so that a reader from before the
-//! key refuses it rather than apply the limit in event order; other
-//! documents keep the version they had.
+//! key refuses it rather than apply the limit in event order, or when a
+//! deal has a flat commission (#1330), which such a reader would drop;
+//! other documents keep the version they had.
 
-use prospicio_aggregate::{DefaultFactor, Layer, LimitAllocation, Panel, Reinsurer, Tower};
+use prospicio_aggregate::{
+    Commission, DealScale, DefaultFactor, Layer, LimitAllocation, Panel, Reinsurer, Tower,
+};
 use serde_json::Value;
 
 fn version(text: &str) -> u64 {
@@ -100,4 +103,86 @@ fn version_15_is_refused() {
         "{e}"
     );
     assert!(Tower::from_json_with_panel(&text).is_err());
+}
+
+/// Two priced sections.
+fn sections() -> Vec<Layer> {
+    let priced = |name: &str, attachment: f64| {
+        Layer::xol(name, 50.0, attachment)
+            .unwrap()
+            .premium_rate(1.0, 100.0)
+            .unwrap()
+    };
+    vec![priced("A", 0.0), priced("B", 50.0)]
+}
+
+/// A deal over both sections with a flat commission of 20% (#1330).
+fn flat_deal() -> DealScale {
+    let mut deal = DealScale::new("deal", ["A", "B"]).unwrap();
+    deal.commission = Some(Commission::Flat(0.2));
+    deal
+}
+
+fn with_deal(deal: DealScale) -> Tower {
+    Tower::new(sections()).unwrap().deal_scale(deal).unwrap()
+}
+
+#[test]
+fn a_deal_with_a_flat_commission_is_stamped_14_and_round_trips() {
+    let tower = with_deal(flat_deal());
+    let text = tower.to_json();
+    assert_eq!(version(&text), 14);
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["deals"][0]["ceding_commission"], Value::from(0.2));
+    assert!(doc["deals"][0].get("sliding_scale").is_none());
+    let back = Tower::from_json(&text).unwrap();
+    assert_eq!(back, tower);
+    assert_eq!(back.deals[0].commission, Some(Commission::Flat(0.2)));
+    // A carry over a term on the flat commission round trips too.
+    let carried = with_deal(flat_deal().carry_forward(true, false, Some(2)).unwrap());
+    assert_eq!(Tower::from_json(&carried.to_json()).unwrap(), carried);
+}
+
+#[test]
+fn a_deal_with_a_sliding_scale_keeps_version_4() {
+    let deal = DealScale::new("deal", ["A", "B"])
+        .unwrap()
+        .sliding_scale(vec![(0.35, 0.5), (0.15, 0.9)])
+        .unwrap();
+    assert_eq!(version(&with_deal(deal).to_json()), 4);
+}
+
+#[test]
+fn a_bad_flat_deal_commission_is_refused() {
+    let text = with_deal(flat_deal()).to_json();
+    let change = |f: &dyn Fn(&mut Value)| {
+        let mut doc: Value = serde_json::from_str(&text).unwrap();
+        f(&mut doc["deals"][0]);
+        Tower::from_json(&doc.to_string())
+    };
+    // Both commissions at once.
+    let both = change(&|d| d["sliding_scale"] = serde_json::json!([[0.3, 0.6]]));
+    assert!(both.unwrap_err().to_string().contains("one commission"));
+    // Outside [0, 1], not finite, not a number.
+    for bad in [
+        Value::from(1.5),
+        Value::from(-0.1),
+        Value::from("inf"),
+        Value::from("x"),
+    ] {
+        assert!(
+            change(&|d| d["ceding_commission"] = bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    // `null` reads as absent: a sliding scale beside it reads.
+    let read = change(&|d| {
+        d["ceding_commission"] = Value::Null;
+        d["sliding_scale"] = serde_json::json!([[0.3, 0.6], [0.2, 0.7]]);
+    })
+    .unwrap();
+    assert!(matches!(
+        read.deals[0].commission,
+        Some(Commission::SlidingScale(_))
+    ));
 }

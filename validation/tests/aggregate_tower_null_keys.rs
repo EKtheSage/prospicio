@@ -84,6 +84,7 @@ fn a_null_layer_key_reads_as_the_key_left_out() {
 #[test]
 fn a_null_deal_tower_or_deduction_key_reads_as_the_key_left_out() {
     for key in [
+        "ceding_commission",
         "carry",
         "brokerage",
         "brokerage_scale",

@@ -1977,7 +1977,7 @@ as an event set's aggregate part. Python and R repeat the copula
 comparison against their own `simulate` and `copula_simulate()`, and the
 record and the hash.
 
-### Tower document fixes (#1332, #1329)
+### Tower document fixes (#1332, #1329, #1330)
 
 Status: built.
 
@@ -2009,6 +2009,21 @@ that file alone (`TODAY`). Tested
 stamped 14 and round trips, with a panel too; a tower without it keeps 1,
 or 13 with a factor panel; a version 13 or 1 document with the key reads
 it; version 15 is refused. Frozen file `tower_v14_pro_rata.json`.
+
+(c) *A deal's flat commission is saved* (#1330). `DealScale::commission`
+is a public `Option<Commission>` whose only builder sets a sliding scale,
+and the writer skipped a `Commission::Flat` set on the field, so the
+reloaded deal had none. The field stays public (an additive fix); the
+deal object writes it as `"ceding_commission": rate` in place of
+`"sliding_scale"`, the pair of keys a layer uses for the same two forms,
+and the document is stamped version 14. The reader checks the rate as
+`Layer::ceding_commission` does (finite, in [0, 1]), sets it before the
+carry (which needs a commission), and refuses a deal holding both keys,
+which the single field cannot produce. Tested in the same file: a flat
+deal commission is stamped 14 and round trips, with a carry too; a deal
+with a sliding scale stays at version 4; both keys, a rate outside [0,
+1], `"inf"` and text are refused, and `null` reads as absent. Frozen file
+`tower_v14_flat_commission.json`.
 
 ## Validation
 

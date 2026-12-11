@@ -39,7 +39,11 @@
 //! loss_ratio], …], "carry": {"deficit": …, "credit": …, "years": n},
 //! "brokerage": rate | "brokerage_scale": [[rate, loss_ratio], …],
 //! "brokerage_within_commission_range": true}, …]` beside the stages, each
-//! key but the name and sections only when set (format version 4).
+//! key but the name and sections only when set (format version 4). A
+//! deal's flat commission ([`DealScale::commission`] set to
+//! [`Commission::Flat`]) is `"ceding_commission": rate` in place of
+//! `"sliding_scale"`, as on a layer (format version 14); a deal holding
+//! both keys is refused, since a deal has one commission.
 //! A tower with a cover basis ([`Tower::cover_basis`]) has
 //! `"cover_basis": "losses_occurring" | "risks_attaching"` (format version
 //! 5); a document without one loads with none. A tower whose contracts
@@ -136,7 +140,8 @@ use crate::timeline::CoverBasis;
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
 /// the oldest version that reads it: 14 when a layer allocates its limit
-/// pro rata ([`Layer::allocation`]), with or without a panel, 13 with a
+/// pro rata ([`Layer::allocation`]) or a deal has a flat commission
+/// ([`DealScale::commission`]), with or without a panel, 13 with a
 /// panel that has a factor
 /// other than the Gaussian ([`Panel::factor`]), 12 with a panel that has a
 /// set-off ([`Panel::setoff`]), 11 with a panel
@@ -176,11 +181,16 @@ impl Tower {
 
     /// Whether the document needs format version 14: a layer that
     /// allocates its limit pro rata, which a reader from before the key
-    /// would apply in event order without an error.
+    /// would apply in event order without an error, or a deal with a flat
+    /// commission, which such a reader would drop.
     fn needs_version_14(&self) -> bool {
         self.layers
             .iter()
             .any(|l| l.allocation == LimitAllocation::ProRata)
+            || self
+                .deals
+                .iter()
+                .any(|d| matches!(d.commission, Some(Commission::Flat(_))))
     }
 
     /// The programme and its reinsurer panel as one JSON document: the
@@ -661,8 +671,14 @@ fn deal_json(d: &DealScale) -> Value {
     let mut m = Map::new();
     m.insert("name".into(), json!(d.name));
     m.insert("sections".into(), json!(d.sections));
-    if let Some(Commission::SlidingScale(a)) = &d.commission {
-        m.insert("sliding_scale".into(), pairs_json(a));
+    match &d.commission {
+        Some(Commission::Flat(c)) => {
+            m.insert("ceding_commission".into(), num(*c));
+        }
+        Some(Commission::SlidingScale(a)) => {
+            m.insert("sliding_scale".into(), pairs_json(a));
+        }
+        None => {}
     }
     if let Some(cf) = &d.commission_carry {
         m.insert(
@@ -699,8 +715,30 @@ fn deal_from(m: &Map<String, Value>) -> Result<DealScale> {
         })
         .collect::<Result<Vec<_>>>()?;
     let mut deal = DealScale::new(name, sections)?;
-    if let Some(v) = m.get("sliding_scale").filter(|v| !v.is_null()) {
+    let flat = m.get("ceding_commission").filter(|v| !v.is_null());
+    let scale = m.get("sliding_scale").filter(|v| !v.is_null());
+    if flat.is_some() && scale.is_some() {
+        return Err(Error::Data(format!(
+            "deal {name:?} has both a ceding_commission and a sliding_scale: a deal has one \
+             commission"
+        )));
+    }
+    if let Some(v) = scale {
         deal = deal.sliding_scale(pairs_from(v, "sliding_scale")?)?;
+    }
+    // A flat commission (format version 14) has no builder; it is checked
+    // as `Layer::ceding_commission` checks a layer's. Before the carry,
+    // which needs a commission.
+    if flat.is_some() {
+        let rate = float(m, "ceding_commission")?;
+        if !(rate.is_finite() && (0.0..=1.0).contains(&rate)) {
+            return Err(Error::InvalidParameter {
+                name: "ceding_commission",
+                value: rate,
+                reason: "must be in [0, 1]",
+            });
+        }
+        deal.commission = Some(Commission::Flat(rate));
     }
     match m.get("carry") {
         None | Some(Value::Null) => {}
