@@ -1,6 +1,6 @@
 # Design note: Reserving v0.2 (expected-loss methods, tails, Clark, one-year view, dependence between lines)
 
-Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
+Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open; decision 40 built on branch `t3/link-exclusions-1387`, issue #1387, in Rust, Python and R, its item 11 open) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
 
 ## Goal
 
@@ -6805,3 +6805,181 @@ incurred residuals of one draw come from the same cell.
     NULL, response = "paid")`. Tests: `python/tests/test_reserving_munich_bootstrap.py`
     and `R/prospicio/tests/test-reserving-munich-bootstrap.R`, each also
     checking the port's resampled parameters through the binding.
+
+### 40. Link ratios left out by name
+
+Status: **Built** (2026-12-11), issue #1387, branch
+`t3/link-exclusions-1387`, in Rust, Python and R. Item 11 is open for the
+user.
+
+`Development` had `n_periods`, `drop_high` and `drop_low` (decision 13), but
+no way to leave out one outlying link ratio, one origin or one calendar
+diagonal, a routine step of a reserving review. The way around it, a
+scratch copy of the triangle without the cell and its factor passed back as
+a selected pattern, gives the right point estimate, but the selected age
+then carries no parameter error (decision 12 item 6), so Mack's and the
+bootstraps' uncertainty is understated, and `n_links` and sigma ignore the
+exclusion.
+
+1. **The type.** `pub enum LinkExclusion { Link { origin: Month, age: Lag
+   }, Origin(Month), Valuation(Month) }` and `Development::exclude:
+   Vec<LinkExclusion>`, empty by default. The issue sketched
+   `Origin(Period)`; a `Month` is used instead, any month of the origin's
+   period naming it, because a `Period` carries a grain the caller would
+   have to match to the triangle's and the bindings already read origins
+   as months (`Month::january(1982)` for 1982, a date for any grain).
+   `age` is the age in months that starts the link, as in chainladder-python's
+   `drop=('1982', 12)` and in `ldf_weight` by age.
+
+2. **`Valuation` names the links that start on it.** `Valuation(m)` leaves
+   out every link whose starting cell is valued at `m`, the development
+   from that diagonal to the next. That is chainladder-python 0.10.1's
+   `drop_valuation` (its `_drop_valuation` drops the cells valued then and
+   keeps the first `n_dev - 1` columns; on RAA `drop_valuation='1988'`
+   gives the factors 2.857994, 1.544686, ..., checked in the test), and the
+   end `n_periods` measures from (decision 13 item 2). A valuation is the
+   exact month: on an annual triangle valued at December, `1988-12`.
+
+3. **Order: names first, then `n_periods`, then the drops.** The named
+   link ratios are left out first; `n_periods` keeps the rest that start
+   in its window; `drop_high` and `drop_low` rank only the link ratios
+   still kept. The first two commute; the drops do not. chainladder-python
+   ranks the drops over the link ratios `n_periods` keeps with the named
+   ones still in (its weights multiply), so a link dropped by name that is
+   also the highest uses up `drop_high`: on RAA `drop=('1982', 12)` with
+   `drop_high=1` leaves the factor at 12 months 2.816738, as the drop
+   alone. Here the second highest goes as well. A link left out by name is
+   not data the average sees, and "the medial average of the rest" is the
+   reading a reviewer writes down. Parity with chainladder-python holds
+   for named exclusions alone and with `n_periods`.
+
+4. **One mask.** The named link ratios enter the private per-age filter
+   behind `Development::kept_mask` (decision 14 item 1), so the factor,
+   sigma, volume, `n_links` and `excluded` of the fit, Mack's lifetime
+   standard errors (R's `MackChainLadder(weights = W)` with `W` the mask),
+   both bootstraps' residuals, pseudo factors and scale, their one-year
+   views and the expense ratio development all follow them with no code of
+   their own. `has_exclusions` counts a non-empty list, so Merz and
+   Wüthrich's closed form, the Munich chain ladder and a latest diagonal
+   refuse it as they refuse `n_periods` (item 11).
+
+5. **The ODP bootstrap gets `exclude` too.** It has no `Development`
+   (decision 14 item 4), so `OdpBootstrap::exclude` is a field beside
+   `n_periods` and the drops. The bootstraps' crate-internal `Exclusions`
+   carries the list sorted and without repeats, so in a one-year view the
+   bootstrap's own list equals the method's in any order; the rule of
+   decision 14 item 6 holds (the method's when the bootstrap sets none, an
+   `ExclusionsMismatch` naming both lists when they differ). Each
+   simulation keeps the observed triangle's mask, as the drops do.
+
+6. **`Development::kept_links(triangle, column)`**, public, returns the
+   mask by origin then link, the layout of
+   `DevelopmentExhibit::link_ratios`, for an exhibit to strike out the
+   observed link ratios that are false. It needs a single-segment
+   triangle. The exhibit itself gets no new field, so no struct literal
+   breaks (item 11).
+
+7. **An exclusion that names nothing is an error.** `Error::LinkExclusion`
+   (new) when an exclusion names no observed link ratio of the segment
+   fitted: an origin outside the triangle, an age that starts no link, a
+   link not yet observed, a valuation that is not the month of a diagonal
+   (`Valuation(1988-01)` on a December triangle). A typo is then never
+   silently ignored. The cost is under `fit_segments`, where each segment
+   is checked on its own, so an origin only some segments have is an
+   error (item 11).
+
+8. **An age left with no link ratio is an error**, `Error::Factor` with
+   "every link ratio at this age is excluded", as `n_periods` (decision 13
+   "As built" item 4) and unlike the drops, which keep every link where
+   they would leave none: leaving out by name is explicit, so it is
+   honoured or refused, never skipped. On RAA, `Origin(1981)` takes the
+   only link of the oldest age. When a pattern fully selects that age, its
+   own factor is missing (NaN, no sigma, no volume), as an age with no
+   link ratio is (decision 15 item 1), and the methods that need it refuse
+   it as they do there.
+
+9. **No saved document changes.** The development settings are not
+   written to any document. A saved fit holds `DevelopmentFit`'s
+   `n_links` and `excluded`, which already carry the effect, and a
+   bootstrap's provenance gets the parameter `exclude` only when the list
+   is not empty; `Development`'s `Debug` text, which the provenance
+   records, leaves the field out when it is empty. So no format version
+   moves and no frozen file is added, and every fit without an exclusion
+   is unchanged bit for bit (the crate's unit tests and the validation
+   tests run unchanged).
+
+10. **What it gives on RAA.** Leaving out 1982's link from 12 to 24
+    months, the issue's example:
+
+    | | without | with |
+    |---|---:|---:|
+    | factor 12 to 24 | 2.9994 | 2.8167 |
+    | total reserve | 52,135.2 | 51,014.8 |
+    | Mack total standard error | 26,880.7 | 19,304.7 |
+    | Mack standard error, 1990 | 24,565.8 | 15,948.4 |
+    | Mack bootstrap, total sd (4,000 sims, gamma process) | 27,219 | 19,098 |
+    | ODP bootstrap, total sd (4,000 sims) | 18,731 | 17,716 |
+    | ODP scale | 983.6 | 966.4 |
+
+    Mack's figures are R ChainLadder 0.2.21's to 1e-9
+    (`validation/reference/reserving_link_exclusions_r.csv`, which also
+    has GenIns and a whole origin, a diagonal, two links with a diagonal,
+    and a link with `n_periods` and a drop). The scratch-copy route would
+    give the same factor and reserve and a smaller standard error still,
+    since the selected age would carry no parameter error at all. Mack's
+    standard error falls by 28% because the 1982 link (40.4, from 106 to
+    4,285, against 1.6 to 8.8 for the others) dominates sigma at 12 months
+    (167.0 to 102.7) while its small volume moves the factor little;
+    Mack's bootstrap follows it. The ODP bootstrap falls by 5% only: it
+    loses one residual of 55 and its scale barely moves, since its
+    residuals are of the incremental cells, not of the link ratios. The
+    bootstraps are also checked bit for bit: leaving out by name the
+    diagonals that `n_periods = n` leaves out gives the same draws, in
+    Mack's bootstrap and in the ODP bootstrap, as `n_periods` (whose
+    bootstraps decision 14 checked against chainladder-python and Mack).
+
+11. **Open for the user** (each with the recommendation):
+    - *The drops' ranking* (item 3): keep ranking without the named
+      exclusions (recommended), or rank as chainladder-python does.
+    - *Unmatched names under segments* (item 7): keep the error
+      (recommended for a single triangle), or, under `fit_segments` only,
+      accept a name that matches some segment and fail only when it
+      matches none. Recommended: change it only when a multi-segment use
+      asks for it.
+    - *Merz and Wüthrich's closed form*: with fixed 0/1 weights that keep
+      the coming diagonal, the formulas go through with the kept volumes
+      (decision 14 item 8) and a named exclusion does not move with the
+      window, so the closed form could take `exclude` (not `n_periods` or
+      the drops). Recommended: leave the rejection until a reference for
+      the closed form under weights exists; R's `CDR` is not one (decision
+      14 item 8).
+    - *A `kept` field on `DevelopmentExhibit`*: recommended as a follow-up
+      with the exhibit's printing, since it adds a public field.
+    - *The other constructors in the bindings*: Python and R take
+      `exclude` on the chain ladder, Mack and both bootstraps; the
+      expected-loss methods, the development exhibit's selection and the
+      development curves take it in Rust only, listed in the lane's Next as
+      `[link-exclusions-bindings]`.
+
+**Checks.** `validation/tests/reserving_link_exclusions.rs`: R
+ChainLadder's `MackChainLadder(weights = W)` (factors, sigmas, standard
+errors by origin and in total, total reserve) on RAA and GenIns under five
+settings; the issue's numbers; chainladder-python's `drop_valuation`
+factors; the diagonals named against `n_periods` in Mack and both
+bootstraps, bit for bit; the one-year views inheriting the method's list in
+any order and the mismatch error; the errors of items 7 and 8 and the fully
+selected age; the empty list against the default (`Debug` text and
+provenance). Python: `python/tests/test_reserving_link_exclusions.py`; R:
+`R/prospicio/tests/test-reserving-link-exclusions.R`.
+
+**Bindings.** Python: `exclude=[("link", 1982, 12), ("origin", 1985),
+("valuation", datetime.date(1988, 12, 31))]` on `ChainLadder`, `Mack`,
+`MackBootstrap` and `OdpBootstrap`, after the existing arguments, with an
+`exclude` getter (tuples with dates on the first of their month), the list
+in `repr` when not empty, and `ChainLadder.kept_links(triangle, column)`. An
+origin is an integer year or a date; a valuation must be a date (an integer
+year would read as January, decision 19 item 10). R: `exclude =
+data.frame(kind, origin, age, valuation)` on `chain_ladder()`, `mack()`,
+`mack_bootstrap()` and `odp_bootstrap()`, unused columns `NA`, the origin a
+year or a Date and the valuation a Date, and `kept_links(triangle, ...)`, a
+logical matrix of origins by links.

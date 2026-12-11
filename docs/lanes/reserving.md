@@ -11,3 +11,4 @@ Finished items are in [done/reserving.md](done/reserving.md), which agents read 
 - [munich-bootstrap-tail] the Munich chain ladder bootstrap with a tail on either column, now refused (`reserving-v02.md` decision 39 item 10)
 - [munich-bootstrap-segments] the Munich chain ladder bootstrap over segments and with kept cell draws (`cells`), as the other bootstraps (`reserving-v02.md` decision 39 item 10)
 - [munich-bootstrap-centring] whether to centre the Munich bootstrap's residuals, which takes its mean on Quarg and Mack's paid data from 4.4% above the point estimate to 3.6%; open for the user (`reserving-v02.md` decision 39 items 7 and 10)
+- [link-exclusions-bindings] `exclude` in Python and R on the expected-loss methods, the development exhibit's selection and the development curves, and a `kept` mask on `DevelopmentExhibit` (`reserving-v02.md` decision 40 item 11)

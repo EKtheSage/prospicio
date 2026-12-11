@@ -508,6 +508,13 @@ what it is aiming for by v1.0.
     not zero under the exclusions. Merz and Wüthrich's closed form and the
     geometric average still reject them. Parity with chainladder-python's
     `BootstrapODPSample` on the deterministic steps.
+  - Link ratios left out by name (`reserving-v02.md`, decision 40; branch
+    `t3/link-exclusions-1387`, issue #1387, in Rust, Python and R):
+    `Development::exclude` and `OdpBootstrap::exclude` leave out one
+    origin's link, a whole origin or the links that start on a valuation,
+    before `n_periods` and the drops, and Mack's standard errors and both
+    bootstraps follow them; `Development::kept_links` gives the mask. R's
+    `MackChainLadder(weights = W)` to 1e-9 on RAA and GenIns.
   - A latest diagonal with a selected pattern (`reserving-v02.md`,
     decision 15; branch `claude/diagonal-pr1`, issue #544, in Rust): a
     fully selected age with no link ratio is missing instead of an error,
