@@ -46,7 +46,9 @@ def completed(rows, method=None, column="paid"):
 def assert_close(got, want):
     assert len(got) == len(want), (got, want)
     for g, w in zip(got, want):
-        assert (math.isnan(g) and math.isnan(w)) or g == pytest.approx(w, rel=1e-9, abs=1e-9), (got, want)
+        assert (math.isnan(g) and math.isnan(w)) or g == pytest.approx(
+            w, rel=1e-9, abs=1e-9
+        ), (got, want)
 
 
 def test_the_chain_ladder_by_hand():
@@ -62,16 +64,24 @@ def test_the_chain_ladder_by_hand():
     g2, g3 = 345.0 / 320.0, 170.0 / 165.0
     assert_close(out.opening_ultimate, [165.0, 187.0, 120.0 * F1 * 1.1])
     assert_close(out.closing_ultimate, [170.0, 180.0 * g3, 175.0 * g2 * g3])
-    assert_close(out.cdr, [a - b for a, b in zip(out.opening_ultimate, out.closing_ultimate)])
+    assert_close(
+        out.cdr, [a - b for a, b in zip(out.opening_ultimate, out.closing_ultimate)]
+    )
     assert out.cdr[0] == pytest.approx(-5.0)
     assert out.total_actual == pytest.approx(70.0)
-    assert out.total_actual_less_expected == pytest.approx(out.total_actual - out.total_expected)
+    assert out.total_actual_less_expected == pytest.approx(
+        out.total_actual - out.total_expected
+    )
     assert out.total_cdr == pytest.approx(sum(out.cdr))
     # The identity: cdr = opening reserve - actual - closing reserve.
     for o in range(3):
         opening_reserve = out.opening_ultimate[o] - out.opening_latest[o]
-        closing_reserve = out.closing_ultimate[o] - out.opening_latest[o] - out.actual[o]
-        assert out.cdr[o] == pytest.approx(opening_reserve - out.actual[o] - closing_reserve)
+        closing_reserve = (
+            out.closing_ultimate[o] - out.opening_latest[o] - out.actual[o]
+        )
+        assert out.cdr[o] == pytest.approx(
+            opening_reserve - out.actual[o] - closing_reserve
+        )
 
 
 def test_a_tail_and_an_origin_with_no_actual():
@@ -91,7 +101,11 @@ def test_a_tail_and_an_origin_with_no_actual():
 def test_bornhuetter_ferguson():
     def bf(rows):
         tri = triangle(rows)
-        return BornhuetterFerguson(apriori=0.8).fit(tri, "paid", "premium").completed(tri, "paid")
+        return (
+            BornhuetterFerguson(apriori=0.8)
+            .fit(tri, "paid", "premium")
+            .completed(tri, "paid")
+        )
 
     out = bf(OPENING).diagonal_outcome(bf(CLOSING))
     assert_close(out.expected, [0.0, 16.0, 60.0])
