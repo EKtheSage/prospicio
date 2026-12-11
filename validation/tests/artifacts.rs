@@ -384,6 +384,63 @@ fn provenance() -> Provenance {
     }
 }
 
+/// An event set of `risk_rs.event_set` version 1 with every part: sums
+/// insured, times, two label dimensions, an aggregate part by label,
+/// samplers, an input hash and a random number seed above 2^53. Built from
+/// literals, so neither this build's sampler table nor its crate version
+/// enters it.
+fn event_set_v1() -> EventSet {
+    let attritional = PredictiveDistribution::from_draws(
+        vec!["peril".into()],
+        vec![vec!["flood".into()], vec!["wind".into()]],
+        vec![10.0, 0.5, 40.0, 0.0, 30.0, 2.25],
+        Provenance::new("attritional"),
+    )
+    .unwrap();
+    EventSet::from_years(
+        vec![vec![1.5, 1e-310], vec![], vec![7.0, 2.0, f64::MAX / 4.0]],
+        18_446_744_073_709_551_557,
+    )
+    .unwrap()
+    .with_sums_insured(vec![2.0, 1.0, 10.0, 3.0, f64::MAX])
+    .unwrap()
+    .with_times(vec![0.1, 0.9, 0.0, 0.5, 1.0])
+    .unwrap()
+    .with_labels(vec![
+        (
+            "peril".into(),
+            ["wind", "flood", "wind", "wind", "flood"].map(String::from).to_vec(),
+        ),
+        (
+            "region".into(),
+            ["north", "south", "north", "south", "north"].map(String::from).to_vec(),
+        ),
+    ])
+    .unwrap()
+    .with_aggregate_part(&attritional)
+    .unwrap()
+    .with_samplers(Some(vec![(
+        "gamma".into(),
+        "marsaglia-tsang/2026-10".into(),
+    )]))
+    .with_input_hash(Some("blake3:ab".into()))
+}
+
+/// An event set of `risk_rs.event_set` version 2: simulated by the build
+/// that wrote the file, so it records that build's stream scheme and crate
+/// versions, with times and a random number seed of 2^53 + 1, which the
+/// file holds as a string. Only the writer uses it: the test checks the
+/// file by its own values, since a simulation today records today's
+/// versions.
+fn event_set_v2() -> EventSet {
+    let freq = prospicio_prob::Poisson::new(1.5).unwrap();
+    let sev = Lognormal::from_mean_cv(100.0, 1.0).unwrap();
+    prospicio_aggregate::simulate_events(&freq, &sev, 3, (1 << 53) + 1)
+        .unwrap()
+        .with_uniform_times()
+        .with_input_hash(Some("blake3:cd".into()))
+}
+
 /// An event loss table of `risk_rs.event_loss_table` version 1: rows with
 /// and without secondary uncertainty, the deviations split unevenly.
 fn event_loss_table() -> EventLossTable {
@@ -818,6 +875,45 @@ fn the_frozen_provenance_loads_as_it_was_written() {
     same_document(file, &text, &p.to_json());
 }
 
+/// The frozen version 1 event set reads back as the set it was written
+/// from, and today's writer and reader keep it equal. The writer may stamp
+/// a newer version, so the document itself is not compared.
+#[test]
+fn the_frozen_event_set_v1_loads_as_it_was_written() {
+    let file = "event_set_v1.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 1, "{file}");
+    let e = EventSet::from_json(&text).unwrap_or_else(|err| panic!("{file}: {err}"));
+    assert_eq!(e, event_set_v1(), "{file}: not the event set it was written from");
+    assert_eq!(
+        EventSet::from_json(&e.to_json()).unwrap(),
+        e,
+        "{file}: today's writer and reader do not keep it"
+    );
+}
+
+/// The frozen version 2 event set reads with the stream scheme, versions
+/// and random number seed it was written with, and today's writer gives
+/// the document back.
+#[test]
+fn the_frozen_event_set_v2_loads_as_it_was_written() {
+    let file = "event_set_v2.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 2, "{file}");
+    let e = EventSet::from_json(&text).unwrap_or_else(|err| panic!("{file}: {err}"));
+    assert_eq!(e.seed(), 9_007_199_254_740_993, "{file}");
+    assert_eq!(e.stream_scheme(), Some("chacha20/sim-index/v1"), "{file}");
+    let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+    assert_eq!(
+        e.versions(),
+        Some(&[pair("prospicio-prob", "0.6.0"), pair("prospicio-aggregate", "0.6.0")][..]),
+        "{file}"
+    );
+    assert_eq!(e.input_hash(), Some("blake3:cd"), "{file}");
+    assert!(e.has_times() && e.samplers().is_some(), "{file}");
+    same_document(file, &text, &e.to_json());
+}
+
 #[test]
 fn the_frozen_loss_tables_load_as_they_were_written() {
     let file = "event_loss_table_v1.json";
@@ -991,6 +1087,9 @@ fn write_missing_artifacts() {
         write(format!("copula_v1_{name}.json"), c.to_json().unwrap(), 1);
     }
     write("provenance_v1.json".into(), provenance().to_json(), 1);
+    // Today's writer stamps version 2, so `event_set_v1()` can no longer
+    // write the version 1 file; it stays to check the frozen one.
+    write("event_set_v2.json".into(), event_set_v2().to_json(), 2);
     write(
         "event_loss_table_v1.json".into(),
         event_loss_table().to_json(),

@@ -567,6 +567,36 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   `Tower.from_json_with_panel` (a `(Tower, Panel or None)` pair), R
   `tower_to_json_with_panel()` / `tower_from_json_with_panel()`
   (`list(tower, panel)`, the panel `NULL` when absent) (#1220).
+- **Event sets are data too.** `EventSet::to_json` writes simulated
+  years exactly as they are (`"format": "risk_rs.event_set"`, #978), and
+  `EventSet::from_json` reads them back equal, every number bit for bit.
+  Version 2 (#1322) records which rule from the random number seed to
+  each year's stream, and which crate versions, drew the years:
+  `stream_scheme` and `versions`, written as the provenance object of a
+  predictive distribution writes them and exposed as
+  `EventSet::stream_scheme` and `EventSet::versions`. They are recorded
+  where the samplers are, by `simulate_events`,
+  `simulate_events_weighted` and `RiskProfile::simulate`, and are `None`
+  for years from elsewhere (`from_years`, a year loss table, and the
+  simulations that record no samplers either). A simulation in this build
+  that draws its years by hand (year `i` from stream `i`) records all
+  three with `EventSet::drawn_by_this_build`, as the risk profile does;
+  `with_samplers` stays for the samplers alone. As with the samplers,
+  `merge` keeps each only when both sets agree, a result's amounts clear
+  them, and `==` compares them. Results' provenance takes the set's stream
+  scheme (this build's when the set records none) and its samplers, but
+  this build's crate versions, since this build computed the result; the
+  set's `versions` name the build that drew the years.
+  A version 1 document reads with both `None`. Version 2 writes the random
+  number seed as a string of its decimal digits, and the reader takes
+  that string (no sign, no leading zeros) or a JSON number in either
+  version (`docs/architecture.md`,
+  "Random number seeds in documents"). A frozen file of each version is
+  read in `validation/tests/artifacts.rs`; the round trips, a seed of
+  2^53 + 1 and the refusals are in
+  `validation/tests/aggregate_event_set_v2.rs`. The Python and R event
+  sets do not expose the samplers, so they do not expose the two new
+  fields either; their pickle and `from_json` keep them.
 - **Towers also run exactly on the grid.** `Tower::on_grid(frequency,
   severity, points)` returns `TowerGrids`: gross, each layer's ceded loss
   and, where defined, net, as grids by FFT with no sampling error. A
