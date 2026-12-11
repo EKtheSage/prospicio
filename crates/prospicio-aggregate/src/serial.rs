@@ -57,7 +57,12 @@
 //! "attachment": …}` (format version 9); a layer without the keys has none.
 //! A disappearing deductible ([`Layer::disappearing`]) is
 //! `"disappearing": end` (format version 10); a layer without the key has
-//! none.
+//! none. A layer that allocates its limit pro rata
+//! ([`Layer::allocation`]) has `"allocation": "pro_rata"` (format version
+//! 14, with or without a panel, since a reader from before the key would
+//! apply the limit in event order without an error); a layer without the
+//! key, or with `"event_order"`, allocates in event order. Documents
+//! written before version 14 with the key still read it.
 //!
 //! `null` reads as absent for every optional key, at every level of the
 //! document (the tower, a stage's layer, a deal, a deduction and the
@@ -130,7 +135,9 @@ use crate::timeline::CoverBasis;
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
-/// the oldest version that reads it: 13 with a panel that has a factor
+/// the oldest version that reads it: 14 when a layer allocates its limit
+/// pro rata ([`Layer::allocation`]), with or without a panel, 13 with a
+/// panel that has a factor
 /// other than the Gaussian ([`Panel::factor`]), 12 with a panel that has a
 /// set-off ([`Panel::setoff`]), 11 with a panel
 /// ([`Tower::to_json_with_panel`]), 10 with a disappearing deductible, 9
@@ -139,7 +146,7 @@ const FORMAT: &str = "risk_rs.tower";
 /// deductions or a scale read before annual terms, 2 when a layer carries
 /// deficits or credits over a term (which older readers would drop), else
 /// 1.
-const FORMAT_VERSION: u64 = 13;
+const FORMAT_VERSION: u64 = 14;
 /// Value of a panel document's `format` field.
 const PANEL_FORMAT: &str = "risk_rs.panel";
 /// The newest panel format version this build reads: a panel is stamped 3
@@ -167,10 +174,20 @@ impl Tower {
         serde_json::to_string(&self.document()).expect("a JSON value serializes")
     }
 
+    /// Whether the document needs format version 14: a layer that
+    /// allocates its limit pro rata, which a reader from before the key
+    /// would apply in event order without an error.
+    fn needs_version_14(&self) -> bool {
+        self.layers
+            .iter()
+            .any(|l| l.allocation == LimitAllocation::ProRata)
+    }
+
     /// The programme and its reinsurer panel as one JSON document: the
     /// tower's document ([`to_json`](Self::to_json)) with the panel under
     /// `"panel"`, at format version 11 (12 when the panel has a set-off, 13
-    /// when it has a factor other than the Gaussian).
+    /// when it has a factor other than the Gaussian), or at 14 when the
+    /// tower's own terms need it ([`to_json`](Self::to_json)).
     /// [`from_json_with_panel`](Self::from_json_with_panel) reads both
     /// back; [`from_json`](Self::from_json) reads the tower alone. The
     /// panel is written as it is: whether its lines name this tower's
@@ -197,7 +214,9 @@ impl Tower {
     /// ```
     pub fn to_json_with_panel(&self, panel: &Panel) -> String {
         let mut doc = self.document();
-        doc["format_version"] = Value::from(10 + panel_version(panel));
+        // The tower's own terms may need a newer version than the panel.
+        let tower = doc["format_version"].as_u64().unwrap_or(1);
+        doc["format_version"] = Value::from(tower.max(10 + panel_version(panel)));
         doc["panel"] = Value::Object(panel_json(panel));
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
@@ -214,7 +233,7 @@ impl Tower {
     /// set-off, 13 with a factor other than the Gaussian) covers it, and such
     /// keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
-    /// `format_version` newer than 13), on a `"panel"` that is neither an
+    /// `format_version` newer than 14), on a `"panel"` that is neither an
     /// object nor `null` (a number, a list, text or a boolean), and on a
     /// panel that [`Panel::new`], [`Panel::line`], [`Panel::driver`], the
     /// [`Setoff`] builders or [`Panel::factor`] refuse.
@@ -257,7 +276,9 @@ impl Tower {
         });
         let mut doc = json!({
             "format": FORMAT,
-            "format_version": if self.layers.iter().any(|l| l.disappearing.is_some()) {
+            "format_version": if self.needs_version_14() {
+                14
+            } else if self.layers.iter().any(|l| l.disappearing.is_some()) {
                 10
             } else if self.layers.iter().any(|l| l.franchise || l.needs_event_order()) {
                 9
@@ -1498,7 +1519,7 @@ mod tests {
         assert!(Tower::from_json("not json").is_err());
         assert!(Tower::from_json(&good.replace("risk_rs.tower", "risk_rs.distribution")).is_err());
         assert!(
-            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":14"))
+            Tower::from_json(&good.replace("\"format_version\":1", "\"format_version\":99"))
                 .is_err()
         );
         assert!(Tower::from_json(&good.replace("\"loss\"", "\"cat\"")).is_err());

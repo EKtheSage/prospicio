@@ -52,7 +52,10 @@ fn version_of(text: &str) -> u64 {
     doc["format_version"].as_u64().unwrap()
 }
 
-/// One tower per format version, each needing exactly that version.
+/// One tower per format version, each needing exactly that version when
+/// its file was written. The version 1 tower has a layer that allocates
+/// its limit pro rata, which today's writer stamps 14 (#1329): its file
+/// keeps version 1, and [`TODAY`] gives the stamp of its rewrite.
 fn towers() -> Vec<(u64, Tower)> {
     let xol = |name: &str| Layer::xol(name, 10.0, 5.0).unwrap();
     let rated = |name: &str, attachment: f64| {
@@ -245,6 +248,38 @@ fn towers() -> Vec<(u64, Tower)> {
             .unwrap(),
         ),
     ]
+}
+
+/// The frozen tower files that today's writer stamps at a newer version
+/// than their own, with that version: `tower_v1.json` was written before
+/// version 14 stamped a pro rata limit allocation (#1329). Its document is
+/// otherwise the same, and it still reads to the tower it was made from.
+const TODAY: [(&str, u64); 1] = [("tower_v1.json", 14)];
+
+/// The version today's writer stamps on the tower of `file`, frozen at
+/// `version`.
+fn stamped_today(file: &str, version: u64) -> u64 {
+    TODAY
+        .iter()
+        .find(|(f, _)| *f == file)
+        .map_or(version, |&(_, v)| v)
+}
+
+/// Towers of format version 14 (#1329), one file per term that needs it,
+/// `tower_v14_<label>.json`.
+fn towers_v14() -> Vec<(&'static str, Tower)> {
+    vec![(
+        "pro_rata",
+        Tower::new(vec![
+            Layer::xol("pro rata", 10.0, 5.0)
+                .unwrap()
+                .reinstatements(1)
+                .unwrap()
+                .allocation(LimitAllocation::ProRata)
+                .unwrap(),
+        ])
+        .unwrap(),
+    )]
 }
 
 /// Distributions of `risk_rs.distribution` version 1: a family, a
@@ -565,6 +600,23 @@ fn every_frozen_tower_loads_as_it_was_written() {
         assert_eq!(version_of(&text), version, "{file}");
         let tower = Tower::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
         assert_eq!(tower, built, "{file}: not the tower it was written from");
+        let rewritten = tower.to_json();
+        let today = stamped_today(&file, version);
+        assert_eq!(version_of(&rewritten), today, "{file}: today's stamp");
+        // Only the stamp may differ from the frozen document.
+        let rewritten = rewritten.replacen(
+            &format!("\"format_version\":{today}"),
+            &format!("\"format_version\":{version}"),
+            1,
+        );
+        same_document(&file, &text, &rewritten);
+    }
+    for (label, built) in towers_v14() {
+        let file = format!("tower_v14_{label}.json");
+        let text = read(&file);
+        assert_eq!(version_of(&text), 14, "{file}");
+        let tower = Tower::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(tower, built, "{file}: not the tower it was written from");
         same_document(&file, &text, &tower.to_json());
     }
 }
@@ -683,14 +735,17 @@ fn format_version_0_is_refused_by_every_reader() {
 #[ignore = "run by hand to add a new format version's file"]
 fn write_missing_artifacts() {
     std::fs::create_dir_all(dir()).unwrap();
+    // An existing file is checked by the tests above, which also allow
+    // today's newer stamp (`TODAY`), so the version is asserted only for a
+    // file about to be written.
     let write = |file: String, text: String, version: u64| {
-        assert_eq!(
-            version_of(&text),
-            version,
-            "{file}: the writer stamps another version"
-        );
         let path = dir().join(&file);
         if !path.exists() {
+            assert_eq!(
+                version_of(&text),
+                version,
+                "{file}: the writer stamps another version"
+            );
             let pretty =
                 serde_json::to_string_pretty(&serde_json::from_str::<Value>(&text).unwrap())
                     .unwrap();
@@ -700,6 +755,9 @@ fn write_missing_artifacts() {
     };
     for (version, tower) in towers() {
         write(format!("tower_v{version}.json"), tower.to_json(), version);
+    }
+    for (label, tower) in towers_v14() {
+        write(format!("tower_v14_{label}.json"), tower.to_json(), 14);
     }
     for (name, d) in distributions() {
         write(

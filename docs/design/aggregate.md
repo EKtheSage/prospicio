@@ -1977,7 +1977,7 @@ as an event set's aggregate part. Python and R repeat the copula
 comparison against their own `simulate` and `copula_simulate()`, and the
 record and the hash.
 
-### Tower document fixes (#1332)
+### Tower document fixes (#1332, #1329)
 
 Status: built.
 
@@ -1993,6 +1993,22 @@ the same. Tested (`validation/tests/aggregate_tower_null_keys.rs`): each
 optional key of a layer, a deal, the tower and a deduction set to `null`
 reads as the same tower as the document without it, and `null` for a
 required key is refused.
+
+(b) *JSON format version 14* is stamped when a layer allocates its limit
+pro rata (`"allocation": "pro_rata"`, #1329). The key had no version of
+its own, so a tower whose only later term it was went out at version 1,
+and a reader from before the key applied the limit in event order without
+an error. Version 14 holds with or without a panel: the stamp of
+`to_json_with_panel` is the larger of the tower's own and the panel's
+(11 to 13). A document of an older version that carries the key still
+reads it. The frozen `tower_v1.json`, written with a pro rata layer
+before this, keeps its version 1 and still reads to the tower it was made
+from; today's writer stamps that tower 14, which `artifacts.rs` allows for
+that file alone (`TODAY`). Tested
+(`validation/tests/aggregate_tower_version_14.rs`): a pro rata layer is
+stamped 14 and round trips, with a panel too; a tower without it keeps 1,
+or 13 with a factor panel; a version 13 or 1 document with the key reads
+it; version 15 is refused. Frozen file `tower_v14_pro_rata.json`.
 
 ## Validation
 
