@@ -7,7 +7,10 @@
 //! A year loss table is columns of one row per loss: its year, from 1,
 //! and its loss, with optionally its time, the fraction of its year
 //! elapsed, for an hours clause that joins the losses within a window
-//! into one occurrence. Years without a row lose nothing; `n_years` gives
+//! into one occurrence, or instead its occurrence id (decision 70, #1383),
+//! rows of one year with the same id being one occurrence, a storm that
+//! hit several classes, say, and a blank id a loss that is its own
+//! occurrence. Years without a row lose nothing; `n_years` gives
 //! the table's years when its last ones are empty. Quantiles and TVaRs
 //! on the simulated years follow `quantile`: `"inverted_cdf"` (the
 //! default, R `type = 1`, with the exact TVaR), `"linear"` (R `type = 7`,
@@ -59,6 +62,11 @@ fn cells(g: &Grid, name: &str) -> Result<Vec<Option<f64>>> {
 /// is skipped (the empty end of a selected range), a row blank in some is
 /// an error.
 fn table(columns: &[(&Grid, &str)]) -> Result<Vec<Vec<f64>>> {
+    table_rows(columns).map(|(out, _)| out)
+}
+
+/// [`table`] with the index of each row it kept among the range's cells.
+fn table_rows(columns: &[(&Grid, &str)]) -> Result<(Vec<Vec<f64>>, Vec<usize>)> {
     let read = columns
         .iter()
         .map(|(g, name)| cells(g, name))
@@ -74,6 +82,7 @@ fn table(columns: &[(&Grid, &str)]) -> Result<Vec<Vec<f64>>> {
         }
     }
     let mut out = vec![Vec::with_capacity(n); columns.len()];
+    let mut kept = Vec::with_capacity(n);
     for i in 0..n {
         let blank = read.iter().filter(|c| c[i].is_none()).count();
         if blank == columns.len() {
@@ -86,16 +95,64 @@ fn table(columns: &[(&Grid, &str)]) -> Result<Vec<Vec<f64>>> {
         for (k, c) in read.iter().enumerate() {
             out[k].push(c[i].unwrap());
         }
+        kept.push(i);
     }
     if out[0].is_empty() {
         return Err(format!("{} is required", columns[0].1));
     }
-    Ok(out)
+    Ok((out, kept))
+}
+
+/// 2^53: occurrence ids stay below it so that they are exact in R and
+/// JavaScript numbers and in JSON (`aggregate.md`, #1383 decision (g)).
+const OCCURRENCE_ID_BOUND: f64 = 9_007_199_254_740_992.0;
+
+/// The `occurrence_ids` column, one cell per row of `years` (`n` cells),
+/// for the rows `kept`: a blank cell is a loss that is its own occurrence,
+/// a number a whole id from 0 below 2^53, read as given. A row left out as
+/// blank must have no id.
+fn occurrence_ids(g: &Grid, n: usize, kept: &[usize]) -> Result<Vec<Option<u64>>> {
+    let name = "occurrence_ids";
+    let read = cells(g, name)?;
+    if read.len() != n {
+        return Err(format!(
+            "{name} has {} cells for {n} years: give one per row",
+            read.len()
+        ));
+    }
+    let mut next = kept.iter().peekable();
+    let mut ids = Vec::with_capacity(kept.len());
+    for (i, id) in read.into_iter().enumerate() {
+        if next.next_if_eq(&&i).is_none() {
+            if let Some(x) = id {
+                return Err(format!(
+                    "row {}: {name} is {x} but the row has no loss",
+                    i + 1
+                ));
+            }
+            continue;
+        }
+        ids.push(match id {
+            None => None,
+            Some(x) if x >= 0.0 && x.fract() == 0.0 && x < OCCURRENCE_ID_BOUND => Some(x as u64),
+            Some(x) => {
+                return Err(format!(
+                    "row {}: {name} are whole numbers from 0 below 2^53, got {x}",
+                    i + 1
+                ));
+            }
+        });
+    }
+    Ok(ids)
 }
 
 /// The year loss table's simulated years, one per year of the table, with
-/// the hours clause applied when `hours` is given:
-/// `years, losses, [n_years], [times], [hours], [negative]`.
+/// the hours clause applied when `hours` is given, or the occurrence ids
+/// when `occurrence_ids` is (#1383; not both, since the hours clause's
+/// windows replace the ids):
+/// `years, losses, [n_years], [times], [hours], [negative],
+/// [occurrence_ids]`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn years(
     years: &Grid,
     losses: &Grid,
@@ -103,12 +160,24 @@ pub(crate) fn years(
     times: &Grid,
     hours: &Grid,
     negative: &Grid,
+    occurrence: &Grid,
 ) -> Result<(EventSet, usize)> {
+    if !occurrence.is_blank() && !hours.is_blank() {
+        return Err(
+            "give occurrence_ids or an hours clause, not both: the clause's windows are the occurrences"
+                .into(),
+        );
+    }
     let mut columns = vec![(years, "years"), (losses, "losses")];
     if !times.is_blank() {
         columns.push((times, "times"));
     }
-    let read = table(&columns)?;
+    let (read, kept) = table_rows(&columns)?;
+    let ids = if occurrence.is_blank() {
+        None
+    } else {
+        Some(occurrence_ids(occurrence, years.cells.len(), &kept)?)
+    };
     let ys = read[0]
         .iter()
         .enumerate()
@@ -137,6 +206,9 @@ pub(crate) fn years(
     if !n_years.is_blank() {
         let n = count(n_years, "n_years", 1, MAX_ROWS)?;
         ylt = ylt.with_n_years(n).map_err(err)?;
+    }
+    if let Some(ids) = ids {
+        ylt = ylt.with_occurrence_ids(ids).map_err(err)?;
     }
     let events = ylt.events(None, Expansion::Tile).map_err(err)?;
     let n_losses = ys.len();
@@ -174,31 +246,41 @@ fn sorted(mut x: Vec<f64>) -> Vec<f64> {
     x
 }
 
-/// Each year's total and largest occurrence.
+/// Each year's total, the sum of its losses, and largest occurrence, the
+/// largest of its occurrence totals: its largest loss without occurrence
+/// ids, where `occurrence_losses` borrows the losses themselves.
 fn totals_and_maxima(events: &EventSet) -> (Vec<f64>, Vec<f64>) {
     (0..events.n_sims())
         .map(|y| {
-            let e = events.events(y);
-            (e.iter().sum::<f64>(), e.iter().copied().fold(0.0, f64::max))
+            let total = events.events(y).iter().sum::<f64>();
+            let largest = events
+                .occurrence_losses(y)
+                .iter()
+                .copied()
+                .fold(0.0, f64::max);
+            (total, largest)
         })
         .unzip()
 }
 
 /// A year loss table's annual totals: `PRO.CAP.YLT.STATS(years, losses,
-/// [n_years], [probabilities], [quantile], [times], [hours], [negative])`.
-/// The rows are the years, losses and occurrences (fewer than the losses
-/// under an hours clause), the years with a loss, the occurrences a year,
+/// [n_years], [probabilities], [quantile], [times], [hours], [negative],
+/// [occurrence_ids])`. The rows are the years, losses and occurrences
+/// (fewer than the losses under an hours clause or where losses share an
+/// occurrence id), the years with a loss, the occurrences a year,
 /// the annual total's mean (the average annual loss), SD and CV
 /// (population, dividing by the years), skewness, smallest and largest
 /// year, the largest occurrence, then the total's VaR and TVaR at each
 /// probability (0.99, 0.995, 0.999 if omitted).
 pub fn ylt_stats(args: &[Grid]) -> Result<Grid> {
-    let (events, n_losses) = years(&args[0], &args[1], &args[2], &args[5], &args[6], &args[7])?;
+    let (events, n_losses) = years(
+        &args[0], &args[1], &args[2], &args[5], &args[6], &args[7], &args[8],
+    )?;
     let ps = probabilities(&args[3])?;
     let (q, t) = methods(&args[4])?;
     let (totals, maxima) = totals_and_maxima(&events);
     let n = totals.len() as f64;
-    let counts = events.counts();
+    let counts = events.occurrence_counts();
     let moments = sample_moments(&totals).map_err(|e| e.to_string())?;
     let sorted = sorted(totals);
     let mut rows = vec![
@@ -284,7 +366,8 @@ fn period(p: f64) -> Value {
 
 /// A year loss table's exceedance curves: `PRO.CAP.YLT.OEP(years, losses,
 /// [return_periods], [amounts], [n_years], [quantile], [times], [hours],
-/// [negative])`. By return period (2 to 1000 years if omitted, those
+/// [negative], [occurrence_ids])`. By return period (2 to 1000 years if
+/// omitted, those
 /// past the table's years left out), a row each: the return period, its
 /// annual probability `p`, the occurrence PML (the quantile at `1 - p` of
 /// each year's largest occurrence), the aggregate PML (of each year's
@@ -292,7 +375,9 @@ fn period(p: f64) -> Value {
 /// each: the amount, the OEP and AEP (the share of years whose largest
 /// occurrence, or total, is above it) and their return periods.
 pub fn ylt_oep(args: &[Grid]) -> Result<Grid> {
-    let (events, _) = years(&args[0], &args[1], &args[4], &args[6], &args[7], &args[8])?;
+    let (events, _) = years(
+        &args[0], &args[1], &args[4], &args[6], &args[7], &args[8], &args[9],
+    )?;
     let (q, t) = methods(&args[5])?;
     let (totals, maxima) = totals_and_maxima(&events);
     let n = totals.len();

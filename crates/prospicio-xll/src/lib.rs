@@ -4085,6 +4085,10 @@ pub static FUNCTIONS: &[Function] = &[
                 name: "negative",
                 help: "TRUE if the table stores losses as negative numbers",
             },
+            Arg {
+                name: "occurrence_ids",
+                help: "Each loss's occurrence id, a column beside years: losses of one year with the same id are one occurrence (a storm across classes), a blank cell its own; whole numbers below 2^53; not with hours",
+            },
         ],
         run: cat::ylt_stats,
     },
@@ -4128,6 +4132,10 @@ pub static FUNCTIONS: &[Function] = &[
             Arg {
                 name: "negative",
                 help: "TRUE if the table stores losses as negative numbers",
+            },
+            Arg {
+                name: "occurrence_ids",
+                help: "Each loss's occurrence id, a column beside years: losses of one year with the same id are one occurrence (a storm across classes), a blank cell its own; whole numbers below 2^53; not with hours",
             },
         ],
         run: cat::ylt_oep,
@@ -4436,6 +4444,10 @@ pub static FUNCTIONS: &[Function] = &[
             Arg {
                 name: "quantile",
                 help: "\"inverted_cdf\" (default, R type 1), \"linear\" (R type 7) or \"kth_largest\"",
+            },
+            Arg {
+                name: "occurrence_ids",
+                help: "Each loss's occurrence id, a column beside years: losses of one year with the same id are one occurrence (a storm across classes), a blank cell its own; whole numbers below 2^53; not with hours",
             },
         ],
         run: tower_panel::tower_apply,
