@@ -17,12 +17,18 @@ sources:
   - id: test
     resource: ../validation/tests/reserving_munich.rs
     title: Validation test of the Munich chain ladder against R and chainladder-python
+  - id: intake
+    resource: ../validation/tests/reserving_intake.rs
+    title: raa_and_mcl_give_only_their_known_drops, the triangle intake report (#1386)
 ---
 
 # Facts
 
 * Origins 2001 to 2007, development 1 to 7 years, cumulative paid and
   incurred observed at the same cells, every cell positive.[^r]
+* Incurred falls five times from one age to the next (case reserve
+  releases: -8, -86, -54, -98 and -30), paid never falls, and paid is at
+  or below incurred in every cell.[^intake]
 * `validation/data/mcl.csv` holds both in long form (origin, development,
   paid, incurred), development in months (12 to 84).[^test]
 * R's `MunichChainLadder(MCLpaid, MCLincurred, est.sigmaP = "Mack",
@@ -35,3 +41,4 @@ sources:
 * R's default `est.sigma = "log-linear"` falls back to Mack's rule on these
   triangles with a warning, so R's default numbers are its Mack arm's. See
   [the parity finding](../findings/munich-chain-ladder-parity.md).
+[^intake]: Triangle intake report test
