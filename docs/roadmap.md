@@ -251,6 +251,9 @@ what it is aiming for by v1.0.
   - `Triangle`, Chain Ladder, Mack, ODP bootstrap and ODP GLM (its
     analytic prediction error, residuals, custom designs and gamma or
     Tweedie errors, #333), segment fits, the diagonal backtest.
+  - An intake report for a triangle (#1386, `triangle.md` decision 7):
+    every finding listed before a user accepts it, summed duplicate rows
+    included, in Rust, Python and R.
   - v0.2 methods: expected loss, BF, Benktander, Cape Cod, tails, Clark,
     Merz–Wüthrich.
   - The completed triangle of a fit (`reserving-v02.md` decision 38,

@@ -14,6 +14,80 @@ impl From<TriangleInner> for Triangle {
     }
 }
 
+/// The long table of `Triangle$from_long()` and `triangle_report_rust()`,
+/// given to `f`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_long<T>(
+    key_names: Vec<String>,
+    keys: Vec<String>,
+    origin_year: &[i32],
+    origin_month: &[i32],
+    ages: &[f64],
+    valuation_year: &[i32],
+    valuation_month: &[i32],
+    development_is_valuation: bool,
+    names: Vec<String>,
+    values: &[f64],
+    origin_grain: &str,
+    development_grain: &str,
+    cumulative: bool,
+    f: impl FnOnce(&Long<'_>) -> prospicio_reserving::Result<T>,
+) -> Result<T> {
+    let origin = months(origin_year, origin_month, "origin")?;
+    let n = origin.len();
+    if keys.len() != n * key_names.len() {
+        return Err(Error::Other(format!(
+            "keys has {} entries, expected {n} rows times {} keys",
+            keys.len(),
+            key_names.len()
+        )));
+    }
+    let key_values: Vec<Vec<&str>> = (0..key_names.len())
+        .map(|k| {
+            keys[k * n..(k + 1) * n]
+                .iter()
+                .map(String::as_str)
+                .collect()
+        })
+        .collect();
+    let key_columns: Vec<(&str, &[&str])> = key_names
+        .iter()
+        .zip(&key_values)
+        .map(|(name, v)| (name.as_str(), v.as_slice()))
+        .collect();
+    if values.len() != n * names.len() {
+        return Err(Error::Other(format!(
+            "values has {} entries, expected {n} rows times {} columns",
+            values.len(),
+            names.len()
+        )));
+    }
+    let columns: Vec<(&str, &[f64])> = names
+        .iter()
+        .enumerate()
+        .map(|(c, name)| (name.as_str(), &values[c * n..(c + 1) * n]))
+        .collect();
+    let valuations;
+    let lags: Vec<Lag>;
+    let development = if development_is_valuation {
+        valuations = months(valuation_year, valuation_month, "development")?;
+        DevelopmentColumn::Valuation(&valuations)
+    } else {
+        lags = ages.iter().map(|&a| age(a)).collect::<Result<_>>()?;
+        DevelopmentColumn::Age(&lags)
+    };
+    f(&Long {
+        keys: &key_columns,
+        origin: &origin,
+        development,
+        values: &columns,
+        origin_grain: grain(origin_grain, "origin_grain")?,
+        development_grain: grain(development_grain, "development_grain")?,
+        cumulative,
+    })
+    .map_err(to_r)
+}
+
 #[extendr]
 impl Triangle {
     /// Builds a triangle from a long table. `keys` holds the key columns
@@ -36,59 +110,22 @@ impl Triangle {
         development_grain: &str,
         cumulative: bool,
     ) -> Result<Self> {
-        let origin = months(origin_year, origin_month, "origin")?;
-        let n = origin.len();
-        if keys.len() != n * key_names.len() {
-            return Err(Error::Other(format!(
-                "keys has {} entries, expected {n} rows times {} keys",
-                keys.len(),
-                key_names.len()
-            )));
-        }
-        let key_values: Vec<Vec<&str>> = (0..key_names.len())
-            .map(|k| {
-                keys[k * n..(k + 1) * n]
-                    .iter()
-                    .map(String::as_str)
-                    .collect()
-            })
-            .collect();
-        let key_columns: Vec<(&str, &[&str])> = key_names
-            .iter()
-            .zip(&key_values)
-            .map(|(name, v)| (name.as_str(), v.as_slice()))
-            .collect();
-        if values.len() != n * names.len() {
-            return Err(Error::Other(format!(
-                "values has {} entries, expected {n} rows times {} columns",
-                values.len(),
-                names.len()
-            )));
-        }
-        let columns: Vec<(&str, &[f64])> = names
-            .iter()
-            .enumerate()
-            .map(|(c, name)| (name.as_str(), &values[c * n..(c + 1) * n]))
-            .collect();
-        let valuations;
-        let lags: Vec<Lag>;
-        let development = if development_is_valuation {
-            valuations = months(valuation_year, valuation_month, "development")?;
-            DevelopmentColumn::Valuation(&valuations)
-        } else {
-            lags = ages.iter().map(|&a| age(a)).collect::<Result<_>>()?;
-            DevelopmentColumn::Age(&lags)
-        };
-        let inner = TriangleInner::from_long(&Long {
-            keys: &key_columns,
-            origin: &origin,
-            development,
-            values: &columns,
-            origin_grain: grain(origin_grain, "origin_grain")?,
-            development_grain: grain(development_grain, "development_grain")?,
+        let inner = with_long(
+            key_names,
+            keys,
+            origin_year,
+            origin_month,
+            ages,
+            valuation_year,
+            valuation_month,
+            development_is_valuation,
+            names,
+            values,
+            origin_grain,
+            development_grain,
             cumulative,
-        })
-        .map_err(to_r)?;
+            TriangleInner::from_long,
+        )?;
         Ok(Self { inner })
     }
 

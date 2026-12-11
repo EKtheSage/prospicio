@@ -482,6 +482,7 @@ reference:
       - triangle
       - read_triangle
       - schedule_p_triangle
+      - validate_triangle
       - subset.triangle
       - aggregate.triangle
       - triangle_views

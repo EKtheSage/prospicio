@@ -184,5 +184,6 @@ pub use separation::{
     FutureInflation, Retransformation, Separation, SeparationFit, SeparationKind,
 };
 pub use tail::{CurveShape, Tail, TailBondy, TailConstant, TailCurve, TailFit};
+pub use triangle::intake::{Finding, FindingKind, FindingSeverity};
 pub use triangle::{CalendarView, DevelopmentColumn, Diagonal, Label, Long, LongTable, Triangle};
 pub use view::{SummaryRow, TriangleSummary, TriangleView};
