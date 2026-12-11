@@ -1977,6 +1977,23 @@ as an event set's aggregate part. Python and R repeat the copula
 comparison against their own `simulate` and `copula_simulate()`, and the
 record and the hash.
 
+### Tower document fixes (#1332)
+
+Status: built.
+
+(a) *`null` reads as absent for every optional key* of a tower document,
+at every level (the tower, a layer, a deal, a deduction and the panel),
+stated in the module doc of `serial.rs`. Most keys did so already; the
+layer's `pro_rata_time`, `allocation`, `ceding_commission` and
+`brokerage`, and a deduction's `inside_nmbf`, refused `null`, so a writer
+that spells an unset option as `null` (JavaScript's `JSON.stringify`) was
+refused for some keys and read for others. A required key still refuses
+`null`. No format version moves: every document that read before reads
+the same. Tested (`validation/tests/aggregate_tower_null_keys.rs`): each
+optional key of a layer, a deal, the tower and a deduction set to `null`
+reads as the same tower as the document without it, and `null` for a
+required key is refused.
+
 ## Validation
 
 `validation/tests/aggregate.rs` checks Panjer and FFT against a brute-force

@@ -59,6 +59,14 @@
 //! `"disappearing": end` (format version 10); a layer without the key has
 //! none.
 //!
+//! `null` reads as absent for every optional key, at every level of the
+//! document (the tower, a stage's layer, a deal, a deduction and the
+//! panel): a writer that spells an unset option as `null`, as JavaScript's
+//! `JSON.stringify` does for a property set to `null`, gives the same tower
+//! as one that leaves the key out. A required key (a layer's name, limit or
+//! basis, a deal's sections, ...) stays required, and `null` there is
+//! refused.
+//!
 //! # The panel
 //!
 //! A reinsurer panel stays a value of its own, applied to the tower's
@@ -889,13 +897,13 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
     // After paid reinstatements, which set it from the limit.
     layer = layer.aggregate_limit(float(m, "aggregate_limit")?)?;
     match m.get("pro_rata_time") {
-        None | Some(Value::Bool(false)) => {}
+        None | Some(Value::Null | Value::Bool(false)) => {}
         Some(Value::Bool(true)) => layer = layer.pro_rata_as_to_time()?,
         Some(_) => return Err(Error::Data("pro_rata_time must be true or false".into())),
     }
     // Absent in documents written before it, and for event order.
     match m.get("allocation") {
-        None => {}
+        None | Some(Value::Null) => {}
         Some(Value::String(a)) if a == "event_order" => {}
         Some(Value::String(a)) if a == "pro_rata" => {
             layer = layer.allocation(LimitAllocation::ProRata)?;
@@ -921,7 +929,7 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
     }
     // Contract terms, after the premium they read; absent in documents
     // written before them.
-    if m.contains_key("ceding_commission") {
+    if m.get("ceding_commission").is_some_and(|v| !v.is_null()) {
         layer = layer.ceding_commission(float(m, "ceding_commission")?)?;
     }
     match m.get("sliding_scale") {
@@ -1005,7 +1013,7 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
         Some(_) => return Err(Error::Data("swing must be an object".into())),
     }
     // A deal's deductions, after the premium and commission they read.
-    if m.contains_key("brokerage") {
+    if m.get("brokerage").is_some_and(|v| !v.is_null()) {
         layer = layer.brokerage(float(m, "brokerage")?)?;
     }
     match m.get("brokerage_scale") {
@@ -1048,7 +1056,7 @@ fn layer_from(m: &Map<String, Value>) -> Result<Layer> {
                 };
                 let mut deduction = Deduction::new(label, basis, float(d, "value")?)?;
                 match d.get("inside_nmbf") {
-                    None | Some(Value::Bool(true)) => {}
+                    None | Some(Value::Null | Value::Bool(true)) => {}
                     Some(Value::Bool(false)) => deduction = deduction.outside_nmbf(),
                     Some(_) => {
                         return Err(Error::Data("inside_nmbf must be a boolean".into()));
