@@ -11,15 +11,12 @@ AGES = [12, 24, 36, 12, 24, 12]
 
 def rows(table):
     """The findings table as a list of dicts, from a DataFrame or a dict;
-    pandas holds a missing age as nan and the ages as floats."""
+    a DataFrame's missing age (``<NA>``) as ``None``."""
     if hasattr(table, "to_dict"):
-        table = table.to_dict(orient="list")
+        assert str(table["age"].dtype) == "Int64"
+        table = table.astype(object).where(table.notna(), None).to_dict(orient="list")
     n = len(table["kind"])
-    out = [{k: v[i] for k, v in table.items()} for i in range(n)]
-    for f in out:
-        age = f["age"]
-        f["age"] = None if age is None or age != age else int(age)
-    return out
+    return [{k: v[i] for k, v in table.items()} for i in range(n)]
 
 
 def test_a_clean_triangle_has_no_findings():

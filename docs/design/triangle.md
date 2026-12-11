@@ -1,6 +1,6 @@
 # Design note: Triangle
 
-Status: **Implemented** in `crates/prospicio-reserving` (v0.1), except the Arrow feature; reading files (decision 6) built, its proposed items accepted by the user on 2026-10-28 · Depends on: `distributions.md`, `predictive-distribution.md` (period keys) · Replaced: the provisional root `src/` sandbox
+Status: **Implemented** in `crates/prospicio-reserving` (v0.1), except the Arrow feature; reading files (decision 6) built, its proposed items accepted by the user on 2026-10-28; the intake report (decision 7) built, its open items waiting for the user · Depends on: `distributions.md`, `predictive-distribution.md` (period keys) · Replaced: the provisional root `src/` sandbox
 
 ## Goal
 
@@ -713,10 +713,18 @@ root sandbox crate is deleted.
      `ValuationAfterDiagonal`.
    - **The latest diagonal.** A triangle's valuation is its latest row's,
      so no cell is ever after it. The check reads the latest diagonal of
-     each segment and column as the valuation that most origins' latest
-     observed cells reach (the latest on a tie, so a tie finds nothing)
-     and reports every observed cell valued after it: a stray row valued
-     a year late, or a diagonal loaded for a few origins only. On an
+     each segment and column as the latest valuation at which two origins
+     or more have an observed cell (the latest of any cell when none has
+     two, so nothing is after it), and reports every observed cell valued
+     after it: a stray row valued a year late. Counting cells rather than
+     each origin's latest cell (a first version took the valuation that
+     most origins' latest cells reach) keeps the diagonal with the young
+     origins in incremental rows, where a mature origin without movement
+     has no recent row. *Open, a known limit pinned by a test:* a
+     diagonal loaded for two origins or more is not found, and the
+     newest origin's rows are found when the origins before it each end
+     on a different valuation; no rule on the cells alone tells those
+     from a stray row. On an
      incremental triangle the fill observes every row up to the valuation,
      so `validate` cannot see it; `from_long_report` reads the rows'
      own cells and can.
@@ -731,7 +739,9 @@ root sandbox crate is deleted.
      `(Triangle, findings)`. The findings are a table as `summary` gives
      it (a DataFrame with pandas, a dict of lists without): one column
      per key, then `column`, `origin`, `age`, `severity`, `kind` and
-     `message`; a key named as one of those is an error. **R**:
+     `message`; a key named as one of those is an error. In a DataFrame
+     `age` is pandas' nullable `Int64`, so a finding without an age is
+     `<NA>` and the ages stay whole numbers. **R**:
      `validate_triangle(x, paid = NULL, incurred = NULL)` and
      `triangle_report(data, ...)` with `triangle()`'s arguments, returning
      `list(triangle, findings)`, the findings a data.frame with the same

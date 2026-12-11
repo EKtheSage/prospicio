@@ -74,7 +74,13 @@ pub(crate) fn findings_table<'py>(
             .collect::<Vec<_>>(),
     )?;
     match pandas(py)? {
-        Some(pd) => pd.call_method1("DataFrame", (out,)),
+        Some(pd) => {
+            let frame = pd.call_method1("DataFrame", (out,))?;
+            // Ages stay whole numbers, a missing one `<NA>`, not a float nan.
+            let age = frame.get_item("age")?.call_method1("astype", ("Int64",))?;
+            frame.set_item("age", age)?;
+            Ok(frame)
+        }
         None => Ok(out.into_any()),
     }
 }

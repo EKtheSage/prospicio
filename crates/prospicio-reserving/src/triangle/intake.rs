@@ -60,8 +60,9 @@ pub enum FindingKind {
     /// A cumulative paid value above the cumulative incurred value of the
     /// same cell.
     PaidAboveIncurred,
-    /// An observed cell valued after the latest diagonal that most origins
-    /// of its segment and column reach.
+    /// An observed cell valued after the latest diagonal of its segment and
+    /// column: the latest valuation at which two origins or more are
+    /// observed.
     ValuationAfterDiagonal,
 }
 
@@ -340,7 +341,7 @@ impl Triangle {
                                     FindingKind::ValuationAfterDiagonal,
                                     format!(
                                         "valued at {valued}, after the latest diagonal at \
-                                         {diagonal} that most origins reach"
+                                         {diagonal} that two origins or more reach"
                                     ),
                                 );
                             }
@@ -390,26 +391,33 @@ impl Triangle {
             .collect()
     }
 
-    /// The latest diagonal of segment `i` and column `c`: the valuation
-    /// that most origins' latest observed cells (in `observed`) reach, the
-    /// latest of a tie (so a tie finds nothing); `None` when no cell is
-    /// observed.
+    /// The latest diagonal of segment `i` and column `c`: the latest
+    /// valuation at which two origins or more have an observed cell (in
+    /// `observed`), or the latest valuation of any cell when none has two
+    /// (so nothing is after it); `None` when no cell is observed.
+    ///
+    /// Each origin counts once at each valuation, since its ages differ.
+    /// Counting cells rather than each origin's latest cell keeps the
+    /// diagonal where the young origins are in incremental rows, where a
+    /// mature origin without movement has no recent row.
     fn common_diagonal(&self, i: usize, c: usize, observed: &[bool]) -> Option<Month> {
         let [_, _, no, nd] = self.shape;
-        let mut latest: Vec<Month> = (0..no)
-            .filter_map(|o| {
-                let at = self.offset(i, c, o, 0);
-                let d = observed[at..at + nd].iter().rposition(|&m| m)?;
-                Some(self.valuation_of(o, d))
-            })
-            .collect();
-        latest.sort();
-        let mut best: Option<(usize, Month)> = None;
-        for run in latest.chunk_by(|a, b| a == b) {
-            if best.is_none_or(|(n, _)| run.len() >= n) {
-                best = Some((run.len(), run[0]));
+        let mut valued: Vec<Month> = Vec::new();
+        for o in 0..no {
+            let at = self.offset(i, c, o, 0);
+            for d in 0..nd {
+                if observed[at + d] {
+                    valued.push(self.valuation_of(o, d));
+                }
             }
         }
-        best.map(|(_, m)| m)
+        valued.sort();
+        let latest = *valued.last()?;
+        let shared = valued
+            .chunk_by(|a, b| a == b)
+            .filter(|run| run.len() >= 2)
+            .map(|run| run[0])
+            .next_back();
+        Some(shared.unwrap_or(latest))
     }
 }

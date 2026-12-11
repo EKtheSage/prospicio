@@ -245,7 +245,7 @@ fn a_cell_after_the_latest_diagonal_is_found() {
     assert_eq!((findings[0].origin, findings[0].age), (year(2021), Some(36)));
     assert_eq!(
         findings[0].message,
-        "valued at 2023-12, after the latest diagonal at 2022-12 that most origins reach"
+        "valued at 2023-12, after the latest diagonal at 2022-12 that two origins or more reach"
     );
 
     // Incremental: the report reads the rows, while the built triangle
@@ -278,6 +278,34 @@ fn findings_are_sorted_by_segment_column_origin_and_age() {
             ("B".to_string(), "paid", year(2021), FindingKind::EmptyOrigin),
             ("B".to_string(), "incurred", year(2020), FindingKind::NegativeIncrement),
             ("B".to_string(), "incurred", year(2021), FindingKind::EmptyOrigin),
+        ]
+    );
+}
+
+#[test]
+fn sparse_incremental_rows_keep_the_diagonal_with_the_young_origins() {
+    // A claims extract: the mature origins 2018 and 2019 stop moving early
+    // (last rows valued 2019 and 2020), the young ones move every year to
+    // the diagonal at 2022.
+    let years = [2018, 2018, 2019, 2019, 2020, 2020, 2020, 2021, 2021, 2022];
+    let ages = [12, 24, 12, 24, 12, 24, 36, 12, 24, 12];
+    let paid = [90.0, 50.0, 95.0, 40.0, 100.0, 50.0, 20.0, 110.0, 50.0, 120.0];
+    let (_, findings) = report(&[], &years, &ages, &[("paid", &paid)], false);
+    assert!(findings.is_empty(), "{findings:?}");
+
+    // The known limit (decision 7): when each origin after 2019 has its
+    // first row only, the latest valuation two origins share is 2020, and
+    // the rows of 2021 and 2022 are reported, as a stray row would be.
+    let years = [2018, 2018, 2019, 2019, 2020, 2021, 2022];
+    let ages = [12, 24, 12, 24, 12, 12, 12];
+    let paid = [90.0, 50.0, 95.0, 40.0, 100.0, 110.0, 120.0];
+    let (_, findings) = report(&[], &years, &ages, &[("paid", &paid)], false);
+    let at: Vec<_> = findings.iter().map(|f| (f.kind, f.origin, f.age)).collect();
+    assert_eq!(
+        at,
+        [
+            (FindingKind::ValuationAfterDiagonal, year(2021), Some(12)),
+            (FindingKind::ValuationAfterDiagonal, year(2022), Some(12)),
         ]
     );
 }

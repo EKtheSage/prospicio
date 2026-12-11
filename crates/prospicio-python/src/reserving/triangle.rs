@@ -1254,8 +1254,8 @@ impl PyTriangle {
     /// ``"empty_origin"`` (an origin with no value in the segment and
     /// column), ``"paid_above_incurred"`` (cumulative paid above
     /// cumulative incurred in a cell) and ``"valuation_after_diagonal"``
-    /// (a cell valued after the latest diagonal most origins of its
-    /// segment and column reach). Summed rows (``"duplicate_rows"``, a
+    /// (a cell valued after the latest diagonal of its segment and column,
+    /// the latest valuation at which two origins or more are observed). Summed rows (``"duplicate_rows"``, a
     /// ``"note"``) are found only by ``from_long_report`` and
     /// ``from_frame_report``.
     ///
@@ -1272,8 +1272,9 @@ impl PyTriangle {
     ///     One column per key, then ``column`` (the paid column for paid
     ///     above incurred), ``origin`` (a period label, or ``None``),
     ///     ``age`` (in months, or ``None``), ``severity``, ``kind`` and
-    ///     ``message``. A DataFrame when pandas is installed, a dict of
-    ///     lists otherwise.
+    ///     ``message``. A DataFrame when pandas is installed, its ``age``
+    ///     a nullable ``Int64`` column (a missing age is ``<NA>``); a dict
+    ///     of lists otherwise.
     ///
     /// Raises
     /// ------

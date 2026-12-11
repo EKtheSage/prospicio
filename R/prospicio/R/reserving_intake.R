@@ -22,8 +22,8 @@ NULL
 #'   a cell, on the columns named `paid` and `incurred` (in any case), or
 #'   on the columns given as `paid` and `incurred`.
 #' * `"valuation_after_diagonal"`: a cell valued after the latest diagonal
-#'   that most origins of its segment and column reach (on a tie, the
-#'   latest).
+#'   of its segment and column, the latest valuation at which two origins
+#'   or more are observed: a stray row valued late.
 #'
 #' `triangle_report()` also finds the cells into which several rows with a
 #' value were summed (`"duplicate_rows"`, a `"note"`, with the number of
