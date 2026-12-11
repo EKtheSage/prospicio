@@ -21,7 +21,7 @@ use prospicio_reserving::{
     ChainLadder, Development, Error, LinkExclusion, Mack, MackBootstrap, MackProcess, Month,
     OdpBootstrap, OneYearMethod, PatternKind, Period, ProcessDistribution, SelectedPattern, Triangle,
 };
-use prospicio_validation::{Case, check, reference, triangle};
+use prospicio_validation::{Case, check, reference, triangle, triangle_columns};
 
 /// `Development` of a reference `method`: `link=O:A`, `origin=O` and
 /// `valuation=Y` (offsets from the first origin year `first`), `n_periods`
@@ -467,8 +467,48 @@ fn errors() {
     let excluded = mack(link_1982());
     assert!(matches!(
         excluded.claims_development_result(),
-        Err(Error::NotSupported { .. }) | Err(Error::ClaimsDevelopment(_))
+        Err(Error::NotSupported { .. })
     ));
+    // The saved fit keeps the refusal: no document changes, and
+    // `exclusions_set` is written with the fit.
+    let reloaded = prospicio_reserving::MackFit::from_json(&excluded.to_json()).unwrap();
+    assert_eq!(reloaded.to_json(), excluded.to_json());
+    assert!(matches!(
+        reloaded.claims_development_result(),
+        Err(Error::NotSupported { .. })
+    ));
+    let munich = prospicio_reserving::MunichChainLadder {
+        paid: link_1982(),
+        ..Default::default()
+    }
+    .fit(&triangle_columns("mcl", &["paid", "incurred"]), "paid", "incurred");
+    assert!(
+        matches!(&munich, Err(Error::NotSupported { setting, .. }) if setting.contains("exclude")),
+        "{munich:?}"
+    );
+    let diagonal = prospicio_reserving::LatestDiagonal::new(
+        prospicio_reserving::Grain::Year,
+        &[Month::january(2020), Month::january(2021)],
+        &[24, 12],
+        &[150.0, 100.0],
+    )
+    .unwrap();
+    let on_diagonal = ChainLadder {
+        development: Development {
+            pattern: Some(SelectedPattern::new(
+                PatternKind::AgeToAge,
+                vec![(12, 1.5), (24, 1.1)],
+            )),
+            exclude: vec![LinkExclusion::Origin(Month::january(2020))],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .fit_diagonal(&diagonal);
+    assert!(
+        matches!(&on_diagonal, Err(e) if e.to_string().contains("exclude")),
+        "{on_diagonal:?}"
+    );
 }
 
 #[test]
@@ -484,7 +524,7 @@ fn no_exclusion_changes_nothing() {
         format!("{empty:?}"),
         "Development { average: Volume, sigma_interpolation: LogLinear }"
     );
-    assert!(format!("{:?}", link_1982()).contains("exclude: [Link"));
+    assert!(format!("{:?}", link_1982()).contains("exclude: [Link { origin: 1982-01, age: 12 }]"));
     let tri: Triangle = triangle("raa");
     let odp = |exclude| {
         OdpBootstrap {

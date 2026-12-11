@@ -105,10 +105,10 @@ relative 1e-9.[^test] Read and checked on 2026-10-18.[^design]
   (on RAA, every link that starts on the 1989 diagonal, which holds the
   oldest age's only link). prospicio reports an `Error::Factor` there.
   Its `Mack.S.E` also reads the weights of the projected cells: a 0 there
-  makes every standard error `Inf`, so a weight matrix must keep 1 off the
-  observed links. `reserving_averages_r.R` sets them to 0, and 150 of its 165
+  makes the standard errors `Inf` (seen on RAA with one link or one origin left out), so a weight matrix should keep 1 off the
+  observed links; an age left with one link (the 1988 diagonal on RAA) still gives `Inf`. `reserving_averages_r.R` sets them to 0, and 150 of its 165
   standard error rows are `Inf`, which the parity check's relative
-  tolerance passes whatever the result.[^links]
+  tolerance passes whatever the result; that the zero weights cause them there is inferred, not confirmed.[^links]
 
 [^design]: Design note, reserving v0.2, decision 13, averages over the latest periods, excluding high and low, and geometric
 [^python]: chainladder-python reference generator for the averages

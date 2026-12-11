@@ -6857,11 +6857,16 @@ exclusion.
    behind `Development::kept_mask` (decision 14 item 1), so the factor,
    sigma, volume, `n_links` and `excluded` of the fit, Mack's lifetime
    standard errors (R's `MackChainLadder(weights = W)` with `W` the mask),
-   both bootstraps' residuals, pseudo factors and scale, their one-year
-   views and the expense ratio development all follow them with no code of
-   their own. `has_exclusions` counts a non-empty list, so Merz and
-   Wüthrich's closed form, the Munich chain ladder and a latest diagonal
-   refuse it as they refuse `n_periods` (item 11).
+   both bootstraps' residuals, pseudo factors and scale, and their
+   one-year views follow them with no code of their own. The ratio
+   development of `expense.rs` builds its additive mask through the same
+   `kept_mask` and so should follow them too, but no test checks it.
+   `has_exclusions` counts a non-empty list, so Merz and Wüthrich's
+   closed form, the Munich chain ladder and a latest diagonal (both its
+   own fit and a method that takes its development from a source fit)
+   refuse it as they refuse `n_periods` (item 11). A saved Mack fit keeps
+   the refusal: `exclusions_set` is written with it (tested by a round
+   trip).
 
 5. **The ODP bootstrap gets `exclude` too.** It has no `Development`
    (decision 14 item 4), so `OdpBootstrap::exclude` is a field beside
@@ -6956,16 +6961,27 @@ exclusion.
     - *A `kept` field on `DevelopmentExhibit`*: recommended as a follow-up
       with the exhibit's printing, since it adds a public field.
     - *Decision 13's R reference has no live standard error check*:
-      R's `Mack.S.E` reads the weights of the projected cells, and
-      `validation/scripts/reserving_averages_r.R` sets them to 0, so 150 of
-      its 165 standard error rows are `Inf`, and the shared check passes any
-      result against an infinite expected value (its relative tolerance
-      is infinite). This decision's script keeps those weights at 1 and
-      its test refuses a value that is not finite. Recommended: the same
-      in the averages script, regenerated, and a check in
-      `prospicio_validation::check` that refuses an infinite expected
-      value, each in a small PR of its own (the second touches the
-      shared validation library).
+      150 of the 165 standard error rows of
+      `validation/reference/reserving_averages_r.csv` are `Inf`, and the
+      shared check passes any result against an infinite expected value
+      (its relative tolerance is infinite). In this decision's script,
+      weights of 0 on the projected cells made R's `Mack.S.E` `Inf` for
+      the RAA link and origin cases, and keeping them at 1 made them
+      finite; the averages script sets them to 0 too, so that is the
+      likely cause there, not confirmed. A second cause exists: with the
+      weights at 1, leaving out the 1988 diagonal on RAA (which leaves one
+      link at 96 to 108 months) still gave `Inf` from the 1983 origin on,
+      so this script leaves out any case R does not give finitely and its
+      test refuses a value that is not finite. Recommended: regenerate the
+      averages reference with the projected weights at 1, and make
+      `prospicio_validation::check` refuse an infinite expected value,
+      each in a small PR of its own (the second touches the shared
+      validation library).
+    - *Backtests*: a name must match an observed link of the triangle
+      fitted, so a backtest that refits the method on earlier valuations
+      (`diagonal_backtest`) would likely fail on a cut where a recent
+      named link is not yet observed. Not checked. Recommended: decide
+      with the unmatched-names question above.
     - *The other constructors in the bindings*: Python and R take
       `exclude` on the chain ladder, Mack and both bootstraps; the
       expected-loss methods, the development exhibit's selection and the

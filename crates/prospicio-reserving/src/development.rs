@@ -147,7 +147,7 @@ impl SigmaInterpolation {
 /// };
 /// assert_eq!(dev.exclude[0].to_string(), "the link of origin 1982-01 from age 12");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LinkExclusion {
     /// One origin's link ratio from `age` (months) to the next age.
     Link { origin: Month, age: Lag },
@@ -155,6 +155,18 @@ pub enum LinkExclusion {
     Origin(Month),
     /// Every link ratio whose starting cell is valued at this month.
     Valuation(Month),
+}
+
+/// As derived, with each month written `1982-01`, so that a bootstrap's
+/// provenance and the mismatch error read as dates.
+impl fmt::Debug for LinkExclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link { origin, age } => write!(f, "Link {{ origin: {origin}, age: {age} }}"),
+            Self::Origin(origin) => write!(f, "Origin({origin})"),
+            Self::Valuation(valuation) => write!(f, "Valuation({valuation})"),
+        }
+    }
 }
 
 impl fmt::Display for LinkExclusion {
@@ -366,8 +378,8 @@ impl Development {
     /// [`exclude`]: Self::exclude
     ///
     /// ```
-    /// use prospicio_reserving::{Development, LinkExclusion, Month};
-    /// # use prospicio_reserving::{DevelopmentColumn, Grain, Long, Triangle};
+    /// use prospicio_reserving::Development;
+    /// # use prospicio_reserving::{DevelopmentColumn, Grain, Long, Month, Triangle};
     /// # let origin = [2020, 2020, 2021].map(Month::january);
     /// # let tri = Triangle::from_long(&Long {
     /// #     keys: &[],

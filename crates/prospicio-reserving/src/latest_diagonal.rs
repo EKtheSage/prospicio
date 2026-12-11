@@ -1370,12 +1370,7 @@ impl LatestDiagonals {
         mut fit: impl FnMut(&ChainLadder, &LatestDiagonal) -> Result<T>,
     ) -> Result<SegmentFits<T>> {
         let d = &chain_ladder.development;
-        if d.pattern.is_some()
-            || !chain_ladder.tail.is_none()
-            || d.n_periods.is_some()
-            || d.drop_high > 0
-            || d.drop_low > 0
-        {
+        if d.pattern.is_some() || !chain_ladder.tail.is_none() || d.has_exclusions() {
             return Err(invalid(
                 "the development comes from the source fit: give the method no pattern, no \
                  tail and no link ratio exclusions",
