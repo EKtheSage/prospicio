@@ -6955,6 +6955,17 @@ exclusion.
       14 item 8).
     - *A `kept` field on `DevelopmentExhibit`*: recommended as a follow-up
       with the exhibit's printing, since it adds a public field.
+    - *Decision 13's R reference has no live standard error check*:
+      R's `Mack.S.E` reads the weights of the projected cells, and
+      `validation/scripts/reserving_averages_r.R` sets them to 0, so 150 of
+      its 165 standard error rows are `Inf`, and the shared check passes any
+      result against an infinite expected value (its relative tolerance
+      is infinite). This decision's script keeps those weights at 1 and
+      its test refuses a value that is not finite. Recommended: the same
+      in the averages script, regenerated, and a check in
+      `prospicio_validation::check` that refuses an infinite expected
+      value, each in a small PR of its own (the second touches the
+      shared validation library).
     - *The other constructors in the bindings*: Python and R take
       `exclude` on the chain ladder, Mack and both bootstraps; the
       expected-loss methods, the development exhibit's selection and the
