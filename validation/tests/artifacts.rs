@@ -28,7 +28,11 @@ use prospicio_aggregate::{
     Commission, DealScale, EventSet, Layer, LimitAllocation, LossSensitivePremium, Tower,
     UnitEventLossTables,
 };
+use prospicio_bayes::glm::{BayesGlm, BayesGlmFit};
+use prospicio_bayes::glmm::{BayesGlmm, BayesGlmmFit};
+use prospicio_bayes::nuts::{PosteriorDraws, Sampler};
 use prospicio_glm::gam::{Gam, GamFit, PSpline};
+use prospicio_glm::glmm::Grouping;
 use prospicio_glm::net::{ElasticNet, ElasticNetFit};
 use prospicio_glm::{Glm, GlmFit};
 use prospicio_models::{Design, Family, Fitted, Link, Model};
@@ -735,6 +739,147 @@ fn tabular() -> TabularNet {
     spec
 }
 
+/// A saved Bayesian document as a frozen file: its format name, its
+/// version and how to write one. NUTS draws differ in the last bits from
+/// one platform to another, so a frozen fit is checked by its own values,
+/// never against a refit.
+struct BayesDocument {
+    name: &'static str,
+    version: u64,
+    make: fn() -> String,
+}
+
+/// Counts in five groups and a covariate, for the Bayesian GLMM.
+fn grouped() -> (Design, Vec<Grouping>, Vec<f64>) {
+    let n = 40;
+    let x: Vec<f64> = (0..n).map(|i| ((i * 7) % 11) as f64 / 10.0 - 0.5).collect();
+    let g: Vec<String> = (0..n).map(|i| format!("g{}", i % 5)).collect();
+    let y: Vec<f64> = (0..n)
+        .map(|i| (1.0 + ((i * 13) % 7) as f64 + (i % 5) as f64 * 0.5).round())
+        .collect();
+    let d = Design::new(
+        vec!["(Intercept)".into(), "x".into()],
+        vec![vec![1.0; n], x],
+    )
+    .unwrap();
+    (d, vec![Grouping::new("g", g)], y)
+}
+
+/// A short NUTS run with the given random number seed.
+fn short_sampler(seed: u64) -> Sampler {
+    Sampler {
+        chains: 2,
+        tune: 60,
+        draws: 20,
+        seed,
+        ..Sampler::default()
+    }
+}
+
+/// Draws of two chains, one with a divergence and a non-finite draw.
+fn posterior_draws() -> String {
+    PosteriorDraws::from_chains(
+        vec!["mu".into(), "sigma".into()],
+        vec![vec![0.1, 1.0, 0.2, 1.1], vec![0.0, 0.9, f64::NAN, 1.2]],
+        vec![1, 0],
+    )
+    .unwrap()
+    .to_json()
+}
+
+fn bayes_glm_fit(seed: u64) -> String {
+    let (d, y) = data();
+    BayesGlm::new(Family::Gamma, Link::Log)
+        .sampler(short_sampler(seed))
+        .fit(&d, &y)
+        .unwrap()
+        .to_json()
+}
+
+fn bayes_glmm_fit(seed: u64) -> String {
+    let (d, groups, y) = grouped();
+    BayesGlmm::new(Family::Poisson)
+        .sampler(short_sampler(seed))
+        .fit(&d, &groups, &y)
+        .unwrap()
+        .to_json()
+}
+
+fn bayes_documents() -> Vec<BayesDocument> {
+    vec![
+        BayesDocument {
+            name: "posterior_draws",
+            version: 1,
+            make: posterior_draws,
+        },
+        BayesDocument {
+            name: "bayes_glm_fit",
+            version: 1,
+            make: || bayes_glm_fit(7),
+        },
+        BayesDocument {
+            name: "bayes_glmm_fit",
+            version: 1,
+            make: || bayes_glmm_fit(3),
+        },
+        // Version 2 writes the random number seed as a string (#1322):
+        // 2^53 + 1, which a double cannot hold, for the fits.
+        BayesDocument {
+            name: "posterior_draws",
+            version: 2,
+            make: posterior_draws,
+        },
+        BayesDocument {
+            name: "bayes_glm_fit",
+            version: 2,
+            make: || bayes_glm_fit((1 << 53) + 1),
+        },
+        BayesDocument {
+            name: "bayes_glmm_fit",
+            version: 2,
+            make: || bayes_glmm_fit((1 << 53) + 1),
+        },
+    ]
+}
+
+/// Today's writer's document as a version 1 writer of the Bayesian and
+/// network formats wrote it: the stamp put back, and every random number
+/// seed (a string since version 2, #1322) as a JSON number. Only those may
+/// differ from a frozen version 1 file.
+fn as_version_1(rewritten: &str) -> String {
+    fn seeds_as_numbers(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                for (key, value) in o.iter_mut() {
+                    match value {
+                        Value::String(s) if key == "seed" => {
+                            *value = Value::from(s.parse::<u64>().unwrap());
+                        }
+                        _ => seeds_as_numbers(value),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(seeds_as_numbers),
+            _ => {}
+        }
+    }
+    let mut doc: Value = serde_json::from_str(rewritten).unwrap();
+    assert_eq!(doc["format_version"], 2, "today's writer stamps version 2");
+    doc["format_version"] = Value::from(1);
+    seeds_as_numbers(&mut doc);
+    doc.to_string()
+}
+
+/// Reads a Bayesian document and writes it again with today's writer.
+fn rewrite_bayes(name: &str, text: &str) -> String {
+    match name {
+        "posterior_draws" => PosteriorDraws::from_json(text).unwrap().to_json(),
+        "bayes_glm_fit" => BayesGlmFit::from_json(text).unwrap().to_json(),
+        "bayes_glmm_fit" => BayesGlmmFit::from_json(text).unwrap().to_json(),
+        other => panic!("no reader for {other}"),
+    }
+}
+
 fn fits() -> Vec<Fit> {
     vec![
         Fit {
@@ -844,27 +989,85 @@ fn fits() -> Vec<Fit> {
                     .unwrap()
             },
         },
+        // Version 2 of the networks writes the random number seed as a
+        // string (#1322); the CANN's is 2^53 + 1, which a double cannot
+        // hold.
+        Fit {
+            name: "cann_fit",
+            version: 2,
+            make: || {
+                let (d, y) = data();
+                let mut spec = cann();
+                spec.seed = (1 << 53) + 1;
+                spec.fit(&d, &y).unwrap().to_json()
+            },
+            predict: |text, d| CannFit::from_json(text).unwrap().predict(d).unwrap(),
+        },
+        Fit {
+            name: "attention_cann_fit",
+            version: 2,
+            make: || {
+                let (d, y) = data();
+                attention().fit(&d, &y).unwrap().to_json()
+            },
+            predict: |text, d| {
+                AttentionCannFit::from_json(text)
+                    .unwrap()
+                    .predict(d)
+                    .unwrap()
+            },
+        },
+        Fit {
+            name: "tabular_net_fit",
+            version: 2,
+            make: || {
+                let (d, y) = data();
+                tabular()
+                    .fit_heads(&d, &[Target::new(&y)])
+                    .unwrap()
+                    .to_json()
+            },
+            predict: |text, d| {
+                TabularNetFit::from_json(text)
+                    .unwrap()
+                    .predict_head(0, d, None)
+                    .unwrap()
+            },
+        },
     ]
 }
 
 /// Today's writer gives the frozen document back, value for value, except
-/// the version of the writing crate in a model's provenance: a writer
+/// the version of the writing crate in a model's provenance, at the top or
+/// in a nested fit (the Laplace fit inside a Bayesian GLMM): a writer
 /// stamps its own (`prospicio_models::artifact::provenance`), so it moves
 /// with every release while the crate names and everything else stay.
 fn same_document(file: &str, frozen: &str, rewritten: &str) {
+    fn blank_versions(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                if let Some(Value::Array(versions)) = o
+                    .get_mut("provenance")
+                    .and_then(|p| p.get_mut("versions"))
+                {
+                    for pair in versions.iter_mut() {
+                        if let Some(version) = pair.get_mut(1) {
+                            *version = Value::Null;
+                        }
+                    }
+                }
+                o.values_mut().for_each(blank_versions);
+            }
+            Value::Array(a) => a.iter_mut().for_each(blank_versions),
+            _ => {}
+        }
+    }
     let (mut a, mut b): (Value, Value) = (
         serde_json::from_str(frozen).unwrap(),
         serde_json::from_str(rewritten).unwrap(),
     );
-    for doc in [&mut a, &mut b] {
-        if let Some(Value::Array(versions)) = doc.pointer_mut("/provenance/versions") {
-            for pair in versions.iter_mut() {
-                if let Some(version) = pair.get_mut(1) {
-                    *version = Value::Null;
-                }
-            }
-        }
-    }
+    blank_versions(&mut a);
+    blank_versions(&mut b);
     assert_eq!(
         a, b,
         "{file}: today's reader and writer do not give the frozen document back"
@@ -1111,8 +1314,44 @@ fn every_frozen_model_loads_and_predicts_as_a_refit() {
             "tabular_net_fit" => TabularNetFit::from_json(&text).unwrap().to_json(),
             other => panic!("no reader for {other}"),
         };
+        // Today's network writer stamps version 2 (#1322).
+        let networks = ["cann_fit", "attention_cann_fit", "tabular_net_fit"];
+        let rewritten = if fit.version == 1 && networks.contains(&fit.name) {
+            as_version_1(&rewritten)
+        } else {
+            rewritten
+        };
         same_document(&file, &text, &rewritten);
     }
+    let text = read("cann_fit_v2.json");
+    assert!(text.contains("\"seed\": \"9007199254740993\""), "cann_fit_v2.json");
+}
+
+#[test]
+fn every_frozen_bayesian_document_loads_as_it_was_written() {
+    for doc in bayes_documents() {
+        let file = format!("{}_v{}.json", doc.name, doc.version);
+        let text = read(&file);
+        assert_eq!(version_of(&text), doc.version, "{file}");
+        let mut rewritten = rewrite_bayes(doc.name, &text);
+        if doc.version == 1 {
+            rewritten = as_version_1(&rewritten);
+        }
+        same_document(&file, &text, &rewritten);
+    }
+    // The version 2 fits keep a random number seed above 2^53 exactly.
+    for name in ["bayes_glm_fit", "bayes_glmm_fit"] {
+        let text = read(&format!("{name}_v2.json"));
+        assert!(text.contains("\"seed\": \"9007199254740993\""), "{name}");
+    }
+    // A loaded fit predicts from its draws.
+    let (d, _) = data();
+    let fit = BayesGlmFit::from_json(&read("bayes_glm_fit_v1.json")).unwrap();
+    assert!(fit.predict(&d).unwrap().iter().all(|v| v.is_finite()));
+    let (d, groups, _) = grouped();
+    let fit = BayesGlmmFit::from_json(&read("bayes_glmm_fit_v1.json")).unwrap();
+    let mu = fit.predict(&d, &groups).unwrap();
+    assert!(mu.len() == d.n_rows() && mu.iter().all(|v| v.is_finite()));
 }
 
 #[test]
@@ -1129,6 +1368,9 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(Provenance::from_json(&zero("provenance_v1.json")).is_err());
     assert!(GlmFit::from_json(&zero("glm_fit_v1.json")).is_err());
     assert!(CannFit::from_json(&zero("cann_fit_v1.json")).is_err());
+    assert!(PosteriorDraws::from_json(&zero("posterior_draws_v1.json")).is_err());
+    assert!(BayesGlmFit::from_json(&zero("bayes_glm_fit_v1.json")).is_err());
+    assert!(BayesGlmmFit::from_json(&zero("bayes_glmm_fit_v1.json")).is_err());
     assert!(PaymentPattern::from_json(&zero("payment_pattern_v1.json")).is_err());
     assert!(MonthlyPatterns::from_json(&zero("monthly_patterns_v1.json")).is_err());
     assert!(CashflowTerms::from_json(&zero("cashflow_terms_v1.json")).is_err());
@@ -1258,6 +1500,13 @@ fn write_missing_artifacts() {
             format!("{}_v{}.json", fit.name, fit.version),
             (fit.make)(),
             fit.version,
+        );
+    }
+    for doc in bayes_documents() {
+        write(
+            format!("{}_v{}.json", doc.name, doc.version),
+            (doc.make)(),
+            doc.version,
         );
     }
 }

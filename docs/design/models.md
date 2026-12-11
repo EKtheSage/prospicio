@@ -598,7 +598,7 @@ for every engine; CBOR and Arrow are not used for them.
   JSON) in a field of the same envelope; a network (`prospicio-nn`) or a
   Bayesian fit (`prospicio-bayes`) uses the envelope with its weights or
   draws as above. A network saves (`risk_rs.cann_fit` and
-  `risk_rs.attention_cann_fit`, version 1): its spec, training columns,
+  `risk_rs.attention_cann_fit`, version 2): its spec, training columns,
   feature scaling (and an attention fit's tokens and groups), every
   weight as `{path, shape, values}` by its path in the network
   (`hidden.0.weight`, `blocks.0.attention.query.bias`), the
@@ -620,6 +620,22 @@ for every engine; CBOR and Arrow are not used for them.
   formula terms are front-end objects (Python's `Coding`, R's `terms`), so
   the R package stores them beside the artifact in its RDS file and the
   Rust artifact carries only the numeric design it was fitted on.
+- **Random number seeds as text (#1322).** An artifact that records a
+  random number seed writes it as a string of its decimal digits, which a
+  JavaScript `JSON.parse` keeps exact above 2^53, and its reader takes that
+  string (no sign, no leading zeros) or a JSON number that fits a `u64`
+  (`prospicio_models::artifact::seed` and `seed_json`; the rule is
+  `docs/architecture.md`, "Random number seeds in documents"). An older
+  reader refuses the string, so each format that holds a seed moved to
+  version 2 and always stamps it: the networks (`risk_rs.cann_fit`,
+  `risk_rs.attention_cann_fit`, `risk_rs.tabular_net_fit`, the seed in
+  their spec) and the Bayesian fits (`risk_rs.posterior_draws`,
+  `risk_rs.bayes_glm_fit` with the seed in its sampler, and
+  `risk_rs.bayes_glmm_fit`, in its sampler and in both sets of draws it
+  embeds; the Laplace fit inside it holds no seed and stays
+  `risk_rs.glmm_fit` version 1). Version 1 documents, with the seed as a
+  number, still read. Frozen files of both versions are in
+  `validation/reference/artifacts/`.
 
 Monitoring (`prospicio_models::monitor::actual_vs_expected`): a stored model's
 predictions against actuals by period, `A = Σ w y` and `E = Σ w μ`, each
@@ -1449,7 +1465,8 @@ implements `Fitted` for the first head, with `predict_head`, `corrections`,
 `embeddings(factor)` (an `EmbeddingTable`, a vector per level),
 `embedding_design` (the design with each factor's indicator columns
 replaced by its coordinates, for a GLM), per-head dispersions and the
-artifact format (`risk_rs.tabular_net_fit`, version 1). Python
+artifact format (`risk_rs.tabular_net_fit`, version 2 since the random
+number seed is written as a string; version 1 still reads). Python
 `TabularNet`, `Head`, `TabularNetFit` in `prospicio.models`; R
 `tabular_net_fit()`, `net_head()`, `network_embeddings()`,
 `embedding_columns()`, with `save_model()`.

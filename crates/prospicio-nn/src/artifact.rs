@@ -9,13 +9,18 @@
 //! `f64` and round-trip bit for bit, so a loaded fit predicts exactly as
 //! the one saved. As for the GLM, the coding of the design (factor levels)
 //! stays with the bindings.
+//!
+//! Version 2 (#1322) writes the spec's random number seed as a string of
+//! its decimal digits (`docs/architecture.md`, "Random number seeds in
+//! documents"); the readers take version 1 too, and the seed as a string
+//! or a JSON number in either.
 
 use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
 use burn::tensor::{Tensor, TensorData};
 use prospicio_core::{Error, Result};
 use prospicio_models::artifact::{
     bad, family_from, family_json, field, float, floats, input_hash, link_from, link_json, num,
-    nums, object, parse, provenance, strings, uint,
+    nums, object, parse, provenance, seed, seed_json, strings, uint,
 };
 use serde_json::{Map, Value, json};
 
@@ -26,8 +31,9 @@ use crate::{Cann, CannFit, Cpu, EarlyStopping, Net, Scaling, seeded};
 const CANN_FORMAT: &str = "risk_rs.cann_fit";
 const ATTENTION_FORMAT: &str = "risk_rs.attention_cann_fit";
 const TABULAR_FORMAT: &str = "risk_rs.tabular_net_fit";
-/// The newest version this build reads, for both formats.
-const FORMAT_VERSION: u64 = 1;
+/// The version this build writes and the newest it reads, for all three
+/// formats.
+const FORMAT_VERSION: u64 = 2;
 
 impl CannFit {
     /// The fit as a JSON artifact; [`from_json`](Self::from_json) reads it
@@ -59,7 +65,7 @@ impl CannFit {
                 "epochs": s.epochs,
                 "batch_size": s.batch_size,
                 "learning_rate": num(s.learning_rate),
-                "seed": s.seed,
+                "seed": seed_json(s.seed),
                 "early_stopping": early_stopping_json(s.early_stopping),
             },
             "names": self.names,
@@ -87,7 +93,7 @@ impl CannFit {
             epochs: uint(spec, "epochs")? as usize,
             batch_size: uint(spec, "batch_size")? as usize,
             learning_rate: float(field(spec, "learning_rate")?, "learning_rate")?,
-            seed: uint(spec, "seed")?,
+            seed: seed(spec, "seed")?,
             early_stopping: early_stopping_from(field(spec, "early_stopping")?)?,
         };
         let names = strings(top, "names")?;
@@ -132,7 +138,7 @@ impl AttentionCannFit {
                 "epochs": s.epochs,
                 "batch_size": s.batch_size,
                 "learning_rate": num(s.learning_rate),
-                "seed": s.seed,
+                "seed": seed_json(s.seed),
                 "early_stopping": early_stopping_json(s.early_stopping),
             },
             "names": self.names,
@@ -163,7 +169,7 @@ impl AttentionCannFit {
             epochs: uint(spec, "epochs")? as usize,
             batch_size: uint(spec, "batch_size")? as usize,
             learning_rate: float(field(spec, "learning_rate")?, "learning_rate")?,
-            seed: uint(spec, "seed")?,
+            seed: seed(spec, "seed")?,
             early_stopping: early_stopping_from(field(spec, "early_stopping")?)?,
         };
         if spec.heads == 0 || !spec.d_model.is_multiple_of(spec.heads) {
@@ -256,7 +262,7 @@ impl TabularNetFit {
                 "epochs": s.epochs,
                 "batch_size": s.batch_size,
                 "learning_rate": num(s.learning_rate),
-                "seed": s.seed,
+                "seed": seed_json(s.seed),
                 "early_stopping": early_stopping_json(s.early_stopping),
             },
             "names": self.names,
@@ -319,7 +325,7 @@ impl TabularNetFit {
             epochs: uint(spec, "epochs")? as usize,
             batch_size: uint(spec, "batch_size")? as usize,
             learning_rate: float(field(spec, "learning_rate")?, "learning_rate")?,
-            seed: uint(spec, "seed")?,
+            seed: seed(spec, "seed")?,
             early_stopping: early_stopping_from(field(spec, "early_stopping")?)?,
         };
         let names = strings(top, "names")?;
@@ -671,8 +677,15 @@ mod tests {
         spec.epochs = 2;
         let text = spec.fit(&d, &y).unwrap().to_json();
         assert!(AttentionCannFit::from_json(&text).is_err());
-        let newer = text.replace("\"format_version\":1", "\"format_version\":2");
+        let newer = text.replace("\"format_version\":2", "\"format_version\":99");
         assert!(CannFit::from_json(&newer).is_err());
+        // The seed is text; version 1 wrote a number, which still reads.
+        assert!(text.contains("\"seed\":\"0\""), "{text}");
+        let v1 = text
+            .replace("\"format_version\":2", "\"format_version\":1")
+            .replace("\"seed\":\"0\"", "\"seed\":0");
+        assert_eq!(CannFit::from_json(&v1).unwrap().to_json(), text);
+        assert!(CannFit::from_json(&text.replace("\"seed\":\"0\"", "\"seed\":\"-0\"")).is_err());
         let mut doc: Value = serde_json::from_str(&text).unwrap();
         doc["spec"]["hidden"] = json!([4]);
         let err = CannFit::from_json(&doc.to_string()).unwrap_err();

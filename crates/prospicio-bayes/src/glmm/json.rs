@@ -9,6 +9,13 @@
 //! `risk_rs.glmm_fit` artifact; numbers round-trip bit for bit, so a loaded
 //! fit summarizes and predicts as the original. The fit keeps no hash of
 //! its training data, so the provenance's `input_hash` is empty.
+//!
+//! Version 2 (#1322) writes the random number seed, in the sampler and in
+//! both sets of draws, as a string of its decimal digits
+//! (`docs/architecture.md`, "Random number seeds in documents"); the
+//! reader takes version 1 too, and the seed as a string or a JSON number
+//! in either. The nested Laplace fit holds no seed and keeps its own
+//! version.
 
 use prospicio_core::{Error, Result};
 use prospicio_glm::glmm::GlmmFit;
@@ -22,8 +29,8 @@ use super::{BayesGlmm, BayesGlmmFit, EffectsLayout, PosteriorDraws};
 use crate::glm::json::{sampler_from, sampler_json};
 
 const FORMAT: &str = "risk_rs.bayes_glmm_fit";
-/// The newest format version this build reads.
-const FORMAT_VERSION: u64 = 1;
+/// The format version this build writes and the newest it reads.
+const FORMAT_VERSION: u64 = 2;
 
 impl BayesGlmmFit {
     /// The fit as a JSON artifact; [`from_json`](Self::from_json) reads it
@@ -165,11 +172,18 @@ mod tests {
         assert!(BayesGlmmFit::from_json(&text.replace("risk_rs.bayes_glmm_fit", "x")).is_err());
         assert!(
             BayesGlmmFit::from_json(&text.replacen(
-                "\"format_version\":1",
                 "\"format_version\":2",
+                "\"format_version\":99",
                 1
             ))
             .is_err()
         );
+        // The seeds (sampler, parameters, effects) are text; version 1
+        // wrote numbers, which still read.
+        assert_eq!(text.matches("\"seed\":\"3\"").count(), 3, "{text}");
+        let v1 = text
+            .replacen("\"format_version\":2", "\"format_version\":1", 1)
+            .replace("\"seed\":\"3\"", "\"seed\":3");
+        assert_eq!(BayesGlmmFit::from_json(&v1).unwrap().to_json(), text);
     }
 }
