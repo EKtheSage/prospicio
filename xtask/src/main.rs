@@ -1599,6 +1599,7 @@ fn wasm(opts: Options) -> Result {
         .arg("--test")
         .arg("crates/prospicio-wasm/js/package.test.mjs")
         .arg("crates/prospicio-wasm/js/completed.test.mjs")
+        .arg("crates/prospicio-wasm/js/occurrence-ids.test.mjs")
         .env("PROSPICIO_WASM_PKG", &pkg))
 }
 
