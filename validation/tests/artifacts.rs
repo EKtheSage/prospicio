@@ -822,7 +822,52 @@ fn bayes_documents() -> Vec<BayesDocument> {
             version: 1,
             make: || bayes_glmm_fit(3),
         },
+        // Version 2 writes the random number seed as a string (#1322):
+        // 2^53 + 1, which a double cannot hold, for the fits.
+        BayesDocument {
+            name: "posterior_draws",
+            version: 2,
+            make: posterior_draws,
+        },
+        BayesDocument {
+            name: "bayes_glm_fit",
+            version: 2,
+            make: || bayes_glm_fit((1 << 53) + 1),
+        },
+        BayesDocument {
+            name: "bayes_glmm_fit",
+            version: 2,
+            make: || bayes_glmm_fit((1 << 53) + 1),
+        },
     ]
+}
+
+/// Today's writer's document as a version 1 writer of the Bayesian and
+/// network formats wrote it: the stamp put back, and every random number
+/// seed (a string since version 2, #1322) as a JSON number. Only those may
+/// differ from a frozen version 1 file.
+fn as_version_1(rewritten: &str) -> String {
+    fn seeds_as_numbers(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                for (key, value) in o.iter_mut() {
+                    match value {
+                        Value::String(s) if key == "seed" => {
+                            *value = Value::from(s.parse::<u64>().unwrap());
+                        }
+                        _ => seeds_as_numbers(value),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(seeds_as_numbers),
+            _ => {}
+        }
+    }
+    let mut doc: Value = serde_json::from_str(rewritten).unwrap();
+    assert_eq!(doc["format_version"], 2, "today's writer stamps version 2");
+    doc["format_version"] = Value::from(1);
+    seeds_as_numbers(&mut doc);
+    doc.to_string()
 }
 
 /// Reads a Bayesian document and writes it again with today's writer.
@@ -930,6 +975,51 @@ fn fits() -> Vec<Fit> {
         Fit {
             name: "tabular_net_fit",
             version: 1,
+            make: || {
+                let (d, y) = data();
+                tabular()
+                    .fit_heads(&d, &[Target::new(&y)])
+                    .unwrap()
+                    .to_json()
+            },
+            predict: |text, d| {
+                TabularNetFit::from_json(text)
+                    .unwrap()
+                    .predict_head(0, d, None)
+                    .unwrap()
+            },
+        },
+        // Version 2 of the networks writes the random number seed as a
+        // string (#1322); the CANN's is 2^53 + 1, which a double cannot
+        // hold.
+        Fit {
+            name: "cann_fit",
+            version: 2,
+            make: || {
+                let (d, y) = data();
+                let mut spec = cann();
+                spec.seed = (1 << 53) + 1;
+                spec.fit(&d, &y).unwrap().to_json()
+            },
+            predict: |text, d| CannFit::from_json(text).unwrap().predict(d).unwrap(),
+        },
+        Fit {
+            name: "attention_cann_fit",
+            version: 2,
+            make: || {
+                let (d, y) = data();
+                attention().fit(&d, &y).unwrap().to_json()
+            },
+            predict: |text, d| {
+                AttentionCannFit::from_json(text)
+                    .unwrap()
+                    .predict(d)
+                    .unwrap()
+            },
+        },
+        Fit {
+            name: "tabular_net_fit",
+            version: 2,
             make: || {
                 let (d, y) = data();
                 tabular()
@@ -1211,8 +1301,17 @@ fn every_frozen_model_loads_and_predicts_as_a_refit() {
             "tabular_net_fit" => TabularNetFit::from_json(&text).unwrap().to_json(),
             other => panic!("no reader for {other}"),
         };
+        // Today's network writer stamps version 2 (#1322).
+        let networks = ["cann_fit", "attention_cann_fit", "tabular_net_fit"];
+        let rewritten = if fit.version == 1 && networks.contains(&fit.name) {
+            as_version_1(&rewritten)
+        } else {
+            rewritten
+        };
         same_document(&file, &text, &rewritten);
     }
+    let text = read("cann_fit_v2.json");
+    assert!(text.contains("\"seed\": \"9007199254740993\""), "cann_fit_v2.json");
 }
 
 #[test]
@@ -1221,7 +1320,16 @@ fn every_frozen_bayesian_document_loads_as_it_was_written() {
         let file = format!("{}_v{}.json", doc.name, doc.version);
         let text = read(&file);
         assert_eq!(version_of(&text), doc.version, "{file}");
-        same_document(&file, &text, &rewrite_bayes(doc.name, &text));
+        let mut rewritten = rewrite_bayes(doc.name, &text);
+        if doc.version == 1 {
+            rewritten = as_version_1(&rewritten);
+        }
+        same_document(&file, &text, &rewritten);
+    }
+    // The version 2 fits keep a random number seed above 2^53 exactly.
+    for name in ["bayes_glm_fit", "bayes_glmm_fit"] {
+        let text = read(&format!("{name}_v2.json"));
+        assert!(text.contains("\"seed\": \"9007199254740993\""), "{name}");
     }
     // A loaded fit predicts from its draws.
     let (d, _) = data();

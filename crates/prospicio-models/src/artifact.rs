@@ -160,6 +160,28 @@ pub fn uint(o: &Map<String, Value>, key: &str) -> Result<u64> {
     field(o, key)?.as_u64().ok_or_else(|| bad(key))
 }
 
+/// A random number seed as an artifact writes it: a string of its decimal
+/// digits, which a JavaScript `JSON.parse` keeps exact above 2^53
+/// (`docs/architecture.md`, "Random number seeds in documents").
+pub fn seed_json(seed: u64) -> Value {
+    Value::String(seed.to_string())
+}
+
+/// The random number seed at `key`: a string of a `u64`'s decimal digits
+/// as [`seed_json`] writes it (no sign, no leading zeros: the string must
+/// be the one the writer gives back), or a JSON number that is one, as
+/// documents written before the rule hold it.
+pub fn seed(o: &Map<String, Value>, key: &str) -> Result<u64> {
+    match field(o, key)? {
+        Value::String(s) => s
+            .parse::<u64>()
+            .ok()
+            .filter(|n| n.to_string() == *s)
+            .ok_or_else(|| bad(key)),
+        v => v.as_u64().ok_or_else(|| bad(key)),
+    }
+}
+
 /// The value at `key`, or an error naming it.
 pub fn field<'a>(o: &'a Map<String, Value>, key: &str) -> Result<&'a Value> {
     o.get(key)
@@ -174,4 +196,42 @@ pub fn object<'a>(v: &'a Value, what: &str) -> Result<&'a Map<String, Value>> {
 /// The error for an invalid field.
 pub fn bad(what: &str) -> Error {
     Error::Data(format!("model artifact field {what:?} is invalid"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(v: Value) -> Result<u64> {
+        let mut o = Map::new();
+        o.insert("seed".into(), v);
+        seed(&o, "seed")
+    }
+
+    #[test]
+    fn a_seed_is_written_as_text_and_read_from_text_or_a_number() {
+        for s in [0, 7, (1 << 53) + 1, u64::MAX] {
+            assert_eq!(seed_json(s), json!(s.to_string()));
+            assert_eq!(read(seed_json(s)).unwrap(), s);
+            assert_eq!(read(json!(s)).unwrap(), s);
+        }
+        assert!(seed(&Map::new(), "seed").is_err());
+    }
+
+    #[test]
+    fn a_seed_not_in_the_writers_form_is_refused() {
+        for v in [
+            json!("-1"),
+            json!("+1"),
+            json!("007"),
+            json!(" 7"),
+            json!(""),
+            json!("18446744073709551616"),
+            json!(-1),
+            json!(1.5),
+            Value::Null,
+        ] {
+            assert!(read(v.clone()).is_err(), "{v}");
+        }
+    }
 }

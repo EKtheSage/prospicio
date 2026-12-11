@@ -30,4 +30,8 @@ def test_refuses_other_documents():
     with pytest.raises(ValueError):
         BayesGlmFit.from_json(text.replace("risk_rs.bayes_glm_fit", "risk_rs.glm_fit"))
     with pytest.raises(ValueError):
-        BayesGlmFit.from_json(text.replace('"format_version":1', '"format_version":2'))
+        BayesGlmFit.from_json(text.replace('"format_version":2', '"format_version":99'))
+    # The random number seed is written as a string, and a JSON number reads too.
+    assert '"seed":"' in text
+    old = text.replace('"format_version":2', '"format_version":1').replace('"seed":"0"', '"seed":0')
+    assert BayesGlmFit.from_json(old).to_json() == text

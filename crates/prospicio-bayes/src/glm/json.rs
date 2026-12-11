@@ -9,19 +9,24 @@
 //! same summaries, predictions and pointwise log-likelihood. The fit keeps
 //! no hash of its training data, so the provenance's `input_hash` is
 //! empty.
+//!
+//! Version 2 (#1322) writes the sampler's random number seed as a string
+//! of its decimal digits (`docs/architecture.md`, "Random number seeds in
+//! documents"); the reader takes version 1 too, and the seed as a string
+//! or a JSON number in either.
 
 use prospicio_core::{Error, Result};
 use prospicio_models::artifact::{
     self, bad, family_from, family_json, field, float, floats, input_hash, link_from, link_json,
-    num, nums, object, parse, strings, uint,
+    num, nums, object, parse, seed, seed_json, strings, uint,
 };
 use serde_json::{Map, Value, json};
 
 use super::{BayesGlm, BayesGlmFit, DispersionPrior, Sampler};
 
 const FORMAT: &str = "risk_rs.bayes_glm_fit";
-/// The newest format version this build reads.
-const FORMAT_VERSION: u64 = 1;
+/// The format version this build writes and the newest it reads.
+const FORMAT_VERSION: u64 = 2;
 
 /// A sampler's settings as JSON, shared with the GLMM's artifact.
 pub(crate) fn sampler_json(s: &Sampler) -> Value {
@@ -29,7 +34,7 @@ pub(crate) fn sampler_json(s: &Sampler) -> Value {
         "chains": s.chains,
         "tune": s.tune,
         "draws": s.draws,
-        "seed": s.seed,
+        "seed": seed_json(s.seed),
         "target_accept": num(s.target_accept),
         "max_depth": s.max_depth,
     })
@@ -41,7 +46,7 @@ pub(crate) fn sampler_from(o: &Map<String, Value>) -> Result<Sampler> {
         chains: uint(o, "chains")? as usize,
         tune: uint(o, "tune")? as usize,
         draws: uint(o, "draws")? as usize,
-        seed: uint(o, "seed")?,
+        seed: seed(o, "seed")?,
         target_accept: float(field(o, "target_accept")?, "target_accept")?,
         max_depth: uint(o, "max_depth")?,
     };
@@ -189,9 +194,16 @@ mod tests {
             BayesGlmFit::from_json(&j.replace("risk_rs.bayes_glm_fit", "risk_rs.glm_fit")).is_err()
         );
         assert!(
-            BayesGlmFit::from_json(&j.replace("\"format_version\":1", "\"format_version\":2"))
+            BayesGlmFit::from_json(&j.replace("\"format_version\":2", "\"format_version\":99"))
                 .is_err()
         );
+        // The seed is text; version 1 wrote a number, which still reads.
+        assert!(j.contains("\"seed\":\"7\""), "{j}");
+        let v1 = j
+            .replace("\"format_version\":2", "\"format_version\":1")
+            .replace("\"seed\":\"7\"", "\"seed\":7");
+        assert_eq!(BayesGlmFit::from_json(&v1).unwrap().to_json(), j);
+        assert!(BayesGlmFit::from_json(&j.replace("\"seed\":\"7\"", "\"seed\":\"07\"")).is_err());
         // Fewer draws than the sampler says.
         assert!(BayesGlmFit::from_json(&j.replace("\"draws\":25", "\"draws\":26")).is_err());
         // A Poisson dispersion cannot be sampled.
