@@ -2279,8 +2279,10 @@ cat_bond_apply <- function(bond, years) {
 #' (format `risk_rs.cat_bond`): its trigger, tranche, principal and term,
 #' numbers bit for bit. The bond is checked as [cat_bond_apply()] checks it,
 #' so a bond that would not apply is refused. `cat_bond_from_json()` reads
-#' the document back to the same `cat_bond`, the payout table as a data
-#' frame of `measure` and `share`.
+#' the document back to an equal `cat_bond`, the payout table as a data
+#' frame of doubles `measure` and `share`. [cat_bond()] keeps the payout as
+#' given, so a bond whose payout was a list or had integer columns comes
+#' back equal in value (`all.equal()`) but not `identical()`.
 #'
 #' @param bond A [cat_bond()].
 #' @param text A document written by `cat_bond_to_json()`.

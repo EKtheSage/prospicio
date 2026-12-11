@@ -79,6 +79,13 @@ for (bond in bonds) {
   text <- cat_bond_to_json(bond)
   stopifnot(identical(cat_bond_from_json(text), bond))
 }
+# A payout given with integer columns comes back as doubles: equal in value.
+int_bond <- cat_bond("parametric", 0.1, 0.9, weights = c(1, 0.5),
+                     payout = data.frame(measure = c(30L, 60L), share = c(0, 1)),
+                     principal = 50, term_years = 2)
+back <- cat_bond_from_json(cat_bond_to_json(int_bond))
+stopifnot(isTRUE(all.equal(back, int_bond, check.attributes = FALSE)),
+          is.double(back$payout$measure))
 years <- list(list(c(800, 400)), list())
 stopifnot(identical(cat_bond_apply(cat_bond_from_json(cat_bond_to_json(bonds[[3]])), years),
                     cat_bond_apply(bonds[[3]], years)))

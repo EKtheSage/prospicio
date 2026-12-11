@@ -23,8 +23,10 @@ a \code{cat_bond}.
 (format \code{risk_rs.cat_bond}): its trigger, tranche, principal and term,
 numbers bit for bit. The bond is checked as \code{\link[=cat_bond_apply]{cat_bond_apply()}} checks it,
 so a bond that would not apply is refused. \code{cat_bond_from_json()} reads
-the document back to the same \code{cat_bond}, the payout table as a data
-frame of \code{measure} and \code{share}.
+the document back to an equal \code{cat_bond}, the payout table as a data
+frame of doubles \code{measure} and \code{share}. \code{\link[=cat_bond]{cat_bond()}} keeps the payout as
+given, so a bond whose payout was a list or had integer columns comes
+back equal in value (\code{all.equal()}) but not \code{identical()}.
 }
 \examples{
 bond <- cat_bond("parametric", 0.1, 0.9, weights = c(1, 0.5),

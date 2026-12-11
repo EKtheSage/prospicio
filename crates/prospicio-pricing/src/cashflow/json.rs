@@ -314,6 +314,11 @@ impl MonthlyPatterns {
     /// run's document nests, under `"patterns"`. [`MonthlyPatterns::from_json`]
     /// reads it back to equal patterns.
     ///
+    /// The fields are public, so patterns that [`MonthlyPatterns::new`]
+    /// would refuse (empty, of unequal lengths, or not finite) can still
+    /// be written; their document is then refused on reading with `new`'s
+    /// error.
+    ///
     /// ```
     /// use prospicio_pricing::cashflow::MonthlyPatterns;
     ///

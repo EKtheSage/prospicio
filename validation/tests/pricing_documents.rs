@@ -351,6 +351,14 @@ fn newer_older_and_foreign_documents_are_refused() {
             d.as_object_mut().unwrap().remove("format_version");
         });
         assert_eq!(read(&unversioned), [false; 4], "document {k} unversioned");
+        // The body keys differ, so the `format` tag is tested on its own:
+        // the right body under another tag, or under none, is refused.
+        let foreign = edited(text, |d| d["format"] = "risk_rs.other".into());
+        assert_eq!(read(&foreign), [false; 4], "document {k} foreign");
+        let untagged = edited(text, |d| {
+            d.as_object_mut().unwrap().remove("format");
+        });
+        assert_eq!(read(&untagged), [false; 4], "document {k} untagged");
     }
     let newer = edited(&docs[2], |d| d["format_version"] = 2.into());
     let e = CashflowTerms::from_json(&newer).unwrap_err().to_string();
