@@ -654,10 +654,13 @@ frame).
     shared envelope and key readers are the private module
     `prospicio_pricing::document`.
     - `risk_rs.payment_pattern` (`PaymentPattern`): `{"times", "shares"}`
-      under `"pattern"`, read through `PaymentPattern::new`. The shares
-      are kept as given when they sum to 1 within `1e-12` (above), so
-      `[0.3, 0.3, 0.3, 0.1]`, which sum to `0.9999999999999999`, reload
-      equal by their bits.
+      under `"pattern"`, read with `PaymentPattern::new`'s checks (the
+      sum within `1e-9`) and the shares kept as written, never divided by
+      their sum again. `new` alone keeps them only within `1e-12`
+      (above), which covers `[0.3, 0.3, 0.3, 0.1]` (sum
+      `0.9999999999999999`) but not a long pattern: 100 000 equal shares
+      sum to `1 + 3.9e-12`. So every saved pattern reloads equal by its
+      bits.
     - `risk_rs.monthly_patterns` (`MonthlyPatterns`): `{"written",
       "earned", "paid"}` under `"patterns"`, the object the deal run's
       document nests, written and read by the same two functions for
@@ -675,8 +678,10 @@ frame).
       `TieredFee::new`, sets the other rules and runs the check `run`
       makes, so an adjustment at commutation or a buffer longer than the
       patterns is refused on reading with the error `run` gives. The
-      fields are public, so terms that `run` refuses can still be written;
-      nothing else can.
+      fields are public, so terms that `run` refuses can still be
+      written, and so can `MonthlyPatterns` built as a struct literal
+      that `MonthlyPatterns::new` refuses; either document is refused on
+      reading.
     - `risk_rs.cat_bond` (`CatBond`, `pareto.md`, "Cat bonds", item (g)).
     - Only an `Option` is optional: a requirement's `limit` and the
       operating account's `fee` read as absent when missing or `null`;

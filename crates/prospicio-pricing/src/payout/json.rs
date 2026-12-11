@@ -1,7 +1,7 @@
 //! The payment pattern's saved document, `risk_rs.payment_pattern` (#1320):
 //! `{"format": "risk_rs.payment_pattern", "format_version": 1, "pattern":
-//! {"times": [...], "shares": [...]}}`, read back through
-//! [`PaymentPattern::new`].
+//! {"times": [...], "shares": [...]}}`, read back with
+//! [`PaymentPattern::new`]'s checks and the saved shares kept as they are.
 
 use prospicio_core::Result;
 use serde_json::json;
@@ -38,7 +38,10 @@ impl PaymentPattern {
     pub fn from_json(text: &str) -> Result<Self> {
         let v = body(text, FORMAT, "pattern")?;
         let o = object(&v, "pattern")?;
-        PaymentPattern::new(floats(o, "times")?, floats(o, "shares")?)
+        // The saved shares are kept as written: a long pattern's shares can
+        // sum to 1 only to more than 1e-12, and `new` would divide them by
+        // their sum again.
+        PaymentPattern::checked(floats(o, "times")?, floats(o, "shares")?, true)
     }
 }
 
@@ -59,6 +62,22 @@ mod tests {
     }
 
     #[test]
+    fn a_long_pattern_reloads_bit_for_bit() {
+        // 100 000 equal shares of 1e-5 sum to 1 + 3.9e-12 in floating
+        // point, beyond the 1e-12 within which `new` keeps shares as given.
+        let n = 100_000;
+        let p =
+            PaymentPattern::new((1..=n).map(f64::from).collect(), vec![1e-5; n as usize]).unwrap();
+        let total: f64 = p.shares().iter().sum();
+        assert!((total - 1.0).abs() > 1e-12);
+        let back = PaymentPattern::from_json(&p.to_json()).unwrap();
+        for (a, b) in back.shares().iter().zip(p.shares()) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(back, p);
+    }
+
+    #[test]
     fn bad_documents_are_refused() {
         let text = PaymentPattern::new(vec![1.0, 2.0], vec![0.5, 0.5])
             .unwrap()
@@ -71,6 +90,12 @@ mod tests {
             PaymentPattern::from_json(&unsorted)
                 .unwrap_err()
                 .to_string(),
+            refused.to_string()
+        );
+        let off = text.replace("[0.5,0.5]", "[0.5,0.6]");
+        let refused = PaymentPattern::new(vec![1.0, 2.0], vec![0.5, 0.6]).unwrap_err();
+        assert_eq!(
+            PaymentPattern::from_json(&off).unwrap_err().to_string(),
             refused.to_string()
         );
         assert!(PaymentPattern::from_json("{}").is_err());
