@@ -3174,6 +3174,66 @@ pub(crate) fn per_risk_inuring<'py>(
     Ok(d)
 }
 
+/// ``per_risk_inuring`` on an event set whose losses are risks' losses and
+/// whose occurrence ids (``EventSet.with_occurrence_ids``) group the risks
+/// hit by one event (#1383); a risk without an id is an event of its own.
+///
+/// Each risk's recovery is ``layer``'s occurrence terms on its loss; an
+/// event's recoveries are summed and capped at ``event_limit``; the
+/// layer's annual terms then use up the events' capped recoveries in order,
+/// at its share. Each event's cession is split back to its risks pro rata
+/// to their recoveries. The net keeps each risk's labels and id, so a cat
+/// tower on it reads each event net across classes and splits its result
+/// by class.
+///
+/// Parameters
+/// ----------
+/// layer : Layer
+/// events : EventSet
+///     Without an aggregate part.
+/// event_limit : float, optional
+///     The most the layer recovers from one event, at 100%.
+///
+/// Returns
+/// -------
+/// dict
+///     ``ceded`` (each year's cession), ``ceded_events`` (each risk's
+///     cession, risks ceding nothing left out) and ``net`` (each risk's
+///     net loss), the last two ``EventSet``.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.aggregate import EventSet
+/// >>> from prospicio.reinsurance import Layer, per_risk_inuring_events
+/// >>> e = EventSet.from_years([[12.0, 8.0, 15.0]]).with_occurrence_ids([1, 1, 1])
+/// >>> r = per_risk_inuring_events(Layer("PR", 5.0, 5.0), e, event_limit=10.0)
+/// >>> r["ceded"], r["net"].occurrence_losses(0)
+/// ([10.0], [25.0])
+#[pyfunction]
+#[pyo3(signature = (layer, events, event_limit = None))]
+pub(crate) fn per_risk_inuring_events<'py>(
+    py: Python<'py>,
+    layer: PyRef<'_, PyLayer>,
+    events: PyRef<'_, crate::aggregate::PyEventSet>,
+    event_limit: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let l = layer.inner.clone();
+    let e = &events.inner;
+    let r = py
+        .detach(|| prospicio_aggregate::per_risk_inuring_events(&l, event_limit, e))
+        .map_err(to_py)?;
+    let d = PyDict::new(py);
+    d.set_item("ceded", r.ceded)?;
+    d.set_item(
+        "ceded_events",
+        crate::aggregate::PyEventSet {
+            inner: r.ceded_events,
+        },
+    )?;
+    d.set_item("net", crate::aggregate::PyEventSet { inner: r.net })?;
+    Ok(d)
+}
+
 /// The Solvency II capital requirement for type 1 exposures and its parts,
 /// from ``solvency2_type1``.
 #[pyclass(name = "Solvency2Type1", module = "prospicio.reinsurance", frozen)]

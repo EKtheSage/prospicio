@@ -946,6 +946,9 @@ impl PyEventSet {
     /// labels : dict of str to list of str, optional
     ///     Each row's labels, a list per label dimension (``{"peril":
     ///     [...], "class": [...]}``), as ``with_labels`` takes them.
+    /// occurrence_ids : list of int or None, optional
+    ///     Each row's occurrence id, ``None`` for a row that is an
+    ///     occurrence of its own, as ``with_occurrence_ids`` takes them.
     ///
     /// Returns
     /// -------
@@ -960,25 +963,39 @@ impl PyEventSet {
     /// >>> e = EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, labels={"peril": ["wind", "quake", "wind"]})
     /// >>> e.labels(0)
     /// {'peril': ['quake']}
+    /// >>> EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, occurrence_ids=[3, None, 3]).occurrence_losses(2)
+    /// [12.0]
     #[staticmethod]
-    #[pyo3(signature = (years, losses, n_years, seed = 0, labels = None))]
+    #[pyo3(signature = (years, losses, n_years, seed = 0, labels = None, occurrence_ids = None))]
     fn from_long(
         years: Indices<'_>,
         losses: Vector<'_>,
         n_years: usize,
         seed: u64,
         labels: Option<&Bound<'_, PyDict>>,
+        occurrence_ids: Option<Vec<Option<u64>>>,
     ) -> PyResult<Self> {
         let years = years.into_usize("years")?;
         let losses = losses.into_vec();
-        let inner = match labels {
-            None => EventSet::from_long(&years, &losses, n_years, seed),
-            Some(labels) => EventSet::from_long_labeled(
+        let inner = match (labels, occurrence_ids) {
+            (None, None) => EventSet::from_long(&years, &losses, n_years, seed),
+            (Some(labels), None) => EventSet::from_long_labeled(
                 &years,
                 &losses,
                 labels_from_dict(labels)?,
                 n_years,
                 seed,
+            ),
+            (labels, ids) => EventSet::from_long_with(
+                &years,
+                &losses,
+                n_years,
+                seed,
+                labels
+                    .map(labels_from_dict)
+                    .transpose()?
+                    .unwrap_or_default(),
+                ids,
             ),
         }
         .map_err(to_py)?;
@@ -1034,6 +1051,12 @@ impl PyEventSet {
     /// losses_negative : bool, default False
     ///     The losses are stored as negative numbers, money going out: each
     ///     must be at most 0 and is read with its sign flipped.
+    /// occurrence_ids : list of int or None, optional
+    ///     Each row's occurrence id (below 2**53), ``None`` for a row that is
+    ///     an occurrence of its own: rows of one year with the same id are
+    ///     one occurrence, a vendor's event across classes, whose total an
+    ///     occurrence layer reads. Without them each row is its own
+    ///     occurrence.
     ///
     /// Returns
     /// -------
@@ -1049,7 +1072,7 @@ impl PyEventSet {
     #[pyo3(signature = (
         years, losses, *, slots = None, times = None, labels = None, n_years = None,
         n_sims = None, expand = "tile", seed = 0, unique_by = None, expected = None,
-        source_hash = None, losses_negative = false
+        source_hash = None, losses_negative = false, occurrence_ids = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_ylt(
@@ -1066,6 +1089,7 @@ impl PyEventSet {
         expected: Option<&Bound<'_, PyDict>>,
         source_hash: Option<String>,
         losses_negative: bool,
+        occurrence_ids: Option<Vec<Option<u64>>>,
     ) -> PyResult<Self> {
         use prospicio_aggregate::ylt::{Expansion, YearLossTable};
         let years = years.into_usize("years")?;
@@ -1103,6 +1127,9 @@ impl PyEventSet {
         }
         if let Some(h) = source_hash {
             ylt = ylt.with_source_hash(h);
+        }
+        if let Some(ids) = occurrence_ids {
+            ylt = ylt.with_occurrence_ids(ids).map_err(to_py)?;
         }
         if has_slots {
             let by = unique_by.unwrap_or(dims);
@@ -1246,6 +1273,96 @@ impl PyEventSet {
     #[getter]
     fn has_labels(&self) -> bool {
         self.inner.has_labels()
+    }
+
+    /// The same events with occurrence ids (#1383): losses of one year with
+    /// the same id are one occurrence, a storm across two classes say.
+    ///
+    /// Each layer of ``Tower.apply`` on the loss basis then reads the
+    /// occurrence's total and splits its cession back to the losses pro
+    /// rata to their parts, so ceded and net by label still add up to the
+    /// totals; a surplus reads each risk. Ids are local to a year. Without
+    /// a shared id every result is as without ids, bit for bit. Replaces
+    /// any ids the set had.
+    ///
+    /// Parameters
+    /// ----------
+    /// ids : list of int or None
+    ///     One per loss, years in order as ``events`` lists them, each below
+    ///     2**53; ``None`` for a loss that is an occurrence of its own.
+    ///
+    /// Returns
+    /// -------
+    /// EventSet
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import EventSet
+    /// >>> e = EventSet.from_years([[60.0, 40.0, 20.0]]).with_occurrence_ids([7, 7, None])
+    /// >>> e.occurrence_losses(0), e.occurrence_counts()
+    /// ([100.0, 20.0], [2])
+    fn with_occurrence_ids(&self, ids: Vec<Option<u64>>) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().with_occurrence_ids(ids).map_err(to_py)?,
+        })
+    }
+
+    /// The same events without occurrence ids: each loss an occurrence of
+    /// its own.
+    ///
+    /// Returns
+    /// -------
+    /// EventSet
+    fn without_occurrence_ids(&self) -> Self {
+        Self {
+            inner: self.inner.clone().without_occurrence_ids(),
+        }
+    }
+
+    /// Whether the losses carry occurrence ids.
+    #[getter]
+    fn has_occurrence_ids(&self) -> bool {
+        self.inner.has_occurrence_ids()
+    }
+
+    /// Year ``sim``'s occurrence ids, one per loss (``None`` for a loss
+    /// that is its own occurrence), or ``None`` without ids.
+    ///
+    /// Parameters
+    /// ----------
+    /// sim : int
+    ///
+    /// Returns
+    /// -------
+    /// list of int or None, or None
+    fn occurrence_ids(&self, sim: usize) -> PyResult<Option<Vec<Option<u64>>>> {
+        check_sim(&self.inner, sim)?;
+        Ok(self.inner.occurrence_ids(sim))
+    }
+
+    /// The number of occurrences in each year: ``counts()`` without ids,
+    /// fewer where losses share an id.
+    ///
+    /// Returns
+    /// -------
+    /// list of int
+    fn occurrence_counts(&self) -> Vec<usize> {
+        self.inner.occurrence_counts()
+    }
+
+    /// Year ``sim``'s occurrence totals, in the order of each occurrence's
+    /// first loss; the year's losses without ids.
+    ///
+    /// Parameters
+    /// ----------
+    /// sim : int
+    ///
+    /// Returns
+    /// -------
+    /// list of float
+    fn occurrence_losses(&self, sim: usize) -> PyResult<Vec<f64>> {
+        check_sim(&self.inner, sim)?;
+        Ok(self.inner.occurrence_losses(sim).into_owned())
     }
 
     /// The label dimensions, empty without labels.
@@ -3867,6 +3984,9 @@ pub fn ylt_hash(data: &[u8]) -> String {
 /// losses_negative : bool, default False
 ///     The losses are stored as negative numbers and are saved with their
 ///     sign flipped.
+/// occurrence_ids : list of int or None, optional
+///     Each row's occurrence id, ``None`` for a row that is its own
+///     occurrence; the document is then version 2 (#1383).
 ///
 /// Returns
 /// -------
@@ -3891,7 +4011,7 @@ pub fn ylt_hash(data: &[u8]) -> String {
 #[pyfunction]
 #[pyo3(signature = (
     years, losses, *, slots = None, times = None, labels = None, n_years = None,
-    source_hash = None, losses_negative = false
+    source_hash = None, losses_negative = false, occurrence_ids = None
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn ylt_to_json(
@@ -3903,6 +4023,7 @@ pub fn ylt_to_json(
     n_years: Option<usize>,
     source_hash: Option<String>,
     losses_negative: bool,
+    occurrence_ids: Option<Vec<Option<u64>>>,
 ) -> PyResult<String> {
     use prospicio_aggregate::ylt::YearLossTable;
     let years = years.into_usize("years")?;
@@ -3928,14 +4049,28 @@ pub fn ylt_to_json(
     if let Some(h) = source_hash {
         ylt = ylt.with_source_hash(h);
     }
+    if let Some(ids) = occurrence_ids {
+        ylt = ylt.with_occurrence_ids(ids).map_err(to_py)?;
+    }
     Ok(ylt.to_json())
+}
+
+/// An `IndexError` unless `sim` is one of the set's simulated years.
+fn check_sim(events: &EventSet, sim: usize) -> PyResult<()> {
+    if sim >= events.n_sims() {
+        return Err(pyo3::exceptions::PyIndexError::new_err(format!(
+            "year {sim} out of range for {} simulated years",
+            events.n_sims()
+        )));
+    }
+    Ok(())
 }
 
 /// A year loss table from a document written by ``ylt_to_json``, as a dict
 /// of the arguments of ``EventSet.from_ylt`` that describe it: ``years``,
 /// ``losses``, ``slots``, ``times``, ``labels`` (a dict of dimension to
-/// values, in the saved order), ``n_years`` and ``source_hash``, each
-/// ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
+/// values, in the saved order), ``n_years``, ``source_hash`` and
+/// ``occurrence_ids``, each ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
 /// n_sims=...)`` expands it.
 ///
 /// Parameters
@@ -3978,6 +4113,7 @@ pub fn ylt_from_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, Py
     out.set_item("labels", labels)?;
     out.set_item("n_years", ylt.n_years())?;
     out.set_item("source_hash", ylt.source_hash())?;
+    out.set_item("occurrence_ids", ylt.occurrence_ids().map(<[_]>::to_vec))?;
     Ok(out)
 }
 
@@ -4905,6 +5041,48 @@ impl PyUnitEventLossTables {
         Ok(PyEventLossTable {
             inner: self.inner.unit(name).map_err(to_py)?,
         })
+    }
+
+    /// Simulated years of occurrences split by unit (#1383).
+    ///
+    /// Draws exactly what ``rolled().simulate(n_years, seed)`` draws and
+    /// splits each occurrence's loss among its event's units pro rata to
+    /// their means: one loss per unit, labelled ``{"unit": tag}``, the
+    /// units of one draw sharing an occurrence id. A cat layer on the
+    /// result reads each occurrence whole and splits its recovery by unit.
+    ///
+    /// Parameters
+    /// ----------
+    /// n_years : int
+    /// seed : int, default 0
+    ///
+    /// Returns
+    /// -------
+    /// tuple of (EventSet, list of list of int)
+    ///     The events, and each year's drawn events as indices into
+    ///     ``events``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import UnitEventLossTables
+    /// >>> t = UnitEventLossTables(["1", "1"], ["A", "B"], [2.0, 2.0], [300.0, 100.0],
+    /// ...                         [0.0, 0.0], [0.0, 0.0], [1000.0, 1000.0])
+    /// >>> e, rows = t.simulate(100, seed=3)
+    /// >>> y = next(i for i in range(100) if e.events(i))
+    /// >>> e.events(y)[:2], e.occurrence_losses(y)[0]
+    /// ([300.0, 100.0], 400.0)
+    #[pyo3(signature = (n_years, seed = 0))]
+    fn simulate(
+        &self,
+        py: Python<'_>,
+        n_years: usize,
+        seed: u64,
+    ) -> PyResult<(PyEventSet, Vec<Vec<usize>>)> {
+        let tables = &self.inner;
+        let (inner, rows) = py
+            .detach(|| tables.simulate(n_years, seed))
+            .map_err(to_py)?;
+        Ok((PyEventSet { inner }, rows))
     }
 
     /// The tables as a JSON document, ``risk_rs.unit_event_loss_tables``

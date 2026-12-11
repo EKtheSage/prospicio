@@ -178,6 +178,7 @@ reference:
       - reinsurance.AnnualGrids
       - reinsurance.TowerPrice
       - reinsurance.ViewPrice
+      - reinsurance.per_risk_inuring_events
       - reinsurance.occurrence_layer_statistics
       - reinsurance.LayerStatistics
       - reinsurance.occurrence_cession_statistics
