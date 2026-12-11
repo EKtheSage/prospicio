@@ -603,7 +603,7 @@ impl EventSet {
         source_hash: Robj,
         losses_negative: bool,
     ) -> Result<Self> {
-        use prospicio_aggregate::ylt::{Expansion, YearLossTable};
+        use prospicio_aggregate::ylt::Expansion;
         let seed = whole(seed, "seed")?;
         let expansion = match expand {
             "tile" => Expansion::Tile,
@@ -614,51 +614,19 @@ impl EventSet {
                 )));
             }
         };
-        let years = years
-            .iter()
-            .map(|&y| whole(y, "years").map(|y| y as usize))
-            .collect::<Result<Vec<_>>>()?;
-        let mut ylt = if losses_negative {
-            YearLossTable::from_negative_losses(&years, losses)
-        } else {
-            YearLossTable::new(&years, losses)
-        }
-        .map_err(to_r)?;
         let has_slots = !slots.is_null();
-        if has_slots {
-            let slots = slots
-                .as_real_vector()
-                .or_else(|| {
-                    slots
-                        .as_integer_vector()
-                        .map(|v| v.into_iter().map(f64::from).collect())
-                })
-                .ok_or_else(|| Error::Other("slots must be numeric or NULL".into()))?
-                .into_iter()
-                .map(|s| whole(s, "slots"))
-                .collect::<Result<Vec<_>>>()?;
-            ylt = ylt.with_slots(slots).map_err(to_r)?;
-        }
-        if let Nullable::NotNull(times) = times {
-            ylt = ylt.with_times(times).map_err(to_r)?;
-        }
         let dims = label_dims.clone();
-        if !label_dims.is_empty() {
-            ylt = ylt
-                .with_labels(labels_from(label_dims, label_values)?)
-                .map_err(to_r)?;
-        }
-        if let Nullable::NotNull(n_years) = n_years {
-            ylt = ylt
-                .with_n_years(whole(n_years, "n_years")? as usize)
-                .map_err(to_r)?;
-        }
-        if !source_hash.is_null() {
-            let h = source_hash
-                .as_str()
-                .ok_or_else(|| Error::Other("source_hash must be a string or NULL".into()))?;
-            ylt = ylt.with_source_hash(h);
-        }
+        let ylt = ylt_table(
+            years,
+            losses,
+            slots,
+            times,
+            label_dims,
+            label_values,
+            n_years,
+            source_hash,
+            losses_negative,
+        )?;
         if has_slots {
             let by: Vec<String> = if unique_by.is_null() {
                 dims
@@ -1476,6 +1444,198 @@ fn aggregate_elt_units(
     ))
 }
 
+/// A year loss table from R's columns, as `EventSet$from_ylt` and
+/// `aggregate_ylt_to_json` take them.
+#[allow(clippy::too_many_arguments)]
+fn ylt_table(
+    years: &[f64],
+    losses: &[f64],
+    slots: Robj,
+    times: Nullable<Vec<f64>>,
+    label_dims: Vec<String>,
+    label_values: List,
+    n_years: Nullable<f64>,
+    source_hash: Robj,
+    losses_negative: bool,
+) -> Result<prospicio_aggregate::ylt::YearLossTable> {
+    use prospicio_aggregate::ylt::YearLossTable;
+    let years = years
+        .iter()
+        .map(|&y| whole(y, "years").map(|y| y as usize))
+        .collect::<Result<Vec<_>>>()?;
+    let mut ylt = if losses_negative {
+        YearLossTable::from_negative_losses(&years, losses)
+    } else {
+        YearLossTable::new(&years, losses)
+    }
+    .map_err(to_r)?;
+    if !slots.is_null() {
+        let slots = slots
+            .as_real_vector()
+            .or_else(|| {
+                slots
+                    .as_integer_vector()
+                    .map(|v| v.into_iter().map(f64::from).collect())
+            })
+            .ok_or_else(|| Error::Other("slots must be numeric or NULL".into()))?
+            .into_iter()
+            .map(|s| whole(s, "slots"))
+            .collect::<Result<Vec<_>>>()?;
+        ylt = ylt.with_slots(slots).map_err(to_r)?;
+    }
+    if let Nullable::NotNull(times) = times {
+        ylt = ylt.with_times(times).map_err(to_r)?;
+    }
+    if !label_dims.is_empty() {
+        ylt = ylt
+            .with_labels(labels_from(label_dims, label_values)?)
+            .map_err(to_r)?;
+    }
+    if let Nullable::NotNull(n_years) = n_years {
+        ylt = ylt
+            .with_n_years(whole(n_years, "n_years")? as usize)
+            .map_err(to_r)?;
+    }
+    if !source_hash.is_null() {
+        let h = source_hash
+            .as_str()
+            .ok_or_else(|| Error::Other("source_hash must be a string or NULL".into()))?;
+        ylt = ylt.with_source_hash(h);
+    }
+    Ok(ylt)
+}
+
+/// A year loss table's `risk_rs.year_loss_table` document, from the
+/// columns `EventSet$from_ylt` takes.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn aggregate_ylt_to_json(
+    years: &[f64],
+    losses: &[f64],
+    slots: Robj,
+    times: Nullable<Vec<f64>>,
+    label_dims: Vec<String>,
+    label_values: List,
+    n_years: Nullable<f64>,
+    source_hash: Robj,
+    losses_negative: bool,
+) -> Result<String> {
+    Ok(ylt_table(
+        years,
+        losses,
+        slots,
+        times,
+        label_dims,
+        label_values,
+        n_years,
+        source_hash,
+        losses_negative,
+    )?
+    .to_json())
+}
+
+/// A year loss table document's columns: `years`, `losses`, `slots` and
+/// `times` (NULL when not set), `label_dims` and `label_values` (the values
+/// of each dimension), `n_years`, and `source_hash` (NULL when not set).
+#[extendr]
+fn aggregate_ylt_from_json(text: &str) -> Result<List> {
+    let ylt = prospicio_aggregate::ylt::YearLossTable::from_json(text).map_err(to_r)?;
+    let years: Vec<f64> = ylt.years().into_iter().map(|y| y as f64).collect();
+    let slots: Robj = match ylt.slots() {
+        Some(s) => s.iter().map(|&x| x as f64).collect::<Vec<f64>>().into(),
+        None => NULL.into(),
+    };
+    let times: Robj = match ylt.times() {
+        Some(t) => t.to_vec().into(),
+        None => NULL.into(),
+    };
+    let dims: Vec<String> = ylt.labels().iter().map(|(d, _)| d.clone()).collect();
+    let values = List::from_values(ylt.labels().iter().map(|(_, v)| v.clone()));
+    let hash: Robj = match ylt.source_hash() {
+        Some(h) => h.into(),
+        None => NULL.into(),
+    };
+    Ok(list!(
+        years = years,
+        losses = ylt.losses().to_vec(),
+        slots = slots,
+        times = times,
+        label_dims = dims,
+        label_values = values,
+        n_years = ylt.n_years() as f64,
+        source_hash = hash
+    ))
+}
+
+/// An event loss table's `risk_rs.event_loss_table` document.
+#[extendr]
+fn aggregate_elt_to_json(
+    rate: &[f64],
+    mean: &[f64],
+    sd_independent: &[f64],
+    sd_correlated: &[f64],
+    exposure: &[f64],
+) -> Result<String> {
+    Ok(elt(rate, mean, sd_independent, sd_correlated, exposure)?.to_json())
+}
+
+/// Unit event loss tables' `risk_rs.unit_event_loss_tables` document, from
+/// the long table.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn aggregate_unit_elt_to_json(
+    event: Vec<String>,
+    unit: Vec<String>,
+    rate: &[f64],
+    mean: &[f64],
+    sd_independent: &[f64],
+    sd_correlated: &[f64],
+    exposure: &[f64],
+) -> Result<String> {
+    let ev: Vec<&str> = event.iter().map(String::as_str).collect();
+    let un: Vec<&str> = unit.iter().map(String::as_str).collect();
+    Ok(prospicio_aggregate::UnitEventLossTables::new(
+        &ev,
+        &un,
+        rate,
+        mean,
+        sd_independent,
+        sd_correlated,
+        exposure,
+    )
+    .map_err(to_r)?
+    .to_json())
+}
+
+/// The columns of an event loss table document (`unit = FALSE`) or of a
+/// unit event loss tables document, the latter with each row's `event` and
+/// `unit` first.
+#[extendr]
+fn aggregate_elt_from_json(text: &str, unit: bool) -> Result<List> {
+    if unit {
+        let t = prospicio_aggregate::UnitEventLossTables::from_json(text).map_err(to_r)?;
+        let (event, unit, [rate, mean, sdi, sdc, exposure]) = t.long_columns();
+        Ok(list!(
+            event = event,
+            unit = unit,
+            rate = rate,
+            mean = mean,
+            sd_independent = sdi,
+            sd_correlated = sdc,
+            exposure = exposure
+        ))
+    } else {
+        let t = EventLossTable::from_json(text).map_err(to_r)?;
+        Ok(list!(
+            rate = t.rates().to_vec(),
+            mean = t.means().to_vec(),
+            sd_independent = t.sd_independent().to_vec(),
+            sd_correlated = t.sd_correlated().to_vec(),
+            exposure = t.exposures().to_vec()
+        ))
+    }
+}
+
 /// The first three raw moments of one event's loss given that it occurs.
 #[extendr]
 fn aggregate_elt_severity_moments(
@@ -1842,6 +2002,11 @@ extendr_module! {
     impl Timeline;
     fn aggregate_elt_values;
     fn aggregate_elt_units;
+    fn aggregate_elt_to_json;
+    fn aggregate_unit_elt_to_json;
+    fn aggregate_elt_from_json;
+    fn aggregate_ylt_to_json;
+    fn aggregate_ylt_from_json;
     fn aggregate_elt_severity_moments;
     fn aggregate_elt_grid;
     fn aggregate_elt_simulate;
