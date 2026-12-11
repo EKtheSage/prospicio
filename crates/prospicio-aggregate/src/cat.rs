@@ -542,8 +542,9 @@ impl UnitEventLossTables {
     ///
     /// A unit's part is the rolled event's loss scaled by its mean share,
     /// not a draw from its own table: that keeps the occurrence's total
-    /// exactly the rolled draw (`docs/design/cat-inputs.md`, #777 decision
-    /// (d)).
+    /// the rolled draw to rounding (the parts are `x * (m / total)`, so
+    /// their sum can differ from `x` in the last bits;
+    /// `docs/design/cat-inputs.md`, #777 decision (d)).
     ///
     /// ```
     /// use prospicio_aggregate::cat::UnitEventLossTables;

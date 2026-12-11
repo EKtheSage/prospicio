@@ -46642,8 +46642,8 @@ class UnitEventLossTables:
         Returns
         -------
         tuple of (EventSet, list of list of int)
-            The events, and each year's drawn events as indices into
-            ``events``.
+            The events, and each year's drawn events as indices into these
+            tables' own ``events`` (not into the returned EventSet).
         
         Examples
         --------

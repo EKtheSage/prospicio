@@ -216,7 +216,10 @@ fn read(text: &str) -> Parse<EventSet> {
         })
         .transpose()?;
     // Version 3 (#1383) holds the ids, and is written only with them.
-    let occurrences = match (version >= 3, doc.get("occurrence_ids")) {
+    // Older versions do not write the key at all; `null` reads as absent,
+    // as for the other optional keys (#1332).
+    let ids_value = doc.get("occurrence_ids").filter(|v| !v.is_null());
+    let occurrences = match (version >= 3, ids_value) {
         (false, None) => None,
         (false, Some(_)) => {
             return Err(format!(
@@ -404,7 +407,7 @@ mod tests {
         assert!(EventSet::from_json("{}").is_err());
         assert!(EventSet::from_json(&text.replace("risk_rs.event_set", "x")).is_err());
         assert!(
-            EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":4"))
+            EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":99"))
                 .is_err()
         );
         // Version 3 needs the ids, and version 2 may not hold them.
@@ -430,5 +433,21 @@ mod tests {
         );
         assert!(EventSet::from_json(&text.replace("[0,2,3]", "[0,2,4]")).is_err());
         assert!(EventSet::from_json(&text.replace("\"times\":null", "\"times\":[0.5]")).is_err());
+    }
+
+    #[test]
+    fn null_occurrence_ids_read_as_absent() {
+        let e = EventSet::from_years(vec![vec![1.0, 2.0], vec![3.0]], 1).unwrap();
+        let text = e.to_json();
+        let null_ids = text.replacen('{', "{\"occurrence_ids\":null,", 1);
+        let back = EventSet::from_json(&null_ids).unwrap();
+        assert!(!back.has_occurrence_ids());
+        assert_eq!(back.to_json(), text);
+        // Version 3 holds the ids, so `null` there is a missing key.
+        let err =
+            EventSet::from_json(&null_ids.replace("\"format_version\":2", "\"format_version\":3"))
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("missing \"occurrence_ids\""), "{err}");
     }
 }

@@ -252,7 +252,8 @@ Amended by #1383 (open for the user): `UnitEventLossTables::simulate`
 draws what the rolled table draws and splits each draw among its event's
 units pro rata to their means, one loss per unit labelled `unit`, the
 units of one draw sharing an occurrence id. It is the one split that keeps
-each occurrence's total exactly the rolled draw under the roll-up rule of
+each occurrence's total the rolled draw (to rounding: the parts are
+`x * (m / total)`, so their sum can differ in the last bits) under the roll-up rule of
 (a); a unit's part follows the rolled event's distribution scaled by its
 mean share, not its own table (so it departs from (b) for simulation), and
 the copula split stays pending with (a).
