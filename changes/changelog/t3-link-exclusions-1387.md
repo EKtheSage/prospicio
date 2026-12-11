@@ -4,7 +4,7 @@
   and `OdpBootstrap` one of the same name, so a struct literal of either
   needs `exclude: Vec::new()` (or `..Default::default()`). The reserving
   `Error` has a new variant, `Error::LinkExclusion`, so a `match` on it
-  without a wildcard arm needs an arm for it (#1387).
+  without a wildcard arm needs an arm for it (#1387, #1410).
 
 ### Reserving
 
