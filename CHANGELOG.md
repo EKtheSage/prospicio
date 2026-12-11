@@ -11,6 +11,9 @@ under "Unreleased" until then.
 
 ### Breaking changes
 
+- Rust: `Dist` has two new variants, `Dist::Kumaraswamy` (#1337) and
+  `Dist::Kappa` (#1338), so a `match` on `Dist` without a wildcard arm
+  needs arms for them (`cargo semver-checks` on the 0.7.0 dry run).
 - Rust: `Provenance` has a new public field, `build: Option<String>`, so a
   struct literal of it needs `build: None` (or a value). `Provenance`'s
   `==` now compares every field but `build` (#1323).
