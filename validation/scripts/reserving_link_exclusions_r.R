@@ -39,7 +39,7 @@ ZERO_ABS <- 1e-9
 SETTINGS <- list(
   list(name = "link=1:12", link = c(1, 12)),
   list(name = "origin=4", origin = 4),
-  list(name = "valuation=7", valuation = 7),
+  list(name = "valuation=3", valuation = 3),
   list(name = "link=1:12;link=3:24;valuation=6", link = rbind(c(1, 12), c(3, 24)),
        valuation = 6),
   list(name = "link=1:12;n_periods=5;drop_high=1", link = c(1, 12), n_periods = 5,
@@ -74,8 +74,12 @@ weights_for <- function(tri, s) {
       if ((i - 1) + (j - 1) == s$valuation) out[i, j] <- 0
     }
   }
-  w <- matrix(0, nrow(tri), ncol(tri))
+  # Unobserved cells keep the weight 1: R's Mack.S.E reads the weights of
+  # the projected cells too, and a 0 there makes every standard error Inf.
+  w <- matrix(1, nrow(tri), ncol(tri))
   for (j in seq_len(ncol(tri) - 1)) {
+    observed <- which(!is.na(tri[, j]) & !is.na(tri[, j + 1]))
+    w[observed, j] <- 0
     pairs <- which(!is.na(tri[, j]) & !is.na(tri[, j + 1]) & out[, j] == 1)
     if (!is.null(s$n_periods)) {
       pairs <- pairs[(pairs - 1) + (j - 1) >= (n - 1) - s$n_periods]
@@ -118,6 +122,10 @@ for (name in DATASETS) {
         invokeRestart("muffleWarning")
       })
     if (warned) next
+    if (!all(is.finite(m$Mack.S.E[, n])) || !is.finite(m$Total.Mack.S.E)) {
+      notes <- c(notes, sprintf("# %s %s: R's standard errors are not finite; left out", name, s$name))
+      next
+    }
     call <- sprintf("R ChainLadder %s: MackChainLadder(tri, weights = W, est.sigma = 'log-linear')",
                     VER)
     for (k in seq_len(n - 1)) {

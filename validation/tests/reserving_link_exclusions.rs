@@ -67,6 +67,13 @@ fn matches_r_mack_chain_ladder_with_link_exclusions() {
     let mut fits = std::collections::HashMap::new();
     check(&cases, |case: &Case| {
         let (dataset, method) = (case.get("dataset"), case.get("method"));
+        // An infinite expected value would pass any result (its relative
+        // tolerance is infinite): R's standard errors are Inf when the
+        // weights of the projected cells are 0, which the script avoids.
+        assert!(
+            case.number("expected").is_some_and(f64::is_finite),
+            "{dataset} {method}: the expected value is not finite"
+        );
         let fit = fits
             .entry((dataset.to_string(), method.to_string()))
             .or_insert_with(|| {
