@@ -470,3 +470,116 @@ S7::method(print, completed_triangle) <- function(x, ...) {
   cat(format(x, ...), sep = "\n")
   invisible(x)
 }
+
+#' The outcome of a new diagonal: actual less expected and the claims development result
+#'
+#' What a reserving roll-forward reports per origin when new diagonals come
+#' in, from the opening fit's [completed()] triangle and the closing
+#' (refitted) one: the increment the opening fit expected, the increment
+#' that came, actual less expected, the opening and closing ultimates and
+#' the claims development result (`docs/design/reserving-v02.md`, decision
+#' 40).
+#'
+#' Origins are matched by period and cells by age. Each opening origin's
+#' increment runs from its opening latest age to its latest age in the
+#' closing triangle; the expected increment is the opening completed
+#' triangle's cell there less the opening latest value, so a method with
+#' its own ultimate (Bornhuetter-Ferguson) expects its reserve to emerge by
+#' its pattern. Past the opening triangle's oldest age the opening ultimate
+#' is expected: 0 without a tail, the whole tail with one, in the one step.
+#' An origin the closing triangle observes at no later age (the oldest one
+#' when the closing triangle adds no age) has no actual: `actual` and
+#' `actual_less_expected` are `NA` there and the totals of actual and
+#' expected leave it out. An origin the closing triangle adds has no
+#' opening ultimate and is left out.
+#'
+#' Signs: `actual_less_expected = actual - expected`, positive when more
+#' came than expected (adverse); `cdr = opening_ultimate -
+#' closing_ultimate`, negative when the ultimate rose (adverse).
+#'
+#' @param opening The completed triangle of the opening fit.
+#' @param closing The completed triangle of a fit of the same measure on the
+#'   triangle valued later.
+#' @returns A `diagonal_outcome` with the properties `column`, `origins`,
+#'   `opening_age` and `closing_age` (months), and per origin (named by
+#'   origin) `opening_latest`, `expected`, `actual`, `actual_less_expected`,
+#'   `opening_ultimate`, `closing_ultimate` and `cdr`, and `totals` (a named
+#'   vector: `expected`, `actual`, `actual_less_expected`,
+#'   `opening_ultimate`, `closing_ultimate`, `cdr`). `as.data.frame()` gives
+#'   one row per origin.
+#' @examples
+#' before <- triangle(data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12),
+#'                               paid = c(100, 150, 200)), "year", "age", "paid")
+#' after <- triangle(data.frame(year = c(2020, 2020, 2021, 2021, 2022),
+#'                              age = c(12, 24, 12, 24, 12),
+#'                              paid = c(100, 150, 200, 280, 300)), "year", "age", "paid")
+#' out <- diagonal_outcome(completed(chain_ladder(before), before),
+#'                         completed(chain_ladder(after), after))
+#' out@actual_less_expected
+#' out@cdr
+#' @export
+diagonal_outcome <- function(opening, closing) {
+  if (!S7::S7_inherits(opening, completed_triangle) ||
+      !S7::S7_inherits(closing, completed_triangle)) {
+    stop("`opening` and `closing` must be completed triangles (completed())", call. = FALSE)
+  }
+  diagonal_outcome_class(ptr = reserving_result(opening@ptr$diagonal_outcome(closing@ptr)))
+}
+
+# A per-origin vector of a diagonal outcome, named by origin, NaN as NA.
+diagonal_outcome_vector <- function(self, v) {
+  v[is.nan(v)] <- NA_real_
+  stats::setNames(v, self@origins)
+}
+
+diagonal_outcome_class <- S7::new_class(
+  "diagonal_outcome",
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("DiagonalOutcome"),
+    column = S7::new_property(S7::class_character, getter = function(self) self@ptr$column()),
+    origins = S7::new_property(S7::class_character, getter = function(self) self@ptr$origins()),
+    opening_age = S7::new_property(S7::class_integer, getter = function(self) {
+      stats::setNames(self@ptr$opening_age(), self@origins)
+    }),
+    closing_age = S7::new_property(S7::class_integer, getter = function(self) {
+      stats::setNames(self@ptr$closing_age(), self@origins)
+    }),
+    opening_latest = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$opening_latest())
+    }),
+    expected = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$expected())
+    }),
+    actual = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$actual())
+    }),
+    actual_less_expected = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$actual_less_expected())
+    }),
+    opening_ultimate = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$opening_ultimate())
+    }),
+    closing_ultimate = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$closing_ultimate())
+    }),
+    cdr = S7::new_property(S7::class_double, getter = function(self) {
+      diagonal_outcome_vector(self, self@ptr$cdr())
+    }),
+    totals = S7::new_property(S7::class_double, getter = function(self) {
+      stats::setNames(self@ptr$totals(), c("expected", "actual", "actual_less_expected",
+                                           "opening_ultimate", "closing_ultimate", "cdr"))
+    })
+  ),
+  constructor = function(ptr) S7::new_object(S7::S7_object(), ptr = ptr)
+)
+
+S7::method(as.data.frame, diagonal_outcome_class) <- function(x, ...) {
+  fit_table_frame(x@ptr$long_table())
+}
+
+S7::method(print, diagonal_outcome_class) <- function(x, ...) {
+  cat("<diagonal_outcome> ", x@column, ": ", length(x@origins), " origins\n", sep = "")
+  print(as.data.frame(x), row.names = FALSE)
+  invisible(x)
+}

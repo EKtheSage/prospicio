@@ -2113,6 +2113,8 @@ CompletedTriangle$column <- function() .Call(wrap__CompletedTriangle__column, se
 
 CompletedTriangle$development <- function() .Call(wrap__CompletedTriangle__development, self)
 
+CompletedTriangle$diagonal_outcome <- function(closing) rust_native_result(.Call(wrap__CompletedTriangle__diagonal_outcome, self, closing))
+
 CompletedTriangle$has_tail_age <- function() .Call(wrap__CompletedTriangle__has_tail_age, self)
 
 CompletedTriangle$html <- function(max_rows, max_cols) .Call(wrap__CompletedTriangle__html, self, max_rows, max_cols)
@@ -2382,6 +2384,40 @@ DglmModel$to_json <- function() .Call(wrap__DglmModel__to_json, self)
 
 #' @export
 `[[.DglmModel` <- `$.DglmModel`
+
+DiagonalOutcome <- new.env(parent = emptyenv())
+
+DiagonalOutcome$actual <- function() .Call(wrap__DiagonalOutcome__actual, self)
+
+DiagonalOutcome$actual_less_expected <- function() .Call(wrap__DiagonalOutcome__actual_less_expected, self)
+
+DiagonalOutcome$cdr <- function() .Call(wrap__DiagonalOutcome__cdr, self)
+
+DiagonalOutcome$closing_age <- function() .Call(wrap__DiagonalOutcome__closing_age, self)
+
+DiagonalOutcome$closing_ultimate <- function() .Call(wrap__DiagonalOutcome__closing_ultimate, self)
+
+DiagonalOutcome$column <- function() .Call(wrap__DiagonalOutcome__column, self)
+
+DiagonalOutcome$expected <- function() .Call(wrap__DiagonalOutcome__expected, self)
+
+DiagonalOutcome$long_table <- function() .Call(wrap__DiagonalOutcome__long_table, self)
+
+DiagonalOutcome$opening_age <- function() .Call(wrap__DiagonalOutcome__opening_age, self)
+
+DiagonalOutcome$opening_latest <- function() .Call(wrap__DiagonalOutcome__opening_latest, self)
+
+DiagonalOutcome$opening_ultimate <- function() .Call(wrap__DiagonalOutcome__opening_ultimate, self)
+
+DiagonalOutcome$origins <- function() .Call(wrap__DiagonalOutcome__origins, self)
+
+DiagonalOutcome$totals <- function() .Call(wrap__DiagonalOutcome__totals, self)
+
+#' @export
+`$.DiagonalOutcome` <- function (self, name) { func <- DiagonalOutcome[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.DiagonalOutcome` <- `$.DiagonalOutcome`
 
 DiscountedReserves <- new.env(parent = emptyenv())
 
