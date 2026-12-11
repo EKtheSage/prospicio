@@ -56,6 +56,7 @@ mod reserving_expense;
 mod reserving_ifrs17;
 mod reserving_inflation;
 mod reserving_inflation_draws;
+mod reserving_intake;
 mod reserving_separation;
 mod retro;
 mod risk;
@@ -135,6 +136,7 @@ extendr_module! {
     use reserving_ifrs17;
     use reserving_inflation;
     use reserving_inflation_draws;
+    use reserving_intake;
     use reserving_separation;
     use risk;
 }
