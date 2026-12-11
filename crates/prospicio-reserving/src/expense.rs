@@ -304,7 +304,11 @@ impl RatioDevelopment {
             if differences.is_empty() && picks[age].is_none() {
                 return Err(Error::Factor {
                     age,
-                    reason: "no origin is observed at both ages",
+                    reason: if ratios.link_pairs_indexed(age).is_empty() {
+                        "no origin is observed at both ages"
+                    } else {
+                        crate::development::ALL_EXCLUDED
+                    },
                 });
             }
             differences.sort_by(f64::total_cmp);
@@ -1231,5 +1235,54 @@ mod tests {
             opening.estimate(&inputs()),
             Err(Error::InvalidSetting { .. })
         ));
+    }
+
+    #[test]
+    fn the_ratio_factors_follow_the_named_exclusions() {
+        use crate::development::{ALL_EXCLUDED, LinkExclusion};
+        let ultimate = [20.0, 25.0, 40.0];
+        let with = |exclude: Vec<LinkExclusion>, factors| RatioDevelopment {
+            development: Development {
+                average: Average::Simple,
+                exclude,
+                ..Development::default()
+            },
+            factors,
+            ..Default::default()
+        };
+        let additive = || RatioFactors::Additive {
+            selected: vec![],
+            tail: 0.0,
+        };
+        // 2020's link from 12 to 24 left out: 2021's alone (0.1 to 0.2).
+        let link = vec![LinkExclusion::Link {
+            origin: Month::january(2020),
+            age: 12,
+        }];
+        let fit = with(link.clone(), RatioFactors::default())
+            .fit(&book(), "num", "den", &ultimate)
+            .unwrap();
+        close(fit.factors[0], 2.0);
+        let fit = with(link, additive())
+            .fit(&book(), "num", "den", &ultimate)
+            .unwrap();
+        close(fit.factors[0], 0.1);
+        // 2020 left out: the age from 24 to 36 has no difference left, and
+        // the error says why, not that no origin is observed there.
+        let origin = vec![LinkExclusion::Origin(Month::january(2020))];
+        let refused = with(origin.clone(), additive()).fit(&book(), "num", "den", &ultimate);
+        assert!(
+            matches!(refused, Err(Error::Factor { age: 1, reason }) if reason == ALL_EXCLUDED),
+            "{refused:?}"
+        );
+        // ... unless that difference is selected.
+        let picked = RatioFactors::Additive {
+            selected: vec![(24, 0.05)],
+            tail: 0.0,
+        };
+        let fit = with(origin, picked)
+            .fit(&book(), "num", "den", &ultimate)
+            .unwrap();
+        close(fit.factors[1], 0.05);
     }
 }
