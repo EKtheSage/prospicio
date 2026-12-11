@@ -25,18 +25,26 @@
 //! either version (`docs/architecture.md`, "Random number seeds in
 //! documents").
 //!
+//! Version 3 (#1383) added `"occurrence_ids"`, one per loss: a whole number
+//! below 2^53 (exact in R, JavaScript and JSON numbers) or `null` for a
+//! loss that is an occurrence of its own. The writer stamps the oldest
+//! version that reads the document, so a set without ids is written as
+//! version 2, without the key, byte for byte as before; version 3 is
+//! written only with ids, and its reader requires the key, which versions
+//! 1 and 2 may not hold.
+//!
 //! [`to_json`]: EventSet::to_json
 //! [`from_json`]: EventSet::from_json
 
 use prospicio_core::{Error, Result};
 use serde_json::{Value, json};
 
-use super::{AggregatePart, EventSet, Labels};
+use super::{AggregatePart, EventSet, Labels, NO_ID, OCCURRENCE_ID_BOUND, Occurrences};
 
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.event_set";
 /// The format version this build writes and the newest it reads.
-const FORMAT_VERSION: u64 = 2;
+const FORMAT_VERSION: u64 = 3;
 
 type Parse<T> = std::result::Result<T, String>;
 
@@ -63,9 +71,15 @@ impl EventSet {
     /// assert_eq!(EventSet::from_json(&events.to_json()).unwrap(), events);
     /// ```
     pub fn to_json(&self) -> String {
-        let doc = json!({
+        // The oldest version that reads the document: 3 only with ids.
+        let version = if self.occurrences.is_some() {
+            FORMAT_VERSION
+        } else {
+            2
+        };
+        let mut doc = json!({
             "format": FORMAT,
-            "format_version": FORMAT_VERSION,
+            "format_version": version,
             "offsets": self.offsets,
             "losses": numbers(&self.losses),
             "sums_insured": self.sums_insured.as_deref().map(numbers),
@@ -85,11 +99,21 @@ impl EventSet {
             "versions": self.versions,
             "input_hash": self.input_hash,
         });
+        if let Some(o) = &self.occurrences {
+            let ids: Vec<Value> = o
+                .ids
+                .iter()
+                .map(|&id| if id == NO_ID { Value::Null } else { json!(id) })
+                .collect();
+            doc.as_object_mut()
+                .expect("an object")
+                .insert("occurrence_ids".into(), Value::Array(ids));
+        }
         serde_json::to_string(&doc).expect("a JSON value serializes")
     }
 
     /// Reads a document written by [`to_json`](Self::to_json), of format
-    /// version 1 or 2. Fails on malformed JSON, another format, a newer
+    /// version 1 to 3. Fails on malformed JSON, another format, a newer
     /// format version, a random number seed that is not a `u64` (as a
     /// string or a JSON number), or parts that do not fit together.
     pub fn from_json(text: &str) -> Result<Self> {
@@ -191,6 +215,44 @@ fn read(text: &str) -> Parse<EventSet> {
                 .ok_or("\"input_hash\" is not a string")
         })
         .transpose()?;
+    // Version 3 (#1383) holds the ids, and is written only with them.
+    // Older versions do not write the key at all; `null` reads as absent,
+    // as for the other optional keys (#1332).
+    let ids_value = doc.get("occurrence_ids").filter(|v| !v.is_null());
+    let occurrences = match (version >= 3, ids_value) {
+        (false, None) => None,
+        (false, Some(_)) => {
+            return Err(format!(
+                "\"occurrence_ids\" is not part of format_version {version}; it came in 3"
+            ));
+        }
+        (true, None) => return Err("missing \"occurrence_ids\"".into()),
+        (true, Some(v)) => {
+            let ids = v
+                .as_array()
+                .ok_or("\"occurrence_ids\" is not an array")?
+                .iter()
+                .enumerate()
+                .map(|(k, x)| match x {
+                    Value::Null => Ok(NO_ID),
+                    _ => x
+                        .as_u64()
+                        .filter(|&id| id < OCCURRENCE_ID_BOUND)
+                        .ok_or_else(|| {
+                            format!(
+                                "\"occurrence_ids\" holds {x} at loss {}, not a whole number \
+                                 below 2^53 or null",
+                                k + 1
+                            )
+                        }),
+                })
+                .collect::<Parse<Vec<u64>>>()?;
+            if ids.len() != losses.len() {
+                return Err("\"occurrence_ids\" does not have one value per loss".into());
+            }
+            Some(Occurrences::new(ids, &offsets))
+        }
+    };
     Ok(EventSet {
         offsets,
         losses,
@@ -203,6 +265,7 @@ fn read(text: &str) -> Parse<EventSet> {
         stream_scheme,
         versions,
         input_hash,
+        occurrences,
     })
 }
 
@@ -325,6 +388,16 @@ mod tests {
         let back = EventSet::from_json(&e.to_json()).unwrap();
         assert_eq!(back, e);
         assert_eq!(bits(&back.losses), bits(&e.losses));
+        // With occurrence ids, every one `None` included.
+        let ids = e
+            .clone()
+            .with_occurrence_ids(vec![Some(3), None, Some(OCCURRENCE_ID_BOUND - 1), Some(3)])
+            .unwrap();
+        assert_eq!(EventSet::from_json(&ids.to_json()).unwrap(), ids);
+        let none = e.with_occurrence_ids(vec![None; 4]).unwrap();
+        let back = EventSet::from_json(&none.to_json()).unwrap();
+        assert!(back.has_occurrence_ids());
+        assert_eq!(back, none);
     }
 
     #[test]
@@ -334,10 +407,47 @@ mod tests {
         assert!(EventSet::from_json("{}").is_err());
         assert!(EventSet::from_json(&text.replace("risk_rs.event_set", "x")).is_err());
         assert!(
+            EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":99"))
+                .is_err()
+        );
+        // Version 3 needs the ids, and version 2 may not hold them.
+        assert!(
             EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":3"))
+                .is_err()
+        );
+        let with_ids = e
+            .clone()
+            .with_occurrence_ids(vec![Some(1), None, Some(2)])
+            .unwrap()
+            .to_json();
+        assert!(with_ids.contains("\"format_version\":3"), "{with_ids}");
+        assert!(
+            EventSet::from_json(&with_ids.replace("\"format_version\":3", "\"format_version\":2"))
+                .is_err()
+        );
+        assert!(EventSet::from_json(&with_ids.replace("[1,null,2]", "[1,null]")).is_err());
+        assert!(EventSet::from_json(&with_ids.replace("[1,null,2]", "[1,null,2.5]")).is_err());
+        assert!(
+            EventSet::from_json(&with_ids.replace("[1,null,2]", "[1,null,9007199254740992]"))
                 .is_err()
         );
         assert!(EventSet::from_json(&text.replace("[0,2,3]", "[0,2,4]")).is_err());
         assert!(EventSet::from_json(&text.replace("\"times\":null", "\"times\":[0.5]")).is_err());
+    }
+
+    #[test]
+    fn null_occurrence_ids_read_as_absent() {
+        let e = EventSet::from_years(vec![vec![1.0, 2.0], vec![3.0]], 1).unwrap();
+        let text = e.to_json();
+        let null_ids = text.replacen('{', "{\"occurrence_ids\":null,", 1);
+        let back = EventSet::from_json(&null_ids).unwrap();
+        assert!(!back.has_occurrence_ids());
+        assert_eq!(back.to_json(), text);
+        // Version 3 holds the ids, so `null` there is a missing key.
+        let err =
+            EventSet::from_json(&null_ids.replace("\"format_version\":2", "\"format_version\":3"))
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("missing \"occurrence_ids\""), "{err}");
     }
 }

@@ -104,6 +104,7 @@ def test_a_year_loss_table_without_optional_parts():
         "labels": None,
         "n_years": 3,
         "source_hash": None,
+        "occurrence_ids": None,
     }
     flipped = ylt_to_json([3, 1], [-2.5, -4.0], losses_negative=True)
     assert flipped == text

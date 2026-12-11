@@ -9,12 +9,156 @@
 //! of risk losses, and [`per_risk_inuring`] returns the per-risk layer's
 //! cession and the event set net of it, one loss per event, for any tower
 //! of cat layers ([`Tower::apply`](crate::Tower::apply)) to take as its
-//! gross.
+//! gross. [`per_risk_inuring_events`] takes the risks as an event set
+//! instead, each loss one risk's and the occurrence ids grouping them into
+//! events (#1383), and keeps each risk's labels, so the cat tower on its
+//! net reads each event whole and still splits its result by class.
 
 use prospicio_core::{Error, Result};
 
 use crate::monte_carlo::EventSet;
 use crate::reinsurance::{Basis, Layer};
+
+/// What [`per_risk_inuring_events`] returns: the per-risk layer's cession
+/// and the risks net of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PerRiskEvents {
+    /// Each year's ceded loss to the per-risk layer, at its share.
+    pub ceded: Vec<f64>,
+    /// Each risk's ceded loss, at the layer's share, with its time, labels
+    /// and occurrence id; risks that cede nothing are left out, as in
+    /// [`Tower::ceded_events`](crate::Tower::ceded_events).
+    pub ceded_events: EventSet,
+    /// Each risk's loss net of its cession, every risk kept with its sum
+    /// insured, time, labels and occurrence id: the cat stage's gross.
+    pub net: EventSet,
+}
+
+fn check_per_risk(layer: &Layer, event_limit: Option<f64>) -> Result<()> {
+    if layer.basis != Basis::Loss {
+        return Err(Error::Data(format!(
+            "per-risk layer {:?} must be on the loss basis",
+            layer.name
+        )));
+    }
+    if layer.needs_times() || layer.needs_event_order() || layer.scope.is_some() {
+        return Err(Error::Data(format!(
+            "per-risk layer {:?} reads whole events (reinstatements pro rata as to time, an \
+             nth-event or top-and-drop cover, or a scope); give a plain per-risk layer",
+            layer.name
+        )));
+    }
+    if let Some(l) = event_limit
+        && (l.is_nan() || l < 0.0)
+    {
+        return Err(Error::InvalidParameter {
+            name: "event_limit",
+            value: l,
+            reason: "must be at least 0",
+        });
+    }
+    Ok(())
+}
+
+/// [`per_risk_inuring`] on an event set whose losses are risks' losses
+/// and whose occurrence ids ([`EventSet::with_occurrence_ids`]) group the
+/// risks hit by one event (#1383); a risk without an id is an event of its
+/// own.
+///
+/// Each risk's recovery is the layer's occurrence terms on its loss; an
+/// event's recoveries are summed and capped at `event_limit`; the layer's
+/// annual terms then use up the events' capped recoveries in order of
+/// their first risk, at the layer's share. Each event's cession is split
+/// back to its risks pro rata to their recoveries, so a risk below the
+/// retention cedes nothing. The net keeps each risk's labels, so a cat
+/// tower on it ([`Tower::apply`](crate::Tower::apply)) reads each event
+/// net across classes and splits its result by class.
+///
+/// Refuses the layers [`per_risk_inuring`] refuses, a negative event limit
+/// and a set with an aggregate part.
+///
+/// ```
+/// use prospicio_aggregate::per_risk::per_risk_inuring_events;
+/// use prospicio_aggregate::{EventSet, Layer};
+///
+/// // One event hits risks of 12, 8 and 15: recoveries 5, 3 and 5, capped
+/// // at 10 and split 5:3:5.
+/// let events = EventSet::from_years(vec![vec![12.0, 8.0, 15.0]], 0)
+///     .unwrap()
+///     .with_occurrence_ids(vec![Some(1), Some(1), Some(1)])
+///     .unwrap();
+/// let per_risk = Layer::xol("PR", 5.0, 5.0).unwrap();
+/// let r = per_risk_inuring_events(&per_risk, Some(10.0), &events).unwrap();
+/// assert_eq!(r.ceded, [10.0]);
+/// assert_eq!(r.net.occurrence_losses(0).as_ref(), [25.0]);
+/// ```
+pub fn per_risk_inuring_events(
+    layer: &Layer,
+    event_limit: Option<f64>,
+    events: &EventSet,
+) -> Result<PerRiskEvents> {
+    check_per_risk(layer, event_limit)?;
+    if events.has_aggregate_part() {
+        return Err(Error::Data(
+            "a per-risk layer reads risks' losses: give the events without an aggregate part"
+                .into(),
+        ));
+    }
+    let cap = event_limit.unwrap_or(f64::INFINITY);
+    let n = events.n_sims();
+    let mut ceded = Vec::with_capacity(n);
+    let mut by_risk = Vec::with_capacity(events.losses().len());
+    let mut net = Vec::with_capacity(events.losses().len());
+    let (mut r, mut event, mut of) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..n {
+        let losses = events.events(i);
+        r.clear();
+        r.extend(losses.iter().map(|&x| layer.recovery(x)));
+        of.clear();
+        let m = match events.occurrence_view(i) {
+            Some(v) => {
+                of.extend(v.of.iter().map(|&o| o as usize));
+                v.n
+            }
+            None => {
+                of.extend(0..losses.len());
+                losses.len()
+            }
+        };
+        event.clear();
+        event.resize(m, 0.0);
+        for (&re, &o) in r.iter().zip(&of) {
+            event[o] += re;
+        }
+        // Each event's cession, its recoveries capped, in order.
+        let (mut recovery, mut before) = (0.0, 0.0);
+        let cession: Vec<f64> = event
+            .iter()
+            .map(|&e| {
+                recovery += e.min(cap);
+                let after = layer.share * layer.after_terms(recovery);
+                let c = after - before;
+                before = after;
+                c
+            })
+            .collect();
+        ceded.push(before);
+        for ((&x, &re), &o) in losses.iter().zip(&r).zip(&of) {
+            let c = if event[o] > 0.0 {
+                cession[o] * (re / event[o])
+            } else {
+                0.0
+            };
+            by_risk.push(c);
+            net.push(x - c);
+        }
+    }
+    Ok(PerRiskEvents {
+        ceded,
+        ceded_events: events.with_amounts(&by_risk, events.offsets(), false),
+        net: events.with_losses(net),
+    })
+}
 
 /// The per-risk layer's cession and what it leaves for the cat stage.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,28 +212,7 @@ pub fn per_risk_inuring(
     times: Option<&[Vec<f64>]>,
     seed: u64,
 ) -> Result<PerRiskInuring> {
-    if layer.basis != Basis::Loss {
-        return Err(Error::Data(format!(
-            "per-risk layer {:?} must be on the loss basis",
-            layer.name
-        )));
-    }
-    if layer.needs_times() || layer.needs_event_order() || layer.scope.is_some() {
-        return Err(Error::Data(format!(
-            "per-risk layer {:?} reads whole events (reinstatements pro rata as to time, an \
-             nth-event or top-and-drop cover, or a scope); give a plain per-risk layer",
-            layer.name
-        )));
-    }
-    if let Some(l) = event_limit
-        && (l.is_nan() || l < 0.0)
-    {
-        return Err(Error::InvalidParameter {
-            name: "event_limit",
-            value: l,
-            reason: "must be at least 0",
-        });
-    }
+    check_per_risk(layer, event_limit)?;
     if let Some(t) = times
         && (t.len() != years.len() || t.iter().zip(years).any(|(t, y)| t.len() != y.len()))
     {

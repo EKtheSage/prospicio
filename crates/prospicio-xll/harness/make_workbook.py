@@ -1832,6 +1832,21 @@ ct[f"R{row}"] = "=L26"
 ct[f"S{row}"] = f"=ABS(Q{row}/R{row}-1)<1E-4"
 ct.column_dimensions["K"].width = 20
 ct.column_dimensions["P"].width = 30
+# Occurrence ids (decision 70): a storm (id 7) hits property (60) and
+# marine (40) in year 2, one occurrence of 100; a blank id is a loss of its own.
+ct["W2"] = "Occurrence ids: losses of one year with one id are one occurrence"; ct["W2"].font = bold
+for c, h in enumerate(["Year", "Loss", "Occurrence"]):
+    ct.cell(row=3, column=23 + c, value=h).font = bold
+for r, (y, x, o) in enumerate([(2, 60, 7), (1, 30, 1), (2, 5, None), (3, 70, 7), (1, 20, 2), (2, 40, 7)]):
+    for c, v in enumerate((y, x, o)):
+        ct.cell(row=4 + r, column=23 + c, value=v).fill = inp
+ct["W12"] = ArrayFormula("W12:X27", "=PRO.CAP.YLT.STATS(W4:W9,X4:X9,,{0.9,0.99},,,,,Y4:Y9)")
+for i, (name, cell, value) in enumerate([("Occurrences", "X14", 5), ("Largest occurrence", "X23", 100), ("Mean", "X17", 75)]):
+    ct[f"W{30 + i}"] = name
+    ct[f"X{30 + i}"] = f"={cell}"
+    ct[f"Y{30 + i}"] = value
+    ct[f"Z{30 + i}"] = f"={cell}=Y{30 + i}"
+ct.column_dimensions["W"].width = 20
 
 # Capital allocation: Pricing Insurance Risk's Simple Discrete Example
 # (Exercises 205 and 206) and numpy's allocations of four units

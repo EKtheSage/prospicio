@@ -1533,6 +1533,39 @@ per_risk_inuring <- function(layer, years, event_limit = NULL, times = NULL, see
   list(ceded = r$ceded, ceded_by_event = r$ceded_by_event, net = event_set(ptr = r$net))
 }
 
+#' A per-risk excess of loss on an event set of risks
+#'
+#' [per_risk_inuring()] on an [event_set] whose losses are risks' losses and
+#' whose occurrence ids ([with_occurrence_ids()]) group the risks hit by one
+#' event (#1383); a risk without an id is an event of its own. Each risk's
+#' recovery is the layer's occurrence terms on its loss; an event's
+#' recoveries are summed and capped at `event_limit`; the layer's annual
+#' terms then use up the events' capped recoveries in order, at its share.
+#' Each event's cession is split back to its risks pro rata to their
+#' recoveries. The net keeps each risk's labels and id, so a cat tower on it
+#' reads each event net across classes and splits its result by class.
+#'
+#' @param layer An [xol_layer].
+#' @param events An [event_set] without an aggregate part.
+#' @param event_limit The most the layer recovers from one event, at 100%;
+#'   `NULL` for none.
+#' @returns A list with `ceded` (each year's cession), `ceded_events` (each
+#'   risk's cession, risks ceding nothing left out) and `net` (each risk's
+#'   net loss), the last two [event_set] objects.
+#' @export
+#' @examples
+#' ev <- with_occurrence_ids(events_from_years(list(c(12, 8, 15))), c(1, 1, 1))
+#' r <- per_risk_inuring_events(xol_layer("PR", 5, 5), ev, event_limit = 10)
+#' r$ceded
+#' occurrence_losses(r$net, 1)
+per_risk_inuring_events <- function(layer, events, event_limit = NULL) {
+  r <- rust_result(per_risk_inuring_events_rust(
+    layer@ptr, events@ptr, if (is.null(event_limit)) NaN else as.double(event_limit)
+  ))
+  list(ceded = r$ceded, ceded_events = event_set(ptr = r$ceded_events),
+       net = event_set(ptr = r$net))
+}
+
 #' Solvency II probability of default
 #'
 #' The standard formula's probability of default of a counterparty

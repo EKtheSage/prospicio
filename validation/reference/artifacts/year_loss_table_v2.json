@@ -1,0 +1,56 @@
+{
+  "format": "risk_rs.year_loss_table",
+  "format_version": 2,
+  "labels": [
+    {
+      "dimension": "peril",
+      "values": [
+        "wind",
+        "quake",
+        "wind",
+        "flood"
+      ]
+    },
+    {
+      "dimension": "class",
+      "values": [
+        "property",
+        "property",
+        "marine",
+        "property"
+      ]
+    }
+  ],
+  "losses": [
+    5.0,
+    1.0,
+    0.30000000000000004,
+    7.0
+  ],
+  "n_years": 10,
+  "occurrence_ids": [
+    4,
+    null,
+    4,
+    9007199254740991
+  ],
+  "slots": [
+    9,
+    1,
+    3,
+    9007199254740993
+  ],
+  "source_hash": "blake3:ed7cae0b254756dbb56c21f9e069020938edd8bd1ddab977a75662dac9e53380",
+  "times": [
+    0.5,
+    0.25,
+    0.75,
+    0.3333333333333333
+  ],
+  "years": [
+    2,
+    1,
+    2,
+    4
+  ]
+}

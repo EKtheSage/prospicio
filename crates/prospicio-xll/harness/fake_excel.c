@@ -1364,12 +1364,34 @@ int main(int argc, char **argv) {
     yl_n.xltype = yl_p.xltype = xltypeNum;
     yl_n.val.num = 4;
     yl_p.val.num = 0.5;
-    XLOPER12 *yl_run = ((Fn8)GetProcAddress(xll, "pro_cap_ylt_stats"))(&yl_years, &yl_losses, &yl_n, &yl_p, &missing,
-                                                                   &missing, &missing, &missing);
+    XLOPER12 *yl_run = ((Fn9)GetProcAddress(xll, "pro_cap_ylt_stats"))(&yl_years, &yl_losses, &yl_n, &yl_p, &missing,
+                                                                   &missing, &missing, &missing, &missing);
     print_result("PRO.CAP.YLT.STATS({1;3;3}, {5;7;2}, 4, 0.5)", yl_run);
     check("PRO.CAP.YLT.STATS mean 3.5", (yl_run->xltype & 0xFFF) == xltypeMulti && yl_run->val.array.columns == 2 &&
                                         yl_run->val.array.lparray[5 * 2 + 1].val.num == 3.5);
+    check("PRO.CAP.YLT.STATS largest occurrence 7",
+          (yl_run->xltype & 0xFFF) == xltypeMulti && yl_run->val.array.lparray[11 * 2 + 1].val.num == 7);
     free12(yl_run);
+
+    /* The same table with occurrence ids (decision 70): year 3's 7 and 2
+     * share id 9, one occurrence of 9; year 1's loss has a blank id. */
+    static XLOPER12 yl_ic[3], yl_ids;
+    yl_ic[0].xltype = xltypeNil;
+    yl_ic[1].xltype = yl_ic[2].xltype = xltypeNum;
+    yl_ic[1].val.num = yl_ic[2].val.num = 9;
+    yl_ids.xltype = xltypeMulti;
+    yl_ids.val.array.lparray = yl_ic;
+    yl_ids.val.array.rows = 3;
+    yl_ids.val.array.columns = 1;
+    XLOPER12 *yl_occ = ((Fn9)GetProcAddress(xll, "pro_cap_ylt_stats"))(&yl_years, &yl_losses, &yl_n, &yl_p, &missing,
+                                                                   &missing, &missing, &missing, &yl_ids);
+    print_result("PRO.CAP.YLT.STATS({1;3;3}, {5;7;2}, 4, 0.5, , , , , {;9;9})", yl_occ);
+    check("PRO.CAP.YLT.STATS with ids: 2 occurrences, the largest 9, mean 3.5",
+          (yl_occ->xltype & 0xFFF) == xltypeMulti && yl_occ->val.array.columns == 2 &&
+              yl_occ->val.array.lparray[2 * 2 + 1].val.num == 2 &&
+              yl_occ->val.array.lparray[11 * 2 + 1].val.num == 9 &&
+              yl_occ->val.array.lparray[5 * 2 + 1].val.num == 3.5);
+    free12(yl_occ);
 
     /* PRO.CAP.ELT.OEP: one event a year in two, losing 100, above 50 with
      * probability 1 - exp(-0.5). */
@@ -1486,8 +1508,8 @@ int main(int argc, char **argv) {
     tp_layers.val.array.rows = 3;
     tp_layers.val.array.columns = 4;
 
-    XLOPER12 *tp_tower = ((Fn9)GetProcAddress(xll, "pro_cap_tower_apply"))(
-        &tp_losses, &tp_layers, &missing, &missing, &missing, &missing, &missing, &missing, &missing);
+    XLOPER12 *tp_tower = ((Fn10)GetProcAddress(xll, "pro_cap_tower_apply"))(
+        &tp_losses, &tp_layers, &missing, &missing, &missing, &missing, &missing, &missing, &missing, &missing);
     print_result("PRO.CAP.TOWER.APPLY({8;22;45;60}, layers)", tp_tower);
     check("PRO.CAP.TOWER.APPLY 5x5 and year 3 net 14",
           (tp_tower->xltype & 0xFFF) == xltypeMulti && tp_tower->val.array.rows == 5 &&
