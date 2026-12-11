@@ -1,0 +1,1 @@
+* **Creation**: [The expected emergence of a completed triangle and the CDR identity](/findings/diagonal-outcome.md), from #1388 (branch t3/diagonal-outcome-1388): one rule gives the chain ladder's and the Bornhuetter-Ferguson method's expected increment, and CDR = opening reserve - actual - closing reserve holds exactly per origin.
