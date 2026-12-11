@@ -147,7 +147,7 @@ fn a_table_of_negative_losses_reloads_as_built() {
 /// The reader's error is the constructor's, word for word.
 #[test]
 fn a_table_the_constructor_refuses_is_refused_with_its_message() {
-    // An event loss table: no beta on [0, 100] has mean 50 and sd 60.
+    // An event loss table: no beta on [0, 2000] has mean 800/3 and sd 1600.
     let doc = elt().to_json();
     let mut v: serde_json::Value = serde_json::from_str(&doc).unwrap();
     v["sd_independent"][0] = 1500.0.into();

@@ -1455,8 +1455,9 @@ label_columns <- function(labels) {
 #' up as `aggregate` does by default (the event's rate, which its rows must
 #' share; the means, exposures and correlated standard deviations summed,
 #' the independent ones in quadrature), `units` one `event_loss_table`
-#' per unit, by tag, and `columns` the long table as given, which
-#' [elt_to_json()] saves.`elt_severity_moments()` gives the first three raw
+#' per unit, by tag, and `columns` the long table as stored (each row with
+#' its event's first rate), which [elt_to_json()] saves.
+#' `elt_severity_moments()` gives the first three raw
 #' moments of one event's loss given that it occurs.
 #'
 #' `elt_oep()` gives the occurrence exceedance probability
@@ -1513,12 +1514,8 @@ unit_event_loss_tables <- function(event, unit, rate, mean, sd_independent, sd_c
   ))
   make <- function(cols) do.call(event_loss_table, cols)
   units <- stats::setNames(lapply(r$unit_columns, make), r$units)
-  columns <- list(event = as.character(event), unit = as.character(unit),
-                  rate = as.double(rate), mean = as.double(mean),
-                  sd_independent = as.double(sd_independent),
-                  sd_correlated = as.double(sd_correlated), exposure = as.double(exposure))
   structure(list(rolled = make(r$rolled), units = units, events = r$events,
-                 shared_events = r$shared_events, columns = columns),
+                 shared_events = r$shared_events, columns = r$long),
             class = "unit_event_loss_tables")
 }
 

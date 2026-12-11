@@ -71,8 +71,9 @@ events, one row per event and unit (\code{aggregate} 2.1.0's \verb{elt unit A [.
 up as \code{aggregate} does by default (the event's rate, which its rows must
 share; the means, exposures and correlated standard deviations summed,
 the independent ones in quadrature), \code{units} one \code{event_loss_table}
-per unit, by tag, and \code{columns} the long table as given, which
-\code{\link[=elt_to_json]{elt_to_json()}} saves.\code{elt_severity_moments()} gives the first three raw
+per unit, by tag, and \code{columns} the long table as stored (each row with
+its event's first rate), which \code{\link[=elt_to_json]{elt_to_json()}} saves.
+\code{elt_severity_moments()} gives the first three raw
 moments of one event's loss given that it occurs.
 
 \code{elt_oep()} gives the occurrence exceedance probability

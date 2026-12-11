@@ -54058,7 +54058,9 @@ def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[f
     Raises
     ------
     ValueError
-        If ``EventSet.from_ylt`` would refuse the table.
+        If the table's constructor or one of its builders refuses it. The
+        checks that only ``EventSet.from_ylt`` makes (rows unique by year,
+        slot and labels, the ``expected`` values) are not run.
     
     Examples
     --------

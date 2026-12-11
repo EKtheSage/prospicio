@@ -69,3 +69,18 @@ expect_error_like(elt_from_json(sub('"format_version":1', '"format_version":2', 
                   "format_version 2")
 expect_error_like(ylt_from_json(text), "risk_rs.year_loss_table")
 expect_error_like(elt_to_json(list(columns = list())), "event_loss_table")
+
+# R holds a whole number exactly only below 2^53: a slot at or above it is
+# refused by the reader, naming the slot as written, not rounded.
+big <- sub("\"slots\":\\[[^]]*\\]", "\"slots\":[9007199254740993,1,3]", ytext)
+stopifnot(!identical(big, ytext))
+expect_error_like(ylt_from_json(big), "slot 9007199254740993 is at or above 2^53")
+
+# Unit tables keep the long table as stored: a later row's rate within
+# rounding of its event's first is stored as the first, so the document
+# reloads to identical columns.
+near_rate <- unit_event_loss_tables(c("1", "1"), c("A", "B"), rate = c(0.01, 0.01 * (1 + 1e-13)),
+                                    mean = c(800, 300), sd_independent = c(200, 50),
+                                    sd_correlated = c(100, 40), exposure = c(2000, 1000))
+stopifnot(identical(near_rate$columns$rate, c(0.01, 0.01)),
+          identical(elt_from_json(elt_to_json(near_rate))$columns, near_rate$columns))

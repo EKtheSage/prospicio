@@ -1396,7 +1396,8 @@ fn aggregate_elt_values(
 }
 
 /// Event loss tables of several units: the rolled columns, each unit's
-/// columns, the units, events and the count of shared events.
+/// columns, the units, events, the count of shared events and the long table
+/// as stored (each row with its event's rate).
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn aggregate_elt_units(
@@ -1435,12 +1436,22 @@ fn aggregate_elt_units(
         let (_, c) = t.unit_columns(u).map_err(to_r)?;
         per_unit.push(Robj::from(cols(c)));
     }
+    let (long_event, long_unit, [rate, mean, sdi, sdc, exposure]) = t.long_columns();
     Ok(list!(
         units = t.units().to_vec(),
         events = t.events().to_vec(),
         shared_events = t.shared_events() as f64,
         rolled = cols(t.rolled_columns()),
-        unit_columns = List::from_values(per_unit)
+        unit_columns = List::from_values(per_unit),
+        long = list!(
+            event = long_event,
+            unit = long_unit,
+            rate = rate,
+            mean = mean,
+            sd_independent = sdi,
+            sd_correlated = sdc,
+            exposure = exposure
+        )
     ))
 }
 
@@ -1540,9 +1551,27 @@ fn aggregate_ylt_to_json(
 #[extendr]
 fn aggregate_ylt_from_json(text: &str) -> Result<List> {
     let ylt = prospicio_aggregate::ylt::YearLossTable::from_json(text).map_err(to_r)?;
-    let years: Vec<f64> = ylt.years().into_iter().map(|y| y as f64).collect();
+    // R holds whole numbers exactly only below 2^53, the bound `whole`
+    // applies on the way in: a larger year or slot is refused, not rounded.
+    let exact = |x: u64, name: &str| -> Result<f64> {
+        if x >= 1u64 << 53 {
+            return Err(Error::Other(format!(
+                "{name} {x} is at or above 2^53, which R cannot hold exactly"
+            )));
+        }
+        Ok(x as f64)
+    };
+    let years = ylt
+        .years()
+        .into_iter()
+        .map(|y| exact(y as u64, "year"))
+        .collect::<Result<Vec<f64>>>()?;
     let slots: Robj = match ylt.slots() {
-        Some(s) => s.iter().map(|&x| x as f64).collect::<Vec<f64>>().into(),
+        Some(s) => s
+            .iter()
+            .map(|&x| exact(x, "slot"))
+            .collect::<Result<Vec<f64>>>()?
+            .into(),
         None => NULL.into(),
     };
     let times: Robj = match ylt.times() {
