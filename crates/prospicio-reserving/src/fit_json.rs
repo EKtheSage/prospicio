@@ -40,7 +40,8 @@ use crate::segments::SegmentFits;
 use crate::tail::TailFit;
 use crate::triangle::Label;
 use crate::triangle::json::{
-    grain_code, grain_from_json, month_from_json, month_to_json, number_from_json, number_to_json,
+    check_version, grain_code, grain_from_json, month_from_json, month_to_json, number_from_json,
+    number_to_json,
 };
 
 /// The format version this build writes and the newest it reads.
@@ -255,10 +256,8 @@ pub(crate) fn document(text: &str, format: &str) -> Read<Value> {
     if doc.get("format").and_then(Value::as_str) != Some(format) {
         return Err(format!("format is not {format:?}"));
     }
-    match doc.get("format_version").and_then(Value::as_u64) {
-        Some(v) if v <= FORMAT_VERSION => Ok(doc),
-        v => Err(format!("format version {v:?} is not supported")),
-    }
+    check_version(&doc, FORMAT_VERSION)?;
+    Ok(doc)
 }
 
 /// Key names, labels and one fit per label, each read by `fit`.

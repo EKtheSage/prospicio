@@ -75,10 +75,13 @@ impl PredictiveDistribution {
         if doc.get("format").and_then(Value::as_str) != Some(FORMAT) {
             return Err(bad(format!("format is not {FORMAT:?}")));
         }
-        match doc.get("format_version").and_then(Value::as_u64) {
-            Some(v) if v <= FORMAT_VERSION => {}
-            v => return Err(bad(format!("format version {v:?} is not supported"))),
-        }
+        let top = doc
+            .as_object()
+            .ok_or_else(|| bad("not a JSON object".into()))?;
+        crate::serial::json::format_version(top, FORMAT_VERSION).map_err(|e| match e {
+            Error::Data(msg) => bad(msg),
+            e => e,
+        })?;
         let dims: Vec<String> = doc
             .get("dims")
             .and_then(Value::as_array)
