@@ -2156,10 +2156,12 @@ Bindings: Python `EventSet.with_occurrence_ids` and its accessors,
 `reinsurance.per_risk_inuring_events`; R `with_occurrence_ids()`,
 `occurrence_ids()`, `occurrence_counts()`, `occurrence_losses()`, the same
 arguments, `simulate_elt()` on unit tables and
-`per_risk_inuring_events()`. The Excel and JavaScript lanes are not
-changed: Excel would read an occurrence column in its year loss tables
-and switch `totals_and_maxima` to occurrence totals; JavaScript would bind
-`EventSet.withOccurrenceIds`.
+`per_risk_inuring_events()`. Excel reads an optional `occurrence_ids`
+column in `PRO.CAP.YLT.STATS`, `PRO.CAP.YLT.OEP` and
+`PRO.CAP.TOWER.APPLY`, its occurrence statistics then on occurrence
+totals (`xll.md` decision 70); JavaScript binds
+`EventSet.withOccurrenceIds`, `hasOccurrenceIds`, `occurrenceIds` and
+`occurrenceCounts` (`wasm.md` decision 16).
 
 The questions, each decided by the user on 2026-12-11 for the first
 answer (the one built):

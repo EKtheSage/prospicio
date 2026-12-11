@@ -942,7 +942,8 @@ real Excel.
     ranges and the errors. The fake Excel checks a small table's average
     annual loss and a one-event table's OEP through the C API, and the
     test workbook's Cat sheet holds Alder's tables with the guide's
-    numbers beside the add-in's.
+    numbers beside the add-in's. Occurrence ids in the table came later
+    (decision 70).
 
 45. **Capital allocation on a sheet** (#578 group 5, 0.0.7).
     `PRO.CAP.ALLOCATE` and `PRO.CAP.ALLOCATE.TOTAL` read `draws`, a block with a
@@ -2053,7 +2054,8 @@ real Excel.
       `PRO.CAP.TOWER.APPLY` is deterministic and takes no `seed`.
     - **Functions.**
       - `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times],
-        [hours], [output], [probabilities], [quantile])` (synchronous):
+        [hours], [output], [probabilities], [quantile], [occurrence_ids])`
+        (synchronous; `occurrence_ids` since decision 70):
         with `years` omitted, applies `Tower::apply_annual` to plain annual
         gross losses; with `years` given, builds an `EventSet` via
         `YearLossTable` (optional `n_years`, `times` and `hours` clause)
@@ -2106,6 +2108,60 @@ real Excel.
       real XLOPER12 values (`PRO.CAP.TOWER.SIM` via `xlAsyncReturn`).
       `harness/make_workbook.py` adds a `"Tower & Panel"` sheet with a
       runnable example and formula checks.
+
+70. **Occurrence ids in a year loss table** (#1383, the Aggregate lane's
+    `[occurrence-ids-front-ends]`, `aggregate.md` "One occurrence across
+    classes"; taken up on 2026-12-11). `PRO.CAP.YLT.STATS`,
+    `PRO.CAP.YLT.OEP` and `PRO.CAP.TOWER.APPLY` take a last, optional
+    `occurrence_ids` column (decision 17), one cell per row beside `years`,
+    passed to `YearLossTable::with_occurrence_ids`: losses of one year with
+    the same id are one occurrence, a storm across two classes say.
+    - **What reads occurrence totals.** Each year's largest occurrence is
+      the largest of `EventSet::occurrence_losses`, so the OEP, the
+      occurrence PMLs and TVaRs and the "Largest occurrence" row read
+      occurrence totals, as the core's `maxima` does (`aggregate.md`
+      decision (e), question 9). The "Occurrences" and "Occurrences a
+      year" rows count `occurrence_counts`, so the exhibit agrees with its
+      own largest occurrence; "Losses" stays the rows. The annual total is
+      still the sum of the year's losses in their order, so the totals, AEP
+      and aggregate PMLs do not move by a bit. The tower passes the ids to
+      `Tower::apply`, which reads each occurrence's total and splits each
+      layer's recovery back pro rata; the sheet adds no calculation
+      (decision 65).
+    - **Bit for bit without shared ids.** Without the column, with a blank
+      one, or with every id apart, `occurrence_losses` borrows the losses
+      themselves and `occurrence_counts` is `counts`, so every result is
+      the bits of the call without the column (`aggregate.md` decision
+      (b)).
+    - **Reading the column.** A blank cell is a loss that is its own
+      occurrence (`None`); a number must be a whole number from 0 below
+      2^53, read as given and never renumbered, so that two tables keyed by
+      one vendor catalogue agree (`aggregate.md` decision (g)); text, a
+      fraction, a negative number or 2^53 and above is an error naming the
+      row. The column has one cell per cell of `years`; a row the reader
+      skips as the blank end of a range must have no id.
+    - **Refused.** An hours clause with ids: `EventSet::grouped` drops the
+      ids, its windows being the occurrences, so the column would be
+      ignored without a word. Ids on plain annual losses in
+      `PRO.CAP.TOWER.APPLY` (no `years`): there is no table to key.
+    - **Not built.** Labels (a class column) on the sheet's year loss
+      tables, which would split a tower's results by class, stay left out
+      as in decision 44, each when a user asks; the ids alone already make
+      a multi-class storm one occurrence to the layers.
+    - **Checks.** `tests/cat_occurrence_ids.rs`: a two-class storm (rows
+      out of year order) against `YearLossTable::with_occurrence_ids`, the
+      core's occurrence totals and `Tower::apply` bit for bit; Alder
+      Mutual's table with no column, a blank column and an id on every row
+      apart against the call without the column bit for bit, for STATS and
+      OEP by return period and at amounts; and the errors.
+      `tests/catalogue.rs` checks the three exports' longer argument
+      lists against `src/xll.rs`. The fake Excel calls the two exports it
+      already called with the extra argument (a call with one argument
+      too few would read past what the caller passed), and
+      `PRO.CAP.YLT.STATS` again with ids through real XLOPER12 values, a
+      blank cell among them; the test workbook's Cat sheet adds a
+      six-row table with a two-class storm and its counts beside the
+      add-in's.
 
 ## Parity plan
 
