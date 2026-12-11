@@ -1978,6 +1978,54 @@ as an event set's aggregate part. Python and R repeat the copula
 comparison against their own `simulate` and `copula_simulate()`, and the
 record and the hash.
 
+### Tower document fixes (#1332, #1329, #1330)
+
+Status: built.
+
+(a) *`null` reads as absent for every optional key* of a tower document,
+at every level (the tower, a layer, a deal, a deduction and the panel),
+stated in the module doc of `serial.rs`. Most keys did so already; the
+layer's `pro_rata_time`, `allocation`, `ceding_commission` and
+`brokerage`, and a deduction's `inside_nmbf`, refused `null`, so a writer
+that spells an unset option as `null` (JavaScript's `JSON.stringify`) was
+refused for some keys and read for others. A required key still refuses
+`null`. No format version moves: every document that read before reads
+the same. Tested (`validation/tests/aggregate_tower_null_keys.rs`): each
+optional key of a layer, a deal, the tower and a deduction set to `null`
+reads as the same tower as the document without it, and `null` for a
+required key is refused.
+
+(b) *JSON format version 14* is stamped when a layer allocates its limit
+pro rata (`"allocation": "pro_rata"`, #1329). The key had no version of
+its own, so a tower whose only later term it was went out at version 1,
+and a reader from before the key applied the limit in event order without
+an error. Version 14 holds with or without a panel: the stamp of
+`to_json_with_panel` is the larger of the tower's own and the panel's
+(11 to 13). A document of an older version that carries the key still
+reads it. The frozen `tower_v1.json`, written with a pro rata layer
+before this, keeps its version 1 and still reads to the tower it was made
+from; today's writer stamps that tower 14, which `artifacts.rs` allows for
+that file alone (`TODAY`). Tested
+(`validation/tests/aggregate_tower_version_14.rs`): a pro rata layer is
+stamped 14 and round trips, with a panel too; a tower without it keeps 1,
+or 13 with a factor panel; a version 13 or 1 document with the key reads
+it; version 15 is refused. Frozen file `tower_v14_pro_rata.json`.
+
+(c) *A deal's flat commission is saved* (#1330). `DealScale::commission`
+is a public `Option<Commission>` whose only builder sets a sliding scale,
+and the writer skipped a `Commission::Flat` set on the field, so the
+reloaded deal had none. The field stays public (an additive fix); the
+deal object writes it as `"ceding_commission": rate` in place of
+`"sliding_scale"`, the pair of keys a layer uses for the same two forms,
+and the document is stamped version 14. The reader checks the rate as
+`Layer::ceding_commission` does (finite, in [0, 1]), sets it before the
+carry (which needs a commission), and refuses a deal holding both keys,
+which the single field cannot produce. Tested in the same file: a flat
+deal commission is stamped 14 and round trips, with a carry too; a deal
+with a sliding scale stays at version 4; both keys, a rate outside [0,
+1], `"inf"` and text are refused, and `null` reads as absent. Frozen file
+`tower_v14_flat_commission.json`.
+
 ## Validation
 
 `validation/tests/aggregate.rs` checks Panjer and FFT against a brute-force
