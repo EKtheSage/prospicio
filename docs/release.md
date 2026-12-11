@@ -358,6 +358,26 @@ Additional fixes cover Mack's sigma at equal link ratios (#1283), Tweedie
 probabilities and the incomplete gamma function at large shapes, and
 Calamine 0.39.0 for RUSTSEC-2026-0628 (#1286).
 
+**0.7.0** (the user's decision of 2026-12-10): the work of milestones 0.6.1
+and 0.6.2, released as one minor version, since #1340 (a negative shift in
+`Affine`, #1359) is a breaking change and a patch stays compatible. Milestone
+0.6.2 was renamed 0.7.0 and holds the 0.6.1 issues too. The 0.6.2 issues
+without a PR on 2026-12-10 moved to milestone 0.7.1, and those merged
+before the release PR (#1318 to #1320, #1322, #1324, #1327 to #1332) moved
+back. 0.6.0 was published on 2026-12-05.
+
+| Kind | Items |
+|---|---|
+| Probability | #1315 (target fits), #1316 (the count document), #1317 (the copula document), #1318 (the vine copula document), #1337 (Kumaraswamy), #1338 (kappa), #1339 (target fits under wrappers, skewness and kurtosis for any severity), #1340 (a negative shift in `Affine`, breaking), #1341 (the nearest correlation matrix), #1342 (an expanded class correlation), #1343 (the excess over the mean), #1326 (`PolicyLimits` reloads bit for bit), #1321 (provenance as JSON), #1324 (random number sub-streams, and Hawkes losses drawn from them, breaking for seeded Hawkes runs) |
+| Aggregate | #1344 (attritional losses by class), #1355 (`SizeOfLoss` layer moments under a negative limit), #1319 (event loss and year loss table documents), #1320 (payment pattern, cash flow term and cat bond documents), #1322 (event set document version 2), #1327 to #1330 and #1332 (tower, deal run and payment pattern document fixes) |
+| Shared | #1331 (the readers refuse `format_version` 0), #1323 (`prospicio.__version__` and a build identity) |
+| Bindings | #1325 (R bindings for the target fit and the count and copula documents) |
+| Docs and guides | #1299 to #1302, #1304, #1305 |
+
+Status on 2026-12-11: every item is merged, the last ones in #1375 to
+#1382, and the release PR sets 0.7.0. #1333 (stale statements in the
+design notes) stays in milestone 0.7.1.
+
 ## Each release
 
 1. On `main`, set `workspace.package.version`, the `prospicio-*`

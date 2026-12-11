@@ -1,3 +1,0 @@
-* **Creation**: [One cargo build folder shared by two checkouts](/environment/cargo-shared-target-dir.md), from two standalone copies of the repository built into one folder (branch no-prose-local-fixes): copy B ran copy A's xtask binary.
-* **Creation**: [Two failures of cargo xtask check on the local Windows machine](/environment/local-check-older-toolchain-and-crlf.md), from a full local check on 2026-12-08: an older local clippy and a byte comparison on a CRLF checkout, both fixed in the same pull request.
-* **Creation**: [Reverting a merge whose fragments were folded](/environment/reverting-a-folded-merge.md), from a revert of pull request 1183 on a scratch worktree: four files keep its trace.
