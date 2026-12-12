@@ -708,6 +708,26 @@ frame).
       `paid`), `cashflow_terms_to_json()` and
       `cashflow_terms_from_json()`.
 
+41. **Discount investor flows on the calendar on which they are paid**
+    (#1396). `Cashflows::npv_with` and `DealBook::cashflows_with` sample
+    a curve once per month at times `m / 12` in years. The factor is a
+    multiplier, so a flat annual effective rate `r` uses `(1+r)^(-t)`.
+    The investors' IRR and MOIC continue to use undiscounted flows.
+    - `npv_deflated` and `cashflows_deflated` take one path per simulation,
+      matched by row and integer month key. The deal starts at zero on
+      its own. In a book all paths start at book month zero, including
+      months before a deal incepts. The whole path may be longer.
+    - Monthly `Scenarios::deflators` have a `step` axis and `steps_per_year`
+      of 12. Reject a recorded non-monthly frequency. A caller who needs
+      another frequency chooses how to interpolate before passing a
+      monthly series. A matrix or keys without frequency metadata declare
+      monthly observations, so callers with ESG paths can pass the scenario
+      object directly to retain the frequency check. Factors must be finite
+      and positive. A factor above one can represent negative rates.
+    - Python and R expose `npv_with` and `npv_deflated` for monthly matrices,
+      and `discount` and `deflators` on `DealBook.cashflows` and
+      `book_cashflows()`. Python also has both methods on `Cashflows`.
+
 ## Conventions left as settings (cash-flow engine)
 
 The user accepted these on 2026-10-22 as built: each stays a setting with

@@ -43,6 +43,7 @@ use prospicio_core::{Error, Result};
 use prospicio_core::{RunObserver, observe::run_blocks};
 
 use crate::payout::{Interpolation, PaymentPattern};
+use prospicio_prob::PredictiveDistribution;
 use prospicio_prob::statistics::QuantileMethod;
 
 use crate::returns::{Irr, IrrOptions, TieredFee, TimeUnit, irr_rows, moic, npv_rows};
@@ -1557,6 +1558,19 @@ impl Cashflows {
     /// read as twelfths of a year.
     pub fn npv(&self, rate: f64) -> Result<Vec<f64>> {
         npv_rows(&self.flows, &self.years(), rate)
+    }
+
+    /// Value all simulations on a single curve. The function returns
+    /// the discount factor at a time in years and runs once per month.
+    pub fn npv_with(&self, discount: &dyn Fn(f64) -> f64) -> Result<Vec<f64>> {
+        let factors: Vec<_> = self.years().into_iter().map(discount).collect();
+        crate::returns::npv_rows_with(&self.flows, &factors)
+    }
+
+    /// Value each simulation on its own monthly discount path, including
+    /// month zero. See [`crate::returns::npv_rows_deflated`] for alignment.
+    pub fn npv_deflated(&self, deflators: &PredictiveDistribution) -> Result<Vec<f64>> {
+        crate::returns::npv_rows_deflated(&self.flows, self.months, deflators)
     }
 
     /// Each simulation's internal rate of return, the months read as

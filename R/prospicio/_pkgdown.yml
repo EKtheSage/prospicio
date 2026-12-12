@@ -292,6 +292,8 @@ reference:
       - cashflow_patterns_to_json
       - price_over_payout
       - npv
+      - npv_with
+      - npv_deflated
       - cashflow_terms
       - cashflow_terms_to_json
       - cashflow_requirement
