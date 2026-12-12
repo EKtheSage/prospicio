@@ -14,4 +14,4 @@
 * **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) tests the effect of a shared final factor draw on the two Table 4 chain ladder controls, with a separate R simulation (#1275).
 * **Update**: [Successive annual claims development results](/findings/multi-year-cdr.md) explains why a single-segment R path cannot ignore rank reordering.
 * **Update**: [ODP annual results](/findings/multi-year-cdr.md) records a gamma shape overflow on finite data at three horizons.
-* **New**: [Inference groups in ArviZ](/references/arviz-inference-groups.md) records why a single positional dictionary loses the group structure in 0.23.4 and how the Python comparison handles 1.3.0.
+* **Creation**: [Inference groups in ArviZ](/references/arviz-inference-groups.md) records why a single positional dictionary loses the group structure in 0.23.4 and how the Python comparison handles 1.3.0.
