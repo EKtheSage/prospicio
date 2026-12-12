@@ -1304,7 +1304,7 @@ class Backtest:
     @property
     def warnings(self, /) -> list[tuple[str, str, str]]:
         """
-        Every failed diagnostic threshold as ``(model, diagonal,
+        Every failed fit or diagnostic threshold as ``(model, diagonal,
         message)``, in model then diagonal order; empty when every fit
         passed.
         """
@@ -44771,6 +44771,22 @@ class Triangle:
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     def _repr_html_(self, /) -> str: ...
+    def as_at(self, /, valuation: Any) -> Triangle:
+        """
+        Keep observations through the month of a date, across every
+        segment and column. Drop empty origins and ages and keep incremental
+        inputs incremental. A cutoff before all observations raises an error.
+        
+        Parameters
+        ----------
+        valuation : datetime.date
+            Inclusive valuation month. The day within the month is ignored.
+        
+        Returns
+        -------
+        Triangle
+            Valued at the latest retained observation.
+        """
     @property
     def columns(self, /) -> list[str]:
         """
@@ -45558,6 +45574,25 @@ class Triangle:
         >>> v = tri.view(lob="Auto")
         >>> list(v.index), list(v.columns), float(v.loc["2021", 12])
         (['2020', '2021'], [12, 24], 110.0)
+        """
+    def with_linear_column(self, /, name: str, terms: Any) -> Triangle:
+        """
+        Append a linear combination of measure columns.
+        
+        A missing input makes the result missing at that cell, even if
+        that input has a zero coefficient. The original triangle is unchanged.
+        
+        Parameters
+        ----------
+        name : str
+            New measure name.
+        terms : dict or sequence of pairs
+            Column names and finite coefficients in summation order,
+            for example ``{"paid": 1, "case": 1}`` for incurred.
+        
+        Returns
+        -------
+        Triangle
         """
 
 @final
@@ -49355,8 +49390,9 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
     threshold is **still scored**: a study over many triangles wants every
     split and a list of the doubtful ones, not an abort at the first. The
     failed thresholds are in ``Backtest.warnings`` and
-    ``Backtest.diagnostics()``; a model that cannot be fitted at all raises
-    ``ValueError``.
+    ``Backtest.diagnostics()``. A failed fit leaves NaN scores on that
+    diagonal and a message in ``Backtest.warnings``. If all fits fail,
+    the backtest raises ``ValueError``.
     
     Meyers' own statistic, the percentile of the outcome in the predictive
     distribution of the ultimate, comes from a fit on the whole upper
@@ -49406,8 +49442,8 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
         given without ``premium``; if a ``CompartmentalCandidate`` was built
         on another triangle or paid column than ``triangle`` and ``column``;
         if the triangle has several segments or
-        lacks the column; if a diagonal cannot be held out; or if a model
-        cannot be fitted.
+        lacks the column; if a diagonal cannot be held out; or if every
+        fit fails.
     TypeError
         If a model is not a ``BayesOdp``, a ``Meyers``, a
         ``GlmCandidate`` or a ``CompartmentalCandidate``.
