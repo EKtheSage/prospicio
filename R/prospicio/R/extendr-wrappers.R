@@ -3787,6 +3787,8 @@ MackBootstrapFit$ultimates <- function() rust_native_result(.Call(wrap__MackBoot
 
 MackFit <- new.env(parent = emptyenv())
 
+MackFit$alpha_by_age <- function() .Call(wrap__MackFit__alpha_by_age, self)
+
 MackFit$calendar_year_effect <- function(ci) rust_native_result(.Call(wrap__MackFit__calendar_year_effect, self, ci))
 
 MackFit$chain_ladder <- function() .Call(wrap__MackFit__chain_ladder, self)

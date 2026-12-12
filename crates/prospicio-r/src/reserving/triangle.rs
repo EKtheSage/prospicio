@@ -566,7 +566,7 @@ impl Triangle {
             &ldf,
             self.inner.origin_grain(),
         )?
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(ChainLadderFit { inner })
     }
@@ -589,7 +589,7 @@ impl Triangle {
             &excl,
             selected_pattern(&ldf, self.inner.origin_grain())?,
         )?
-        .kept_links(&self.inner, column)
+        .kept_links_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         let n_links = rows.first().map_or(0, Vec::len) as i32;
         Ok(list!(kept = rows.concat(), n_links = n_links).into())
@@ -762,7 +762,7 @@ impl Triangle {
             tail_sigma: optional(tail_sigma),
             tail_std_err: optional(tail_std_err),
         }
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(MackFit { inner })
     }
@@ -957,8 +957,9 @@ impl Triangle {
             cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };
+        let settings = age_estimators(&excl)?;
         let inner = crate::progress::with_progress(|obs| {
-            boot.fit_segments_observed(&self.inner, column, cells, obs)
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
                 .map_err(to_r)
         })?;
         Ok(OdpBootstrapFit { inner })
@@ -1911,8 +1912,9 @@ impl Triangle {
                 selected_pattern(&ldf, self.inner.origin_grain())?,
             )?
         };
+        let settings = age_estimators(&excl)?;
         let inner = crate::progress::with_progress(|obs| {
-            boot.fit_segments_observed(&self.inner, column, cells, obs)
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
                 .map_err(to_r)
         })?;
         Ok(MackBootstrapFit { inner })

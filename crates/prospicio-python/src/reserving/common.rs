@@ -83,6 +83,57 @@ pub(crate) fn average(name: &str) -> PyResult<Average> {
     Average::from_name(name).ok_or_else(|| crate::unknown_name("average", name, Average::NAMES))
 }
 
+/// A complete setting for each listed starting age. Unlisted ages keep the model's defaults.
+pub(crate) fn age_estimators(
+    by_age: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Vec<(Lag, AgeEstimator)>> {
+    let Some(settings) = by_age else {
+        return Ok(Vec::new());
+    };
+    let mut result = Vec::with_capacity(settings.len());
+    for (age, entry) in settings.iter() {
+        let month: Lag = if age.is_instance_of::<PyBool>() {
+            None
+        } else {
+            age.extract().ok()
+        }
+        .ok_or_else(|| PyValueError::new_err("by_age keys must be whole months"))?;
+        let entry = entry
+            .cast::<PyDict>()
+            .map_err(|_| PyTypeError::new_err(format!("by_age[{month}] must be a dictionary")))?;
+        let mut estimator = AgeEstimator::default();
+        for (key, value) in entry.iter() {
+            let name: String = key.extract()?;
+            let count = || -> PyResult<usize> {
+                if value.is_instance_of::<PyBool>() {
+                    None
+                } else {
+                    value.extract().ok()
+                }
+                .ok_or_else(|| {
+                    PyValueError::new_err(format!(
+                        "by_age[{month}]: {name} must be a nonnegative integer"
+                    ))
+                })
+            };
+            match name.as_str() {
+                "average" => estimator.average = average(&value.extract::<String>()?)?,
+                "n_periods" if value.is_none() => (),
+                "n_periods" => estimator.n_periods = Some(count()?),
+                "drop_high" => estimator.drop_high = count()?,
+                "drop_low" => estimator.drop_low = count()?,
+                _ => {
+                    return Err(PyValueError::new_err(format!(
+                        "by_age[{month}]: unknown setting {name}"
+                    )));
+                }
+            }
+        }
+        result.push((month, estimator));
+    }
+    Ok(result)
+}
+
 pub(crate) fn average_name(a: Average) -> &'static str {
     a.name()
 }

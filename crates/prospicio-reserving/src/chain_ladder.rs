@@ -110,8 +110,19 @@ pub struct ChainLadderFit {
 impl ChainLadder {
     /// Fits `column` of a single-segment triangle.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<ChainLadderFit> {
+        self.fit_by_age(triangle, column, &[])
+    }
+
+    /// A single-segment fit using a complete estimator at each listed
+    /// starting age in months. Unlisted ages use the global settings.
+    pub fn fit_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<ChainLadderFit> {
         let segment = triangle.segment(column)?;
-        self.fit_segment(&segment, &segment.ages)
+        self.fit_segment_by_age(&segment, &segment.ages, by_age)
     }
 
     /// Fits `column` in every segment of `triangle`, each on its own; see
@@ -121,7 +132,20 @@ impl ChainLadder {
         triangle: &Triangle,
         column: &str,
     ) -> Result<SegmentFits<ChainLadderFit>> {
-        fit_each(triangle, column, |s| self.fit_segment(s, &s.ages))
+        self.fit_segments_by_age(triangle, column, &[])
+    }
+
+    /// [`Self::fit_by_age`] on each segment, validating the named ages on
+    /// each segment's own development grid.
+    pub fn fit_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<SegmentFits<ChainLadderFit>> {
+        fit_each(triangle, column, |s| {
+            self.fit_segment_by_age(s, &s.ages, by_age)
+        })
     }
 
     /// The tail in use on a segment with development `ages`: the constant
@@ -222,7 +246,17 @@ impl ChainLadder {
     }
 
     pub(crate) fn fit_segment(&self, segment: &Segment, ages: &[Lag]) -> Result<ChainLadderFit> {
-        let mut development = self.development.fit_segment(segment)?;
+        self.fit_segment_by_age(segment, ages, &[])
+    }
+
+    pub(crate) fn fit_segment_by_age(
+        &self,
+        segment: &Segment,
+        ages: &[Lag],
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<ChainLadderFit> {
+        let (mut development, tail_scale) =
+            self.development.fit_with_tail_scale(segment, by_age)?;
         development.development = ages.to_vec();
         let resolved = match &self.development.pattern {
             Some(p) => Some(p.resolve(ages)?),
@@ -239,7 +273,7 @@ impl ChainLadder {
         };
         let mut tail = pattern_tail
             .map_or(self.tail, |f| in_place_of(self.tail, f))
-            .fit(&development)?;
+            .fit_with_tail_scale(&development, tail_scale.as_deref())?;
         if pattern_tail.is_some() {
             tail.std_err = 0.0;
         }

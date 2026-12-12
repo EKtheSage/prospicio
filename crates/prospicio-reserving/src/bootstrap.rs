@@ -668,6 +668,30 @@ impl OdpBootstrap {
         with_cells: bool,
         observer: Option<&dyn RunObserver>,
     ) -> Result<OdpBootstrapFit> {
+        self.fit_by_age_observed(triangle, column, &[], with_cells, observer)
+    }
+
+    /// Lifetime bootstrap with age-specific link estimators in both
+    /// the observed triangle and each resample. Keys are starting ages
+    /// in months. Unlisted ages use the ordinary settings.
+    pub fn fit_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OdpBootstrapFit> {
+        self.fit_by_age_observed(triangle, column, by_age, false, None)
+    }
+
+    /// [`Self::fit_by_age`] with optional cell draws and progress reports.
+    pub fn fit_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        with_cells: bool,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OdpBootstrapFit> {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
         }
@@ -676,14 +700,12 @@ impl OdpBootstrap {
         let segment = triangle.segment(column)?;
         let ages = &segment.ages;
         let exclusions = self.exclusions();
-        let (fit, pool) = prepare_selected(
-            &segment,
-            ages,
-            self.tail,
-            self.pattern.as_ref(),
-            &exclusions,
-        )?;
-        let kept = exclusions.kept(&segment)?;
+        let development = exclusions.development(self.pattern.as_ref());
+        let averages = development.regression_averages(&segment, by_age, "the ODP bootstrap")?;
+        let (fit, pool) = prepare_with_estimators(&segment, ages, self.tail, development, by_age)?;
+        let kept = exclusions
+            .development(None)
+            .kept_mask_by_age(&segment, by_age)?;
         let tail = self.tail_draw(&fit.chain_ladder)?;
         let blend = Blend::of(&fit.chain_ladder.development);
 
@@ -700,6 +722,7 @@ impl OdpBootstrap {
             tail: tail.as_ref(),
             blend: blend.as_ref(),
             kept: Some(&kept),
+            averages: &averages,
         };
         let layout = PatternLayout::new(
             segment.n_origins,
@@ -733,7 +756,11 @@ impl OdpBootstrap {
             components,
             self.n_sims,
             self.seed,
-            self.provenance(column, hasher),
+            crate::development::record_estimators(
+                self.provenance(column, hasher),
+                by_age,
+                crate::AgeEstimator::of(&self.exclusions().development(None)),
+            ),
             observer,
             |rng, row| {
                 let (reserves, rest) = row.split_at_mut(offset);
@@ -817,6 +844,30 @@ impl OdpBootstrap {
         with_cells: bool,
         observer: Option<&dyn RunObserver>,
     ) -> Result<OdpBootstrapFits> {
+        self.fit_segments_by_age_observed(triangle, column, &[], with_cells, observer)
+    }
+
+    /// Lifetime bootstrap with age-specific link estimators in both
+    /// the observed triangle and each resample. Keys are starting ages
+    /// in months. Unlisted ages use the ordinary settings.
+    pub fn fit_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OdpBootstrapFits> {
+        self.fit_segments_by_age_observed(triangle, column, by_age, false, None)
+    }
+
+    /// [`Self::fit_segments_by_age`] with optional cell draws and progress reports.
+    pub fn fit_segments_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        with_cells: bool,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OdpBootstrapFits> {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
         }
@@ -824,12 +875,13 @@ impl OdpBootstrap {
         let summarise = !self.cell_levels.is_empty();
         let mut prepared = fit_each(triangle, column, |s| {
             let exclusions = self.exclusions();
-            let (fit, pool) =
-                prepare_selected(s, &s.ages, self.tail, self.pattern.as_ref(), &exclusions)?;
-            let kept = exclusions.kept(s)?;
+            let development = exclusions.development(self.pattern.as_ref());
+            let averages = development.regression_averages(s, by_age, "the ODP bootstrap")?;
+            let (fit, pool) = prepare_with_estimators(s, &s.ages, self.tail, development, by_age)?;
+            let kept = exclusions.development(None).kept_mask_by_age(s, by_age)?;
             let tail = self.tail_draw(&fit.chain_ladder)?;
             let blend = Blend::of(&fit.chain_ladder.development);
-            Ok((fit, pool, (tail, blend, kept), s.clone()))
+            Ok((fit, pool, (tail, blend, kept, averages), s.clone()))
         })?;
         let shared = match self.dependence {
             SegmentDependence::Synchronized => {
@@ -852,7 +904,7 @@ impl OdpBootstrap {
         let mut sims = Vec::with_capacity(prepared.len());
         let mut layouts = Vec::with_capacity(prepared.len());
         let mut cell_segments = Vec::with_capacity(prepared.len());
-        for (label, (fit, pool, (tail, blend, kept), segment)) in prepared.iter() {
+        for (label, (fit, pool, (tail, blend, kept, averages), segment)) in prepared.iter() {
             hasher.str(&label.to_string());
             hash_segment(&mut hasher, segment, &fit.chain_ladder, &segment.ages);
             components.extend(origin_keys(label, &segment.origins));
@@ -880,6 +932,7 @@ impl OdpBootstrap {
                 tail: tail.as_ref(),
                 blend: blend.as_ref(),
                 kept: Some(kept),
+                averages,
             };
             sims.push((sim, keyed.then(|| label.to_string())));
         }
@@ -902,9 +955,13 @@ impl OdpBootstrap {
             components,
             self.n_sims,
             self.seed,
-            self.provenance(column, hasher)
-                .param("segments", prepared.len())
-                .param("dependence", format!("{:?}", self.dependence)),
+            crate::development::record_estimators(
+                self.provenance(column, hasher),
+                by_age,
+                crate::AgeEstimator::of(&self.exclusions().development(None)),
+            )
+            .param("segments", prepared.len())
+            .param("dependence", format!("{:?}", self.dependence)),
             observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
@@ -1327,15 +1384,25 @@ pub(crate) fn prepare_selected(
     pattern: Option<&SelectedPattern>,
     exclusions: &Exclusions,
 ) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
+    prepare_with_estimators(segment, ages, tail, exclusions.development(pattern), &[])
+}
+
+fn prepare_with_estimators(
+    segment: &Segment,
+    ages: &[Lag],
+    tail: Tail,
+    development: Development,
+    by_age: &[(Lag, crate::AgeEstimator)],
+) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
     let (no, nd) = (segment.n_origins, segment.n_dev);
     if segment.is_latest_diagonal_only() {
         return Err(Error::LatestDiagonalOnly {
             method: "the ODP bootstrap",
         });
     }
-    let development = exclusions.development(pattern);
-    let kept = development.kept_mask(segment)?;
-    let chain_ladder = ChainLadder { tail, development }.fit_segment(segment, ages)?;
+    let kept = development.kept_mask_by_age(segment, by_age)?;
+    let chain_ladder =
+        ChainLadder { tail, development }.fit_segment_by_age(segment, ages, by_age)?;
     if chain_ladder.development.has_missing_factor() {
         return Err(Error::NotSupported {
             setting: "an age whose own factor could not be estimated (a fully selected sparse age)",
@@ -1436,6 +1503,8 @@ pub(crate) struct Simulation<'a> {
     /// The link ratios the pseudo factors average, as
     /// [`Exclusions::kept`] lays them out; `None` keeps every observed one.
     pub(crate) kept: Option<&'a [bool]>,
+    /// Estimator for each pseudo factor. Empty keeps the volume rule.
+    pub(crate) averages: &'a [crate::Average],
 }
 
 impl Simulation<'_> {
@@ -1465,6 +1534,11 @@ impl Simulation<'_> {
     ) -> Result<()> {
         let nd = self.segment.n_dev;
         let (pseudo, factors) = self.resample(rng, picks);
+        if factors.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Bootstrap(
+                "a pseudo factor is not finite under the chosen estimator",
+            ));
+        }
         let factors = match self.blend {
             Some(blend) => blend.apply(&factors),
             None => factors,
@@ -1534,8 +1608,23 @@ impl Simulation<'_> {
                 let (mut num, mut den) = (0.0, 0.0);
                 let kept = |o: usize| self.kept.is_none_or(|m| m[o * (nd - 1) + k]);
                 for o in (0..no).filter(|&o| self.latest[o] > k && kept(o)) {
-                    num += pseudo[o * nd + k + 1];
-                    den += pseudo[o * nd + k];
+                    let x = pseudo[o * nd + k];
+                    let y = pseudo[o * nd + k + 1];
+                    match self.averages.get(k).copied().unwrap_or_default() {
+                        crate::Average::Volume => {
+                            num += y;
+                            den += x;
+                        }
+                        crate::Average::Simple => {
+                            num += y / x;
+                            den += 1.0;
+                        }
+                        crate::Average::Regression => {
+                            num += x * y;
+                            den += x * x;
+                        }
+                        crate::Average::Geometric => unreachable!("regression checked"),
+                    }
                 }
                 if den == 0.0 { 1.0 } else { num / den }
             })
@@ -1573,6 +1662,9 @@ pub(crate) fn process_draw(
         }
     }
 }
+
+#[cfg(test)]
+mod age_estimators;
 
 #[cfg(test)]
 mod tests {
@@ -1771,6 +1863,7 @@ mod tests {
         let segment = raa().segment("values").unwrap();
         let (fit, pool) = prepare(&segment, &segment.ages, Tail::default()).unwrap();
         let sim = Simulation {
+            averages: &[],
             segment: &segment,
             latest: &fit.chain_ladder.latest_position,
             fitted: &fit.fitted,
@@ -2079,6 +2172,7 @@ mod tests {
             prepare_selected(&segment, &segment.ages, Tail::default(), None, &exclusions).unwrap();
         let kept = exclusions.kept(&segment).unwrap();
         let sim = Simulation {
+            averages: &[],
             segment: &segment,
             latest: &fit.chain_ladder.latest_position,
             fitted: &fit.fitted,
