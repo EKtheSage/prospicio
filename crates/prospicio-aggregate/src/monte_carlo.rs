@@ -6,6 +6,8 @@ use prospicio_prob::provenance::{SIM_INDEX_SCHEME, current_samplers};
 use prospicio_prob::{Counting, Distribution, PredictiveDistribution, Provenance};
 use rayon::prelude::*;
 
+#[cfg(feature = "arrow")]
+mod ipc;
 mod json;
 mod occurrences;
 

@@ -2051,6 +2051,34 @@ tp["G92"] = ArrayFormula("G92:H95", '=PRO.CAP.DISTORTION.PRICE(B15:B18,,"ph",1)'
 tp["J92"] = "Allocated total & Gross identity price both equal 33.75"
 tp["J93"] = "=AND(ABS(C97-33.75)<1E-12,ABS(C98-33.75)<1E-12,ABS(H92-33.75)<1E-12,ABS(H93-33.75)<1E-12)"
 
+# 8. The investor buys a quota share and a reinstated excess layer.
+tp["A101"] = "8. Investor after a 50% quota share and 10 xs 10 with one paid reinstatement"
+tp["A101"].font = bold
+tp["A102"] = "Gross loss"
+for r, loss in enumerate([0, 30, 60], start=103):
+    tp.cell(row=r, column=1, value=loss).fill = inp
+for c, h in enumerate(["name", "kind", "stage", "share", "limit", "attachment", "premium",
+                       "reinstatements", "commission"], start=3):
+    tp.cell(row=102, column=c, value=h).font = bold
+for r, vals in enumerate([
+    ["QS", "qs", 1, 0.5, None, None, 100, None, 0.2],
+    ["cat", "xol", 2, None, 10, 10, 2, 1, None],
+], start=103):
+    for c, val in enumerate(vals, start=3):
+        tp.cell(row=r, column=c, value=val).fill = inp
+tp["A107"] = ArrayFormula("A107:G110", "=PRO.CAP.TOWER.APPLY(A103:A105,C102:K104)")
+for r, (label, val) in enumerate([("premium", 100), ("commutation_month", 1),
+                                  ("deduct_commission", True)], start=112):
+    tp.cell(row=r, column=1, value=label)
+    tp.cell(row=r, column=2, value=val).fill = inp
+for c in range(4, 7):
+    tp.cell(row=112, column=c, value=1).fill = inp
+tp["H112"] = "outstanding"
+tp["I112"] = 1
+tp["A116"] = ArrayFormula("A116:G119", "=PRO.CAP.TOWER.INVESTOR(A107:G110,C102:K104,A112:B114,D112:F112,H112:I112)")
+tp["A121"] = "Net premiums 48, 47, 46 and a commission credit of 10. Flows equal premium plus credit less loss."
+tp["A122"] = "=AND(B117=48,B118=47,B119=46,D118=-10,ABS(G117-58)<1E-12,ABS(G118-47)<1E-12,ABS(G119-36)<1E-12)"
+
 wb.save(out)
 
 METADATA = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

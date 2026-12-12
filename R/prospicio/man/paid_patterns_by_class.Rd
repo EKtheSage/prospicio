@@ -4,7 +4,13 @@
 \alias{paid_patterns_by_class}
 \title{Paid patterns from patterns by class of business}
 \usage{
-paid_patterns_by_class(losses, patterns, fallback_weights, dim = "class")
+paid_patterns_by_class(
+  losses,
+  patterns,
+  fallback_weights,
+  dim = "class",
+  incremental = FALSE
+)
 }
 \arguments{
 \item{losses}{A \link{predictive_distribution} with a simulation a row, as
@@ -27,6 +33,9 @@ for a simulation whose total loss is zero, which has no pattern by the
 formula: the premiums, say. Finite, not negative and not all zero.}
 
 \item{dim}{The dimension of \code{losses} that holds the class.}
+
+\item{incremental}{If \code{TRUE}, supply monthly paid increments by class.
+Their cumulative patterns must be non-decreasing with the same final share.}
 }
 \value{
 A matrix with a row a simulation, in the simulations' order, and

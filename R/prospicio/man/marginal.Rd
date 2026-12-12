@@ -10,7 +10,8 @@ marginal(dist, key, ...)
 \item{dist}{A predictive distribution: a \link{predictive_distribution} or a fit that holds one.}
 
 \item{key}{A named list (or vector) with one value per dimension. An origin
-period is named by its label (\code{"2021"}, \code{2021}, \code{"2021Q3"}).}
+period is named by its label (\code{"2021"}, \code{2021}, \code{"2021Q3"}). For an integer
+dimension shown as decimal strings, use the strings from \verb{@keys}.}
 
 \item{...}{Unused; for methods.}
 }

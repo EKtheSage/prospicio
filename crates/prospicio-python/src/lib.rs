@@ -114,6 +114,7 @@ mod prospicio_native {
     use super::cashflow::{
         PyCashflowTerms, PyCashflows, PyCollateralRequirement, PyForward, PyPremiumAdjustment,
         PyValuation, condition_on_paid, deal_ave, paid_patterns_by_class,
+        premium_patterns_by_class,
     };
     #[pymodule_export]
     use super::casualty::{
@@ -185,7 +186,7 @@ mod prospicio_native {
         permutation, pinball_loss, pit, pit_from_draws, pit_histogram, ppc_check,
         pseudo_bma_weights, quantile_residuals, recalibrate, reliability, roc, shap_exact,
         simulate_from_means, stacking_weights, target_encode, time_ordered, time_splits,
-        tweedie_profile, vif, vuong,
+        tweedie_profile, vif, vuong, weighted_rmse,
     };
     #[pymodule_export]
     use super::multivariate::{PyMultivariateLognormal, PyMultivariateNormal};
@@ -215,7 +216,8 @@ mod prospicio_native {
     #[pymodule_export]
     use super::payout::{
         PyIrrResult, PyPaymentPattern, PyPayoutPrice, irr, leverage, moic, monthly_patterns,
-        monthly_patterns_from_json, monthly_patterns_to_json, npv, price_over_payout, tiered_fee,
+        monthly_patterns_from_json, monthly_patterns_to_json, npv, npv_deflated, npv_with,
+        price_over_payout, tiered_fee,
     };
     #[pymodule_export]
     use super::pnl::{

@@ -16,14 +16,14 @@ crate-type = ["cdylib"]
 
 [dependencies]
 prospicio-core.workspace = true
-prospicio-aggregate.workspace = true
+prospicio-aggregate = { workspace = true, features = ["arrow"] }
 prospicio-bayes.workspace = true
 prospicio-esg.workspace = true
 prospicio-glm.workspace = true
 prospicio-models.workspace = true
 # Neural networks on Burn, behind the default `nn` feature.
 prospicio-nn = { workspace = true, optional = true }
-prospicio-prob.workspace = true
+prospicio-prob = { workspace = true, features = ["arrow"] }
 prospicio-pricing.workspace = true
 # The bayes feature: BayesOdp (docs/design/reserving-bayes.md, decision 2);
 # io: Triangle.read_csv and read_excel (docs/design/triangle.md, decision 6).
