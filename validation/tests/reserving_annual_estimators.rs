@@ -1,6 +1,7 @@
 //! Age-specific estimation for annual claims development (#1399, #1393).
 use prospicio_reserving::{
-    AgeEstimator, Average, ChainLadder, Development, MackBootstrap, OdpBootstrap, OneYearMethod,
+    AgeEstimator, Average, ChainLadder, Development, DevelopmentColumn, Error, Grain, Long,
+    MackBootstrap, Month, OdpBootstrap, OneYearMethod, ProcessDistribution, Triangle,
 };
 use prospicio_validation::triangle;
 
@@ -210,4 +211,78 @@ fn an_age_override_that_only_changes_one_side_is_still_recorded() {
         odp.multi_year_by_age(&tri, "values", &method, 2, &[simple, simple])
             .is_err()
     );
+}
+
+fn three_years(paid: &[f64; 6]) -> Triangle {
+    Triangle::from_long(&Long {
+        keys: &[],
+        origin: &[2018, 2018, 2018, 2019, 2019, 2020].map(Month::january),
+        development: DevelopmentColumn::Age(&[12, 24, 36, 12, 24, 12]),
+        values: &[("paid", paid)],
+        origin_grain: Grain::Year,
+        development_grain: Grain::Year,
+        cumulative: true,
+    })
+    .unwrap()
+}
+
+#[test]
+fn an_undefined_resampled_link_fails_every_horizon_before_the_process_draw() {
+    // The observed links (2/1 and 0/2) are defined. The second row ends
+    // at zero, so both fitted increments are zero in every resample.
+    let tri = three_years(&[1.0, 2.0, 3.0, 2.0, 0.0, 3.0]);
+    let settings = [(
+        12,
+        AgeEstimator {
+            average: Average::Simple,
+            ..Default::default()
+        },
+    )];
+    let cl = ChainLadder::default();
+    let fit = cl.fit_by_age(&tri, "paid", &settings).unwrap();
+    assert_eq!(fit.development.ldf, [1.0, 1.5]);
+    let method = OneYearMethod::ChainLadder(cl);
+    for process in [ProcessDistribution::None, ProcessDistribution::Gamma] {
+        let boot = OdpBootstrap {
+            n_sims: 4,
+            seed: 11,
+            process,
+            ..Default::default()
+        };
+        let lifetime = boot.fit_by_age(&tri, "paid", &settings).unwrap_err();
+        assert!(
+            matches!(lifetime, Error::TailRefit { failed: 4, n_sims: 4, source }
+            if matches!(*source, Error::Factor { age: 0, .. }))
+        );
+        for error in [
+            boot.one_year_by_age(&tri, "paid", &method, &settings)
+                .unwrap_err(),
+            boot.multi_year_by_age(&tri, "paid", &method, 2, &settings)
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, Error::OneYear { failed: 4, n_sims: 4, source }
+                if matches!(*source, Error::Factor { age: 0, .. }))
+            );
+        }
+    }
+}
+
+#[test]
+fn an_overflowing_gamma_shape_is_a_simulation_error_only_with_process_noise() {
+    let tri = three_years(&[1e-20, 2e-20, 3e-20, 1e-20, 3e-20, 1e300]);
+    let method = OneYearMethod::ChainLadder(ChainLadder::default());
+    let mut boot = OdpBootstrap {
+        n_sims: 1,
+        seed: 11,
+        process: ProcessDistribution::Gamma,
+        ..Default::default()
+    };
+    let error = boot.multi_year(&tri, "paid", &method, 2).unwrap_err();
+    assert!(
+        matches!(error, Error::OneYear { failed: 1, n_sims: 1, source }
+        if matches!(*source, Error::Bootstrap(why) if why.contains("gamma shape")))
+    );
+    boot.process = ProcessDistribution::None;
+    boot.multi_year(&tri, "paid", &method, 2).unwrap();
 }

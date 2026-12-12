@@ -2522,6 +2522,11 @@ links use the simple average over all eligible origins.
   keeps its incremental Pearson residual and process model. Mack uses
   the age's exponent both to standardise the residual and to apply it.
   The geometric average remains a point estimator only.
+* All ODP horizons check the retained ratios on the resampled triangle
+  before applying a tail or drawing process noise. A zero starting amount
+  makes a retained simple ratio undefined. Report that link's age index
+  and count the failed simulations. A gamma shape outside the finite range
+  also fails the simulation. The parameter-only path needs no gamma shape.
 * For annual results, pass the same `by_age` settings to `one_year` or
   `multi_year`. Rust has `one_year_by_age`, `one_year_segments_by_age`
   and `multi_year_by_age` on both bootstraps, with `_observed` variants.
