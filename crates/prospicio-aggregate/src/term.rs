@@ -101,6 +101,14 @@ impl Tower {
             .map(|e| self.scope_masks(e))
             .collect::<Result<Vec<_>>>()?;
         let mut provenance = first.provenance("reinsurance_term");
+        if years.len() > 1 {
+            provenance.seed = None;
+            provenance.stream_scheme = None;
+            provenance.samplers = None;
+            provenance.input_hash = None;
+            provenance =
+                provenance.sources(years.iter().flat_map(EventSet::merge_inputs).collect());
+        }
         for (t, events) in years.iter().enumerate().skip(1) {
             provenance =
                 provenance.param(format!("year:{}:seed", t + 1), events.seed().to_string());
@@ -163,8 +171,12 @@ impl Tower {
         let source = first.provenance();
         let provenance = Provenance::new("reinsurance_term")
             .version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
-            .param("loss", format!("total of {}", source.model))
-            .draws_from(source);
+            .param("loss", format!("total of {}", source.model));
+        let provenance = if years.len() == 1 {
+            provenance.draws_from(source)
+        } else {
+            provenance.sources(years.iter().map(|y| y.provenance().clone()).collect())
+        };
         self.apply_paths(
             years.len(),
             n_sims,
@@ -417,7 +429,12 @@ impl EventSet {
         sources
             .iter()
             .zip(&index)
-            .map(|(events, index)| events.permute(index))
+            .enumerate()
+            .map(|(year, (events, index))| {
+                let ordered = events.permute(index)?;
+                // The first group supplies the unshuffled normal scores.
+                Ok(ordered.with_year_ranks((year > 0).then_some(seed)))
+            })
             .collect()
     }
 

@@ -433,8 +433,9 @@ impl YearLossTable {
     /// id, in order of
     /// time (when given) and then slot within its year, the table's order
     /// breaking ties. The events' seed is the
-    /// resampling seed (0 when tiled), their samplers unrecorded and their
-    /// input hash the table's source hash.
+    /// resampling seed (0 when tiled) and their input hash the table's
+    /// source hash. Resampling records the stream used to choose years.
+    /// The original loss samplers remain unknown in either case.
     pub fn events(&self, n_sims: Option<usize>, expansion: Expansion) -> Result<EventSet> {
         let sims = self.years_of_sims(n_sims, expansion)?;
         let mut order: Vec<usize> = (0..self.len()).collect();
@@ -462,6 +463,9 @@ impl YearLossTable {
             Expansion::Resample { seed } => seed,
         };
         let mut events = EventSet::from_years(years, seed)?;
+        if matches!(expansion, Expansion::Resample { .. }) {
+            events = events.drawn_by_this_build().with_samplers(None);
+        }
         if let Some(times) = &self.times {
             let per_loss = sims
                 .iter()

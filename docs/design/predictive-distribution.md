@@ -217,10 +217,39 @@ origin in a reserve distribution and an origin in a triangle compare equal.
 
 ## Provenance
 
+Merged events, joins, blends and multi-year terms record their contributing
+inputs in order (#1395). `Provenance::sources` takes a vector of records.
+`source_records()` reads the original inputs. A blend records its own
+selection stream separately. When it in turn becomes an input, the
+selection stream precedes the models with positive weight. Duplicate
+inputs stay in the list. `draws_from` copies that history.
+
+A reordering keeps the inputs and adds the stream used for its ranks.
+A copula draws once per simulation. Iman-Conover shuffles group `j > 0`
+with the same stream used by simulation `j` of that key. The two methods
+can therefore overlap even when the underlying losses are independent.
+A single group needs no Iman-Conover shuffle and records no extra stream.
+
+JSON and Arrow store an optional `sources` array of flat provenance
+objects. Older readers ignore the key. Python and R expose the decoded
+records separately from the model parameters. Existing Rust struct
+literals remain valid. Internally the ordered parameter vector also
+holds the source records under a private key beginning with a zero byte.
+The builder and readers escape ordinary keys beginning with that byte.
+Use `model_parameters()` for the original names and values. On disk an
+ordinary parameter never identifies a source, even when its value is
+a complete provenance document.
+
+A stream shared by any two components prevents independent pairing, even
+when that component appears last in a merge. Replay requires matching
+streams and known matching samplers in the same order for every input.
+Imported event years keep unknown schemes and samplers unknown.
+
 | Field | Example |
 |---|---|
 | `model` | `"odp_bootstrap"` |
 | `parameters` | ordered key/value list (serializable) |
+| `sources` | optional ordered list of contributing provenance records |
 | `seed`, `stream_scheme` | `42`, `"chacha20/sim-index/v1"` |
 | `samplers` | `[("gamma", "marsaglia-tsang/2026-10"), ("hawkes_event_set", "substreams/2026-12")]`, or none when not recorded |
 | `versions` | crate version of `prospicio-prob` and the model's crate |

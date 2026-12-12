@@ -110,7 +110,9 @@ pub const SAMPLERS: &[(&str, &str)] = &[
 pub struct Provenance {
     /// Model that produced the result, e.g. `"odp_bootstrap"`.
     pub model: String,
-    /// Model parameters in the order the model reports them.
+    /// Model parameters and internal stream records. Read the original
+    /// parameter names with [`model_parameters`](Self::model_parameters)
+    /// and the individual sources with [`source_records`](Self::source_records).
     pub parameters: Vec<(String, String)>,
     /// Seed of the simulation, if the result is simulated.
     pub seed: Option<u64>,
@@ -166,7 +168,18 @@ impl PartialEq for Provenance {
             build: _,
         } = self;
         *model == other.model
-            && *parameters == other.parameters
+            && parameters.len() == other.parameters.len()
+            && parameters.iter().zip(&other.parameters).all(|(a, b)| {
+                if a == b {
+                    return true;
+                }
+                // A source's build is diagnostic too. Preserve it on disk,
+                // but do not make it part of equality.
+                a.0 == SOURCE_RECORD
+                    && b.0 == SOURCE_RECORD
+                    && matches!((Self::read_record(&a.1, true), Self::read_record(&b.1, true)),
+                        (Ok(x),Ok(y)) if x == y)
+            })
             && *seed == other.seed
             && *stream_scheme == other.stream_scheme
             && *samplers == other.samplers
@@ -210,6 +223,18 @@ pub fn build() -> Option<&'static str> {
     BUILD.get().map(String::as_str)
 }
 
+const SOURCE_RECORD: &str = "\0prospicio.source.v1";
+
+// Keep existing struct literals valid in a patch. A leading NUL denotes
+// an internal key only in memory. Escape it on ordinary keys, including
+// those loaded from older files. The wire format has a separate array.
+pub(crate) fn stored_parameter(mut key: String, value: String) -> (String, String) {
+    if key.starts_with('\0') {
+        key.insert(0, '\0');
+    }
+    (key, value)
+}
+
 impl Provenance {
     /// Provenance for `model`, recording this crate's version and the
     /// process's [`build()`].
@@ -228,7 +253,14 @@ impl Provenance {
 
     /// Adds a model parameter.
     pub fn param(mut self, name: impl Into<String>, value: impl ToString) -> Self {
-        self.parameters.push((name.into(), value.to_string()));
+        let pair = stored_parameter(name.into(), value.to_string());
+        // Keep the source records last even when adding parameters later.
+        if self.parameters.last().is_some_and(|p| p.0 == SOURCE_RECORD) {
+            let i = self.parameters.partition_point(|p| p.0 != SOURCE_RECORD);
+            self.parameters.insert(i, pair);
+        } else {
+            self.parameters.push(pair);
+        }
         self
     }
 
@@ -256,7 +288,90 @@ impl Provenance {
         self.seed = source.seed;
         self.stream_scheme = source.stream_scheme.clone();
         self.samplers = source.samplers.clone();
+        self.sources(source.source_records())
+    }
+
+    /// Derives a random number seed for one component of a run.
+    ///
+    /// Use stable, case-sensitive path components such as
+    /// `&["attritional", "property"]`. Each UTF-8 label has a length prefix.
+    /// Reordering components or adding another component leaves the existing
+    /// streams unchanged. See `docs/design/rng.md` for the byte convention.
+    pub fn derive_seed(run: u64, path: &[&str]) -> u64 {
+        let mut h = InputHasher::new();
+        h.str("prospicio.component.v1").u64(run);
+        for part in path {
+            h.str(part);
+        }
+        let hash = h.inner.finalize();
+        u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight digest bytes"))
+    }
+
+    /// Original model parameters in order, without internal stream records.
+    pub fn model_parameters(&self) -> Vec<(String, String)> {
+        self.parameters
+            .iter()
+            .filter(|(k, _)| k != SOURCE_RECORD)
+            .map(|(k, v)| {
+                let name = if k.starts_with("\0\0") { &k[1..] } else { k };
+                (name.to_owned(), v.clone())
+            })
+            .collect()
+    }
+
+    /// Records input streams in order, including repetitions. A pure
+    /// combination contributes its original inputs. A simulation that
+    /// drew again, such as a blend, also contributes its own stream.
+    pub fn sources(mut self, sources: Vec<Self>) -> Self {
+        self.parameters.retain(|(k, _)| k != SOURCE_RECORD);
+        for source in sources.into_iter().flat_map(Self::into_source_records) {
+            self.parameters
+                .push((SOURCE_RECORD.into(), source.to_json()));
+        }
         self
+    }
+
+    /// Ranking keeps the model parameters and input hash, but both the
+    /// original draws and the shuffle determine the new simulation order.
+    pub(crate) fn with_rank_stream(&self, stream: Option<Self>) -> Self {
+        let Some(stream) = stream else {
+            return self.clone();
+        };
+        let mut ranked = self.clone().sources(vec![self.clone(), stream]);
+        ranked.seed = None;
+        ranked.stream_scheme = None;
+        ranked.samplers = None;
+        ranked
+    }
+
+    /// All records to carry when this result becomes another model's input.
+    /// Keep a single unrecorded input as such, so it cannot claim a replay.
+    pub fn into_source_records(mut self) -> Vec<Self> {
+        let mut records = self.source_records();
+        if self.seed.is_some() || records.is_empty() {
+            self.parameters.retain(|(k, _)| k != SOURCE_RECORD);
+            records.insert(0, self);
+        }
+        records
+    }
+
+    /// Input records, without the current model's own stream.
+    pub fn source_records(&self) -> Vec<Self> {
+        self.parameters
+            .iter()
+            .filter(|(name, _)| name == SOURCE_RECORD)
+            .filter_map(|(_, text)| Self::read_record(text, true).ok())
+            .collect()
+    }
+
+    /// Every recorded key and stream scheme, including any extra draws
+    /// made by a model that consumed the sources.
+    pub(crate) fn stream_keys(&self) -> impl Iterator<Item = (u64, String)> {
+        self.seed.zip(self.stream_scheme.clone()).into_iter().chain(
+            self.source_records()
+                .into_iter()
+                .filter_map(|p| p.seed.zip(p.stream_scheme)),
+        )
     }
 
     /// Records the hash of the model's canonical input, normally
@@ -266,8 +381,8 @@ impl Provenance {
         self
     }
 
-    /// Whether simulation `i` of `self` and of `other` draw the same
-    /// uniforms: both have a seed and a stream scheme, and they are equal.
+    /// Whether the simulations share any input or output stream.
+    /// A match needs both the random number seed and the stream scheme.
     /// The samplers are not compared, since two results drawing the same
     /// uniforms are dependent whatever turns them into draws; this is the
     /// check [`crate::PredictiveDistribution::join`] makes for independent
@@ -285,10 +400,17 @@ impl Provenance {
     /// assert!(!Provenance::new("fit").shares_streams(&Provenance::new("fit")));
     /// ```
     pub fn shares_streams(&self, other: &Provenance) -> bool {
-        self.seed.is_some()
-            && self.stream_scheme.is_some()
-            && self.seed == other.seed
-            && self.stream_scheme == other.stream_scheme
+        let mut streams = self.stream_keys();
+        let Some(first) = streams.next() else {
+            return false;
+        };
+        if let Some(second) = streams.next() {
+            let mut keys = std::collections::HashSet::from([first, second]);
+            keys.extend(streams);
+            other.stream_keys().any(|key| keys.contains(&key))
+        } else {
+            other.stream_keys().any(|key| first == key)
+        }
     }
 
     /// Whether `self` and `other` make the same draws simulation by
@@ -316,7 +438,24 @@ impl Provenance {
     /// assert!(!old.replays_same_draws(&now));
     /// ```
     pub fn replays_same_draws(&self, other: &Provenance) -> bool {
-        self.shares_streams(other) && self.samplers.is_some() && self.samplers == other.samplers
+        let a = self.source_records();
+        let b = other.source_records();
+        let same = |x: &Self, y: &Self| {
+            x.seed.is_some()
+                && x.seed == y.seed
+                && x.stream_scheme.is_some()
+                && x.stream_scheme == y.stream_scheme
+                && x.samplers.is_some()
+                && x.samplers == y.samplers
+        };
+        if a.is_empty() && b.is_empty() {
+            return same(self, other);
+        }
+        // Pure combinations have no stream of their own. A new simulation
+        // on top of a combination must replay its extra draws as well.
+        (self.seed.is_none() && other.seed.is_none() || same(self, other))
+            && a.len() == b.len()
+            && a.iter().zip(&b).all(|(x, y)| same(x, y))
     }
 }
 

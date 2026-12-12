@@ -1463,7 +1463,8 @@ impl PyEventSet {
     /// with times on neither, this set's losses come first. Sums insured are
     /// kept when both sets carry them. Labels are kept when either carries
     /// them: this set's dimensions, then the other's new ones, with ``""``
-    /// for a loss without a value in a dimension.
+    /// for a loss without a value in a dimension. Read each input's
+    /// original stream from ``merged.totals().provenance()["sources"]``.
     ///
     /// Parameters
     /// ----------

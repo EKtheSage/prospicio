@@ -1824,7 +1824,8 @@ simulate_elt <- function(elt, n_years, seed = 0) {
 #' a tie); with times on neither, `x`'s losses come first. Sums insured are
 #' kept when both sets carry them. Labels ([with_labels()]) are kept when
 #' either carries them: `x`'s dimensions, then `y`'s new ones, with `""` for
-#' a loss without a value in a dimension.
+#' a loss without a value in a dimension. Read the original streams from
+#' `provenance(total(merged))$sources` in merge order.
 #'
 #' @param x,y [event_set] objects.
 #' @returns An [event_set].
