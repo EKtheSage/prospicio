@@ -125,7 +125,7 @@ pub use clark::{ClarkCapeCod, ClarkFit, ClarkLdf, GrowthCurve};
 pub use completed::{CellSpread, CellStatus, CellSummary, CompletedTriangle};
 pub use curve::{DevelopmentCurve, DevelopmentCurveFit};
 pub use dependence::SegmentDependence;
-pub use development::{Average, Development, DevelopmentFit, SigmaInterpolation};
+pub use development::{Average, Development, DevelopmentFit, LinkExclusion, SigmaInterpolation};
 pub use diagnostics::Diagnostics;
 pub use discount::{
     Capital, CapitalCharge, DiscountCurve, Discountable, DiscountedReserves, Discounting,

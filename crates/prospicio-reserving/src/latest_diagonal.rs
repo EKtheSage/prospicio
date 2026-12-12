@@ -439,10 +439,9 @@ impl LatestDiagonal {
     /// with the pattern as it resolves on the grid, and the tail to use
     /// there.
     fn prepare(&self, development: &Development, tail: Tail, exposure: bool) -> Result<Prepared> {
-        if development.n_periods.is_some() || development.drop_high > 0 || development.drop_low > 0
-        {
+        if development.has_exclusions() {
             return Err(invalid(
-                "n_periods and the drops choose link ratios, and there are none",
+                "n_periods, the drops and exclude choose link ratios, and there are none",
             ));
         }
         let Some(pattern) = &development.pattern else {
@@ -1371,12 +1370,7 @@ impl LatestDiagonals {
         mut fit: impl FnMut(&ChainLadder, &LatestDiagonal) -> Result<T>,
     ) -> Result<SegmentFits<T>> {
         let d = &chain_ladder.development;
-        if d.pattern.is_some()
-            || !chain_ladder.tail.is_none()
-            || d.n_periods.is_some()
-            || d.drop_high > 0
-            || d.drop_low > 0
-        {
+        if d.pattern.is_some() || !chain_ladder.tail.is_none() || d.has_exclusions() {
             return Err(invalid(
                 "the development comes from the source fit: give the method no pattern, no \
                  tail and no link ratio exclusions",

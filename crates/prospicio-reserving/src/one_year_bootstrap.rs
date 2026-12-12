@@ -1199,6 +1199,7 @@ impl OdpBootstrap {
                 n_periods: exclusions.n_periods,
                 drop_high: exclusions.drop_high,
                 drop_low: exclusions.drop_low,
+                exclude: exclusions.exclude,
                 ..self.clone()
             },
             level_free,
@@ -1241,7 +1242,7 @@ impl OdpBootstrap {
             &segment.ages,
             self.tail,
             self.pattern.as_ref(),
-            exclusions,
+            &exclusions,
         )?;
         let kept = if exclusions.is_none() {
             None
