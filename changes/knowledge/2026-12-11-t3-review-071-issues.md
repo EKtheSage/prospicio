@@ -1,0 +1,1 @@
+* **Correction**: [Mack errors with weighted links](/references/r-chainladder-mack-se.md) and [RAA one-year results](/references/r-chainladder-cdr.md) reproduce the totals with unit future weights. A lone retained GenIns link needs its own origin's volume in ChainLadder 0.2.21.
