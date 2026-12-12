@@ -1,0 +1,1 @@
+* **Update**: The [comparison with Liu and Verrall](/references/liu-verrall-2010-munich-bootstrap.md) covers 38 point reserves against R, predictive moments with fixed final sigmas and the authors' note on the original spreadsheets (#1275).

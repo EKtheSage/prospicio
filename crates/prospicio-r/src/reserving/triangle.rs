@@ -770,6 +770,7 @@ impl Triangle {
     /// The Munich chain ladder on the `paid` and `incurred` columns; each
     /// sigma interpolation is `"log-linear"` or `"mack"`, each tail a
     /// `ReservingTail`.
+    #[allow(clippy::too_many_arguments)]
     fn munich_chain_ladder(
         &self,
         paid: &str,
@@ -778,6 +779,7 @@ impl Triangle {
         sigma_incurred: &str,
         tail_paid: Robj,
         tail_incurred: Robj,
+        terminal_sigmas: Vec<f64>,
     ) -> Result<MunichFit> {
         let dev = |sigma: &str| -> Result<Development> {
             let sigma_interpolation = SigmaInterpolation::from_name(sigma).ok_or_else(|| {
@@ -794,7 +796,12 @@ impl Triangle {
             tail_paid: tail_arg(&tail_paid)?,
             tail_incurred: tail_arg(&tail_incurred)?,
         }
-        .fit_segments(&self.inner, paid, incurred)
+        .fit_segments_with_terminal_sigmas(
+            &self.inner,
+            paid,
+            incurred,
+            super::munich::terminal_pair(&terminal_sigmas)?,
+        )
         .map_err(to_r)?;
         Ok(MunichFit { inner })
     }

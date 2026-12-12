@@ -6,11 +6,20 @@ resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
 generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00-07:00 }
-verified: { by: process:ci, at: 2026-12-12T10:57:00Z }
+verified: { by: process:ci, at: 2026-12-12T13:18:00Z }
 sources:
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf
     title: "Liu, H. and Verrall, R. (2010), Bootstrap Estimation of the Predictive Distributions of Reserves Using Paid and Incurred Claims, Variance 4(2), 121-135"
+  - id: manuscript
+    resource: https://openaccess.city.ac.uk/id/eprint/12582/1/Bootstrapping%20Paid%20and%20Incurred.pdf
+    title: Liu and Verrall, author manuscript, availability of the original spreadsheets (PDF page 3)
+  - id: revised
+    resource: https://openaccess.city.ac.uk/id/eprint/3845/1/Bootstrapping%20MCL%20revised.pdf
+    title: Liu and Verrall, revised manuscript, Tables 8 and 9 (PDF page 22)
+  - id: numeric
+    resource: ../validation/tests/reserving_munich_fixed_sigmas.rs
+    title: Numeric terminal sigmas in the public Munich fit, the Mack errors and the bootstrap
   - id: qm
     resource: https://doi.org/10.1007/BF02808969
     title: "Quarg, G. and Mack, T. (2004), Munich Chain Ladder, Blätter der DGVFM 26, 597-630"
@@ -36,10 +45,10 @@ sources:
     resource: ../validation/scripts/reserving_munich_lloyds_terminal_rho.py
     title: The paired study of the Lloyd's prediction errors with the terminal step's rho* refit-filled or held at the fit's, with its checks against R, the data and the committed resampled rows
   - id: bounds
-    resource: ../../validation/scripts/reserving_munich_lloyds_bounds.py
+    resource: ../validation/scripts/reserving_munich_lloyds_bounds.py
     title: Conditional covariance bounds on Lloyd's data under four terminal conventions
   - id: bounds-test
-    resource: ../../validation/tests/reserving_munich_lloyds_bounds.rs
+    resource: ../validation/tests/reserving_munich_lloyds_bounds.rs
     title: Public bootstrap cell summaries and both total reserves against the bounds
   - id: enum
     resource: ../validation/scripts/reserving_munich_bootstrap_enumeration.py
@@ -84,8 +93,13 @@ incurred 7163 in total, is R ChainLadder 0.2.21's
 last k); the rhos are still filled log-linearly. Mack's rule gives 6596.497
 and 7194.513, and R's default, log-linear, falls back to Mack's rule on this
 data with a warning (p-value above 5%); prospicio's log-linear, without the
-fallback, gives 6918.531 and 7182.824[^r]. prospicio has no fixed sigma. In
-the numpy port the last sigma's convention moves the bootstrap's total
+fallback, gives 6918.531 and 7182.824[^r]. With both terminal sigmas set
+to 0.1, the public fit agrees with R on the 16 reserve figures for this
+example and the 22 for Lloyd's, counting the totals[^numeric]. The
+one-ratio link stays outside the residual pool and the supplied pair
+also sets its process variance in every bootstrap refit.
+
+In the numpy port the last sigma's convention moves the bootstrap's total
 prediction errors by about 1% (a scratch wrapper around the port) (paid 820.8, 823.1 and 811.5 for log-linear,
 Mack's rule and 0.1, against the paper's 776), so it does not explain the
 bootstrap gap. On the Lloyd's data a paired study of the same port[^sigma]
@@ -111,7 +125,11 @@ everything else shared: the total paid prediction error moves by -0.83
 the youngest origin by -1.44 paid and +0.17 incurred. The total gaps to
 Table 9 stay at 278 to 279 paid and 287 to 289 incurred. That
 convention does not explain the gap within this replication. The
-authors' bootstrap conventions remain unknown.
+authors' bootstrap conventions remain unknown. The revised manuscript
+also reports 1911 and 1994 in Table 9[^revised]. The authors describe
+the spreadsheets as available from them on request[^manuscript]. The
+R comparison identifies a way to reproduce the rounded point values.
+It does not identify the spreadsheet's simulation settings.
 
 **The two changes together and the process contribution.** With the
 final sigmas at 0.1 and the 108-month ratio dispersions held at the fit,
@@ -129,6 +147,10 @@ process noise. Refitting still contributes sampling error. Over 40 paired
 batches of 10,000 refits the lower endpoints have Monte Carlo SEs of 0.79
 and 0.91. At the defaults the total intervals are 2190.47 to 2191.58 and
 2281.20 to 2282.45, with lower endpoint SEs of 0.80 and 0.84.
+Setting both last sigmas to 0.1 and continuing to refit the ratio
+dispersions gives 2228.03 to 2229.18 paid and 2280.37 to 2281.62 incurred
+(lower endpoint SEs 3.76 and 0.87). Matching the point reserves in Table 8
+therefore leaves a substantial gap to the prediction errors in Table 9.
 
 The first incurred innovation for origin 2010 alone contributes variance
 equivalent to SDs of 1758.82 paid and 1829.39 incurred at the defaults.
@@ -138,7 +160,8 @@ simulated that innovation. The [calculation](../../validation/scripts/reserving_
 checks its conditional means against the original ratio recursion. The
 [CI test](../../validation/tests/reserving_munich_lloyds_bounds.rs)
 compares all 90 projected means and variances and the two reserve totals
-against the default arm, allowing for uncertainty on both sides (#1275).
+under both the defaults and fixed last sigmas of 0.1, allowing for
+uncertainty on both sides (#1275).
 
 **Exact answers on small triangles.** Five links give 5^5 = 3125
 equiprobable resamples, few enough to enumerate: with one future cell the
@@ -158,7 +181,7 @@ and the youngest origin's 2052 against 1762; on Quarg and Mack's data the
 totals 825 and 849 against 776 and 782. 100 independent 10,000-simulation
 runs of prospicio put the Lloyd's gaps at about 15 between-run standard
 deviations; the rerunnable diagnostic[^lloyds] (the public fit at its
-defaults, since 0.1 cannot be set, seeds 1000 to 1099) gives a total paid
+defaults, with run numbers 1000 to 1099) gives a total paid
 prediction error of 2188.25 (between-run SD 19.28, Monte Carlo error of the
 mean 1.93) against 1911, youngest paid 2046.08 (16.10) against 1762 and
 total incurred 2279.87 (20.09) against 1994, while origin 2009 is within 2

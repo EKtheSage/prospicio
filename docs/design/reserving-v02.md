@@ -6575,6 +6575,23 @@ incurred residuals of one draw come from the same cell.
      round-off, and the default, log-linear, rounds seven paid origins off
      the column and gives a paid total of 16193.08. The rounded Table 8
      estimates do not identify the authors' exact terminal sigmas.
+   - **A specified last sigma** (#1275, 2026-12-12). Supply a pair in
+     paid, incurred order for the one observed ratio on the last link.
+     The values must be finite and non-negative. Both columns must have
+     no tail. An estimable final link retains its observed information,
+     so supplying this option there is an error. With no pair the
+     original interpolation applies.
+     In Rust use `fit_with_terminal_sigmas(&tri, "paid", "incurred", [0.1, 0.1])`
+     on `MunichChainLadder` or `MunichBootstrap`. The former also takes
+     the pair in `fit_segments_with_terminal_sigmas`. Python takes
+     `terminal_sigmas=(0.1, 0.1)` on either constructor and R takes
+     `terminal_sigmas = c(0.1, 0.1)` on either fitting function.
+     Apply the pair before computing each column's Mack errors and
+     keep it in every refit. Record both choices in the bootstrap
+     provenance. The single-ratio link contributes no residuals to
+     the pool. The ratio dispersions retain their ordinary estimates.
+     `reserving_munich_fixed_sigmas.rs` compares the resulting point
+     reserves to the numeric R arm for both published examples.
    - **The last link's sigma against R** (`scripts/reserving_munich_terminal_sigma_r.R`,
      `reference/reserving_munich_terminal_sigma_r.csv`, R 4.5.3 and
      ChainLadder 0.2.21, item 9): `est.sigma = "Mack"` and R's default
@@ -6874,7 +6891,10 @@ incurred residuals of one draw come from the same cell.
      dependence from the shared refit.
      Over 40 paired batches of 10,000 refits, the estimated total SD
      intervals are 2190.47 to 2191.58 paid and 2281.20 to 2282.45
-     incurred. Fixing both last sigmas at 0.1 and both 108-month ratio
+     incurred at the defaults. With both final sigmas set to 0.1 and
+     ratio dispersions refitted, they are 2228.03 to 2229.18 paid and
+     2280.37 to 2281.62 incurred (lower endpoint SEs 3.76 and 0.87).
+     Fixing both last sigmas at 0.1 and both 108-month ratio
      dispersions at their fitted values gives 2192.75 to 2193.86 and
      2282.12 to 2283.36. This last combination gives 9.75 and 9.84 for
      origin 2002, which round to the printed tens. The totals still
@@ -6882,8 +6902,9 @@ incurred residuals of one draw come from the same cell.
      sampled refits. The endpoints have Monte Carlo error (SEs of the
      lower endpoints 0.80 and 0.84 at defaults, 0.79 and 0.91 with
      both changes). The authors' settings remain unknown.
-     The new reference covers the means and variance bounds of all 90
-     projected cells and both total reserves. CI compares independent
+     The two reference files cover the means and variance bounds of
+     all 90 projected cells and both total reserves at the defaults and
+     with fixed sigmas, refitting the ratios in both. CI compares independent
      batches from the public bootstrap with these estimates using six
      combined Monte Carlo standard errors. The paper's Table 9 is a
      separate, open replication question.
@@ -6894,8 +6915,8 @@ incurred residuals of one draw come from the same cell.
     residuals, and a one-year view.
 11. **Bindings.** Python: `MunichBootstrap(n_sims=10_000, seed=0,
     process="normal", sigma_interpolation_paid="log-linear",
-    sigma_interpolation_incurred="log-linear", cell_levels=None).fit(tri,
-    "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
+    sigma_interpolation_incurred="log-linear", cell_levels=None,
+    terminal_sigmas=None).fit(tri, "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
     (`MunichFit`), `origins`, `development`, `reserves_paid`,
     `reserves_incurred`, `correlation`, the residual grids,
     `completed(triangle, column=None, levels=None, *, response="paid")`,

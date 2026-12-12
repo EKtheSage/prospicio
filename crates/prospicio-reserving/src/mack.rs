@@ -144,15 +144,21 @@ impl Mack {
         })
     }
 
-    pub(crate) fn fit_segment(&self, segment: &Segment, ages: &[Lag]) -> Result<MackFit> {
-        self.fit_segment_by_age(segment, ages, &[])
-    }
-
     pub(crate) fn fit_segment_by_age(
         &self,
         segment: &Segment,
         ages: &[Lag],
         by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<MackFit> {
+        self.fit_segment_with_sigma(segment, ages, by_age, None)
+    }
+
+    pub(crate) fn fit_segment_with_sigma(
+        &self,
+        segment: &Segment,
+        ages: &[Lag],
+        by_age: &[(Lag, crate::AgeEstimator)],
+        terminal_sigma: Option<f64>,
     ) -> Result<MackFit> {
         let averages = self
             .development
@@ -174,7 +180,21 @@ impl Mack {
         }
         .fit_segment_by_age(segment, ages, by_age)?;
 
-        let dev = &chain_ladder.development;
+        // Munich can supply the missing last sigma. Apply it before
+        // computing Mack errors so that the column fit stays consistent.
+        let dev = &mut chain_ladder.development;
+        if let Some(s) = terminal_sigma {
+            let k = segment.n_dev - 2;
+            if !s.is_finite() || s < 0.0 || dev.n_links[k] != 1 || !self.tail.is_none() {
+                return Err(Error::Munich(
+                    "terminal_sigmas require finite non-negative values, exactly one observed \
+                     final link per column and no tail"
+                        .into(),
+                ));
+            }
+            dev.sigma[k] = s;
+            dev.std_err[k] = s / dev.volume[k].sqrt();
+        }
         if let Some(age) = dev.sigma.iter().position(|s| s.is_nan()) {
             return Err(Error::Factor {
                 age,
