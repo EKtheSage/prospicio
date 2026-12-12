@@ -791,6 +791,9 @@ fn invalid(name: &'static str, value: f64, reason: &'static str) -> Error {
     }
 }
 
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -931,6 +934,3 @@ mod tests {
         assert_eq!(pd.draw_matrix(), again.draw_matrix());
     }
 }
-
-/// Version of this crate as compiled into the running program.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

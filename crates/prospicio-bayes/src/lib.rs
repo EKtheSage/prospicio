@@ -267,6 +267,9 @@ fn quantile7(x: &[f64], p: f64) -> f64 {
     prospicio_prob::risk::var_linear_sorted(&s, p).unwrap_or(f64::NAN)
 }
 
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +325,3 @@ mod tests {
         assert!(rhat(&refs).unwrap() > 1.1);
     }
 }
-
-/// Version of this crate as compiled into the running program.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
