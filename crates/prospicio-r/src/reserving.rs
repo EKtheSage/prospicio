@@ -59,7 +59,7 @@ use prospicio_reserving::{
 use prospicio_glm::Glm;
 use prospicio_models::{Column, Terms};
 use prospicio_reserving::{
-    Backtest, GlmCandidate, NamedModel, TriangleFrame, TriangleModel, diagonal_backtest,
+    Backtest, GlmCandidate, NamedModel, TriangleFrame, TriangleModel, diagonal_backtest_observed,
 };
 
 use crate::distributions::{PredictiveDistribution, key_from_list};

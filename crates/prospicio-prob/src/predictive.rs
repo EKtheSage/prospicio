@@ -1,5 +1,6 @@
 //! The joint predictive distribution every model returns.
 
+use prospicio_core::RunObserver;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::OnceLock;
@@ -213,6 +214,28 @@ impl PredictiveDistribution {
     where
         F: Fn(&mut StreamRng, &mut [f64]) + Sync,
     {
+        Self::simulate_observed(
+            parallel, dims, components, n_sims, seed, provenance, None, simulate,
+        )
+    }
+
+    /// [`Self::simulate_with`] reporting completed simulations on the calling
+    /// thread before the first draw and after each block of up to 256 rows.
+    /// Each row still uses its absolute simulation index as the stream id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn simulate_observed<F>(
+        parallel: bool,
+        dims: Vec<String>,
+        components: Vec<ComponentKey>,
+        n_sims: usize,
+        seed: u64,
+        provenance: Provenance,
+        observer: Option<&dyn RunObserver>,
+        simulate: F,
+    ) -> Result<Self>
+    where
+        F: Fn(&mut StreamRng, &mut [f64]) + Sync,
+    {
         validate_keys(&dims, &components)?;
         if n_sims == 0 {
             return Err(Error::InvalidParameter {
@@ -221,17 +244,20 @@ impl PredictiveDistribution {
                 reason: "must be positive",
             });
         }
-        let mut draws = vec![0.0; n_sims * components.len()];
-        let run =
-            |(i, row): (usize, &mut [f64])| simulate(&mut StreamRng::new(seed, i as u64), row);
-        if parallel {
-            draws
-                .par_chunks_mut(components.len())
-                .enumerate()
-                .for_each(run);
-        } else {
-            draws.chunks_mut(components.len()).enumerate().for_each(run);
-        }
+        let width = components.len();
+        let mut draws = vec![0.0; n_sims * width];
+        prospicio_core::observe::run_blocks(n_sims, 256, observer, |range| {
+            let rows = &mut draws[range.start * width..range.end * width];
+            let run = |(i, row): (usize, &mut [f64])| {
+                simulate(&mut StreamRng::new(seed, (range.start + i) as u64), row);
+            };
+            if parallel {
+                rows.par_chunks_mut(width).enumerate().for_each(run);
+            } else {
+                rows.chunks_mut(width).enumerate().for_each(run);
+            }
+            Ok(())
+        })?;
         Self::from_draws(
             dims,
             components,

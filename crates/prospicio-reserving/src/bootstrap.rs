@@ -39,6 +39,7 @@
 //! the estimation error of the origins' levels remains even with every
 //! factor selected.
 
+use prospicio_core::RunObserver;
 use std::sync::Mutex;
 
 use prospicio_core::{Lag, Period, StreamRng};
@@ -603,7 +604,7 @@ impl OdpBootstrap {
     /// tail cannot be refitted on fails, and the call returns
     /// [`Error::TailRefit`] with the number that failed.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFit> {
-        self.fit_lifetime(triangle, column, false)
+        self.fit_observed(triangle, column, false, None)
     }
 
     /// [`fit`](Self::fit), keeping each simulation's future incremental
@@ -654,15 +655,18 @@ impl OdpBootstrap {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn fit_with_cells(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFit> {
-        self.fit_lifetime(triangle, column, true)
+        self.fit_observed(triangle, column, true, None)
     }
 
     /// [`fit`](Self::fit), keeping the cells when `with_cells`.
-    fn fit_lifetime(
+    /// Observed version of [`Self::fit`]. Set `with_cells` to keep cell draws.
+    /// Progress counts simulations, in blocks of at most 256.
+    pub fn fit_observed(
         &self,
         triangle: &Triangle,
         column: &str,
         with_cells: bool,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<OdpBootstrapFit> {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
@@ -730,6 +734,7 @@ impl OdpBootstrap {
             self.n_sims,
             self.seed,
             self.provenance(column, hasher),
+            observer,
             |rng, row| {
                 let (reserves, rest) = row.split_at_mut(offset);
                 let (shares, values) = rest.split_at_mut(width);
@@ -782,7 +787,7 @@ impl OdpBootstrap {
     /// [`dependence`](Self::dependence) says; see [`OdpBootstrapFits`]. A
     /// failure names its segment.
     pub fn fit_segments(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFits> {
-        self.fit_segments_lifetime(triangle, column, false)
+        self.fit_segments_observed(triangle, column, false, None)
     }
 
     /// [`fit_segments`](Self::fit_segments), keeping each simulation's
@@ -798,16 +803,19 @@ impl OdpBootstrap {
         triangle: &Triangle,
         column: &str,
     ) -> Result<OdpBootstrapFits> {
-        self.fit_segments_lifetime(triangle, column, true)
+        self.fit_segments_observed(triangle, column, true, None)
     }
 
     /// [`fit_segments`](Self::fit_segments), keeping the cells when
     /// `with_cells`.
-    fn fit_segments_lifetime(
+    /// Observed version of [`Self::fit_segments`]. Set `with_cells` to keep cell draws.
+    /// Progress counts simulations, in blocks of at most 256.
+    pub fn fit_segments_observed(
         &self,
         triangle: &Triangle,
         column: &str,
         with_cells: bool,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<OdpBootstrapFits> {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
@@ -897,6 +905,7 @@ impl OdpBootstrap {
             self.provenance(column, hasher)
                 .param("segments", prepared.len())
                 .param("dependence", format!("{:?}", self.dependence)),
+            observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
                 let (reserves, rest) = row.split_at_mut(n_reserves);
@@ -1239,15 +1248,18 @@ pub(crate) fn simulate_lifetime(
     n_sims: usize,
     seed: u64,
     provenance: Provenance,
+    observer: Option<&dyn RunObserver>,
     run: impl Fn(&mut StreamRng, &mut [f64]) -> Result<()> + Sync,
 ) -> Result<PredictiveDistribution> {
     let failures = Mutex::new(Failures::default());
-    let draws = PredictiveDistribution::simulate(
+    let draws = PredictiveDistribution::simulate_observed(
+        true,
         dims,
         components,
         n_sims,
         seed,
         provenance,
+        observer,
         |rng, row| {
             if let Err(e) = run(rng, row) {
                 // Keep the draws finite; the failure is reported.
