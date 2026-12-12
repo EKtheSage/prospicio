@@ -228,3 +228,4 @@
 * [Recovering case reserves from incurred and paid](triangle-linear-masks.md) - only cells on the common observation mask can round-trip (#1397)
 * [The RAA workbook as an in-memory triangle](triangle-memory-inputs.md) - typed rows, dates, blank cells and workbook locations (#1398)
 * [Block boundaries preserve the random stream of every simulation](observed-simulation.md) - absolute indices and stable sums across progress reports (#1385)
+* [Premium restatements and point forecasts](backtest-historical-premium.md) - historical exposure in calendar-diagonal backtests (#1392)

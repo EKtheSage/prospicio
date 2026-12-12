@@ -58,6 +58,10 @@ use crate::triangle::Triangle;
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct TriangleFrame {
+    // Point reserving methods need exposure as it was at each training cut.
+    // The frame's optional static exposure vector cannot recover that history.
+    pub(crate) source: std::sync::Arc<Triangle>,
+    pub(crate) column: String,
     frame: Frame,
     response: Vec<f64>,
     observed: Vec<usize>,
@@ -160,6 +164,8 @@ impl TriangleFrame {
             ("exposure".into(), Column::Numeric(exposure_column)),
         ])?;
         Ok(Self {
+            source: std::sync::Arc::new(triangle.clone()),
+            column: column.into(),
             frame,
             response,
             observed,

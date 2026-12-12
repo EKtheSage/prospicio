@@ -175,3 +175,4 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - #1391 Rust and Python triangles and R's `as_at()` retain observations through a valuation month, with the original segments, measures, grains and basis.
 - #1397 Rust, Python and R triangles append linear combinations such as incurred from paid and case. The result uses the intersection of the observation masks.
 - #1398 Rust reads a triangle from typed table cells or a seekable workbook stream with the existing layout, duplicate and validation rules (decision 6 of `docs/design/triangle.md`).
+- #1392 Rust diagonal backtests accept all five point methods in `OneYearMethod` with historical exposure. Failed forecasts leave explicit gaps and messages without discarding successful fits.

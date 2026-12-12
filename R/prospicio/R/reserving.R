@@ -8917,9 +8917,10 @@ backtest_spec_wire <- function(spec, name) {
 #' tail ESS below 100 per chain, a divergent transition) is still scored,
 #' unlike [bayes_odp()], which warns: a study over many triangles wants
 #' every split and a list of the doubtful ones. `diagnostics` has one row
-#' per model and split, and `warnings` lists every message. A model that
-#' fails to fit is an error naming it. No R warning is raised for a failed
-#' diagnostic; read `warnings`.
+#' per model and split, and `warnings` lists every message. A failed fit
+#' leaves NaN scores and a message for its model and split. If all fits
+#' fail, the backtest raises an error. Read `warnings` for failed fits and
+#' diagnostics, as neither emits an R warning.
 #'
 #' A [compartmental_candidate()] is scored on the paid increments here, and
 #' on the held-out outstanding by [compartmental_outstanding_backtest()],

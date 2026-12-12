@@ -684,6 +684,7 @@ impl CompartmentalCandidate {
             };
         }
         Ok(Backtest {
+            failures: Vec::new(),
             models: vec![format!("{}_outstanding", self.name())],
             n_splits,
             scores,

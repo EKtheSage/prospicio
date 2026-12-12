@@ -2642,8 +2642,19 @@ diagnostics are not reported"; `knowledge/findings/meyers-segments-backtest.md`)
    wants every split and a list of the doubtful ones, not an abort on the
    first. `Backtest::diagnostics(model)` gives one `Option<Diagnostics>`
    per split, and `Backtest::warnings()` every warning as `(model, split,
-   message)`. A model that fails to fit is still an error naming the
-   model, as now.
+   message)`. Since #1392 a failed forecast has NaN scores on its split.
+   `Backtest::failures()` lists the failed fits and `warnings()` includes
+   them. A missing split leaves the mean undefined to avoid selecting a
+   winner on fewer diagonals. No successful forecast, invalid input and
+   cancellation still stop the run.
+
+   Rust's `OneYearMethod` also implements `TriangleModel`. It keys positional
+   priors on the original origins, then refits on `Triangle::as_at` at the
+   last training month. This cuts losses and exposure together. It scores
+   the projected increments on the same rows as the stochastic models.
+   Their CRPS and the total CRPS reduce to absolute errors. The total
+   actual-to-expected ratio remains available. Coverage, log density and
+   total percentile are undefined for these point forecasts.
 
 3. **Two more metrics.** `METRICS` gains `mean_log_density`, the mean over
    the split's scored rows of the model's held-out log density (NaN for a
