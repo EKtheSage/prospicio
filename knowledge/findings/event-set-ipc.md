@@ -5,7 +5,7 @@ description: The event list and the aggregate amounts have different lengths. Ye
 tags: [prospicio-aggregate, arrow, reinsurance, provenance, bindings]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T07:09:00Z }
-verified: { by: process:ci, at: 2026-12-12T13:55:00Z }
+verified: { by: process:ci, at: 2026-12-12T17:52:00Z }
 sources:
   - id: run
     resource: ../validation/tests/aggregate_ipc.rs
@@ -19,6 +19,9 @@ sources:
   - id: r
     resource: ../R/prospicio/tests/test-aggregate-ipc.R
     title: Event and predictive file checks in R
+  - id: keys
+    resource: ../R/prospicio/tests/test-aggregate-event-keys.R
+    title: Exact event keys after a JSON or IPC round trip, printing and merging
 ---
 
 # A year can have an aggregate loss and no events
@@ -37,8 +40,12 @@ aggregate amounts and its combination.[^layout]
 
 The tests in Python and R read the Rust files and check the signs of
 zeros and the smallest positive double. The original random number seed
-`9007199254740993` survives both formats as a decimal string, even though
-the numeric property of an R event set rounds it.[^python][^r]
+`9007199254740993` survives both formats as a decimal string.[^python][^r]
+Converting it to an R double would give `9007199254740992`. Both
+numbers therefore appear as decimal strings in `x@seed`. Below 2^53
+the property remains numeric. Printing `2^53 - 1` with the default
+`format()` can abbreviate significant digits even though the value is
+exact. The print method now shows all digits for both types.[^keys]
 
 An integer key has a second use. It identifies a column to select. The
 two keys `9007199254740992` and `9007199254740993` become the same R
@@ -62,3 +69,4 @@ same predictive distribution, including the run record.
 [^layout]: crates/prospicio-aggregate/src/monte_carlo/ipc/tests.rs
 [^python]: python/tests/test_aggregate_ipc.py
 [^r]: R/prospicio/tests/test-aggregate-ipc.R
+[^keys]: R/prospicio/tests/test-aggregate-event-keys.R

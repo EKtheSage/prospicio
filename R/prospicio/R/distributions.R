@@ -925,8 +925,9 @@ provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_d
 #' [marginal()] or [select_components()] to address each value exactly.
 #' An event set keeps empty years, individual losses, sums insured, times,
 #' labels, occurrence ids and annual aggregate amounts when present.
-#' Both formats preserve all 64 bits of the random number seed, even
-#' when the numeric `event_set` property would round it.
+#' Both formats preserve all 64 bits of the random number seed. The
+#' `event_set` property `@seed` is numeric below 2^53 and a decimal
+#' string for larger values, including 2^53.
 #'
 #' @param x An [event_set] or [predictive_distribution].
 #' @param path Path to an Arrow IPC file. Writing replaces an existing file.

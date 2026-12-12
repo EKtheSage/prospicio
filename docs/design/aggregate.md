@@ -640,7 +640,12 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   Python exposes `EventSet.write_ipc`
   and `EventSet.read_ipc` beside `to_json` and `from_json`. R uses
   `write_ipc(x, path)`, `read_ipc(path)`, `to_json(x)` and `from_json(text)`
-  for event sets and predictive distributions. The two Rust-written
+  for event sets and predictive distributions. R exposes the random
+  number key in `x@seed` as a double below 2^53 and a decimal string
+  from 2^53 up to 2^64 - 1. Its print method shows all digits. After
+  merging, the key used for subsequent operations still comes from the
+  first set. The source records retain every original key. R simulation
+  inputs still require a whole number below 2^53. The two Rust-written
   files from `validation/tests/aggregate_ipc.rs` are read by
   `python/tests/test_aggregate_ipc.py` and `R/prospicio/tests/test-aggregate-ipc.R`.
 - **Towers also run exactly on the grid.** `Tower::on_grid(frequency,

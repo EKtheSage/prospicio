@@ -973,8 +973,16 @@ impl EventSet {
         self.inner.n_sims() as f64
     }
 
-    fn seed(&self) -> f64 {
-        self.inner.seed() as f64
+    // R's own inputs are below 2^53. Years imported from Rust or
+    // Python can carry any u64, including adjacent values that would
+    // round to the same double.
+    fn seed(&self) -> Robj {
+        let key = self.inner.seed();
+        if key < 1u64 << 53 {
+            Robj::from(key as f64)
+        } else {
+            Robj::from(key.to_string())
+        }
     }
 
     /// The hash of the years' source, or NULL.
