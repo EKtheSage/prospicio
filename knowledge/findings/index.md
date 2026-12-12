@@ -229,3 +229,4 @@
 * [The RAA workbook as an in-memory triangle](triangle-memory-inputs.md) - typed rows, dates, blank cells and workbook locations (#1398)
 * [Block boundaries preserve the random stream of every simulation](observed-simulation.md) - absolute indices and stable sums across progress reports (#1385)
 * [Premium restatements and point forecasts](backtest-historical-premium.md) - historical exposure in calendar-diagonal backtests (#1392)
+* [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)

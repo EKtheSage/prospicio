@@ -1220,11 +1220,38 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL,
   event_set(ptr = rust_result(EventSet$from_long(as.double(years), as.double(losses),
                                                  as.double(n_years), as.double(seed),
                                                  l$dims, l$values,
-                                                 null_or_double(occurrence_ids))))
+                                                 occurrence_numbers(occurrence_ids))))
 }
 
-# `NULL`, or `x` as doubles (`NA` kept).
-null_or_double <- function(x) if (is.null(x)) NULL else as.double(x)
+# Factors carry the vendor's ids in their labels. For text, check the
+# decimal places before a double can round a fractional id to a whole one.
+occurrence_numbers <- function(x, column = "occurrence_ids") {
+  if (is.null(x)) return(NULL)
+  if (is.factor(x)) x <- as.character(x)
+  if (!is.character(x)) return(as.double(x))
+  x <- trimws(x)
+  x[x == ""] <- NA_character_
+  n <- suppressWarnings(as.double(x))
+  ok <- is.finite(n) & n == floor(n)
+  decimal <- which(ok & !grepl("^[+-]?[0-9]+$", x))
+  if (length(decimal)) {
+    v <- x[decimal]
+    mantissa <- sub("[eE].*$", "", v)
+    exponent <- suppressWarnings(as.numeric(sub("^[^eE]*[eE]?", "", v)))
+    exponent[!grepl("[eE]", v)] <- 0
+    places <- nchar(sub("^[^.]*[.]?", "", mantissa))
+    digits <- gsub("[.+-]", "", mantissa)
+    zeros <- nchar(digits) - nchar(sub("0+$", "", digits))
+    ok[decimal] <- grepl("^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$", v) &
+      (zeros == nchar(digits) | places - exponent <= zeros)
+  }
+  bad <- which(!is.na(x) & !ok)
+  if (length(bad)) {
+    stop(sprintf("row %d: %s '%s' is not a whole number", bad[1], column, x[bad[1]]),
+         call. = FALSE)
+  }
+  n
+}
 
 #' Occurrence ids: one event across several classes
 #'
@@ -1255,7 +1282,7 @@ null_or_double <- function(x) if (is.null(x)) NULL else as.double(x)
 #' occurrence_ids(ev, 1)
 with_occurrence_ids <- function(x, ids) {
   if (is.null(ids)) return(event_set(ptr = x@ptr$without_occurrence_ids()))
-  event_set(ptr = rust_result(x@ptr$with_occurrence_ids(as.double(ids))))
+  event_set(ptr = rust_result(x@ptr$with_occurrence_ids(occurrence_numbers(ids))))
 }
 
 #' @rdname with_occurrence_ids
@@ -1385,17 +1412,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     num <- function(v) suppressWarnings(as.numeric(v))
     day_hour_times(num(df[[day]]), if (is.null(hour)) NULL else num(df[[hour]]))
   }
-  ids <- if (!is.null(occurrence)) {
-    v <- trimws(as.character(df[[occurrence]]))
-    v[v == ""] <- NA
-    n <- suppressWarnings(as.numeric(v))
-    bad <- which(!is.na(v) & (is.na(n) | n != floor(n)))
-    if (length(bad)) {
-      stop(sprintf("row %d: %s '%s' is not a whole number", bad[1], occurrence, v[bad[1]]),
-           call. = FALSE)
-    }
-    n
-  }
+  ids <- if (!is.null(occurrence)) occurrence_numbers(df[[occurrence]], occurrence)
   event_set_from_ylt(
     as.numeric(df[[year]]), as.numeric(df[[loss]]),
     slots = if (is.null(slot)) NULL else as.numeric(df[[slot]]),
@@ -1422,7 +1439,7 @@ event_set_from_ylt <- function(years, losses, slots = NULL, labels = NULL, n_yea
     if (is.null(slots)) NULL else as.double(slots), null_or(times),
     l$dims, l$values, null_or(n_years), null_or(n_sims), expand, as.double(seed),
     if (is.null(unique_by)) NULL else as.character(unique_by),
-    e$dims, e$values, source_hash, isTRUE(losses_negative), null_or_double(occurrence_ids)
+    e$dims, e$values, source_hash, isTRUE(losses_negative), occurrence_numbers(occurrence_ids)
   )))
 }
 
@@ -1692,7 +1709,7 @@ ylt_to_json <- function(years, losses, slots = NULL, times = NULL, labels = NULL
   null_or <- function(x) if (is.null(x)) NULL else as.double(x)
   rust_result(aggregate_ylt_to_json(
     as.double(years), as.double(losses), null_or(slots), null_or(times), l$dims, l$values,
-    null_or(n_years), source_hash, isTRUE(losses_negative), null_or(occurrence_ids)
+    null_or(n_years), source_hash, isTRUE(losses_negative), occurrence_numbers(occurrence_ids)
   ))
 }
 
