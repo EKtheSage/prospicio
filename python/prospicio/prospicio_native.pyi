@@ -8258,7 +8258,9 @@ class ChainLadder:
         ``n_periods`` and the drops, ``False`` where it is left out or not
         observed. An exhibit strikes out the observed ones that are
         ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
-        single-segment triangle.
+        single-segment triangle. Selected factors are converted to the
+        triangle's origin grain as in ``fit``. A fully selected age may
+        have no surviving links.
         
         Parameters
         ----------

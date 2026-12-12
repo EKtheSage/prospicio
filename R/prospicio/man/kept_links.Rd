@@ -11,7 +11,12 @@ kept_links(
   n_periods = NULL,
   drop_high = 0,
   drop_low = 0,
-  exclude = NULL
+  exclude = NULL,
+  ldf = NULL,
+  ldf_kind = NULL,
+  ldf_weight = 1,
+  ldf_origin = NULL,
+  ldf_underwriting = NULL
 )
 }
 \arguments{
@@ -50,6 +55,70 @@ bootstraps take the same argument, so the standard errors follow it.
 An exclusion that names no observed link ratio is an error, and so is
 an age left with none, unless \code{ldf} fully selects that age.
 \code{\link[=kept_links]{kept_links()}} shows which link ratios are kept.}
+
+\item{ldf}{A selected development pattern (above): a numeric vector
+named by age in months, or a data.frame with columns \code{age} and
+\code{value}. \code{NULL} (the default) estimates every factor. Ages off the
+triangle's (or latest valuation's) ages are read on the pattern's own ages,
+\code{log(cdf)} linear between them, and what the pattern gives past the
+oldest age folds into a constant tail at full weight
+(\code{docs/design/reserving-v02.md}, decision 18). Adding one off-grid
+age to a sparse age-to-age pattern changes how its other factors are
+read: each factor then runs to the pattern's next age, not the
+triangle's. On RAA, \code{c("12" = 1.5, "18" = 1.1, "36" = 1.2)} selects
+1.5484 from 12 to 24 months, where \code{c("12" = 1.5, "36" = 1.2)} selects
+1.5; nothing warns of this.}
+
+\item{ldf_kind}{How \code{ldf} is expressed: \code{"ldf"} (age-to-age factors),
+\code{"cdf"} (factors to ultimate)
+or \code{"percent_developed"}, each finite and positive and in any order.
+Required with \code{ldf}, since age-to-age factors and factors to ultimate
+cannot be told apart.}
+
+\item{ldf_weight}{The weight \code{w} on each selected factor, from 0 (the
+estimate) to 1 (the selection, the default): a number for every
+selected factor, or a numeric vector named by age (the age that starts
+the factor's link), the others fully selected.}
+
+\item{ldf_origin}{\code{NULL} (the default), or the grain (\code{"M"}, \code{"Q"}, \code{"S"}
+or \code{"Y"}) of the origin periods \code{ldf} was measured on, when it differs
+from the triangle's or latest valuation's: a pattern of accident months read
+for accident years, say. The pattern is averaged over the origin
+period with exposure even through it
+(\code{SelectedPattern::averaged_over_origins}), exact up to the pattern's
+end, with development deferred past it; a constant tail from the
+monthly pattern is the safer choice there. Equal to the target's
+grain, it changes nothing. It needs one \code{ldf_weight} for every
+factor, not one by age, and the averaged pattern cannot be weighted by
+age from R. With \code{ldf_underwriting} it is the grain of the accident
+periods \code{ldf} is converted from instead.}
+
+\item{ldf_underwriting}{\code{NULL} (the default), or an \code{\link[=underwriting_basis]{underwriting_basis()}}
+to which \code{ldf}, an accident-period pattern, is converted for the
+target's underwriting periods: an underwriting year's share developed
+at age \code{a} from its start is \verb{sum_t e(t) p(a - t)}, with \code{e} its
+exposure by accident month and \code{p} an accident month's
+(\code{SelectedPattern::to_underwriting_basis}). \code{ldf} is on accident
+periods of \code{ldf_origin}, or of the target's origin grain without it:
+an accident-year pattern on underwriting-year origins needs no
+\code{ldf_origin}. An accident-month pattern (\code{ldf_origin = "M"}) converts
+under any writing and term; a pattern of longer accident periods needs
+a policy term that is a whole multiple of them or writing even within
+each of them. Given at every month from 1 it is exact; at other ages
+(annual ones, say) it is read between them as the basis's \code{reading}
+says: by default the Weibull fitted through the period averages and
+corrected to the nearest monotone accident-month pattern whose averages
+are the given values exactly, within 0.2\% of a simulated parallelogram
+book at every age, or by the rule above with \code{reading = "ln-linear"}
+(31\% too much developed at 12 months on that book). The result runs
+past \code{ldf}'s end by the writing months plus
+the policy term less the accident period (12 months for an
+accident-year pattern under the default, 23 for an accident-month
+one), and a constant tail from \code{ldf}'s own tail is the safer choice
+there. The writing must be no longer than the target's origin period
+(the default's 12 months suit underwriting years only; on underwriting
+quarters give \code{underwriting_basis(c(1, 1, 1))}), or the fit is an
+error.}
 }
 \value{
 A logical matrix, origins by links.
@@ -57,7 +126,8 @@ A logical matrix, origins by links.
 \description{
 The link ratios of one column that the development factors average, as
 \code{\link[=chain_ladder]{chain_ladder()}} with the same \code{average}, \code{n_periods}, \code{drop_high},
-\code{drop_low} and \code{exclude} keeps them (Rust's \code{Development::kept_links},
+\code{drop_low}, \code{exclude} and selected pattern keeps them. A fully selected
+age may have no surviving links (Rust's \code{Development::kept_links},
 \code{docs/design/reserving-v02.md}, decision 40): a logical matrix, origins
 by links (\code{"12-24"} and so on), \code{TRUE} where the link ratio is observed
 and kept, \code{FALSE} where it is left out or not observed. An exhibit
