@@ -109,7 +109,9 @@ case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_o
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
 
-cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights))
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights, incremental) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights, incremental))
+
+cashflow_premium_patterns_by_class <- function(names, premiums, written_names, written, earned_names, earned, paid, incremental) rust_native_result(.Call(wrap__cashflow_premium_patterns_by_class, names, premiums, written_names, written, earned_names, earned, paid, incremental))
 
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 
@@ -554,6 +556,10 @@ pricing_monthly_patterns_from_json <- function(text) rust_native_result(.Call(wr
 pricing_monthly_patterns_to_json <- function(written, earned, paid) rust_native_result(.Call(wrap__pricing_monthly_patterns_to_json, written, earned, paid))
 
 pricing_npv <- function(flows, times, rate, unit) rust_native_result(.Call(wrap__pricing_npv, flows, times, rate, unit))
+
+pricing_npv_deflated <- function(flows, months, deflators) rust_native_result(.Call(wrap__pricing_npv_deflated, flows, months, deflators))
+
+pricing_npv_with <- function(flows, factors) rust_native_result(.Call(wrap__pricing_npv_with, flows, factors))
 
 pricing_pareto_extrapolation <- function(from, to, alpha, truncation_at) rust_native_result(.Call(wrap__pricing_pareto_extrapolation, from, to, alpha, truncation_at))
 
