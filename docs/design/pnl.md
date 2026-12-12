@@ -1,6 +1,6 @@
 # Design note: the P&L ledger
 
-Status: **Done** (PRs 1 to 6b, follow-ups 7a to 7c, the reinsurance bad debt row 8, its split by cover and the occurrence ledgers 9) · Depends on: `Grid`, `Tower::on_annual_grid` and
+Status: **Done** (PRs 1 to 6b, follow-ups 7a to 7c, the reinsurance bad debt row 8, its split by cover and the occurrence ledgers 9, investor amounts 10) · Depends on: `Grid`, `Tower::on_annual_grid` and
 `Tower::on_grid`, `bivariate::{JointGrid, fft_bivariate}` · Lane: Aggregate
 
 ## Goal
@@ -276,6 +276,32 @@ on a step (PR 3).
      cover has, a named layer whose lines do not sum to 1, and the cases
      above on the occurrence ledgers.
    - Without a panel every ledger is the one before, bit for bit.
+
+10. **Investor amounts over simulated years** (#1384). A tower of
+    outwards covers has the signs of the ledger's buy groups.
+    `Tower::investor_columns` reads the tower result directly so the cash
+    flows and book keep the original simulation order. `deal_ratios`,
+    `deal_columns` and `DealRun::from_tower` describe a written cover.
+    A quota share added after the last stage would take the retained
+    loss but would still use its own stated premium.
+
+    With gross premium 100, buy a 50% quota share for 50 with a 20%
+    commission, then 10 xs 10 on the remaining losses for 2 with one
+    reinstatement at 100%. On a single loss of 30 the quota share leaves
+    15, the excess layer pays 5 and the reinstatement costs `2 * 5/10 = 1`.
+    The investor's loss ratio is `10/47`. The commission of 10 increases
+    the margin and leaves that denominator unchanged.
+
+    | Gross events | Reinstatement cost | Net premium | Retained loss | Deduction | Margin |
+    | --- | ---: | ---: | ---: | ---: | ---: |
+    | None | 0 | 48 | 0 | -10 | 58 |
+    | 30 | 1 | 47 | 10 | -10 | 47 |
+    | 60 | 2 | 46 | 20 | -10 | 36 |
+    | 30, 30, 60 | 2 | 46 | 40 | -10 | 16 |
+
+    `validation/tests/aggregate_investor.rs` checks the book and the
+    monthly cash flows against separate contracts at those premiums
+    (`time-value.md` decision 41).
 
 ## PR plan
 

@@ -14,6 +14,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::book::PyDealRun;
 use crate::payout::{PyIrrResult, irr_options};
 use crate::to_py;
 
@@ -549,6 +550,19 @@ impl PyCashflowTerms {
     #[getter]
     fn commutation_month(&self) -> usize {
         self.inner.commutation_month
+    }
+
+    /// Run a ``DealRun`` with each simulation's own premium in place of
+    /// the terms' premium, including for collateral. ``deal.cashflow_rates()``
+    /// supplies the loss ratio and total deduction rate. As in ``run``, set
+    /// ``deduct_commission=True`` to apply it to collections. This credits
+    /// commissions received by ``DealRun.from_outwards``.
+    fn run_deal(&self, py: Python<'_>, deal: PyRef<'_, PyDealRun>) -> PyResult<PyCashflows> {
+        let deal = &deal.inner;
+        let inner = py.detach(|| {
+            crate::progress::check(|obs| self.inner.run_deal_observed(deal, Some(obs)), to_py)
+        })?;
+        Ok(PyCashflows { inner })
     }
 
     /// Each simulation's cash flows to the investor, from its ultimate

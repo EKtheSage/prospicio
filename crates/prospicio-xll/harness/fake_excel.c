@@ -279,7 +279,7 @@ int main(int argc, char **argv) {
     int (*open)(void) = (int (*)(void))GetProcAddress(xll, "xlAutoOpen");
     Free12 free12 = (Free12)GetProcAddress(xll, "xlAutoFree12");
     check("xlAutoOpen returns 1", open && open() == 1);
-    check("one hundred and sixty-seven functions registered", registered == 167);
+    check("one hundred and sixty-eight functions registered", registered == 168);
     check("sixteen of them asynchronous (xll.md, decision 48)", async_registered == 16);
     check("no old name is exported (xll.md, decision 47)", GetProcAddress(xll, "pro_mack") == NULL);
 
@@ -1472,6 +1472,7 @@ int main(int argc, char **argv) {
     check("tower and panel exports present",
           GetProcAddress(xll, "pro_cap_tower_apply") != NULL &&
               GetProcAddress(xll, "pro_cap_tower_sim") != NULL &&
+              GetProcAddress(xll, "pro_cap_tower_investor") != NULL &&
               GetProcAddress(xll, "pro_cap_panel_apply") != NULL &&
               GetProcAddress(xll, "pro_cap_panel_reinsurers") != NULL);
     static wchar_t tp_name[] = L"\x04" L"name", tp_share[] = L"\x05" L"share",
@@ -1514,6 +1515,16 @@ int main(int argc, char **argv) {
     check("PRO.CAP.TOWER.APPLY 5x5 and year 3 net 14",
           (tp_tower->xltype & 0xFFF) == xltypeMulti && tp_tower->val.array.rows == 5 &&
               tp_tower->val.array.columns == 5 && fabs(tp_tower->val.array.lparray[3 * 5 + 4].val.num - 14.0) < 1e-12);
+
+    XLOPER12 tp_gross = {.xltype = xltypeNum};
+    tp_gross.val.num = 100;
+    XLOPER12 *tp_investor = ((Fn6)GetProcAddress(xll, "pro_cap_tower_investor"))(
+        tp_tower, &tp_layers, &tp_gross, &missing, &missing, &missing);
+    check("PRO.CAP.TOWER.INVESTOR keeps premium 100 and year 3 net loss 14",
+          (tp_investor->xltype & 0xFFF) == xltypeMulti && tp_investor->val.array.rows == 5 &&
+              tp_investor->val.array.columns == 3 && tp_investor->val.array.lparray[10].val.num == 100 &&
+              fabs(tp_investor->val.array.lparray[11].val.num - 14.0) < 1e-12);
+    free12(tp_investor);
 
     XLOPER12 tp_recells[12], tp_re, tp_linecells[15], tp_lines, tp_seed, tp_out;
     wchar_t *tp_rh[4] = {tp_name, tp_prob, tp_rec, tp_coll};

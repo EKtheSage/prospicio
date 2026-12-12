@@ -538,7 +538,6 @@
 "book::Distribution" = "unbound on 2026-10-28 (seed); review"
 "bounds::PriceRange" = "unbound on 2026-10-28 (seed); review"
 "cashflow::AvEReport" = "unbound on 2026-10-28 (seed); review"
-"cashflow::Cashflows" = "unbound on 2026-10-28 (seed); review"
 "cashflow::Conditioned" = "unbound on 2026-10-28 (seed); review"
 "cashflow::Forward" = "unbound on 2026-10-28 (seed); review"
 "cashflow::LimitSwitch" = "unbound on 2026-10-28 (seed); review"
