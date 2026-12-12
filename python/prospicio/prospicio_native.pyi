@@ -45627,6 +45627,25 @@ class Triangle:
         >>> list(v.index), list(v.columns), float(v.loc["2021", 12])
         (['2020', '2021'], [12, 24], 110.0)
         """
+    def with_linear_column(self, /, name: str, terms: Any) -> Triangle:
+        """
+        Append a linear combination of measure columns.
+        
+        A missing input makes the result missing at that cell, even if
+        that input has a zero coefficient. The original triangle is unchanged.
+        
+        Parameters
+        ----------
+        name : str
+            New measure name.
+        terms : dict or sequence of pairs
+            Column names and finite coefficients in summation order,
+            for example ``{"paid": 1, "case": 1}`` for incurred.
+        
+        Returns
+        -------
+        Triangle
+        """
 
 @final
 class Truncated:

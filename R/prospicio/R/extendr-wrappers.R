@@ -5505,6 +5505,8 @@ Triangle$values <- function() .Call(wrap__Triangle__values, self)
 
 Triangle$view <- function(keys, values, column) rust_native_result(.Call(wrap__Triangle__view, self, keys, values, column))
 
+Triangle$with_linear_column <- function(name, columns, weights) rust_native_result(.Call(wrap__Triangle__with_linear_column, self, name, columns, weights))
+
 #' @export
 `$.Triangle` <- function (self, name) { func <- Triangle[[name]]; environment(func) <- environment(); func }
 
