@@ -13,7 +13,9 @@ provenance(dist, ...)
 }
 \value{
 A list with \code{model}, \code{parameters}, \code{seed}, \code{stream_scheme},
-\code{samplers}, \code{versions}, \code{input_hash} and \code{build}.
+\code{samplers}, \code{versions}, \code{input_hash} and \code{build}. Results from merged
+events or joined distributions also carry \code{sources}, the input
+records in combination order.
 }
 \description{
 The record tells two results apart: the same model, parameters, random
