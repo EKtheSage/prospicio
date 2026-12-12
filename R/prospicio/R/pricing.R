@@ -2099,6 +2099,58 @@ npv <- function(flows, times, rate, unit = "years") {
                           unit))
 }
 
+monthly_flow_matrix <- function(flows) {
+  if (!is.numeric(flows)) stop("flows must be numeric", call. = FALSE)
+  if (is.null(dim(flows))) flows <- matrix(flows, nrow = 1)
+  if (!is.matrix(flows) || !ncol(flows)) {
+    stop("flows must be a vector or a matrix with at least one month", call. = FALSE)
+  }
+  flows
+}
+
+#' Net present value of monthly cash flows on a curve or simulated paths
+#'
+#' @param flows A numeric vector or matrix of monthly flows beginning at
+#'   month zero, with a row per simulation, such as `cashflow_run(...)$flows`.
+#' @param discount A function of time in years returning one finite positive
+#'   discount factor. Called once per month from zero.
+#' @param deflators Monthly [esg_scenarios], a [predictive_distribution]
+#'   with integer `month` or `step` keys, or a matrix of monthly factors.
+#'   Supply one row per simulation in the same order as `flows`. Include
+#'   month zero. Paths may extend beyond the last month of `flows`.
+#' @returns One net present value per simulation.
+#' @seealso [npv()], [book_cashflows()].
+#' @export
+#' @examples
+#' flows <- rbind(c(-10, 12), c(-10, 12))
+#' npv_with(flows, function(t) 1.05^(-t))
+#' npv_deflated(flows, rbind(c(1, 0.75), c(1, 1)))
+npv_with <- function(flows, discount) {
+  flows <- monthly_flow_matrix(flows)
+  if (!is.function(discount)) stop("discount must be a function", call. = FALSE)
+  factors <- vapply((seq_len(ncol(flows)) - 1) / 12, discount, numeric(1))
+  rust_result(pricing_npv_with(as.double(t(flows)), factors))
+}
+
+#' @rdname npv_with
+#' @export
+npv_deflated <- function(flows, deflators) {
+  flows <- monthly_flow_matrix(flows)
+  if (inherits(deflators, "prospicio::esg_scenarios")) {
+    if (deflators@step != "monthly") stop("monthly deflators required", call. = FALSE)
+    deflators <- rust_result(deflators@ptr$deflators())
+  }
+  if (is.matrix(deflators) && is.numeric(deflators)) {
+    keys <- data.frame(month = seq_len(ncol(deflators)) - 1L)
+    deflators <- predictive_distribution(deflators, keys)
+  }
+  if (!inherits(deflators, "prospicio::predictive_distribution")) {
+    stop("deflators must be monthly scenarios, a predictive distribution or a numeric matrix",
+         call. = FALSE)
+  }
+  rust_result(pricing_npv_deflated(as.double(t(flows)), ncol(flows), deflators@ptr))
+}
+
 #' @rdname npv
 #' @export
 irr <- function(flows, times, unit = "years", lower = -0.95, upper = 1, points = 400L,

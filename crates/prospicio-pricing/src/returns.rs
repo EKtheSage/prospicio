@@ -12,6 +12,7 @@
 //! were built.
 
 use prospicio_core::{Error, Result};
+use prospicio_prob::{KeyValue, PredictiveDistribution};
 
 /// The unit of the time offsets of a cash flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -130,6 +131,129 @@ pub fn npv_rows(flows: &[f64], times: &[f64], rate: f64) -> Result<Vec<f64>> {
     flows
         .chunks(times.len())
         .map(|row| npv(row, times, rate))
+        .collect()
+}
+
+/// Value each row of a cash-flow matrix with a shared discount factor
+/// for each column. Factors must be finite and strictly positive. A factor
+/// above one is valid, for example under negative interest rates.
+pub fn npv_rows_with(flows: &[f64], factors: &[f64]) -> Result<Vec<f64>> {
+    if factors.is_empty() || !flows.len().is_multiple_of(factors.len()) {
+        return Err(Error::Data(
+            "one discount factor per cash-flow column required".into(),
+        ));
+    }
+    for &d in factors {
+        check_discount(d)?;
+    }
+    flows
+        .chunks_exact(factors.len())
+        .map(|row| {
+            check_flows(row, factors)?;
+            Ok(row.iter().zip(factors).map(|(x, d)| x * d).sum())
+        })
+        .collect()
+}
+
+fn check_discount(d: f64) -> Result<()> {
+    if !d.is_finite() || d <= 0.0 {
+        return Err(Error::InvalidParameter {
+            name: "discount factor",
+            value: d,
+            reason: "must be finite and positive",
+        });
+    }
+    Ok(())
+}
+
+/// Discount monthly rows with one path per simulation, in simulation order.
+/// `deflators` has a single `month` or `step` dimension with integer keys
+/// starting at zero. Each step denotes a month. When `steps_per_year` is
+/// recorded, it must be 12. Extra months after the last payment are unused.
+pub fn npv_rows_deflated(
+    flows: &[f64],
+    months: usize,
+    deflators: &PredictiveDistribution,
+) -> Result<Vec<f64>> {
+    if months == 0 || !flows.len().is_multiple_of(months) {
+        return Err(Error::Data(
+            "cash flows must fill whole monthly rows".into(),
+        ));
+    }
+    let columns = deflator_columns(deflators, months, flows.len() / months)?;
+    deflated_block(flows, &columns, deflators, 0)
+}
+
+// Match by key once, even for a book evaluated in blocks.
+pub(crate) fn deflator_columns(
+    paths: &PredictiveDistribution,
+    months: usize,
+    n: usize,
+) -> Result<Vec<usize>> {
+    if paths.n_sims() != n {
+        return Err(Error::Data(format!(
+            "{} deflator paths for {n} simulations",
+            paths.n_sims()
+        )));
+    }
+    if !matches!(paths.dims(), [name] if name == "step" || name == "month") {
+        return Err(Error::Data(
+            "deflators need one step or month dimension".into(),
+        ));
+    }
+    for (name, value) in &paths.provenance().parameters {
+        if name == "steps_per_year" && value != "12" {
+            return Err(Error::Data(
+                "monthly deflators require 12 steps per year".into(),
+            ));
+        }
+    }
+    let mut columns = vec![None; months];
+    for (col, key) in paths.components().iter().enumerate() {
+        let [KeyValue::Int(step)] = key.as_slice() else {
+            return Err(Error::Data("deflator keys must be integer months".into()));
+        };
+        let step = usize::try_from(*step)
+            .map_err(|_| Error::Data("deflator months must be non-negative".into()))?;
+        if step < months {
+            columns[step] = Some(col);
+        }
+    }
+    columns
+        .into_iter()
+        .enumerate()
+        .map(|(t, col)| col.ok_or_else(|| Error::Data(format!("no deflator for month {t}"))))
+        .collect()
+}
+
+pub(crate) fn deflated_block(
+    flows: &[f64],
+    columns: &[usize],
+    paths: &PredictiveDistribution,
+    start: usize,
+) -> Result<Vec<f64>> {
+    flows
+        .chunks_exact(columns.len())
+        .enumerate()
+        .map(|(i, row)| {
+            let factors = paths
+                .row(start + i)
+                .expect("path count checked against simulations");
+            let mut value = 0.0;
+            for (&x, &col) in row.iter().zip(columns) {
+                if !x.is_finite() {
+                    return Err(Error::InvalidParameter {
+                        name: "flows",
+                        value: x,
+                        reason: "must be finite",
+                    });
+                }
+                let d = factors[col];
+                check_discount(d)?;
+                value += x * d;
+            }
+            Ok(value)
+        })
         .collect()
 }
 
