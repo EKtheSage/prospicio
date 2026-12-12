@@ -31733,6 +31733,9 @@ class MunichBootstrap:
         The percentile levels, each in ``[0, 1]``, at which each projected
         cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
         none with an empty list.
+    terminal_sigmas : tuple of float, optional
+        Final paid and incurred sigmas as in ``MunichChainLadder``.
+        The supplied values apply to the fit and every resample.
     
     Raises
     ------
@@ -31757,7 +31760,7 @@ class MunichBootstrap:
     >>> fit.completed(tri).std_dev[3][3] > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None) -> MunichBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def cell_levels(self, /) -> list[float]:
@@ -31803,6 +31806,11 @@ class MunichBootstrap:
     def seed(self, /) -> int:
         """
         Seed of the simulation streams.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -31991,6 +31999,11 @@ class MunichChainLadder:
         default.
     tail_incurred : float or tail estimator, optional
         The incurred tail (R's ``tailI``).
+    terminal_sigmas : tuple of float, optional
+        Fixed paid and incurred sigmas, in that order, for the final
+        development link. Requires one observed ratio there and no tails.
+        For example, ``(0.1, 0.1)`` reproduces the rounded Lloyd's
+        Munich point estimates of Liu and Verrall (2010), Table 8.
     
     Examples
     --------
@@ -32007,7 +32020,7 @@ class MunichChainLadder:
     >>> fit.ultimate_paid[0]
     170.0
     """
-    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None) -> MunichChainLadder: ...
+    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichChainLadder: ...
     def __repr__(self, /) -> str: ...
     def fit(self, /, triangle: Triangle, paid: str, incurred: str) -> MunichFit:
         """
@@ -32054,6 +32067,11 @@ class MunichChainLadder:
         """
         The paid tail: a constant factor as a number, otherwise its
         estimator.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
