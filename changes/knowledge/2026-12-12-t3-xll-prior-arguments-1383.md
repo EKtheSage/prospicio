@@ -1,0 +1,1 @@
+* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md), #1383. Direct Rust calls bypass the catalogue's argument padding. The worksheet tests compare omitted trailing arguments in the year loss table functions against the catalogue.

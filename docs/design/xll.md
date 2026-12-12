@@ -2133,6 +2133,12 @@ real Excel.
       themselves and `occurrence_counts` is `counts`, so every result is
       the bits of the call without the column (`aggregate.md` decision
       (b)).
+    - **Direct Rust calls.** The catalogue fills in missing arguments,
+      but calling `ylt_stats`, `ylt_oep` or `tower_apply` directly bypasses
+      the catalogue. Each function treats omitted trailing arguments as
+      blank cells. `tests/cat_omitted_arguments.rs` compares every valid
+      argument count with the catalogue, including the old counts of
+      eight for STATS and nine for OEP and TOWER.APPLY.
     - **Reading the column.** A blank cell is a loss that is its own
       occurrence (`None`); a number must be a whole number from 0 below
       2^53, read as given and never renumbered, so that two tables keyed by

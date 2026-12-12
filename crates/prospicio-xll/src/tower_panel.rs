@@ -22,7 +22,7 @@ use crate::aggregate::percent;
 use crate::cat::{methods, probabilities, years as ylt_years};
 use crate::pricing::{Result, amount, scalar, severity};
 use crate::reserving::{count as whole_count, number, seed, text_option};
-use crate::sheet::{Grid, Value, position};
+use crate::sheet::{Grid, Value, arguments, position};
 
 fn err(e: prospicio_core::Error) -> String {
     e.to_string()
@@ -965,42 +965,46 @@ fn format_predictive(
 /// (the spilled year-by-year table that feeds `PRO.CAP.PANEL.APPLY`);
 /// `"summary"` returns each component's mean, SD, CV, min, max, VaR and TVaR.
 pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
-    let tower = parse_tower(&args[1])?;
-    let out = output_option(&args[6], Output::Years)?;
-    let probs = probabilities(&args[7])?;
-    let (q, t) = methods(&args[8])?;
+    let [
+        losses,
+        layers,
+        years,
+        n_years,
+        times,
+        hours,
+        output,
+        probs,
+        quantile,
+        ids,
+    ] = arguments(args);
+    let tower = parse_tower(layers)?;
+    let out = output_option(output, Output::Years)?;
+    let probs = probabilities(probs)?;
+    let (q, t) = methods(quantile)?;
     let n_comp = tower_component_count(&tower)?;
 
-    let pd = if args[2].is_blank() {
-        if !args[3].is_blank() || !args[4].is_blank() || !args[5].is_blank() {
+    let pd = if years.is_blank() {
+        if !n_years.is_blank() || !times.is_blank() || !hours.is_blank() {
             return Err(
                 "n_years, times and hours apply to a year loss table: give years with losses"
                     .into(),
             );
         }
-        if !args[9].is_blank() {
+        if !ids.is_blank() {
             return Err("occurrence_ids apply to a year loss table: give years with losses".into());
         }
-        let annual = series(&args[0], "losses")?;
+        let annual = series(losses, "losses")?;
         if out == Output::Years {
             check_years_spill(annual.len(), n_comp)?;
         }
         tower.apply_annual(&annual).map_err(err)?
     } else {
         if out == Output::Years
-            && let Some(n_years_est) = ylt_year_count_estimate(&args[2], &args[3])
+            && let Some(n_years_est) = ylt_year_count_estimate(years, n_years)
         {
             check_years_spill(n_years_est, n_comp)?;
         }
-        let (events, _) = ylt_years(
-            &args[2],
-            &args[0],
-            &args[3],
-            &args[4],
-            &args[5],
-            &Grid::missing(),
-            &args[9],
-        )?;
+        let (events, _) = ylt_years(years, losses, n_years, times, hours, &Grid::missing(), ids)?;
         if out == Output::Years {
             check_years_spill(events.n_sims(), n_comp)?;
         }
