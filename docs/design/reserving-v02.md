@@ -6794,13 +6794,37 @@ incurred residuals of one draw come from the same cell.
      log-linear terminal sigma, paired; the "fixing `rho*` at the fit's"
      of the Lloyd's prediction errors bullet above was an earlier, unpaired
      change, and the knowledge note's 143 of the uncentred mean's bias is
-     on Quarg and Mack's data, of the mean rather than the spread. The cell with both terminal
-     sigmas at 0.1 and `rho*(108)` at the fit's was not run, so this
-     result does not bound it. Within this replication, the terminal
-     `rho*` convention does not explain the Table 9 gap: it moves no
-     prediction error by more than 1.6, against gaps of 279 to 300 on the totals
-     and youngest origin. The authors' fill and keying of `rho` remain
-     unknown, and #1275 remains open.
+     on Quarg and Mack's data, of the mean rather than the spread. The two changes together are checked below.
+   - **Conditional variance bounds** (#1275, 2026-12-12).
+     `validation/scripts/reserving_munich_lloyds_bounds.py` uses the NumPy
+     refits from steps 1 to 5 and integrates the process in step 7. For a
+     refit, let `X = (P, I)`. Multiplying each corrected link ratio by
+     its cumulative amount makes the next conditional mean linear in `X`.
+     With `b = lambda_P sigma_P / rho_P` and
+     `c = lambda_I sigma_I / rho_I`, the rows of its matrix `A` are
+     `(f_P - b q_inverse, b)` and `(c, f_I - c q)`. Here the two ratios
+     are separately refitted.
+     The next covariance is `A V A^T + diag(sigma^2 E|X|)`. Bound
+     `E|X|` between `|E X|` and `sqrt((E X)^2 + diag(V_upper))`. The
+     two recursions start together at the observed pair. Given the
+     refit, process variances add across origins. For a total, take the
+     variance of the **sum** of conditional means to retain the
+     dependence from the shared refit.
+     Over 40 paired batches of 10,000 refits, the estimated total SD
+     intervals are 2190.47 to 2191.58 paid and 2281.20 to 2282.45
+     incurred. Fixing both last sigmas at 0.1 and both 108-month ratio
+     dispersions at their fitted values gives 2192.75 to 2193.86 and
+     2282.12 to 2283.36. This last combination gives 9.75 and 9.84 for
+     origin 2002, which round to the printed tens. The totals still
+     exceed 1911 and 1994. These are process bounds estimated from
+     sampled refits. The endpoints have Monte Carlo error (SEs of the
+     lower endpoints 0.80 and 0.84 at defaults, 0.79 and 0.91 with
+     both changes). The authors' settings remain unknown.
+     The new reference covers the means and variance bounds of all 90
+     projected cells and both total reserves. CI compares independent
+     batches from the public bootstrap with these estimates using six
+     combined Monte Carlo standard errors. The paper's Table 9 is a
+     separate, open replication question.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
