@@ -53,9 +53,10 @@ prospicio-glm = { version = "0.7.0", path = "crates/prospicio-glm" }
 prospicio-bayes = { version = "0.7.0", path = "crates/prospicio-bayes" }
 prospicio-nn = { version = "0.7.0", path = "crates/prospicio-nn" }
 prospicio-reserving = { version = "0.7.0", path = "crates/prospicio-reserving" }
-# PredictiveDistribution to and from Arrow IPC (prospicio-prob's `arrow`
+# PredictiveDistribution and EventSet to and from Arrow IPC (the `arrow`
 # feature).
 arrow-array = { version = "60.1.0", default-features = false }
+arrow-buffer = { version = "60.1.0", default-features = false }
 arrow-ipc = { version = "60.1.0", default-features = false }
 arrow-schema = { version = "60.1.0", default-features = false }
 # Reading triangles from files (prospicio-reserving's `io` feature,

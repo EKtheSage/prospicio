@@ -86,7 +86,8 @@ what it is aiming for by v1.0.
     Third raw moments on `Severity` and `Counting`; `aggregate`'s named
     fixed, Bernoulli and geometric counts.
   - `PredictiveDistribution`: join, reorder, blend, select (one part of a
-    result, such as a tower's cession, before joining it), Arrow IPC; provenance
+    result, such as a tower's cession, before joining it), Arrow IPC and
+    JSON in Rust, Python and R (#1389). Provenance
     records the stream scheme and, apart from it, the sampler versions
     (`docs/design/rng.md`).
   - Risk measures and distortions, copulas (Gaussian, t, Archimedean,
@@ -137,7 +138,9 @@ what it is aiming for by v1.0.
   - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
     audited afterwards as its `sharpen` does),
     Monte Carlo event sets (with sums insured and times), the collective
-    model.
+    model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
+    and R with occurrence ids, labels, aggregate amounts and provenance
+    (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
   - Inuring towers, applied to events, to aggregates, or exactly on the
@@ -150,6 +153,9 @@ what it is aiming for by v1.0.
     to extinction or for a number of years. Franchise deductibles,
     nth-event and top-and-drop covers (#591). (Also done: towers saved
     as JSON, seasonal event times, loss corridors.)
+  - The investor after outwards cover (`Tower::investor_columns`, #1384).
+    Each simulation has its own premium after deposits and reinstatements,
+    retained loss and commission credits.
   - The occurrence exceedance (OEP) curve and occurrence PMLs for any
     count, exact and simulated; compound moments to third order and the
     moment approximations (normal, gamma, lognormal, shifted gamma and
@@ -203,6 +209,9 @@ what it is aiming for by v1.0.
 
 - **Now:**
   - Layer rating, ILFs and Pareto extrapolation, tower matching.
+  - A deal's collateral and monthly investor flows at each simulation's
+    own premium and rates (`CashflowTerms::run_deal`, #1384, Rust,
+    Python and R).
   - Exposure curves (MBBEFD, tabulated, from a severity, with the Swiss
     Re `c` calibrated to a mean rate or a layer's share) and risk
     profiles with spread sums insured.
@@ -812,7 +821,9 @@ what it is aiming for by v1.0.
 ### `prospicio-python`, `prospicio-r`, `python/`, `R/` (each lane its own module)
 
 - **Now:** every crate's API in both languages; docs generated from the
-  doc comments (great-docs, pkgdown).
+  doc comments (great-docs, pkgdown). Both bindings read and write Arrow
+  IPC files and JSON documents for event sets and predictive distributions
+  (#1389).
 - **Next:**
   1. (Done, #576: the JavaScript package over the WASM scope, its own
      section below.)
@@ -882,7 +893,9 @@ what it is aiming for by v1.0.
   `PRO.CAP.TOWER.SIM`) and counterparty reinsurer `Panel` default
   (`PRO.CAP.PANEL.APPLY`, `PRO.CAP.PANEL.REINSURERS`) via spilled
   year-by-year tables and summary exhibits with explicit `seed` handling
-  (decision 69, #1223).
+  (decision 69, #1223). `PRO.CAP.TOWER.INVESTOR` gives the investor's
+  amounts, rates and monthly flows from a tower's year table
+  (decision 71, #1384).
 - **Next:**
   1. Parity with the Python and R packages where a function has a sheet
      form (`xll.md`, parity plan): all nine groups done (the eighth,

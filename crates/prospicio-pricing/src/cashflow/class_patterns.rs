@@ -1,13 +1,163 @@
-//! The paid pattern of each simulation when each class of business pays
+//! [`MonthlyPatterns::from_classes`] weights written and earned shares by
+//! premium (#1394). The paid pattern of each simulation when each class pays
 //! its losses by its own pattern (#1344): [`PatternDraws::from_classes`].
 //! See `docs/design/time-value.md`, decision 39.
 
 use prospicio_core::{Error, Result};
 use prospicio_prob::PredictiveDistribution;
 
-use super::PatternDraws;
+use super::{MonthlyPatterns, PatternDraws};
+
+// The average of the class patterns weighted by `weights`, which
+// are finite, not negative and not all zero. Their ratios are what
+// counts, and a total of weights near the largest number would
+// overflow, or a product with the smallest underflow, so they are
+// first divided by the power of two at or below the largest (its
+// exponent bits; the weight itself when it is too small to have
+// one). Dividing by a power of two is exact, so the average has the
+// bits of the plain formula wherever that neither overflows nor
+// underflows. The total is taken in the order of the sum above
+// it, so that patterns ending at 1 give one ending at exactly 1.
+//
+// An average lies between what it averages, but the rounded one
+// can land a unit in the last place outside (`w × p / w` is not
+// always `p`), and two blends would then end further apart than
+// their classes do. So each month is held between the smallest and
+// the largest of the patterns with a weight, which keeps the blend
+// non-decreasing (both bounds are) and its end among the classes'.
+//
+// Nothing bounds a class pattern but being finite, so a product
+// with a weight, or their sum, can pass the largest number. The
+// average is then infinite or not a number, and the bounds would
+// turn an infinite one into the largest class pattern, which is
+// not the average: such a month has no blend (`None`).
+fn weighted_pattern(class_patterns: &[Vec<f64>], weights: &[f64]) -> Option<Vec<f64>> {
+    let months = class_patterns[0].len();
+    let largest = weights.iter().copied().fold(0.0, f64::max);
+    let power = f64::from_bits(largest.to_bits() & (0x7FF << 52));
+    let unit = if power > 0.0 { power } else { largest };
+    let shares: Vec<f64> = weights.iter().map(|w| w / unit).collect();
+    let total: f64 = shares.iter().sum();
+    (0..months)
+        .map(|t| {
+            let weighted = shares.iter().zip(class_patterns);
+            let average = weighted.clone().map(|(s, p)| s * p[t]).sum::<f64>() / total;
+            let (low, high) = weighted
+                .filter(|(s, _)| **s > 0.0)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), (_, p)| {
+                    (low.min(p[t]), high.max(p[t]))
+                });
+            average.is_finite().then(|| average.clamp(low, high))
+        })
+        .collect()
+}
+
+fn cumulative(values: &[f64]) -> Vec<f64> {
+    let mut total = 0.0;
+    values
+        .iter()
+        .map(|x| {
+            total += x;
+            total
+        })
+        .collect()
+}
+
+impl MonthlyPatterns {
+    /// Weight written and earned shares by class premium. Labels match
+    /// independently of the input order. Premiums must be finite and
+    /// non-negative, with at least one positive class. Every class must
+    /// have both schedules, each as long as the cumulative `paid` pattern.
+    ///
+    /// With `incremental`, sum monthly written and earned shares before
+    /// weighting. Otherwise both are cumulative. As in [`Self::new`],
+    /// a schedule may end before full earning. The deal's `paid` pattern
+    /// is unchanged. For simulated loss weights, use [`PatternDraws::from_classes`].
+    pub fn from_classes(
+        premiums: &[(&str, f64)],
+        written: &[(&str, &[f64])],
+        earned: &[(&str, &[f64])],
+        paid: Vec<f64>,
+        incremental: bool,
+    ) -> Result<Self> {
+        for (i, &(label, amount)) in premiums.iter().enumerate() {
+            if label.is_empty() || premiums[..i].iter().any(|(n, _)| *n == label) {
+                return Err(Error::Data(format!(
+                    "empty or duplicate premium class {label:?}"
+                )));
+            }
+            if !amount.is_finite() || amount < 0.0 {
+                return Err(Error::Data(format!(
+                    "premium of class {label:?} must be finite and non-negative"
+                )));
+            }
+        }
+        if !premiums.iter().any(|(_, p)| *p > 0.0) {
+            return Err(Error::Data(
+                "at least one class premium must be positive".into(),
+            ));
+        }
+        let weights: Vec<_> = premiums.iter().map(|&(_, p)| p).collect();
+        let blend = |kind: &str, patterns: &[(&str, &[f64])]| -> Result<Vec<f64>> {
+            if patterns.len() != premiums.len() {
+                return Err(Error::Data(format!(
+                    "{} {kind} patterns for {} premium classes",
+                    patterns.len(),
+                    premiums.len()
+                )));
+            }
+            let mut ordered = Vec::with_capacity(premiums.len());
+            for &(label, _) in premiums {
+                let &(_, row) = patterns
+                    .iter()
+                    .find(|(n, _)| *n == label)
+                    .ok_or_else(|| Error::Data(format!("no {kind} pattern for class {label:?}")))?;
+                if row.len() != paid.len() || row.is_empty() {
+                    return Err(Error::Data(format!(
+                        "{} {kind} months for class {label:?}, expected {} months and at least one",
+                        row.len(),
+                        paid.len()
+                    )));
+                }
+                let row = if incremental {
+                    cumulative(row)
+                } else {
+                    row.to_vec()
+                };
+                if row.iter().any(|x| !x.is_finite()) {
+                    return Err(Error::Data(format!(
+                        "the {kind} pattern for class {label:?} must be finite"
+                    )));
+                }
+                ordered.push(row);
+            }
+            weighted_pattern(&ordered, &weights)
+                .ok_or_else(|| Error::Data(format!("the blended {kind} pattern is not finite")))
+        };
+        Self::new(blend("written", written)?, blend("earned", earned)?, paid)
+    }
+}
 
 impl PatternDraws {
+    /// Like [`Self::from_classes`], with incremental monthly shares per
+    /// class. The returned patterns are cumulative.
+    pub fn from_classes_incremental(
+        losses: &PredictiveDistribution,
+        dim: &str,
+        patterns: &[(&str, &[f64])],
+        fallback_weights: &[f64],
+    ) -> Result<Self> {
+        let rows: Vec<_> = patterns
+            .iter()
+            .map(|(name, row)| (*name, cumulative(row)))
+            .collect();
+        let classes: Vec<_> = rows
+            .iter()
+            .map(|(name, row)| (*name, row.as_slice()))
+            .collect();
+        Self::from_classes(losses, dim, &classes, fallback_weights)
+    }
+
     /// The paid pattern of each simulation when each class's losses are
     /// paid by that class's pattern: the average of the class patterns
     /// weighted by each class's share of the simulation's loss.
@@ -176,48 +326,7 @@ impl PatternDraws {
             )));
         }
 
-        // The average of the class patterns weighted by `weights`, which
-        // are finite, not negative and not all zero. Their ratios are what
-        // counts, and a total of weights near the largest number would
-        // overflow, or a product with the smallest underflow, so they are
-        // first divided by the power of two at or below the largest (its
-        // exponent bits; the weight itself when it is too small to have
-        // one). Dividing by a power of two is exact, so the average has the
-        // bits of the plain formula wherever that neither overflows nor
-        // underflows. The total is taken in the order of the sum above
-        // it, so that patterns ending at 1 give one ending at exactly 1.
-        //
-        // An average lies between what it averages, but the rounded one
-        // can land a unit in the last place outside (`w × p / w` is not
-        // always `p`), and two blends would then end further apart than
-        // their classes do. So each month is held between the smallest and
-        // the largest of the patterns with a weight, which keeps the blend
-        // non-decreasing (both bounds are) and its end among the classes'.
-        //
-        // Nothing bounds a class pattern but being finite, so a product
-        // with a weight, or their sum, can pass the largest number. The
-        // average is then infinite or not a number, and the bounds would
-        // turn an infinite one into the largest class pattern, which is
-        // not the average: such a month has no blend (`None`).
-        let blend = |weights: &[f64]| -> Option<Vec<f64>> {
-            let largest = weights.iter().copied().fold(0.0, f64::max);
-            let power = f64::from_bits(largest.to_bits() & (0x7FF << 52));
-            let unit = if power > 0.0 { power } else { largest };
-            let shares: Vec<f64> = weights.iter().map(|w| w / unit).collect();
-            let total: f64 = shares.iter().sum();
-            (0..months)
-                .map(|t| {
-                    let weighted = shares.iter().zip(class_patterns);
-                    let average = weighted.clone().map(|(s, p)| s * p[t]).sum::<f64>() / total;
-                    let (low, high) = weighted
-                        .filter(|(s, _)| **s > 0.0)
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), (_, p)| {
-                            (low.min(p[t]), high.max(p[t]))
-                        });
-                    average.is_finite().then(|| average.clamp(low, high))
-                })
-                .collect()
-        };
+        let blend = |weights: &[f64]| weighted_pattern(class_patterns, weights);
         // Refused only in a simulation that needs it.
         let fallback = blend(fallback_weights);
         // The number of columns of each class, for the rounding of its sum.

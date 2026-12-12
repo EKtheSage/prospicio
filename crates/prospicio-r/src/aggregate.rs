@@ -431,6 +431,17 @@ pub(crate) struct EventSet {
 
 #[extendr]
 impl EventSet {
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    fn write_ipc(&self, path: &str) -> Result<()> {
+        let file = std::fs::File::create(path).map_err(|e| Error::Other(e.to_string()))?;
+        self.inner
+            .write_ipc(std::io::BufWriter::new(file))
+            .map_err(|e| Error::Other(e.to_string()))
+    }
+
     fn simulate(frequency: Robj, severity: Robj, n_sims: f64, seed: f64) -> Result<Self> {
         let n = AnyCount::from_robj(&frequency)?;
         let sev = severity_from_robj(&severity)?;

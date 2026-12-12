@@ -21,3 +21,11 @@ prospicio-math.workspace = true
 prospicio-prob.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
+# EventSet files, off the default path (including WASM).
+arrow-array = { workspace = true, optional = true }
+arrow-buffer = { workspace = true, optional = true }
+arrow-ipc = { workspace = true, optional = true }
+arrow-schema = { workspace = true, optional = true }
+
+[features]
+arrow = ["prospicio-prob/arrow", "dep:arrow-array", "dep:arrow-buffer", "dep:arrow-ipc", "dep:arrow-schema"]
