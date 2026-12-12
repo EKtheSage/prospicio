@@ -279,8 +279,9 @@ on a step (PR 3).
 
 10. **Investor amounts over simulated years** (#1384). A tower of
     outwards covers has the signs of the ledger's buy groups.
-    `Tower::investor_columns` reads the tower result directly so the cash
-    flows and book keep the original simulation order. `deal_ratios`,
+    `DealRun::from_outwards` uses `Tower::investor_columns` and keeps the
+    tower's provenance. Cash flows and the book keep the original
+    simulation order. `deal_ratios`,
     `deal_columns` and `DealRun::from_tower` describe a written cover.
     A quota share added after the last stage would take the retained
     loss but would still use its own stated premium.

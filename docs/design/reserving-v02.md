@@ -5543,24 +5543,22 @@ R's `MCLpaid` and `MCLincurred` (`validation/data/mcl.csv`).
     out under Mack, item 5). Quarg and Mack's printed tables could not be
     compared: the paper is not in `knowledge/references/`. R's `MCLpaid`
     and `MCLincurred` are its data, and R's output stands in for it.
-11. **No prediction error** (open decision). Neither library gives the
-    Munich chain ladder a standard error; Liu and Verrall (2010) bootstrap
-    it. `MunichFit` carries each column's Mack standard errors (`paid`,
-    `incurred`), which are the separate chain ladders', not the Munich
-    projection's. A bootstrap is a later PR if wanted. Settled by decision
-    39 (#1275): `MunichBootstrap`, Liu and Verrall's bootstrap, gives the
-    Munich projection a predictive distribution; `MunichFit` and its Mack
-    fits are unchanged.
+11. **Munich prediction error** (settled by decision 39, #1275).
+    `MunichFit` carries the separate paid and incurred Mack standard
+    errors. For a predictive distribution of the Munich projection, use
+    `MunichBootstrap`, which implements Liu and Verrall's bootstrap.
 12. **Bindings.** Python: `MunichChainLadder(sigma_interpolation_paid=
     "log-linear", sigma_interpolation_incurred="log-linear",
-    tail_paid=None, tail_incurred=None).fit(tri, "paid", "incurred")`
+    tail_paid=None, tail_incurred=None, *, terminal_sigmas=None).fit(tri,
+    "paid", "incurred")`
     returning `MunichFit` (per-origin lists, the per-age lists and lambdas
     of a single segment, `mack_paid` and `mack_incurred` as `MackFit`,
     `to_frame()`, `development_frame()`, `totals_frame()`,
     `segment(**keys)`). R: `munich_chain_ladder(triangle, paid = "paid",
     incurred = "incurred", sigma_interpolation_paid = "log-linear",
     sigma_interpolation_incurred = "log-linear", tail_paid = 1,
-    tail_incurred = 1)` returning a `munich_fit` with the same properties,
+    tail_incurred = 1, terminal_sigmas = NULL)` returning a `munich_fit`
+    with the same properties,
     `as.data.frame()`, `print`, `totals_frame()`, `development_frame()`
     and `segment()`.
 
@@ -6933,6 +6931,42 @@ incurred residuals of one draw come from the same cell.
      bound of about 2089.49 whatever the last sigma. Table 9 gives 1963
      for the chain ladder incurred control. This comparison neither
      bounds a finite sample SD nor assumes the paper used this control.
+   - **Dependence of process draws** (#1275, origin 2010).
+     `uv run validation/scripts/reserving_munich_lloyds_dependence.py`
+     keeps the refits, conditional means and marginal process variances
+     of the Munich example. It allows any correlation between the two
+     innovations at each age, even one that depends on the whole history.
+     A change to the dependence of the residuals sampled for the refit is
+     outside this comparison.
+
+     For a refit write `X' = A X + e` as above. Given all previous pairs
+     and the refit, `e` has mean zero and marginal variances `s² |X|`.
+     With `m = E X` and marginal SD upper bounds `u`, set
+     `L = |m|` and `H = sqrt(m² + u²)`. These bound `E|X|`. Starting
+     at the observed pair with `u = 0`, propagate `m' = A m` and
+     `u' = sqrt((|A| u)² + s² H)` by the triangle inequality and
+     orthogonality of the next innovation to the past. Here `|A|`
+     takes absolute values entry by entry.
+
+     For either ultimate, pull its row back through the matrices after
+     the step to get weights `w` on that step's two innovations. The two
+     contributions have root mean squares between `|w| s sqrt(L)` and
+     `|w| s sqrt(H)`. The distance between these two intervals, zero
+     if they overlap, bounds the SD of the sum from below by the reverse
+     triangle inequality. Distinct steps are orthogonal. Add the squared
+     distances over steps, average over refits and add the variance of
+     the conditional mean. No assumption about other origins enters.
+
+     In 40 batches of 10,000 refits, the estimated lower bound for the
+     incurred SD was 1861.10 at the defaults, 1858.88 fixing both final
+     sigmas at 0.1, 1861.57 fixing both final ratio dispersions at their
+     fitted values and 1860.12 fixing both pairs. Monte Carlo SEs were
+     0.96. Table 9 reports 1818. Process dependence alone therefore
+     appears insufficient to explain the incurred difference under these
+     conventions. The corresponding paid bounds (1764.39, 1781.43,
+     1761.98 and 1768.32) do not show that separation from 1762 for
+     every setting. These are estimates for population SDs. The paper
+     gives neither the Lloyd's simulation count nor every refit choice.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
@@ -6940,7 +6974,7 @@ incurred residuals of one draw come from the same cell.
     residuals, and a one-year view.
 11. **Bindings.** Python: `MunichBootstrap(n_sims=10_000, seed=0,
     process="normal", sigma_interpolation_paid="log-linear",
-    sigma_interpolation_incurred="log-linear", cell_levels=None,
+    sigma_interpolation_incurred="log-linear", cell_levels=None, *,
     terminal_sigmas=None).fit(tri, "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
     (`MunichFit`), `origins`, `development`, `reserves_paid`,
     `reserves_incurred`, `correlation`, the residual grids,
@@ -6949,7 +6983,8 @@ incurred residuals of one draw come from the same cell.
     `munich_bootstrap(triangle, paid = "paid", incurred = "incurred",
     n_sims = 10000, seed = 0, process = "normal", sigma_interpolation_paid
     = "log-linear", sigma_interpolation_incurred = "log-linear",
-    cell_levels = c(0.05, 0.5, 0.95))` returning a `munich_bootstrap_fit`
+    cell_levels = c(0.05, 0.5, 0.95), terminal_sigmas = NULL)` returning
+    a `munich_bootstrap_fit`
     with the same properties (residuals as origin x development matrices,
     `resampled` a function of the picks), `as.data.frame()`, `print`,
     `totals_frame()` and `completed(fit, triangle, column = NULL, levels =

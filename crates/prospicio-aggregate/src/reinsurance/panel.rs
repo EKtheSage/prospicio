@@ -21,6 +21,9 @@ use super::*;
 /// Year `i` draws from stream `DEFAULT_STREAM + i`, apart from the events'
 /// streams (the year's own index, and `TIME_STREAM = 1 << 63` plus it).
 const DEFAULT_STREAM: u64 = 3 << 62;
+/// All panel views start row j at DEFAULT_STREAM + j. A loss simulation
+/// using the same key starts at j, in a disjoint block.
+const DEFAULT_SCHEME: &str = "chacha20/reinsurer-default/v1";
 
 /// The largest `f64` below 1, the cap on a year's rank `U`.
 pub(super) const BELOW_ONE: f64 = 1.0 - f64::EPSILON / 2.0;
@@ -652,8 +655,10 @@ fn check_amount(
 /// threads. Over a term ([`Panel::apply_term`]) the stream is the path's,
 /// `DEFAULT_STREAM + j` for path `j`, and its years draw in order, each as
 /// a one-year result's year does, a reinsurer already in default drawing
-/// too. The result keeps the tower result's provenance (so `join` sees
-/// that it shares the events' streams) and adds the parameters
+/// too. The result keeps the tower's streams and adds the default
+/// stream as a source. An independent join therefore detects reuse
+/// between panels even when all their event streams differ. Equal
+/// keys on the loss and default blocks do not overlap. It also records
 /// `default_seed`, `default_streams` and `default_driver` (and
 /// `default_term_years` over a term, and `default_factor` under a t or
 /// Clayton factor).
@@ -1766,10 +1771,22 @@ impl<'a> Overlay<'a> {
     /// The tower result's provenance with the panel's seed, stream block,
     /// driver and reinsurers.
     fn provenance(&self) -> Provenance {
-        let mut p = self
-            .tower
-            .provenance()
+        let tower = self.tower.provenance();
+        let mut inputs = tower.source_records();
+        // Keep a single loss stream on the parent as before. If the tower
+        // has no recorded stream, keep that gap explicit so adding the
+        // default draw cannot make imported losses appear reproducible.
+        if tower.seed.is_none() && inputs.is_empty() {
+            inputs.push(tower.clone());
+        }
+        inputs.push(
+            Provenance::new("reinsurer_default")
+                .version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
+                .seed(self.seed, DEFAULT_SCHEME),
+        );
+        let mut p = tower
             .clone()
+            .sources(inputs)
             .param("default_seed", self.seed)
             .param(
                 "default_streams",

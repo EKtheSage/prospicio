@@ -81,6 +81,7 @@ pub struct DealRun {
     inception: usize,
     patterns: Option<MonthlyPatterns>,
     flows: Option<Flows>,
+    tower_provenance: Option<Provenance>,
 }
 
 fn finite(values: &[f64], name: &'static str) -> Result<()> {
@@ -123,6 +124,7 @@ impl DealRun {
             inception: 0,
             patterns: None,
             flows: None,
+            tower_provenance: None,
         })
     }
 
@@ -173,10 +175,34 @@ impl DealRun {
         if !reinstatement_premium {
             columns.reinstatement_premium.fill(0.0);
         }
-        Self::from_columns(name, columns)
+        Self::from_result(name, columns, result)
+    }
+
+    /// The investor's premium, retained loss and commission credits after
+    /// buying the entire outwards tower. As in [`Self::from_tower`], the deal
+    /// keeps the result's simulation streams through saving and aggregation.
+    pub fn from_outwards(
+        name: &str,
+        tower: &Tower,
+        result: &PredictiveDistribution,
+        gross_premium: f64,
+    ) -> Result<Self> {
+        Self::from_result(name, tower.investor_columns(result, gross_premium)?, result)
+    }
+
+    fn from_result(
+        name: &str,
+        columns: DealColumns,
+        result: &PredictiveDistribution,
+    ) -> Result<Self> {
+        let mut run = Self::from_columns(name, columns)?;
+        run.tower_provenance = Some(result.provenance().clone());
+        Ok(run)
     }
 
     /// A run from [`Tower::deal_columns`] or [`Tower::investor_columns`].
+    /// Raw columns carry no stream metadata. Use [`Self::from_tower`] or
+    /// [`Self::from_outwards`] to retain the source of the simulated amounts.
     /// The premium adds the columns' reinstatement premium, zero when
     /// the investor's outwards costs have already come off.
     pub fn from_columns(name: &str, columns: DealColumns) -> Result<Self> {
@@ -562,6 +588,25 @@ pub struct DealBook {
 }
 
 impl DealBook {
+    fn table_provenance(&self, table: &str) -> Provenance {
+        let p = Provenance::new("prospicio_pricing::book").param("table", table);
+        if self.deals.iter().all(|d| d.tower_provenance.is_none()) {
+            return p;
+        }
+        // A manual deal in a mixed book has no known stream. Keep that
+        // gap explicit so the book cannot claim that every draw replays.
+        p.sources(
+            self.deals
+                .iter()
+                .map(|d| {
+                    d.tower_provenance
+                        .clone()
+                        .unwrap_or_else(|| Provenance::new("deal_columns").param("deal", &d.name))
+                })
+                .collect(),
+        )
+    }
+
     /// A book of deals on one shared simulation.
     ///
     /// Fails if there are no deals, two share a name, they have different
@@ -750,7 +795,12 @@ impl DealBook {
                 self.total(item)?,
             ));
         }
-        pd(vec!["item", "deal"], columns, self.n_sims(), "amounts")
+        pd(
+            vec!["item", "deal"],
+            columns,
+            self.n_sims(),
+            self.table_provenance("amounts"),
+        )
     }
 
     /// The mean of every item by deal and in total, with its ratio to the
@@ -1286,7 +1336,12 @@ impl DealBook {
                 }
             }
         }
-        pd(vec!["item", "deal", "year"], columns, n, "calendar")
+        pd(
+            vec!["item", "deal", "year"],
+            columns,
+            n,
+            self.table_provenance("calendar"),
+        )
     }
 }
 
@@ -1329,7 +1384,7 @@ fn pd(
     dims: Vec<&str>,
     columns: Vec<(ComponentKey, Vec<f64>)>,
     n: usize,
-    what: &str,
+    provenance: Provenance,
 ) -> Result<PredictiveDistribution> {
     let mut draws = Vec::with_capacity(columns.len() * n);
     for j in 0..n {
@@ -1339,7 +1394,7 @@ fn pd(
         dims.into_iter().map(String::from).collect(),
         columns.into_iter().map(|(k, _)| k).collect(),
         draws,
-        Provenance::new("prospicio_pricing::book").param("table", what),
+        provenance,
     )
 }
 

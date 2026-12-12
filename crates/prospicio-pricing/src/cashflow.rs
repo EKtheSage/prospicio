@@ -1031,7 +1031,7 @@ impl CashflowTerms {
     ///     .paid_reinstatements(2.0, vec![1.0]).unwrap();
     /// let tower = Tower::new(vec![layer]).unwrap();
     /// let years = tower.apply_annual(&[0.0, 15.0]).unwrap();
-    /// let run = DealRun::from_columns("fund", tower.investor_columns(&years, 20.0).unwrap()).unwrap();
+    /// let run = DealRun::from_outwards("fund", &tower, &years, 20.0).unwrap();
     /// let patterns = MonthlyPatterns::new(vec![1.0], vec![1.0], vec![1.0]).unwrap();
     /// let terms = CashflowTerms::new(20.0, 1, patterns, Requirement::new(vec![])).unwrap();
     /// // Net premiums 18 and 17, retained losses 0 and 10.

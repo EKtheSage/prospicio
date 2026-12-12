@@ -4,7 +4,8 @@ Status: **Done** (#980; decisions (a) to (l) accepted by the user on
 2026-11-24 as recommended; PRs 2 to 6 built, #980 done; default over a long
 payout added in v0.5, `[reinsurer-default-payout]`, set-off,
 `[reinsurer-default-setoff]`, and tail dependence,
-`[reinsurer-default-tail]`) · v0.4 ·
+`[reinsurer-default-tail]`. Decision (i) records shared default draws
+under #1395.) · v0.4 ·
 Depends on: `aggregate.md` (`Tower`, `EventSet`, the tower's simulated years
 in parallel, #970), `predictive-distribution.md`, `rng.md` · Lane: Aggregate
 
@@ -734,10 +735,17 @@ uniform per reinsurer in panel order, drawn whether or not the reinsurer
 has an exposure that year. Reinsurer `r` defaults when its uniform is below
 `p_r(Z_i)`. The stream block keeps the draws apart from the events' own
 streams (`i` for the year, `TIME_STREAM = 1 << 63` plus `i` for event
-times) even when the caller passes the events' seed. The result keeps the
-tower result's provenance (`draws_from`), so `join` still sees that it
-shares the events' streams, and records the panel's seed and stream block
-as parameters (`default_seed`, `default_streams`). It adds no sampler id:
+times) even when the caller passes the events' seed. The result keeps
+the tower's stream records and the parameters `default_seed` and
+`default_streams`. It appends a `reinsurer_default` source with scheme
+`chacha20/reinsurer-default/v1` (#1395). Annual, term and payout views
+all start row `i` at the same stream. An independent join checks the
+panel as well as the losses and can detect shared defaults even with
+different loss streams. A key used only for losses on one side and only
+for defaults on the other remains valid. A single loss stream keeps its
+original position on the parent. Manual annual losses with no stream
+remain unknown, so the extra draw cannot imply a replay of those losses.
+The order of draws is unchanged. It adds no sampler id:
 `SAMPLERS` lists a model's draw order only once it changes (`rng.md`), and
 the order above is documented here and in the module's doc. Each row
 depends only on its index and the ranks, which are computed once before the

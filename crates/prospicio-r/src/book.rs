@@ -86,11 +86,8 @@ impl BookDeal {
             .map_err(|_| Error::Other("tower must be a reinsurance_tower".into()))?;
         let pd = <&PredictiveDistribution>::try_from(&result)
             .map_err(|_| Error::Other("result must be a predictive_distribution".into()))?;
-        let columns = tower
-            .inner
-            .investor_columns(&pd.inner, gross_premium)
-            .map_err(to_r)?;
-        let run = DealRun::from_columns(name, columns).map_err(to_r)?;
+        let run =
+            DealRun::from_outwards(name, &tower.inner, &pd.inner, gross_premium).map_err(to_r)?;
         Ok(BookDeal {
             inner: run.inception(month(inception, "inception")?),
         })
