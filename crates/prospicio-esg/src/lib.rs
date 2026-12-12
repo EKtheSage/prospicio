@@ -43,3 +43,6 @@ pub use inflation::{Inflation, Superimposed};
 pub use scenarios::{Curve, Esg, Index, Scenarios, Step};
 pub use short_rate::{Cir, HullWhite, InitialCurve, ShortRate, Vasicek};
 pub use svensson::Svensson;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

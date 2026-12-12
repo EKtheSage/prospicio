@@ -365,16 +365,27 @@ pub(crate) fn diagonal_backtest(
             )));
         }
     }
-    let (inner, diagonals) = py
-        .detach(|| {
-            let cells = TriangleFrame::new(tri, column, premium.as_deref())?;
-            let refs: Vec<&dyn TriangleModel> =
-                named.iter().map(|m| m as &dyn TriangleModel).collect();
-            let bt = run_backtest(&cells, &refs, n_diagonals, n_sims, seed, interval)?;
-            let diagonals = diagonal_labels(&cells, &bt);
-            Ok((bt, diagonals))
-        })
-        .map_err(err)?;
+    let (inner, diagonals) = py.detach(|| {
+        crate::progress::check(
+            |obs| {
+                let cells = TriangleFrame::new(tri, column, premium.as_deref())?;
+                let refs: Vec<&dyn TriangleModel> =
+                    named.iter().map(|m| m as &dyn TriangleModel).collect();
+                let bt = run_backtest(
+                    &cells,
+                    &refs,
+                    n_diagonals,
+                    n_sims,
+                    seed,
+                    interval,
+                    Some(obs),
+                )?;
+                let diagonals = diagonal_labels(&cells, &bt);
+                Ok((bt, diagonals))
+            },
+            err,
+        )
+    })?;
     Ok(PyBacktest { inner, diagonals })
 }
 

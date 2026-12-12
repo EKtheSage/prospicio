@@ -33,6 +33,7 @@ mod multivariate;
 mod nn;
 mod normal;
 mod odp_glm;
+mod progress;
 /// Without the `nn` feature the module registers nothing, and the R
 /// functions that call it fail when called.
 #[cfg(not(feature = "nn"))]

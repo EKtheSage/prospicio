@@ -603,12 +603,15 @@ impl PyCashflowTerms {
             }
         };
         let terms = &self.inner;
-        let inner = py
-            .detach(|| match &draws {
-                None => terms.run(&u, &c),
-                Some(d) => terms.run_with_patterns(&u, &c, d),
-            })
-            .map_err(to_py)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| match &draws {
+                    None => terms.run_observed(&u, &c, Some(obs)),
+                    Some(d) => terms.run_with_patterns_observed(&u, &c, d, Some(obs)),
+                },
+                to_py,
+            )
+        })?;
         Ok(PyCashflows { inner })
     }
 
@@ -647,9 +650,15 @@ impl PyCashflowTerms {
         }
         let c = commission.unwrap_or_else(|| vec![0.0; u.len()]);
         let rows = requirement.concat();
-        let inner = py
-            .detach(|| self.inner.run_with_requirement(&u, &c, &rows))
-            .map_err(to_py)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| {
+                    self.inner
+                        .run_with_requirement_observed(&u, &c, &rows, Some(obs))
+                },
+                to_py,
+            )
+        })?;
         Ok(PyCashflows { inner })
     }
 

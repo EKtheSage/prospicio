@@ -6,6 +6,7 @@ resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
 generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00-07:00 }
+verified: { by: process:ci, at: 2026-12-12T10:57:00Z }
 sources:
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf
@@ -34,6 +35,12 @@ sources:
   - id: rho
     resource: ../validation/scripts/reserving_munich_lloyds_terminal_rho.py
     title: The paired study of the Lloyd's prediction errors with the terminal step's rho* refit-filled or held at the fit's, with its checks against R, the data and the committed resampled rows
+  - id: bounds
+    resource: ../../validation/scripts/reserving_munich_lloyds_bounds.py
+    title: Conditional covariance bounds on Lloyd's data under four terminal conventions
+  - id: bounds-test
+    resource: ../../validation/tests/reserving_munich_lloyds_bounds.rs
+    title: Public bootstrap cell summaries and both total reserves against the bounds
   - id: enum
     resource: ../validation/scripts/reserving_munich_bootstrap_enumeration.py
     title: The exact enumeration of the bootstrap's normal-process moments on two small triangles, reference/reserving_munich_bootstrap_enumeration.csv
@@ -105,6 +112,33 @@ the youngest origin by -1.44 paid and +0.17 incurred. The total gaps to
 Table 9 stay at 278 to 279 paid and 287 to 289 incurred. That
 convention does not explain the gap within this replication. The
 authors' bootstrap conventions remain unknown.
+
+**The two changes together and the process contribution.** With the
+final sigmas at 0.1 and the 108-month ratio dispersions held at the fit,
+the estimated SDs of origin 2002 are 9.75 and 9.84. Both round to 10 as
+in Table 9. The estimated lower and upper bounds for the total paid SD are
+2192.75 and 2193.86. For incurred they are 2282.12 and 2283.36. These
+remain far from the printed totals even though the oldest open origin
+now agrees.
+
+For a fixed refit each conditional mean is a linear transformation of the
+paid and incurred pair. Propagating its covariance and bounding the
+expected absolute cumulative amounts gives the intervals above without
+drawing Normal process errors. The intervals concern integration over
+process noise. Refitting still contributes sampling error. Over 40 paired
+batches of 10,000 refits the lower endpoints have Monte Carlo SEs of 0.79
+and 0.91. At the defaults the total intervals are 2190.47 to 2191.58 and
+2281.20 to 2282.45, with lower endpoint SEs of 0.80 and 0.84.
+
+The first incurred innovation for origin 2010 alone contributes variance
+equivalent to SDs of 1758.82 paid and 1829.39 incurred at the defaults.
+It propagates into both columns through the later cross terms. This
+localises much of the uncertainty but cannot identify how the authors
+simulated that innovation. The [calculation](../../validation/scripts/reserving_munich_lloyds_bounds.py)
+checks its conditional means against the original ratio recursion. The
+[CI test](../../validation/tests/reserving_munich_lloyds_bounds.rs)
+compares all 90 projected means and variances and the two reserve totals
+against the default arm, allowing for uncertainty on both sides (#1275).
 
 **Exact answers on small triangles.** Five links give 5^5 = 3125
 equiprobable resamples, few enough to enumerate: with one future cell the
