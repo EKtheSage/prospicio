@@ -5,6 +5,7 @@ description: Cutting both losses and premium at the training date keeps later re
 tags: [reserving, backtest]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T09:01:00Z }
+verified: { by: process:ci, at: 2026-12-12T09:18:00Z }
 sources:
   - id: premium
     resource: ../validation/tests/reserving_point_backtest.rs
