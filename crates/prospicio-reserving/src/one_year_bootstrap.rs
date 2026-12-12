@@ -96,6 +96,7 @@
 //! one-year standard deviation of an origin that takes it is its lifetime
 //! tail risk, an upper bound on its one-year risk.
 
+use prospicio_core::RunObserver;
 use std::sync::Mutex;
 
 use prospicio_core::{Lag, Month, Period, StreamRng};
@@ -938,6 +939,7 @@ impl Sims {
         column: &str,
         method: &OneYearMethod,
         model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
+        observer: Option<&dyn RunObserver>,
         provenance: impl FnOnce(InputHasher) -> Provenance,
     ) -> Result<OneYearFit<B>> {
         self.check(method)?;
@@ -970,6 +972,7 @@ impl Sims {
             segment.origins.iter().map(|&p| vec![p.into()]).collect(),
             &[run],
             None,
+            observer,
             provenance(hasher),
         )?;
         let OneYearSegment {
@@ -989,6 +992,7 @@ impl Sims {
     /// with its own bootstrap model fitted by `model`, into one joint
     /// distribution, the segments depending on each other as `dependence`
     /// says; `provenance` names it, given the hash of the inputs.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn one_year_segments<B: NextYear>(
         &self,
         triangle: &Triangle,
@@ -996,6 +1000,7 @@ impl Sims {
         method: &OneYearMethod,
         dependence: &SegmentDependence,
         model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
+        observer: Option<&dyn RunObserver>,
         provenance: impl FnOnce(InputHasher) -> Provenance,
     ) -> Result<OneYearFits<B>> {
         self.check(method)?;
@@ -1055,6 +1060,7 @@ impl Sims {
             components,
             &runs,
             shared,
+            observer,
             provenance(hasher)
                 .param("segments", prepared.len())
                 .param("dependence", format!("{dependence:?}")),
@@ -1075,15 +1081,18 @@ impl Sims {
         components: Vec<Vec<KeyValue>>,
         runs: &[Run<'_, B>],
         shared: Option<Shared>,
+        observer: Option<&dyn RunObserver>,
         provenance: Provenance,
     ) -> Result<PredictiveDistribution> {
         let failures = Mutex::new(Failures::default());
-        let cdr = PredictiveDistribution::simulate(
+        let cdr = PredictiveDistribution::simulate_observed(
+            true,
             dims,
             components,
             self.n_sims,
             self.seed,
             provenance,
+            observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
                 let mut start = 0;
@@ -1146,12 +1155,24 @@ impl OdpBootstrap {
         column: &str,
         method: &OneYearMethod,
     ) -> Result<OneYearFit> {
+        self.one_year_observed(triangle, column, method, None)
+    }
+
+    /// [`Self::one_year`] with progress in blocks of up to 256 simulations.
+    pub fn one_year_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFit> {
         let (boot, level_free) = self.for_method(method)?;
         boot.sims().one_year(
             triangle,
             column,
             method,
             |s| boot.one_year_model(s, level_free),
+            observer,
             |hasher| boot.one_year_provenance(column, method, hasher),
         )
     }
@@ -1168,6 +1189,17 @@ impl OdpBootstrap {
         column: &str,
         method: &OneYearMethod,
     ) -> Result<OneYearFits> {
+        self.one_year_segments_observed(triangle, column, method, None)
+    }
+
+    /// [`Self::one_year_segments`] with progress in blocks of up to 256 simulations.
+    pub fn one_year_segments_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFits> {
         let (boot, level_free) = self.for_method(method)?;
         boot.sims().one_year_segments(
             triangle,
@@ -1175,6 +1207,7 @@ impl OdpBootstrap {
             method,
             &boot.dependence,
             |s| boot.one_year_model(s, level_free),
+            observer,
             |hasher| boot.one_year_provenance(column, method, hasher),
         )
     }

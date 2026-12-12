@@ -389,19 +389,23 @@ impl Cashflow {
         n_patterns: f64,
         index: &[f64],
     ) -> Result<List> {
-        let out = if let Some(draws) = patterns(paid, n_patterns, index)? {
-            if !requirement.is_empty() {
-                return Err(Error::Other(
-                    "give paid patterns or a months requirement, not both".into(),
-                ));
+        let out = crate::progress::with_progress(|obs| {
+            if let Some(draws) = patterns(paid, n_patterns, index)? {
+                if !requirement.is_empty() {
+                    return Err(Error::Other(
+                        "give paid patterns or a months requirement, not both".into(),
+                    ));
+                }
+                self.inner
+                    .run_with_patterns_observed(u, commission, &draws, obs)
+            } else if requirement.is_empty() {
+                self.inner.run_observed(u, commission, obs)
+            } else {
+                self.inner
+                    .run_with_requirement_observed(u, commission, requirement, obs)
             }
-            self.inner.run_with_patterns(u, commission, &draws)
-        } else if requirement.is_empty() {
-            self.inner.run(u, commission)
-        } else {
-            self.inner.run_with_requirement(u, commission, requirement)
-        }
-        .map_err(to_r)?;
+            .map_err(to_r)
+        })?;
         Ok(list!(
             flows = row_major(out.flows(), out.months()),
             months = out.months() as i32,

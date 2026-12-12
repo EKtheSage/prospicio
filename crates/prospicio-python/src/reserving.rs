@@ -52,7 +52,7 @@ use prospicio_reserving::bayes::{
 };
 use prospicio_reserving::{
     Backtest, BayesOdp, BayesOdpFit, Diagnostics, GlmCandidate, Meyers, MeyersFit, MeyersModel,
-    NamedModel, TriangleFrame, TriangleModel, diagonal_backtest as run_backtest,
+    NamedModel, TriangleFrame, TriangleModel, diagonal_backtest_observed as run_backtest,
 };
 
 use prospicio_glm::Glm;
@@ -128,3 +128,15 @@ pub(crate) use patterns::*;
 pub(crate) use priors::*;
 pub(crate) use tails::*;
 pub(crate) use triangle::*;
+
+/// Crate versions to record alongside a deterministic reserving fit.
+///
+/// Returns
+/// -------
+/// dict of str to str
+///     Versions of the running engine, keyed by Rust crate name. Store
+///     the dictionary at fit time to preserve it across upgrades.
+#[pyfunction]
+pub(crate) fn reserving_versions() -> std::collections::BTreeMap<&'static str, &'static str> {
+    prospicio_reserving::versions().iter().copied().collect()
+}

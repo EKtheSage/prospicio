@@ -68,7 +68,8 @@ pub use layer_statistics::{
 };
 pub use moments::{Approximation, ApproximationKind, CompoundMoments, compound_moments};
 pub use monte_carlo::{
-    EventSet, GroupLabels, PartialYears, TailMixture, simulate_events, simulate_events_weighted,
+    EventSet, GroupLabels, PartialYears, TailMixture, simulate_events, simulate_events_observed,
+    simulate_events_weighted,
 };
 pub use panjer::panjer;
 pub use per_risk::{PerRiskEvents, PerRiskInuring, per_risk_inuring, per_risk_inuring_events};
@@ -95,3 +96,6 @@ pub use sizing::{
 pub use structural::{StructuralPanel, StructuralReinsurer};
 pub use trials::TrialStatistics;
 pub use ylt::YearLossTable;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
