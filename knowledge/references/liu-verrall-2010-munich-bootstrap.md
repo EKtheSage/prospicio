@@ -6,7 +6,7 @@ resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
 generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00-07:00 }
-verified: { by: process:ci, at: 2026-12-12T14:35:00Z }
+verified: { by: process:ci, at: 2026-12-12T18:37:00Z }
 sources:
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf
@@ -23,6 +23,12 @@ sources:
   - id: dependence
     resource: ../validation/scripts/reserving_munich_lloyds_dependence.py
     title: Lower bounds for the 2010 Munich prediction errors with arbitrary within-age process dependence
+  - id: last-factor
+    resource: ../validation/tests/reserving_munich_terminal_draw.rs
+    title: Table 4 chain ladder errors with fixed and resampled final factors
+  - id: last-factor-r
+    resource: ../validation/scripts/reserving_munich_terminal_draw.R
+    title: Independent simulation using the original R ChainLadder data
   - id: controls
     resource: ../validation/tests/reserving_munich_chain_controls.rs
     title: Moments of the two Lloyd's chain ladder controls from the observed pairs
@@ -247,11 +253,21 @@ column misses even without the correction (2328 and 2512 against Table 9's
 standard errors on Quarg and Mack's data, about 987 and 989, match Table 4's
 Mack columns, 991 and 980, but the origins do not (paid origin 2 at 3
 against 15, origins 3 to 5 at 46, 62 and 66 against 53, 68 and 72), so the
-totals do not validate the table by origin. Mack's rule for the last sigma
-together with a parameter error on the single-ratio last factor, which the
-paper may resample, would give about 14, 52, 69 and 71 by a delta-method
-estimate, near R's analytic Mack (14.8, 52.9, 69.6, 71.7); that is a
-hypothesis, not tested. Variants tried in the port (rho kept at the fit's,
+totals do not validate the table by origin.
+
+**The single observed final link in Table 4.** Hold the fitted Mack
+terminal sigma fixed. Resampling the final factor once per simulation
+from the adjusted pool gives paid SDs 14.79, 52.76, 69.49 and 71.57 for
+origins 2 to 5. For incurred origin 2 the SD is 8.67. Both origin 2
+SDs round to the paper's values. Standardising that last draw gives
+exactly Mack's analytic error at origin 2. The raw draw gives total
+population SDs between 998.07 and 998.45 paid and between 997.72 and
+997.89 incurred, including covariance from the shared factor. The
+printed sample SDs are 991 and 980. These are chain ladder controls.
+Neither total identifies how the paper generated its Munich results.
+The public bootstrap still fixes the last factor.[^last-factor][^last-factor-r]
+
+Variants tried in the port (rho kept at the fit's,
 rho over every cell, no bias factor, centred residuals, a Gamma process)
 moved the paid total between 732 and 827 on Quarg and Mack's paid without
 reproducing the table, so no single convention explains the gap.
@@ -286,6 +302,8 @@ mean, 6871, sits at its point estimate.
 
 [^history]: `validation/scripts/reserving_munich_lloyds_history.py` (opt-in) and decision 39 in the reserving design.
 [^dependence]: `validation/scripts/reserving_munich_lloyds_dependence.py` (opt-in) and decision 39 in the reserving design.
+[^last-factor]: `validation/tests/reserving_munich_terminal_draw.rs`, including comparisons to the public bootstrap and analytic Mack fit.
+[^last-factor-r]: `validation/scripts/reserving_munich_terminal_draw.R`, an optional independent simulation.
 [^controls]: `validation/tests/reserving_munich_chain_controls.rs` and decision 39 in the reserving design.
 [^paper]: Liu and Verrall (2010), Section 4.2 and Tables 3 to 9.
 [^qm]: Quarg and Mack (2004), the Munich chain ladder.

@@ -1,4 +1,4 @@
-//! Liu and Verrall Table 9, the two ordinary chain ladder controls.
+//! Liu and Verrall Tables 4 and 9, the ordinary chain ladder controls.
 //!
 //! Passing one column twice makes every observed ratio one. Both Munich
 //! slopes vanish. Here the link refits can be integrated exactly, including
@@ -9,6 +9,15 @@ use prospicio_validation::triangle_columns;
 
 const LAST_SIGMA: f64 = 0.1;
 
+// The public model holds the single-ratio factor fixed. The remaining
+// two settings are counterfactual controls for Table 4 only.
+#[derive(Clone, Copy)]
+pub(super) enum LastFactor {
+    Fixed,
+    Donor,
+    Standardised,
+}
+
 struct Link {
     mean: f64,
     variance: f64,
@@ -17,7 +26,7 @@ struct Link {
 
 // Use the published observations alone. Neither the fitted ages nor the
 // residual pool here comes from the bootstrap being checked.
-fn links(t: &Triangle) -> Vec<Link> {
+fn links(t: &Triangle, sigma: f64, last: LastFactor) -> Vec<Link> {
     let mut donors = Vec::new();
     let mut ages = Vec::new();
     for k in 0..t.development().len() - 1 {
@@ -37,31 +46,42 @@ fn links(t: &Triangle) -> Vec<Link> {
         }
         ages.push((n, d, b, f, sigma_sq));
     }
-    assert_eq!(donors.len(), 44);
+    let n = t.origins().len();
+    assert_eq!(donors.len(), n * (n - 1) / 2 - 1);
     let mu = donors.iter().sum::<f64>() / donors.len() as f64;
     let v = donors.iter().map(|r| (r - mu).powi(2)).sum::<f64>() / donors.len() as f64;
     ages.into_iter()
         .map(|(n, d, b, f, s2)| {
+            if n == 1. {
+                // One observed link with exposure d. A single extra draw
+                // would change the shared factor by sigma * r* / sqrt(d).
+                let (shift, variance) = match last {
+                    LastFactor::Fixed => (0., 0.),
+                    LastFactor::Donor => (mu, v),
+                    LastFactor::Standardised => (0., 1.),
+                };
+                return Link {
+                    mean: f + sigma * shift / d.sqrt(),
+                    variance: sigma.powi(2) * variance / d,
+                    mean_sigma_sq: sigma.powi(2),
+                };
+            }
             // F* = f + sigma sum(sqrt(x) r*) / d. The weighted residual
             // sum of squares removes the projection along sqrt(x).
             Link {
                 mean: f + s2.sqrt() * mu * b / d,
                 variance: s2 * v / d,
-                mean_sigma_sq: if n == 1. {
-                    LAST_SIGMA.powi(2)
-                } else {
-                    s2 * (v + mu.powi(2) * (n - b * b / d) / (n - 1.))
-                },
+                mean_sigma_sq: s2 * (v + mu.powi(2) * (n - b * b / d) / (n - 1.)),
             }
         })
         .collect()
 }
 
 #[derive(Clone, Copy, Default)]
-struct Moments {
-    mean: f64,
-    low: f64,
-    high: f64,
+pub(super) struct Moments {
+    pub(super) mean: f64,
+    pub(super) low: f64,
+    pub(super) high: f64,
 }
 
 impl Moments {
@@ -80,8 +100,8 @@ impl Moments {
     }
 }
 
-fn controls(t: &Triangle) -> (Vec<Moments>, f64) {
-    let links = links(t);
+pub(super) fn controls(t: &Triangle, sigma: f64, last: LastFactor) -> (Vec<Moments>, f64) {
+    let links = links(t, sigma, last);
     let n = t.origins().len();
     assert_eq!(links.len() + 1, n);
     let latest: Vec<_> = (0..n).map(|o| t.get(0, 0, o, n - 1 - o).unwrap()).collect();
@@ -126,10 +146,9 @@ fn interval(samples: &[f64], low: f64, high: f64, name: &str) {
 
 #[test]
 fn chain_ladder_controls_match_independent_moments_and_bound_the_first_shock() {
-    const SIMS: usize = 1024;
     for column in ["paid", "incurred"] {
         let t = triangle_columns("lloyds_liu_verrall", &[column]);
-        let (bounds, first) = controls(&t);
+        let (bounds, first) = controls(&t, LAST_SIGMA, LastFactor::Fixed);
         let n = t.origins().len();
         let total = bounds[n];
         if column == "incurred" {
@@ -142,41 +161,47 @@ fn chain_ladder_controls_match_independent_moments_and_bound_the_first_shock() {
             assert!((total.low.sqrt() - 2284.113).abs() < 0.0005);
             assert!((total.high.sqrt() - 2286.881).abs() < 0.0005);
         }
-        let mut results = vec![(Vec::new(), Vec::new()); n + 1];
-        for batch in 0..24 {
-            let model = MunichBootstrap {
-                n_sims: SIMS,
-                seed: 127550 + batch,
-                cell_levels: vec![],
-                ..Default::default()
-            };
-            let fit = model
-                .fit_with_terminal_sigmas(&t, column, column, [LAST_SIGMA; 2])
-                .unwrap();
-            let d = if column == "paid" {
-                &fit.reserves_paid
+        check_public_fit(&t, column, LAST_SIGMA, &bounds);
+    }
+}
+
+pub(super) fn check_public_fit(t: &Triangle, column: &str, sigma: f64, bounds: &[Moments]) {
+    const SIMS: usize = 1024;
+    let n = t.origins().len();
+    let mut results = vec![(Vec::new(), Vec::new()); n + 1];
+    for batch in 0..24 {
+        let model = MunichBootstrap {
+            n_sims: SIMS,
+            seed: 127550 + batch,
+            cell_levels: vec![],
+            ..Default::default()
+        };
+        let fit = model
+            .fit_with_terminal_sigmas(t, column, column, [sigma; 2])
+            .unwrap();
+        let d = if column == "paid" {
+            &fit.reserves_paid
+        } else {
+            &fit.reserves_incurred
+        };
+        for (o, (means, vars)) in results.iter_mut().enumerate().skip(1) {
+            let dist = if o == n {
+                d.total()
             } else {
-                &fit.reserves_incurred
+                &d.marginal(&d.components()[o]).unwrap()
             };
-            for (o, (means, vars)) in results.iter_mut().enumerate().skip(1) {
-                let dist = if o == n {
-                    d.total()
-                } else {
-                    &d.marginal(&d.components()[o]).unwrap()
-                };
-                means.push(dist.mean());
-                vars.push(dist.std_dev().powi(2) * SIMS as f64 / (SIMS - 1) as f64);
-            }
+            means.push(dist.mean());
+            vars.push(dist.std_dev().powi(2) * SIMS as f64 / (SIMS - 1) as f64);
         }
-        for (o, (means, vars)) in results.iter().enumerate().skip(1) {
-            let b = bounds[o];
-            let name = if o == n {
-                format!("{column} total")
-            } else {
-                format!("{column} {}", t.origins()[o])
-            };
-            interval(means, b.mean, b.mean, &name);
-            interval(vars, b.low, b.high, &name);
-        }
+    }
+    for (o, (means, vars)) in results.iter().enumerate().skip(1) {
+        let b = bounds[o];
+        let name = if o == n {
+            format!("{column} total")
+        } else {
+            format!("{column} {}", t.origins()[o])
+        };
+        interval(means, b.mean, b.mean, &name);
+        interval(vars, b.low, b.high, &name);
     }
 }
