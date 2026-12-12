@@ -23,7 +23,7 @@ fn each_pseudo_factor_uses_its_own_average_on_the_retained_origins() {
         kept: Some(&kept),
         averages: &[Average::Simple, Average::Regression],
     };
-    let (pseudo, factors) = sim.resample(&mut StreamRng::new(1399, 5), None);
+    let (pseudo, factors) = sim.resample(&mut StreamRng::new(1399, 5), None).unwrap();
     let rows = pseudo.chunks_exact(nd).zip(sim.latest).skip(1);
     let simple: Vec<_> = rows
         .clone()

@@ -1,8 +1,8 @@
 //! Over-dispersed Poisson (ODP) bootstrap of the chain ladder, after England
 //! and Verrall (2002), as implemented by R ChainLadder's `BootChainLadder`.
 //!
-//! 1. Fit the volume-weighted chain ladder and back out fitted incremental
-//!    values from each origin's latest diagonal.
+//! 1. Fit the chain ladder (volume-weighted unless overridden by age) and
+//!    back out fitted incremental values from each origin's latest diagonal.
 //! 2. Pearson residuals `(X - m) / sqrt(|m|)` on every observed cell, the
 //!    scale `phi = sum(r^2) / (n - p)` and residuals adjusted by
 //!    `sqrt(n / (n - p))`, with `n` observed cells and `p = origins + ages - 1`
@@ -14,9 +14,9 @@
 //! With link ratio exclusions ([`OdpBootstrap::n_periods`],
 //! [`drop_high`](OdpBootstrap::drop_high) and
 //! [`drop_low`](OdpBootstrap::drop_low), decision 14) the chain ladder, the
-//! fitted values and the pseudo factors follow the link ratios the volume
-//! average keeps, and only the cells those link ratios end in have a
-//! residual.
+//! fitted values and the pseudo factors follow the link ratios the chosen
+//! estimator keeps. Among the later cells only those links' endpoints have
+//! a residual.
 //!
 //! Every simulation draws from its own [`StreamRng`] stream
 //! (`PredictiveDistribution::simulate`), so results do not depend on the
@@ -600,9 +600,9 @@ pub(crate) fn origin_keys(label: &Label, origins: &[Period]) -> Vec<Vec<KeyValue
 impl OdpBootstrap {
     /// Bootstraps `column` of a single-segment cumulative triangle. Every
     /// origin must be observed at every age from the first up to its latest.
-    /// With a [`tail`](Self::tail), a simulation whose pseudo factors the
-    /// tail cannot be refitted on fails, and the call returns
-    /// [`Error::TailRefit`] with the number that failed.
+    /// If any simulation fails during refitting or projection, the call
+    /// returns [`Error::TailRefit`] with the number that failed and an
+    /// example of the underlying error.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFit> {
         self.fit_observed(triangle, column, false, None)
     }
@@ -673,7 +673,9 @@ impl OdpBootstrap {
 
     /// Lifetime bootstrap with age-specific link estimators in both
     /// the observed triangle and each resample. Keys are starting ages
-    /// in months. Unlisted ages use the ordinary settings.
+    /// in months. Unlisted ages use the ordinary settings. As in [`Self::fit`],
+    /// a failed simulation fails the call, including when a simple average
+    /// would divide by zero in the resampled triangle.
     pub fn fit_by_age(
         &self,
         triangle: &Triangle,
@@ -1294,9 +1296,9 @@ pub(crate) fn in_segment(label: &Option<String>, error: Error) -> Error {
 }
 
 /// [`PredictiveDistribution::simulate`] for a lifetime view whose
-/// simulations can fail (a tail that cannot be refitted on a simulation's
-/// pseudo factors). A failed simulation's row is zeroed, and once all have
-/// run the call returns [`Error::TailRefit`] with the number that failed
+/// simulations can fail during refitting or projection. The row of a
+/// failed simulation is zeroed. Once all simulations have run, the call
+/// returns [`Error::TailRefit`] with the number that failed
 /// and the failure whose message sorts first, so the error does not depend
 /// on the threads. Without failures the draws are `simulate`'s.
 pub(crate) fn simulate_lifetime(
@@ -1533,12 +1535,7 @@ impl Simulation<'_> {
         picks: Option<&[usize]>,
     ) -> Result<()> {
         let nd = self.segment.n_dev;
-        let (pseudo, factors) = self.resample(rng, picks);
-        if factors.iter().any(|v| !v.is_finite()) {
-            return Err(Error::Bootstrap(
-                "a pseudo factor is not finite under the chosen estimator",
-            ));
-        }
+        let (pseudo, factors) = self.resample(rng, picks)?;
         let factors = match self.blend {
             Some(blend) => blend.apply(&factors),
             None => factors,
@@ -1557,7 +1554,7 @@ impl Simulation<'_> {
             let mut total = 0.0;
             for f in factors[self.latest[o]..].iter().chain(&tail) {
                 let next = cum * f;
-                let increment = self.with_process(next - cum, rng);
+                let increment = self.with_process(next - cum, rng)?;
                 total += increment;
                 if let Some(cells) = cells.as_deref_mut() {
                     cells[at] = increment;
@@ -1573,14 +1570,15 @@ impl Simulation<'_> {
 
     /// A pseudo cumulative triangle from resampled residuals, row-major
     /// over origin × development (zero where not observed), and its
-    /// volume-weighted factors: the parameter error of one replicate. The
+    /// factors under the selected estimators. A failed refit is reported
+    /// before a factor can reach the tail or process sampler. The
     /// residual of the `c`-th observed cell (row-major) is drawn from `rng`,
     /// or, synchronized, is `pool[picks[c]]`.
     pub(crate) fn resample(
         &self,
         rng: &mut StreamRng,
         picks: Option<&[usize]>,
-    ) -> (Vec<f64>, Vec<f64>) {
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
         let (no, nd) = (self.segment.n_origins, self.segment.n_dev);
 
         // Pseudo cumulative triangle from resampled residuals.
@@ -1601,9 +1599,9 @@ impl Simulation<'_> {
             }
         }
 
-        // Volume-weighted factors of the pseudo triangle; 1 where the
-        // earlier values sum to zero, as R does.
-        let factors: Vec<f64> = (0..nd.saturating_sub(1))
+        // The volume and regression estimators use 1 for a zero total
+        // weight. A simple average needs each retained ratio to be defined.
+        let factors = (0..nd.saturating_sub(1))
             .map(|k| {
                 let (mut num, mut den) = (0.0, 0.0);
                 let kept = |o: usize| self.kept.is_none_or(|m| m[o * (nd - 1) + k]);
@@ -1616,6 +1614,12 @@ impl Simulation<'_> {
                             den += x;
                         }
                         crate::Average::Simple => {
+                            if x == 0.0 {
+                                return Err(Error::Factor {
+                                    age: k,
+                                    reason: "a resampled link starts at zero under simple averaging",
+                                });
+                            }
                             num += y / x;
                             den += 1.0;
                         }
@@ -1626,39 +1630,68 @@ impl Simulation<'_> {
                         crate::Average::Geometric => unreachable!("regression checked"),
                     }
                 }
-                if den == 0.0 { 1.0 } else { num / den }
+                let factor = if den == 0.0 { 1.0 } else { num / den };
+                if !factor.is_finite() {
+                    return Err(Error::Factor {
+                        age: k,
+                        reason: "a resampled development factor is not finite",
+                    });
+                }
+                Ok(factor)
             })
-            .collect();
-        (pseudo, factors)
+            .collect::<Result<Vec<_>>>()?;
+        Ok((pseudo, factors))
     }
 
     /// An incremental value with expected value `mean` and the process
     /// error of [`ProcessDistribution`].
-    pub(crate) fn with_process(&self, mean: f64, rng: &mut StreamRng) -> f64 {
-        process_draw(self.process, self.scale, mean, rng)
+    pub(crate) fn with_process(&self, mean: f64, rng: &mut StreamRng) -> Result<f64> {
+        if self.process == ProcessDistribution::Gamma && !self.scale.is_finite() {
+            return Err(Error::Bootstrap("the gamma scale is not finite"));
+        }
+        let draw = try_process_draw(self.process, self.scale, mean, rng)?;
+        if !draw.is_finite() {
+            return Err(Error::Bootstrap("a simulated increment is not finite"));
+        }
+        Ok(draw)
     }
 }
 
 /// An incremental value with expected value `mean` and the process error of
 /// `process` at scale `scale`: for [`ProcessDistribution::Gamma`], shape
 /// `|mean| / scale` and scale `scale` (variance `scale |mean|`), signed like
-/// the mean. Shared by the bootstraps and the Bayesian ODP.
+/// the mean. The Bayesian models call this wrapper. The bootstrap uses
+/// the fallible form to count failures across simulations.
+#[cfg(feature = "bayes")]
 pub(crate) fn process_draw(
     process: ProcessDistribution,
     scale: f64,
     mean: f64,
     rng: &mut StreamRng,
 ) -> f64 {
+    try_process_draw(process, scale, mean, rng).expect("shape and scale are finite and positive")
+}
+
+// In a bootstrap the resampled mean and fitted scale can differ enough
+// for their ratio to overflow even when both are finite.
+fn try_process_draw(
+    process: ProcessDistribution,
+    scale: f64,
+    mean: f64,
+    rng: &mut StreamRng,
+) -> Result<f64> {
     match process {
-        ProcessDistribution::None => mean,
+        ProcessDistribution::None => Ok(mean),
         ProcessDistribution::Gamma => {
             // A mean so small that its shape underflows draws itself.
             let shape = mean.abs() / scale;
             if mean == 0.0 || scale == 0.0 || shape == 0.0 {
-                return mean;
+                return Ok(mean);
             }
-            let gamma = Gamma::new(shape, scale).expect("shape and scale are finite and positive");
-            mean.signum() * gamma.sample_one(rng)
+            let gamma = Gamma::new(shape, scale).map_err(|_| {
+                Error::Bootstrap("the gamma shape and scale must be finite and positive")
+            })?;
+            Ok(mean.signum() * gamma.sample_one(rng))
         }
     }
 }
@@ -1875,7 +1908,7 @@ mod tests {
             kept: None,
         };
         let mut rng = StreamRng::new(seed, i);
-        let (pseudo, factors) = sim.resample(&mut rng, None);
+        let (pseudo, factors) = sim.resample(&mut rng, None).unwrap();
         (pseudo, factors, rng)
     }
 
@@ -2183,7 +2216,7 @@ mod tests {
             blend: None,
             kept: Some(&kept),
         };
-        let (pseudo, factors) = sim.resample(&mut StreamRng::new(5, 3), None);
+        let (pseudo, factors) = sim.resample(&mut StreamRng::new(5, 3), None).unwrap();
         let nd = 10;
         for k in 0..nd - 1 {
             let (mut num, mut den) = (0.0, 0.0);
@@ -2197,7 +2230,7 @@ mod tests {
         }
         // The same stream without the mask averages every link.
         let every = Simulation { kept: None, ..sim };
-        let (same, all) = every.resample(&mut StreamRng::new(5, 3), None);
+        let (same, all) = every.resample(&mut StreamRng::new(5, 3), None).unwrap();
         assert_eq!(same, pseudo);
         assert_ne!(all, factors);
     }

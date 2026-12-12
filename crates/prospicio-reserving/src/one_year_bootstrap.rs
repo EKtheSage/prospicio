@@ -633,7 +633,7 @@ impl NextYear for OdpBootstrapSegment {
             blend: None,
             kept: draw.kept.as_deref(),
         };
-        let (pseudo, factors) = sim.resample(rng, picks);
+        let (pseudo, factors) = sim.resample(rng, picks)?;
         let factors = match &draw.blend {
             Some(blend) => blend.apply(&factors),
             None => factors,
@@ -662,7 +662,7 @@ impl NextYear for OdpBootstrapSegment {
                 let o = y.origin;
                 let (mut expected, mut value) = (expected_values[o], values[o]);
                 for (d, &f) in factors.iter().enumerate().take(y.last).skip(y.latest) {
-                    value += sim.with_process(expected * (f - 1.0), rng);
+                    value += sim.with_process(expected * (f - 1.0), rng)?;
                     expected *= f;
                     if d + 1 >= y.first {
                         next.cells.push((o, d + 1, value));
@@ -678,7 +678,7 @@ impl NextYear for OdpBootstrapSegment {
                 for (o, expected, value) in at_last_age {
                     let ultimate = expected * factor;
                     next.closed
-                        .push((o, value + sim.with_process(ultimate - expected, rng)));
+                        .push((o, value + sim.with_process(ultimate - expected, rng)?));
                 }
             }
             path.push(next);
@@ -2656,7 +2656,7 @@ mod tests {
             let c = model.chain_ladder.latest[0];
             for i in [0, 7, 49] {
                 let mut rng = StreamRng::new(3, i);
-                let (pseudo, _) = sim.resample(&mut rng, None);
+                let (pseudo, _) = sim.resample(&mut rng, None).unwrap();
                 let factor = match std_err {
                     None => f,
                     Some(_) => lognormal.sample_one(&mut rng),

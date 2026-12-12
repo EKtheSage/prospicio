@@ -5,7 +5,7 @@ description: Calendar-year simulations on Taylor-Ashe reconcile with the analyti
 tags: [reserving, bootstrap, mack]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T09:40:00Z }
-verified: { by: process:ci, at: 2026-12-12T17:19:00Z }
+verified: { by: process:ci, at: 2026-12-12T18:23:00Z }
 sources:
   - id: annual
     resource: ../validation/tests/reserving_multi_year.rs
@@ -43,6 +43,15 @@ amount then equals the booked ultimate. Reconstructing both new diagonals
 gives the same closing estimates as the mixed booking with a three-period
 simple average and one high ratio dropped at 24 months, regression at
 36 months and volume weighting elsewhere.[^closing]
+
+An observed simple average can be valid even when every resample
+fails. For cumulative rows (1, 2, 3), (2, 0) and (3), the observed
+first ratios are 2 and 0. The second row's latest value is zero, so
+both back-calculated increments and their resampled values are zero.
+Its first resampled ratio is 0/0. ODP reports the failed simulations
+at every horizon, with or without process noise. Separately, finite
+means and scales can give an infinite gamma shape. A simulation without
+process noise remains possible in that case.[^estimators][^closing][^annual-r]
 
 In a local Windows comparison on 2026-12-12, Python (MSVC) and R
 (GNU) used the GenIns selection from the R test[^annual-r], 10,000
