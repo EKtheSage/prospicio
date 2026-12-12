@@ -639,6 +639,8 @@ reorder_groups_by_copula_rust <- function(pd, dim, copula, seed) rust_native_res
 
 reorder_groups_rust <- function(pd, dim, correlation, seed, kind) rust_native_result(.Call(wrap__reorder_groups_rust, pd, dim, correlation, seed, kind))
 
+reserving_versions_rust <- function() .Call(wrap__reserving_versions_rust)
+
 retro_balance_rust <- function(aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum) rust_native_result(.Call(wrap__retro_balance_rust, aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum))
 
 retro_premium_rust <- function(losses, basic, lcm, minimum, maximum) rust_native_result(.Call(wrap__retro_premium_rust, losses, basic, lcm, minimum, maximum))
