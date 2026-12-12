@@ -7029,7 +7029,10 @@ year would read as January, decision 19 item 10). R: `exclude =
 data.frame(kind, origin, age, valuation)` on `chain_ladder()`, `mack()`,
 `mack_bootstrap()` and `odp_bootstrap()`, unused columns `NA`, the origin a
 year or a Date and the valuation a Date, and `kept_links(triangle, ...)`, a
-logical matrix of origins by links.
+logical matrix of origins by links. Both bindings resolve the selected
+pattern on the triangle's origin grain before validating the mask, as the
+fit does. An age with every link excluded is valid when the resolved
+pattern supplies its entire factor (#1387, #1410).
 
 ### 41. The outcome of a new diagonal: actual less expected and the claims development result
 
