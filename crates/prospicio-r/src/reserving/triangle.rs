@@ -923,12 +923,10 @@ impl Triangle {
             cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };
-        let inner = if cells {
-            boot.fit_segments_with_cells(&self.inner, column)
-        } else {
-            boot.fit_segments(&self.inner, column)
-        }
-        .map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            boot.fit_segments_observed(&self.inner, column, cells, obs)
+                .map_err(to_r)
+        })?;
         Ok(OdpBootstrapFit { inner })
     }
 
@@ -1375,15 +1373,18 @@ impl Triangle {
         }
         let refs: Vec<&dyn TriangleModel> =
             models.iter().map(|m| m as &dyn TriangleModel).collect();
-        let bt = diagonal_backtest(
-            &cells,
-            &refs,
-            whole(n_diagonals, "n_diagonals")? as usize,
-            whole(n_sims, "n_sims")? as usize,
-            whole(seed, "seed")?,
-            interval,
-        )
-        .map_err(to_r)?;
+        let bt = crate::progress::with_progress(|obs| {
+            diagonal_backtest_observed(
+                &cells,
+                &refs,
+                whole(n_diagonals, "n_diagonals")? as usize,
+                whole(n_sims, "n_sims")? as usize,
+                whole(seed, "seed")?,
+                interval,
+                obs,
+            )
+            .map_err(to_r)
+        })?;
         backtest_list(&cells, &bt)
     }
 
@@ -1876,12 +1877,10 @@ impl Triangle {
                 selected_pattern(&ldf, self.inner.origin_grain())?,
             )?
         };
-        let inner = if cells {
-            boot.fit_segments_with_cells(&self.inner, column)
-        } else {
-            boot.fit_segments(&self.inner, column)
-        }
-        .map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            boot.fit_segments_observed(&self.inner, column, cells, obs)
+                .map_err(to_r)
+        })?;
         Ok(MackBootstrapFit { inner })
     }
 
@@ -1941,14 +1940,16 @@ impl Triangle {
             )?,
         )?;
         let dependence = segment_dependence(dependence, spearman)?;
-        let inner = OdpBootstrap {
-            tail: boot_tail,
-            tail_std_err: optional(tail_std_err),
-            one_year_pattern: one_year_pattern(bootstrap_ldf),
-            ..bootstrap(n_sims, seed, process, dependence)?
-        }
-        .one_year_segments(&self.inner, column, &method)
-        .map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            OdpBootstrap {
+                tail: boot_tail,
+                tail_std_err: optional(tail_std_err),
+                one_year_pattern: one_year_pattern(bootstrap_ldf),
+                ..bootstrap(n_sims, seed, process, dependence)?
+            }
+            .one_year_segments_observed(&self.inner, column, &method, obs)
+            .map_err(to_r)
+        })?;
         Ok(OneYearFit {
             inner: OneYear::Odp(inner),
         })
@@ -2012,25 +2013,27 @@ impl Triangle {
                 self.inner.origin_grain(),
             )?,
         )?;
-        let inner = MackBootstrap {
-            tail: boot_tail,
-            tail_sigma: optional(tail_sigma),
-            tail_std_err: optional(tail_std_err),
-            one_year_pattern: one_year_pattern(bootstrap_ldf),
-            ..mack_bootstrap(
-                n_sims,
-                seed,
-                process,
-                mack_average,
-                mack_sigma_interpolation,
-                &mack_excl,
-                centre_residuals,
-                segment_dependence(dependence, spearman)?,
-                None,
-            )?
-        }
-        .one_year_segments(&self.inner, column, &method)
-        .map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            MackBootstrap {
+                tail: boot_tail,
+                tail_sigma: optional(tail_sigma),
+                tail_std_err: optional(tail_std_err),
+                one_year_pattern: one_year_pattern(bootstrap_ldf),
+                ..mack_bootstrap(
+                    n_sims,
+                    seed,
+                    process,
+                    mack_average,
+                    mack_sigma_interpolation,
+                    &mack_excl,
+                    centre_residuals,
+                    segment_dependence(dependence, spearman)?,
+                    None,
+                )?
+            }
+            .one_year_segments_observed(&self.inner, column, &method, obs)
+            .map_err(to_r)
+        })?;
         Ok(OneYearFit {
             inner: OneYear::Mack(inner),
         })

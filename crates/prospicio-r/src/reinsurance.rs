@@ -825,7 +825,9 @@ impl ReinsuranceTower {
     fn apply(&self, events: Robj) -> Result<PredictiveDistribution> {
         let events = <&EventSet>::try_from(&events)
             .map_err(|_| Error::Other("events must be an event_set".into()))?;
-        let inner = self.inner.apply(&events.inner).map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            self.inner.apply_observed(&events.inner, obs).map_err(to_r)
+        })?;
         Ok(PredictiveDistribution { inner })
     }
 

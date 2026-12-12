@@ -2034,9 +2034,20 @@ pub(crate) fn simulate_events(
 ) -> PyResult<PyEventSet> {
     let n = AnyCount::extract(frequency)?;
     let sev = extract_severity(severity)?;
-    let inner = py
-        .detach(|| prospicio_aggregate::simulate_events(n.as_counting(), &sev, n_sims, seed))
-        .map_err(to_py)?;
+    let inner = py.detach(|| {
+        crate::progress::check(
+            |obs| {
+                prospicio_aggregate::simulate_events_observed(
+                    n.as_counting(),
+                    &sev,
+                    n_sims,
+                    seed,
+                    Some(obs),
+                )
+            },
+            to_py,
+        )
+    })?;
     Ok(PyEventSet { inner })
 }
 

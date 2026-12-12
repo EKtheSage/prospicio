@@ -17,6 +17,7 @@
 # added twice makes the file invalid TOML, which fails it too.
 
 [python.prospicio_aggregate]
+"simulate_events" = "bound through simulate_events_observed to support cancellation"
 "ValidationFlag" = "bound as its name: Validation.flags is a list of strings"
 "Basis" = "unbound on 2026-10-28 (seed); review"
 "CarryForward" = "unbound on 2026-10-28 (seed); review"
@@ -55,7 +56,6 @@
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
 
 [python.prospicio_core]
-"RunObserver" = "Rust observer trait for host adapters, not a model object"
 "observe::run_blocks" = "Rust scheduling helper taking a closure over index ranges"
 
 [python.prospicio_esg]
@@ -287,6 +287,7 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as PairFit.log_likelihood"
 
 [python.prospicio_reserving]
+"diagonal_backtest" = "bound through diagonal_backtest_observed to support cancellation"
 "CellSummary" = "a fit's stored state, read through completed(): the bootstraps' cell_levels and CompletedTriangle"
 "CellSpread" = "a result's fields: CompletedTriangle.std_dev, percentiles, levels and n_sims"
 "completed::level_name" = "internal: names the level columns of CompletedTriangle.to_frame()"
@@ -315,6 +316,7 @@
 "development::cumulative_factors" = "unbound on 2026-10-28 (seed); review"
 
 [r.prospicio_aggregate]
+"simulate_events" = "bound through simulate_events_observed to support cancellation"
 "Validation" = "a result type: validate_grid() returns its fields as a list"
 "ValidationFlag" = "bound as its name: validate_grid()$flags is a character vector"
 "AggregateLayerStatistics" = "unbound on 2026-10-28 (seed); review"
@@ -368,7 +370,6 @@
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
 
 [r.prospicio_core]
-"RunObserver" = "Rust observer trait for host adapters, not a model object"
 "observe::run_blocks" = "Rust scheduling helper taking a closure over index ranges"
 
 [r.prospicio_esg]
@@ -620,6 +621,7 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as its log_likelihood"
 
 [r.prospicio_reserving]
+"diagonal_backtest" = "bound through diagonal_backtest_observed to support cancellation"
 "CellSummary" = "a fit's stored state, read through completed(): cell_levels of odp_bootstrap() and mack_bootstrap() and completed_triangle"
 "CellSpread" = "a result's fields: completed_triangle's std_dev, percentiles, levels and n_sims"
 "completed::level_name" = "internal: names the level columns of as.data.frame() of a completed_triangle"

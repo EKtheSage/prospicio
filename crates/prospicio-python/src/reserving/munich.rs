@@ -707,9 +707,12 @@ impl PyMunichBootstrap {
         incurred: &str,
     ) -> PyResult<PyMunichBootstrapFit> {
         let tri = &triangle.inner;
-        let inner = py
-            .detach(|| self.inner.fit(tri, paid, incurred))
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| self.inner.fit_observed(tri, paid, incurred, Some(obs)),
+                err,
+            )
+        })?;
         Ok(PyMunichBootstrapFit { inner })
     }
 

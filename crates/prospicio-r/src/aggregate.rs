@@ -435,13 +435,16 @@ impl EventSet {
         let n = AnyCount::from_robj(&frequency)?;
         let sev = severity_from_robj(&severity)?;
         let n_sims = whole(n_sims, "n_sims")? as usize;
-        let inner = prospicio_aggregate::simulate_events(
-            n.as_counting(),
-            &sev,
-            n_sims,
-            whole(seed, "seed")?,
-        )
-        .map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            prospicio_aggregate::simulate_events_observed(
+                n.as_counting(),
+                &sev,
+                n_sims,
+                whole(seed, "seed")?,
+                obs,
+            )
+            .map_err(to_r)
+        })?;
         Ok(Self { inner })
     }
 

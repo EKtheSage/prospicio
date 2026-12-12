@@ -300,6 +300,7 @@ reference:
       - condition_on_paid
       - deal_ave
       - paid_patterns_by_class
+      - premium_patterns_by_class
       - deal_run
       - book_marginal_price
       - book_adequacy
@@ -481,6 +482,7 @@ reference:
   - title: Reserving
     contents:
       - triangle
+      - reserving_versions
       - read_triangle
       - schedule_p_triangle
       - validate_triangle
