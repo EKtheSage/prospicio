@@ -54,6 +54,10 @@
 "stan_csv::StanFit" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
 
+[python.prospicio_core]
+"RunObserver" = "Rust observer trait for host adapters, not a model object"
+"observe::run_blocks" = "Rust scheduling helper taking a closure over index ranges"
+
 [python.prospicio_esg]
 
 [python.prospicio_glm]
@@ -362,6 +366,10 @@
 "ppc::check_with" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::StanFit" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
+
+[r.prospicio_core]
+"RunObserver" = "Rust observer trait for host adapters, not a model object"
+"observe::run_blocks" = "Rust scheduling helper taking a closure over index ranges"
 
 [r.prospicio_esg]
 
