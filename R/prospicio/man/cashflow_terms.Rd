@@ -3,6 +3,7 @@
 \name{cashflow_terms}
 \alias{cashflow_terms}
 \alias{cashflow_run}
+\alias{cashflow_run_deal}
 \alias{cashflow_trace}
 \title{A collateralised deal's monthly cash flows}
 \usage{
@@ -45,6 +46,8 @@ cashflow_run(
   paid_patterns = NULL,
   pattern_index = NULL
 )
+
+cashflow_run_deal(terms, deal)
 
 cashflow_trace(terms, u, commission = 0, paid_pattern = NULL)
 }
@@ -133,11 +136,14 @@ non-decreasing and ending at the same share as the terms'. Without
 \item{pattern_index}{\code{NULL}, or each simulation's row of \code{paid_patterns}
 (from 1).}
 
+\item{deal}{A \code{\link[=deal_run]{deal_run()}} with positive premiums.}
+
 \item{paid_pattern}{\code{NULL} for the terms' paid pattern, or one paid
 pattern in its place, as a row of \code{paid_patterns}.}
 }
 \value{
-\code{cashflow_terms()} a \code{cashflow_terms}; \code{cashflow_run()} a list
+\code{cashflow_terms()} gives a \code{cashflow_terms}.
+\code{cashflow_run()} and \code{cashflow_run_deal()} give a list
 of \code{flows} (a matrix), \code{months} and, a value a simulation, \code{funded},
 \code{opening}, \code{released}, \code{distributed}, \code{fee}, \code{commutation} and
 \code{paid_first} (whether the first nonzero investor flow is positive: the
@@ -167,6 +173,12 @@ column a month (\code{months}, 0 to \code{T - 1}), positive when paid to the
 investor, so \code{npv(run$flows, run$months, rate, unit = "months")} and
 \code{\link[=irr]{irr()}} read them. \code{cashflow_trace()} gives every account line of one
 simulation.
+
+\code{cashflow_run_deal()} uses each simulation's premium from a deal in
+place of the terms' premium, including for collateral. Its loss ratio
+and total deduction rate come from \code{\link[=deal_cashflow_rates]{deal_cashflow_rates()}}. Set
+\code{deduct_commission = TRUE} to apply deductions to collections. This
+credits commissions received by \code{\link[=deal_run_from_outwards]{deal_run_from_outwards()}}.
 
 Dates (\code{funding_dates}, \code{collateral_release}, \code{equity_release}) are
 \code{"monthly"}, \code{"quarterly"}, a number of months (an interval from month
