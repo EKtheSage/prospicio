@@ -8,7 +8,7 @@ generated: { by: codex/local-session, at: 2026-12-12T10:06:00Z }
 verified: { by: process:ci, at: 2026-12-12T10:06:00Z }
 sources:
   - id: test
-    resource: ../../validation/tests/aggregate_premium_patterns.rs
+    resource: ../validation/tests/aggregate_premium_patterns.rs
     title: Hand calculation with reversed class order, partial earning and large premiums
 ---
 
