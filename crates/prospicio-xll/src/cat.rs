@@ -27,7 +27,7 @@ use prospicio_prob::{Distribution, Grid as Lattice};
 use crate::aggregate::{MAX_POINTS, grid_control, layer, percent};
 use crate::pricing::{Result, numbers};
 use crate::reserving::{count, number, text_option};
-use crate::sheet::{Grid, Value, position};
+use crate::sheet::{Grid, Value, arguments, position};
 
 fn err(e: prospicio_core::Error) -> String {
     e.to_string()
@@ -273,11 +273,20 @@ fn totals_and_maxima(events: &EventSet) -> (Vec<f64>, Vec<f64>) {
 /// year, the largest occurrence, then the total's VaR and TVaR at each
 /// probability (0.99, 0.995, 0.999 if omitted).
 pub fn ylt_stats(args: &[Grid]) -> Result<Grid> {
-    let (events, n_losses) = years(
-        &args[0], &args[1], &args[2], &args[5], &args[6], &args[7], &args[8],
-    )?;
-    let ps = probabilities(&args[3])?;
-    let (q, t) = methods(&args[4])?;
+    let [
+        ys,
+        losses,
+        n_years,
+        probs,
+        quantile,
+        times,
+        hours,
+        negative,
+        ids,
+    ] = arguments(args);
+    let (events, n_losses) = years(ys, losses, n_years, times, hours, negative, ids)?;
+    let ps = probabilities(probs)?;
+    let (q, t) = methods(quantile)?;
     let (totals, maxima) = totals_and_maxima(&events);
     let n = totals.len() as f64;
     let counts = events.occurrence_counts();
@@ -375,14 +384,24 @@ fn period(p: f64) -> Value {
 /// each: the amount, the OEP and AEP (the share of years whose largest
 /// occurrence, or total, is above it) and their return periods.
 pub fn ylt_oep(args: &[Grid]) -> Result<Grid> {
-    let (events, _) = years(
-        &args[0], &args[1], &args[4], &args[6], &args[7], &args[8], &args[9],
-    )?;
-    let (q, t) = methods(&args[5])?;
+    let [
+        ys,
+        losses,
+        periods,
+        amounts,
+        n_years,
+        quantile,
+        times,
+        hours,
+        negative,
+        ids,
+    ] = arguments(args);
+    let (events, _) = years(ys, losses, n_years, times, hours, negative, ids)?;
+    let (q, t) = methods(quantile)?;
     let (totals, maxima) = totals_and_maxima(&events);
     let n = totals.len();
-    if !args[3].is_blank() {
-        if !args[2].is_blank() {
+    if !amounts.is_blank() {
+        if !periods.is_blank() {
             return Err("give return_periods or amounts, not both".into());
         }
         let share =
@@ -398,7 +417,7 @@ pub fn ylt_oep(args: &[Grid]) -> Result<Grid> {
             .map(Value::from)
             .to_vec(),
         ];
-        for x in numbers(&args[3], "amounts")? {
+        for x in numbers(amounts, "amounts")? {
             let (o, a) = (share(&maxima, x), share(&totals, x));
             rows.push(vec![
                 Value::number(x),
@@ -410,7 +429,7 @@ pub fn ylt_oep(args: &[Grid]) -> Result<Grid> {
         }
         return Ok(Grid::from_rows(rows));
     }
-    let (mut ps, defaults) = exceedance_probabilities(&args[2])?;
+    let (mut ps, defaults) = exceedance_probabilities(periods)?;
     let floor = 1.0 / n as f64;
     if defaults {
         ps.retain(|&p| p >= floor);

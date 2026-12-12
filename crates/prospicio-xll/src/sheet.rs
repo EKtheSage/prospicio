@@ -74,6 +74,14 @@ pub struct Grid {
     pub cells: Vec<Value>,
 }
 
+/// Bind worksheet arguments without copying their cells. The catalogue
+/// pads omitted arguments before dispatch. Direct Rust calls can also
+/// leave off trailing columns, including ones added in later versions.
+pub(crate) fn arguments<const N: usize>(args: &[Grid]) -> [&Grid; N] {
+    static MISSING: std::sync::LazyLock<Grid> = std::sync::LazyLock::new(Grid::missing);
+    std::array::from_fn(|i| args.get(i).unwrap_or_else(|| &MISSING))
+}
+
 impl Grid {
     /// A 1 x 1 grid.
     pub fn scalar(value: Value) -> Self {
