@@ -186,7 +186,7 @@ mod prospicio_native {
         permutation, pinball_loss, pit, pit_from_draws, pit_histogram, ppc_check,
         pseudo_bma_weights, quantile_residuals, recalibrate, reliability, roc, shap_exact,
         simulate_from_means, stacking_weights, target_encode, time_ordered, time_splits,
-        tweedie_profile, vif, vuong,
+        tweedie_profile, vif, vuong, weighted_rmse,
     };
     #[pymodule_export]
     use super::multivariate::{PyMultivariateLognormal, PyMultivariateNormal};

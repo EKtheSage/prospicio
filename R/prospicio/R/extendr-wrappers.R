@@ -751,6 +751,8 @@ weighted_mse_rust <- function(actual, predicted, exposure, scale) rust_native_re
 
 weighted_quantile_rust <- function(y, w, alpha) rust_native_result(.Call(wrap__weighted_quantile_rust, y, w, alpha))
 
+weighted_rmse_rust <- function(y, pred, weights) rust_native_result(.Call(wrap__weighted_rmse_rust, y, pred, weights))
+
 weighted_tail_rust <- function(values, weights, p, batches) rust_native_result(.Call(wrap__weighted_tail_rust, values, weights, p, batches))
 
 wiener_hopf_rust <- function(severity, wait, rho, points, p) rust_native_result(.Call(wrap__wiener_hopf_rust, severity, wait, rho, points, p))
