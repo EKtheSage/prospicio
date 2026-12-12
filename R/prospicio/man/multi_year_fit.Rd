@@ -20,7 +20,8 @@ mack_multi_year(triangle, column = NULL, years, ...)
 \item{years}{A positive whole number of twelve-month periods.}
 
 \item{...}{Further arguments to \code{\link[=odp_one_year]{odp_one_year()}} or \code{\link[=mack_one_year]{mack_one_year()}},
-including the reserving method, exposure column and simulation settings.}
+including the reserving method, exposure column, \code{by_age} estimators,
+\code{exclude} and simulation settings.}
 }
 \value{
 A \code{multi_year_fit}. Its \code{cdr} and \code{cumulative_cdr} distributions

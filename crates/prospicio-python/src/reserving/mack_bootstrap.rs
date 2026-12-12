@@ -540,6 +540,10 @@ impl PyMackBootstrap {
     ///     bootstrap takes ``method``'s selected pattern and reads it as
     ///     ``method`` does (no implied tail when ``method`` has a ``tail``);
     ///     ``False`` simulates from the triangle's own factors.
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month, as in ``fit``. At a listed
+    ///     age both the bootstrap and the booking method use this choice.
+    ///     Each refit updates the window and ranks the links again.
     ///
     /// Returns
     /// -------
@@ -554,7 +558,8 @@ impl PyMackBootstrap {
     ///     As ``OdpBootstrap.one_year`` and ``Mack.fit``, if a cumulative
     ///     value is negative, and if the bootstrap has a ``tail`` that is
     ///     not ``method``'s.
-    #[pyo3(signature = (triangle, column, method, exposure = None, bootstrap_ldf = true))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (triangle, column, method, exposure = None, bootstrap_ldf = true, *, by_age = None))]
     fn one_year(
         &self,
         py: Python<'_>,
@@ -563,7 +568,9 @@ impl PyMackBootstrap {
         method: &Bound<'_, PyAny>,
         exposure: Option<String>,
         bootstrap_ldf: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyOneYearFit> {
+        let settings = age_estimators(by_age)?;
         let origin = triangle.inner.origin_grain();
         let method = one_year_method(method, exposure, origin)?;
         let mut boot = self.resolved(origin)?;
@@ -572,7 +579,15 @@ impl PyMackBootstrap {
         let tri = &triangle.inner;
         let inner = py.detach(|| {
             crate::progress::check(
-                |obs| boot.one_year_segments_observed(tri, column, &method, Some(obs)),
+                |obs| {
+                    boot.one_year_segments_by_age_observed(
+                        tri,
+                        column,
+                        &method,
+                        &settings,
+                        Some(obs),
+                    )
+                },
                 err,
             )
         })?;
@@ -587,12 +602,13 @@ impl PyMackBootstrap {
     /// the valuation date. Use the same method, exposure column and
     /// development pattern settings as in ``one_year``. Exposure stays
     /// fixed. After each year the method is refitted to all cells to date.
-    /// The first year matches ``one_year``, draw for draw.
+    /// The first year matches ``one_year``, draw for draw. The optional
+    /// ``by_age`` settings apply to the simulation and every annual refit.
     ///
     /// Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
     /// have dimensions ``["year", "origin"]``.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (triangle, column, method, years, exposure = None, bootstrap_ldf = true))]
+    #[pyo3(signature = (triangle, column, method, years, exposure = None, bootstrap_ldf = true, *, by_age = None))]
     fn multi_year(
         &self,
         py: Python<'_>,
@@ -602,7 +618,9 @@ impl PyMackBootstrap {
         years: usize,
         exposure: Option<String>,
         bootstrap_ldf: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyMultiYearFit> {
+        let settings = age_estimators(by_age)?;
         let origin = triangle.inner.origin_grain();
         let method = one_year_method(method, exposure, origin)?;
         let mut boot = self.resolved(origin)?;
@@ -611,7 +629,16 @@ impl PyMackBootstrap {
         let tri = &triangle.inner;
         let inner = py.detach(|| {
             crate::progress::check(
-                |obs| boot.multi_year_observed(tri, column, &method, years, Some(obs)),
+                |obs| {
+                    boot.multi_year_by_age_observed(
+                        tri,
+                        column,
+                        &method,
+                        years,
+                        &settings,
+                        Some(obs),
+                    )
+                },
                 err,
             )
         })?;

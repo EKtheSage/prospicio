@@ -28810,7 +28810,7 @@ class MackBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
-    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> MultiYearFit:
         """
         Simulate annual and cumulative claims development results for a single segment.
         
@@ -28818,7 +28818,8 @@ class MackBootstrap:
         the valuation date. Use the same method, exposure column and
         development pattern settings as in ``one_year``. Exposure stays
         fixed. After each year the method is refitted to all cells to date.
-        The first year matches ``one_year``, draw for draw.
+        The first year matches ``one_year``, draw for draw. The optional
+        ``by_age`` settings apply to the simulation and every annual refit.
         
         Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
         have dimensions ``["year", "origin"]``.
@@ -28833,7 +28834,7 @@ class MackBootstrap:
         """
         Number of simulations.
         """
-    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True) -> OneYearFit:
+    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> OneYearFit:
         """
         The one-year view of any reserving method under Mack's process, as
         ``OdpBootstrap.one_year``: each simulation draws the cells of the
@@ -28863,6 +28864,10 @@ class MackBootstrap:
             bootstrap takes ``method``'s selected pattern and reads it as
             ``method`` does (no implied tail when ``method`` has a ``tail``);
             ``False`` simulates from the triangle's own factors.
+        by_age : dict, optional
+            Estimators keyed by starting month, as in ``fit``. At a listed
+            age both the bootstrap and the booking method use this choice.
+            Each refit updates the window and ranks the links again.
         
         Returns
         -------
@@ -33205,7 +33210,7 @@ class OdpBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
-    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> MultiYearFit:
         """
         Simulate annual and cumulative claims development results for a single segment.
         
@@ -33213,7 +33218,8 @@ class OdpBootstrap:
         the valuation date. Use the same method, exposure column and
         development pattern settings as in ``one_year``. Exposure stays
         fixed. After each year the method is refitted to all cells to date.
-        The first year matches ``one_year``, draw for draw.
+        The first year matches ``one_year``, draw for draw. The optional
+        ``by_age`` settings apply to the simulation and every annual refit.
         
         Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
         have dimensions ``["year", "origin"]``.
@@ -33229,7 +33235,7 @@ class OdpBootstrap:
         """
         Number of simulations.
         """
-    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True) -> OneYearFit:
+    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> OneYearFit:
         """
         The one-year view of any reserving method: the claims development
         result over the coming year, by re-reserving on the bootstrap
@@ -33291,6 +33297,10 @@ class OdpBootstrap:
             same tail for both; when ``method`` has a ``tail``, to which it
             rescales the pattern's level, the pattern implies no tail for
             the bootstrap either.
+        by_age : dict, optional
+            Estimators keyed by starting month, as in ``fit``. At a listed
+            age both the bootstrap and the booking method use this choice.
+            Each refit updates the window and ranks the links again.
         
         Returns
         -------

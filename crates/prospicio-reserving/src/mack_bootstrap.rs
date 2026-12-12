@@ -1295,12 +1295,37 @@ impl MackBootstrap {
         method: &OneYearMethod,
         observer: Option<&dyn RunObserver>,
     ) -> Result<OneYearFit<MackBootstrapSegment>> {
+        self.one_year_by_age_observed(triangle, column, method, &[], observer)
+    }
+
+    /// The one-year view with the same age overrides on the
+    /// bootstrap, opening estimate and every subsequent refit. Unlisted
+    /// ages retain each model's own settings.
+    pub fn one_year_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OneYearFit<MackBootstrapSegment>> {
+        self.one_year_by_age_observed(triangle, column, method, by_age, None)
+    }
+
+    /// [`Self::one_year_by_age`] with progress reporting and cancellation.
+    pub fn one_year_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFit<MackBootstrapSegment>> {
         let (boot, level_free) = self.for_method(method)?;
-        boot.sims().one_year(
+        boot.sims(by_age).one_year(
             triangle,
             column,
             method,
-            |s| boot.one_year_model(s, level_free),
+            |s| boot.one_year_model(s, level_free, by_age),
             observer,
             |hasher| boot.provenance(column, method, hasher),
         )
@@ -1330,14 +1355,41 @@ impl MackBootstrap {
         years: usize,
         observer: Option<&dyn RunObserver>,
     ) -> Result<crate::MultiYearFit> {
+        self.multi_year_by_age_observed(triangle, column, method, years, &[], observer)
+    }
+
+    /// The annual and cumulative views with the same age overrides on the
+    /// bootstrap, opening estimate and every subsequent refit. Unlisted
+    /// ages retain each model's own settings.
+    pub fn multi_year_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<crate::MultiYearFit> {
+        self.multi_year_by_age_observed(triangle, column, method, years, by_age, None)
+    }
+
+    /// [`Self::multi_year_by_age`] with progress reporting and cancellation.
+    pub fn multi_year_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<crate::MultiYearFit> {
         let (boot, level_free) = self.for_method(method)?;
-        boot.sims().multi_year(
+        boot.sims(by_age).multi_year(
             triangle,
             column,
             method,
             years,
             observer,
-            |s| boot.one_year_model(s, level_free),
+            |s| boot.one_year_model(s, level_free, by_age),
             |hasher| boot.provenance(column, method, hasher),
         )
     }
@@ -1364,13 +1416,38 @@ impl MackBootstrap {
         method: &OneYearMethod,
         observer: Option<&dyn RunObserver>,
     ) -> Result<OneYearFits<MackBootstrapSegment>> {
+        self.one_year_segments_by_age_observed(triangle, column, method, &[], observer)
+    }
+
+    /// The one-year view of every segment with the same age overrides on the
+    /// bootstrap, opening estimate and every subsequent refit. Unlisted
+    /// ages retain each model's own settings.
+    pub fn one_year_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OneYearFits<MackBootstrapSegment>> {
+        self.one_year_segments_by_age_observed(triangle, column, method, by_age, None)
+    }
+
+    /// [`Self::one_year_segments_by_age`] with progress reporting and cancellation.
+    pub fn one_year_segments_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFits<MackBootstrapSegment>> {
         let (boot, level_free) = self.for_method(method)?;
-        boot.sims().one_year_segments(
+        boot.sims(by_age).one_year_segments(
             triangle,
             column,
             method,
             &boot.dependence,
-            |s| boot.one_year_model(s, level_free),
+            |s| boot.one_year_model(s, level_free, by_age),
             observer,
             |hasher| boot.provenance(column, method, hasher),
         )
@@ -1399,25 +1476,28 @@ impl MackBootstrap {
         Ok((boot, level_free))
     }
 
-    /// [`model`](Self::model), with the pattern read without its level
+    /// [`Self::model_by_age`], with the pattern read without its level
     /// when `level_free`.
     fn one_year_model(
         &self,
         segment: &Segment,
         level_free: bool,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
     ) -> Result<(MackBootstrapSegment, MackDraw)> {
         match (&self.development.pattern, level_free) {
             (Some(p), true) => {
                 let mut boot = self.clone();
                 boot.development.pattern = Some(p.without_level(&segment.ages)?);
-                boot.model(segment)
+                boot.model_by_age(segment, by_age)
             }
-            _ => self.model(segment),
+            _ => self.model_by_age(segment, by_age),
         }
     }
 
-    fn sims(&self) -> Sims {
+    fn sims<'a>(&self, by_age: &'a [(crate::Lag, crate::AgeEstimator)]) -> Sims<'a> {
         Sims {
+            by_age,
+            bootstrap_average: self.development.average,
             n_sims: self.n_sims,
             seed: self.seed,
             tail: self.tail,
@@ -1425,12 +1505,13 @@ impl MackBootstrap {
         }
     }
 
-    /// Mack's model of one segment with the bootstrap's tail, its residuals
-    /// and links, and the tail each simulation draws.
+    #[cfg(test)]
     pub(crate) fn model(&self, segment: &Segment) -> Result<(MackBootstrapSegment, MackDraw)> {
         self.model_by_age(segment, &[])
     }
 
+    /// Mack's model of one segment with the bootstrap's tail, its residuals
+    /// and links, and the tail each simulation draws.
     fn model_by_age(
         &self,
         segment: &Segment,

@@ -5884,6 +5884,12 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
 #'   level to it, and the bootstrap reads the pattern the same way: it
 #'   implies no tail, and with `bootstrap_tail = FALSE` the bootstrap has
 #'   none.
+#' @param by_age Estimators named by starting month, as in [chain_ladder()].
+#'   For example, `list("12" = list(average = "simple", n_periods = 5))`
+#'   applies a five-period simple average at 12 months to the simulation
+#'   and every booking. Unlisted ages keep each model's defaults.
+#' @param exclude Link ratios to omit by name as in [chain_ladder()].
+#'   The booking method and bootstrap share these exclusions.
 #' @param n_periods,drop_high,drop_low Which link ratios the factors of
 #'   `method` average, as in [chain_ladder()]. The bootstrap simulates the
 #'   coming year with the same link ratios the observed triangle keeps, and
@@ -5995,7 +6001,7 @@ odp_one_year <- function(triangle, column = NULL,
                          dependence = c("independent", "synchronized", "rank_correlation"),
                          spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                          bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
-                          years = NULL) {
+                         years = NULL, by_age = NULL, exclude = NULL) {
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
@@ -6004,7 +6010,8 @@ odp_one_year <- function(triangle, column = NULL,
                                               n_iters = !missing(n_iters),
                                               trend = !missing(trend), decay = !missing(decay)))
   check_bootstrap_tail_settings(bootstrap_tail, list(tail_std_err = tail_std_err))
-  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low)
+  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
+                           exclude = exclude, by_age = by_age)
   ptr <- reserving_result(triangle@ptr$odp_one_year(
     column, method, exposure, apriori_arg(apriori), single_number(n_iters, "n_iters"),
     single_number(trend, "trend"), single_number(decay, "decay"), args$average, args$sigma, args$excl,
@@ -6034,7 +6041,7 @@ mack_one_year <- function(triangle, column = NULL,
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                           bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
                           mack_n_periods = NULL, mack_drop_high = 0, mack_drop_low = 0,
-                          years = NULL) {
+                          years = NULL, by_age = NULL, exclude = NULL) {
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
@@ -6044,10 +6051,16 @@ mack_one_year <- function(triangle, column = NULL,
                                               trend = !missing(trend), decay = !missing(decay)))
   check_bootstrap_tail_settings(bootstrap_tail,
                                 list(tail_sigma = tail_sigma, tail_std_err = tail_std_err))
-  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low)
+  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
+                           exclude = exclude, by_age = by_age)
   model <- development_args(mack_average, mack_sigma_interpolation, mack_n_periods, mack_drop_high,
                             mack_drop_low,
                             c("mack_n_periods", "mack_drop_high", "mack_drop_low"))
+  # A model with no exclusions inherits all of the booking's omissions.
+  # With explicit counts, compare like for like, including the named links.
+  if (!is.null(model$excl$n_periods) || model$excl$drop_high != 0 || model$excl$drop_low != 0) {
+    model$excl$exclude <- args$excl$exclude
+  }
   ptr <- reserving_result(triangle@ptr$mack_one_year(
     column, method, exposure, apriori_arg(apriori), single_number(n_iters, "n_iters"),
     single_number(trend, "trend"), single_number(decay, "decay"), args$average, args$sigma, args$excl,
@@ -6073,7 +6086,8 @@ mack_one_year <- function(triangle, column = NULL,
 #' @param triangle,column As in [odp_one_year()].
 #' @param years A positive whole number of twelve-month periods.
 #' @param ... Further arguments to [odp_one_year()] or [mack_one_year()],
-#'   including the reserving method, exposure column and simulation settings.
+#'   including the reserving method, exposure column, `by_age` estimators,
+#'   `exclude` and simulation settings.
 #' @returns A `multi_year_fit`. Its `cdr` and `cumulative_cdr` distributions
 #'   have dimensions year (from one) and origin. A release is positive.
 #'   `cdr` is the decrease in ultimate since the previous valuation.

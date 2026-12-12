@@ -1,0 +1,1 @@
+* **Update**: [Successive annual claims development results](/findings/multi-year-cdr.md), #1399 and #1393. Booking all factors at one recovers each simulated diagonal for an independent check of the next window and the closing estimate.

@@ -1990,6 +1990,7 @@ impl Triangle {
             one_year_pattern: one_year_pattern(bootstrap_ldf),
             ..bootstrap(n_sims, seed, process, dependence)?
         };
+        let settings = age_estimators(&excl)?;
         let years = optional(years)
             .map(|y| {
                 usize::try_from(whole(y, "years")?)
@@ -1999,12 +2000,12 @@ impl Triangle {
         crate::progress::with_progress(|obs| {
             if let Some(years) = years {
                 let inner = boot
-                    .multi_year_observed(&self.inner, column, &method, years, obs)
+                    .multi_year_by_age_observed(&self.inner, column, &method, years, &settings, obs)
                     .map_err(to_r)?;
                 Ok(MultiYearFit { inner }.into())
             } else {
                 let inner = boot
-                    .one_year_segments_observed(&self.inner, column, &method, obs)
+                    .one_year_segments_by_age_observed(&self.inner, column, &method, &settings, obs)
                     .map_err(to_r)?;
                 Ok(OneYearFit {
                     inner: OneYear::Odp(inner),
@@ -2090,6 +2091,7 @@ impl Triangle {
                 None,
             )?
         };
+        let settings = age_estimators(&excl)?;
         let years = optional(years)
             .map(|y| {
                 usize::try_from(whole(y, "years")?)
@@ -2099,12 +2101,12 @@ impl Triangle {
         crate::progress::with_progress(|obs| {
             if let Some(years) = years {
                 let inner = boot
-                    .multi_year_observed(&self.inner, column, &method, years, obs)
+                    .multi_year_by_age_observed(&self.inner, column, &method, years, &settings, obs)
                     .map_err(to_r)?;
                 Ok(MultiYearFit { inner }.into())
             } else {
                 let inner = boot
-                    .one_year_segments_observed(&self.inner, column, &method, obs)
+                    .one_year_segments_by_age_observed(&self.inner, column, &method, &settings, obs)
                     .map_err(to_r)?;
                 Ok(OneYearFit {
                     inner: OneYear::Mack(inner),

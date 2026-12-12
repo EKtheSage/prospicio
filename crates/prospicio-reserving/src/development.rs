@@ -393,9 +393,10 @@ impl AgeEstimator {
 pub(crate) fn record_estimators(
     record: prospicio_prob::Provenance,
     by_age: &[(Lag, AgeEstimator)],
-    default: AgeEstimator,
+    default: impl Into<Option<AgeEstimator>>,
 ) -> prospicio_prob::Provenance {
-    let mut settings: Vec<_> = by_age.iter().filter(|(_, e)| *e != default).collect();
+    let default = default.into();
+    let mut settings: Vec<_> = by_age.iter().filter(|(_, e)| Some(*e) != default).collect();
     if settings.is_empty() {
         return record;
     }

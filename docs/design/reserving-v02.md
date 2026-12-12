@@ -539,6 +539,8 @@ draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
 year (from one) and origin. A failed simulation fails the result, and an
 observer can cancel between blocks of paths. Python exposes `multi_year`
 on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
+Both languages accept `by_age` for the simulation and the bookings at
+each year end. See decision 13 for the rules and the Rust calls.
 
 #### The coming year
 
@@ -676,7 +678,7 @@ times that ratio within five Monte Carlo standard errors. It pins this
 implementation's output; it is not a check against Merz–Wüthrich.
 
 Bindings: Python `OdpBootstrap.one_year(triangle, column, method,
-exposure=None)`, `method` a `ChainLadder`, `ExpectedLoss`,
+exposure=None, bootstrap_ldf=True, *, by_age=None)`, `method` a `ChainLadder`, `ExpectedLoss`,
 `BornhuetterFerguson`, `Benktander` or `CapeCod` (exposure required for the
 last four), returns a `OneYearFit` over every segment, with `cdr` the
 `PredictiveDistribution`, the bootstrap's `development`, `fitted`,
@@ -687,7 +689,8 @@ fit at once), so the method is named by a string, next to
 c("chain_ladder", "expected_loss", "bornhuetter_ferguson", "benktander",
 "cape_cod"), exposure = NULL, apriori = 1, n_iters = 1, trend = 0,
 decay = 1, average = "volume", sigma_interpolation = "log-linear",
-tail = 1, n_sims = 10000, seed = 0, process = c("gamma", "none"))`, with
+tail = 1, n_sims = 10000, seed = 0, process = c("gamma", "none"), ...,
+by_age = NULL, exclude = NULL)`, with
 the settings of `chain_ladder()`, `expected_loss()`,
 `bornhuetter_ferguson()`, `benktander()` and `cape_cod()`. Giving a
 setting the method does not read (`apriori` to the chain ladder, say) is
@@ -864,7 +867,8 @@ standard errors.
 
 Bindings: Python `MackBootstrap(n_sims=10000, seed=0, process="gamma",
 average="volume", sigma_interpolation="log-linear",
-centre_residuals=True).one_year(triangle, column, method, exposure=None)`
+centre_residuals=True).one_year(triangle, column, method, exposure=None,
+bootstrap_ldf=True, *, by_age=None)`
 returns the same `OneYearFit` with `model == "mack"`, `mack` (the
 `MackFit` of every segment), Mack's `residuals`, and no `fitted` or
 `scale` (an error). R `mack_one_year(...)`, beside `odp_one_year()` with
@@ -2517,8 +2521,22 @@ links use the simple average over all eligible origins.
   and every pseudo factor, with the original link mask held fixed. ODP
   keeps its incremental Pearson residual and process model. Mack uses
   the age's exponent both to standardise the residual and to apply it.
-  The geometric average remains a point estimator only. One-year and
-  multi-year methods retain their existing single estimator.
+  The geometric average remains a point estimator only.
+* For annual results, pass the same `by_age` settings to `one_year` or
+  `multi_year`. Rust has `one_year_by_age`, `one_year_segments_by_age`
+  and `multi_year_by_age` on both bootstraps, with `_observed` variants.
+  R also accepts named `exclude` entries on its annual calls. Python
+  takes these from the booking method.
+* Each listed age uses the chosen estimator for the simulation, opening
+  estimate and subsequent bookings. An unlisted age keeps the existing
+  defaults of the bootstrap and the booking method, which can differ.
+  An override is redundant in the audit record only if it matches both.
+* The simulation holds the opening selection fixed when resampling
+  factors. At each year end the booking method moves the window and ranks
+  the observed links again, including the new diagonal. This also applies
+  to the development factors in Bornhuetter-Ferguson, Benktander and
+  Cape Cod. Exposure and any supplied prior stay fixed. Selected pattern
+  weights are applied to the estimates as before.
 
 ### 14. The bootstraps and the one-year views under the exclusions
 

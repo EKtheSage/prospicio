@@ -1165,7 +1165,7 @@ impl Exclusions {
 
     /// The volume-weighted [`Development`] with these exclusions and
     /// `pattern`.
-    fn development(&self, pattern: Option<&SelectedPattern>) -> Development {
+    pub(crate) fn development(&self, pattern: Option<&SelectedPattern>) -> Development {
         Development {
             pattern: pattern.cloned(),
             n_periods: self.n_periods,
@@ -1387,7 +1387,7 @@ pub(crate) fn prepare_selected(
     prepare_with_estimators(segment, ages, tail, exclusions.development(pattern), &[])
 }
 
-fn prepare_with_estimators(
+pub(crate) fn prepare_with_estimators(
     segment: &Segment,
     ages: &[Lag],
     tail: Tail,
