@@ -1340,6 +1340,18 @@ pricing model (`knowledge/findings/deal-ratios-and-scale-keys.md`).
    ratios (the premium, the ceded loss and each deduction with its NMBF
    flag), one year at a time, for a book of deals to add up
    (`prospicio_pricing::book`, #490).
+   For the investor buying the programme, `Tower::investor_columns(result,
+   gross_premium)` (#1384) reads one complete year and totals the event
+   labels. It subtracts each layer's placed deposit or simulated swing
+   premium and its simulated reinstatement premium. The loss is
+   `(net, retained)`. Ceding commissions (including deal scales), profit
+   commissions and no-claims bonuses are credits, grouped by kind as
+   negative deductions. Section deposits enter once, even under a deal
+   scale. As in the cedant's ledger below, the reinsurer's brokerage and
+   expenses stay out. A different set of components or different recorded
+   terms is an error. A worksheet table lacks the recorded terms, so pass
+   the same layers as for the simulation. See `time-value.md` decision 41
+   for the cash flows.
 7. **JSON.** A tower with brokerage, deductions or either flag is format
    version 3; others keep their version.
 8. **The ledger and the grids.** The P&L builders book a tower only as

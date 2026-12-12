@@ -266,6 +266,7 @@ reference:
       - models.OnnxPredictor
       - models.deviance
       - models.mean_deviance
+      - models.weighted_rmse
       - models.pearson_terms
       - models.pearson_dispersion
       - models.f_test
@@ -375,6 +376,9 @@ reference:
       - pricing.monthly_patterns_to_json
       - pricing.monthly_patterns_from_json
       - pricing.paid_patterns_by_class
+      - pricing.premium_patterns_by_class
+      - pricing.npv_with
+      - pricing.npv_deflated
       - pricing.price_over_payout
       - pricing.PayoutPrice
   - title: Experience rating

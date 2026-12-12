@@ -292,6 +292,8 @@ reference:
       - cashflow_patterns_to_json
       - price_over_payout
       - npv
+      - npv_with
+      - npv_deflated
       - cashflow_terms
       - cashflow_terms_to_json
       - cashflow_requirement
@@ -300,6 +302,7 @@ reference:
       - condition_on_paid
       - deal_ave
       - paid_patterns_by_class
+      - premium_patterns_by_class
       - deal_run
       - book_marginal_price
       - book_adequacy
@@ -437,6 +440,7 @@ reference:
       - predict_dispersion
       - predict_distribution
       - model_metrics
+      - weighted_rmse
       - conformal_split
       - isotonic_fit
       - model_charts
