@@ -89,13 +89,14 @@ PLATFORMS = [
 ]
 
 # Test files left out of the CRAN tarball for their run time: each took
-# five seconds or more in CI's nightly `r` job with one rayon thread, most
-# of it NUTS sampling, or starts worker processes. CRAN asks that checking
-# a package take as little CPU time as possible; CI runs them all.
+# five seconds or more with one rayon thread (in CI or in the staged
+# Windows package), mostly NUTS sampling, or starts worker processes.
+# CRAN asks for minimal CPU time during checks. CI runs every test.
 SLOW_TESTS = {
     "test-boosting.R",
     "test-guides.R",
     "test-models.R",
+    "test-models-bayes-logistic-credibility.R",
     "test-models-parallel.R",
     "test-nn.R",
     "test-pareto.R",
@@ -538,8 +539,14 @@ def leave_out_tests(stage: Path) -> list[str]:
     tests = stage / "tests"
     left = []
     for f in sorted(tests.glob("test-*.R")):
-        if f.name in SLOW_TESTS or NEEDS_CHECKOUT.search(f.read_text(encoding="utf-8")):
-            left.append(f.name)
+        # A standalone test often cites its Rust counterpart under
+        # validation/tests/ in a comment. Keep paths in executable lines,
+        # including strings that contain a literal '#'.
+        with f.open(encoding="utf-8") as lines:
+            if f.name in SLOW_TESTS or any(
+                NEEDS_CHECKOUT.search(line) for line in lines if not line.lstrip().startswith("#")
+            ):
+                left.append(f.name)
     with open(stage / ".Rbuildignore", "a", encoding="utf-8", newline="\n") as ign:
         ign.write("\n# The CRAN tarball (validation/scripts/cran_tarball.py)\n")
         for name in left:
@@ -553,7 +560,10 @@ def leave_out_tests(stage: Path) -> list[str]:
         text = f.read_text(encoding="utf-8")
         line = next((h for h in HELPER_LINES if h in text), None)
         if line is None:
-            sys.exit(f"{f.name} does not source helper.R the usual way")
+            sys.exit(
+                f"{f.name} needs the shared helper for CRAN staging. "
+                f"Add {HELPER_LINES[1]} or use the standard file lookup."
+            )
         f.write_text(text.replace(line, 'source("helper.R")'), encoding="utf-8", newline="\n")
     kept = len(list(tests.glob("test-*.R"))) - len(left)
     print(f"tests: {kept} files in the tarball, {len(left)} left out (slow or reading the checkout)")

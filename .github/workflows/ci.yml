@@ -74,6 +74,8 @@ jobs:
         env:
           # A fork's branch name is its author's own: the fragment-name rule skips it.
           PR_FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+      # Catch R test files that cannot run through CRAN staging (#1276).
+      - run: python3 validation/scripts/test_cran_staging.py
       # The weekly rerun's comparison rules (#935).
       - run: python3 validation/scripts/test_rerun_references.py
       # Public Rust items are bound in Python and R or on the allow-list

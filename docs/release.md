@@ -465,8 +465,15 @@ named in `DESCRIPTION`; no workflow uploads it, and nothing here sends
 anything to CRAN or to win-builder. The release workflow prepares and
 checks the file (#1276):
 
-- Its `cran` job (`.github/workflows/cran.yml`, which a pull request that
-  changes the R package's build files also runs) builds
+- Every pull request and `cargo xtask check` stage the R tests on a
+  temporary copy (`python3 validation/scripts/test_cran_staging.py`).
+  Each test in the tarball must find `helper.R` from the package's
+  `tests/` directory. The staging script rewrites the standard lookup
+  there. A standalone comment citing a Rust reference test leaves the
+  R test eligible for the tarball.
+- The `cran` job (`.github/workflows/cran.yml`) also runs on pull
+  requests that change R packaging, a workspace or crate manifest, or
+  `Cargo.lock`. It builds
   `prospicio_<version>.tar.gz` with
   `python3 validation/scripts/cran_tarball.py build <new dir>`, builds it a
   second time to show that the vendored crates come out byte for byte the

@@ -1,10 +1,11 @@
 ---
 type: Environment Fact
 title: The R package's CRAN tarball and its vendored Rust crates
-description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources; with every crate's licence files kept, 15.6 MB as vendor.tar.xz and a 19.0 MB source tarball, over CRAN's 10 MB guideline. 82 of 105 test files read validation/ or are slow and stay out of the tarball.
+description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources; with every crate's licence files kept, 15.6 MB as vendor.tar.xz and a 19.0 MB source tarball, over CRAN's 10 MB guideline. The initial tarball omitted 82 of 105 test files. The staging check now distinguishes standalone comments from code that uses checkout data.
 tags: [environment, r, release, cran, rust]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-03T12:00:00Z }
+verified: { by: process:ci, at: 2026-12-12T14:50:00Z }
 stale_after: 2027-06-03T00:00:00Z
 sources:
   - id: rust-policy
@@ -19,6 +20,9 @@ sources:
   - id: script
     resource: ../../validation/scripts/cran_tarball.py
     title: The script that builds and checks the tarball
+  - id: staging
+    resource: ../validation/scripts/test_cran_staging.py
+    title: Stage the R tests and exercise the helper lookup and checkout filter
   - id: rehearsal-dec12
     resource: https://github.com/EKtheSage/prospicio/actions/runs/48957503661
     title: Cross-platform CRAN rehearsal on 6d0e3a10 (2026-12-12)
@@ -130,7 +134,7 @@ without the configure-time templating.
 
 # Tests and threads under R CMD check
 
-23 of the package's 105 test files run from the tarball, in about 33 to
+In the first rehearsal 23 of 105 test files ran from the tarball in 33 to
 38 s. The other 82 read the checkout (`helper.R`'s `validation()` and
 `reference()`, or paths built from `"validation"`, relative to the
 repository root where `validation/scripts/run_r_tests.py` runs them), or
@@ -141,6 +145,19 @@ files' own lookup of `helper.R` falls back to `R/prospicio/tests/`; the
 script rewrites that line to `source("helper.R")` in the shipped copies,
 and also the shorter `source("R/prospicio/tests/helper.R")` that some
 files use (the logistic credibility tests of #1284).
+
+A test can run from a checkout and still prevent the tarball from
+building if it omits the helper lookup. The check now applies the
+packaging function to a temporary copy of the suite in CI and in
+`cargo xtask check`. A standalone comment naming the corresponding
+Rust test under `validation/tests/` no longer excludes the R test.
+Executable lines that use `validation()` still exclude it.[^staging]
+
+On `4c16bac8` the filter had excluded 14 tests on comments alone.
+All 14 passed from a temporary directory outside the checkout.
+The Bayesian logistic credibility test took 6.69 seconds in an
+installed Windows build with one Rayon thread, so it stays on the
+slow list. The staged count on that revision rises from 47 to 60.
 
 Rayon starts one thread per core and reads `RAYON_NUM_THREADS` once, when
 its pool starts. When the user has not set it, `.onLoad` sets it to 2
@@ -278,3 +295,5 @@ Each reported the maintainer and package size in the incoming feasibility
 NOTE. Only Linux had another NOTE, for the remote time check. This run
 predates the release tag and cannot establish the size or results of the
 package the maintainer will submit (#1276).
+
+[^staging]: `validation/scripts/test_cran_staging.py` (#1276).
