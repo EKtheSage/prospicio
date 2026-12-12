@@ -16,7 +16,8 @@ kept_links(
   ldf_kind = NULL,
   ldf_weight = 1,
   ldf_origin = NULL,
-  ldf_underwriting = NULL
+  ldf_underwriting = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -119,6 +120,12 @@ there. The writing must be no longer than the target's origin period
 (the default's 12 months suit underwriting years only; on underwriting
 quarters give \code{underwriting_basis(c(1, 1, 1))}), or the fit is an
 error.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 A logical matrix, origins by links.
