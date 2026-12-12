@@ -14,7 +14,7 @@
 //! - `docs`: all three, collected into one site under `target/docs-site`.
 //! - `generated`: only what writes the committed generated files (the
 //!   Python stub; R's `man/`, `NAMESPACE` and `R/extendr-wrappers.R`), the
-//!   R package's install with its `undoc`/`codoc` check and pkgdown's index
+//!   R package's install with its help checks and pkgdown's index
 //!   check, without rendering either site (#823). With `--check`, what a
 //!   pull request runs.
 //! - `xll`: build the 64-bit Excel add-in as `target/xll/prospicio.xll`
@@ -906,7 +906,8 @@ fn extendr_wrappers(raw: &str, fallible: &std::collections::BTreeSet<String>) ->
     Ok(out)
 }
 
-/// `tools::undoc` and `tools::codoc` on the installed package.
+/// Check help coverage, code signatures and the arguments in each usage
+/// section. A constructor can match the code yet omit a parameter (#1276).
 fn r_doc_check(root: &Path) -> Result {
     step("r: check that every export is documented and usage matches code");
     rscript(
@@ -914,14 +915,16 @@ fn r_doc_check(root: &Path) -> Result {
         concat!(
             r#"u <- tools::undoc(package = "prospicio"); "#,
             r#"c <- tools::codoc(package = "prospicio"); "#,
-            r#"if (length(unlist(u)) || length(c)) { print(u); print(c); quit(status = 1) }"#,
+            r#"d <- tools::checkDocFiles(package = "prospicio"); "#,
+            r#"if (length(unlist(u)) || length(c) || length(d)) { "#,
+            r#"print(u); print(c); print(d); quit(status = 1) }"#,
         ),
     )
 }
 
 /// The committed generated files and the checks that need no rendered site
 /// (#823): the Python extension and its stub; roxygen2, the install with
-/// the extendr wrappers, `undoc`/`codoc`, and pkgdown's check that every
+/// the extendr wrappers, the R help checks, and pkgdown's check that every
 /// export is in the reference index. With `--check`, fails if a committed
 /// generated file changed.
 fn generated(opts: Options) -> Result {

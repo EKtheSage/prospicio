@@ -278,10 +278,9 @@ jobs:
 
   # The R package's CRAN source tarball, with its third-party crates
   # vendored, checked with `R CMD check --as-cran` offline on Linux, Windows
-  # and macOS (cran.yml, #1276). Its artifact `cran-tarball` is the file the
-  # maintainer submits to CRAN by hand (docs/release.md, "The CRAN
-  # submission"); no job here uploads it, and the publish jobs do not wait
-  # for it.
+  # and macOS and with R-devel on Linux (cran.yml, #1276).
+  # The maintainer submits `cran-tarball` to CRAN by hand. The publish
+  # jobs run independently (docs/release.md, "The CRAN submission").
   cran:
     needs: version
     uses: ./.github/workflows/cran.yml

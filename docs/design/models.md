@@ -608,8 +608,10 @@ for every engine; CBOR and Arrow are not used for them.
   a loaded fit predicts bit for bit as the saved one. The weights stay
   plain JSON numbers: a network small enough for tabular insurance data
   is a few thousand of them, far below the size at which the Arrow file
-  above would pay. The boosting adapters and Bayesian fits do not save
-  yet. With the network the second crate to write an artifact, the
+  above would pay. The boosting adapters do not save yet; the Bayesian
+  fits do (`risk_rs.bayes_glm_fit`, `risk_rs.bayes_glmm_fit` and
+  `risk_rs.posterior_draws`, in `crates/prospicio-bayes/src/glm/json.rs`,
+  `glmm/json.rs` and `nuts/json.rs`). With the network the second crate to write an artifact, the
   envelope (the format check, the version rule, provenance, the
   non-finite numbers and the family and link) moved to
   `prospicio_models::artifact`, the module the life cycle table names;
