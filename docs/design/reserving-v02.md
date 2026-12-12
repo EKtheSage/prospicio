@@ -2260,6 +2260,15 @@ drop_high, drop_low, preserve)` (read 2026-10-18). R ChainLadder's
 which is the reference for Mack's standard errors under them. Neither has
 a geometric average.
 
+The mask changes only observed links. Projected cells need unit weights
+in R's risk recursion. When a single link is retained and it belongs to
+a later origin, ChainLadder 0.2.21 can use a zero first-row weight for the
+imputed factor error. The reference generator uses the retained origin's
+volume in that case and reruns R's risk recursions. Those rows name the
+adjustment in their source. All 165 standard errors must be finite.
+The shared parity check accepts an infinite endpoint only when the result
+is the same signed infinity.
+
 1. **Settings.** `Development` gets three fields, each with a default
    that keeps the current fit:
 
@@ -6966,23 +6975,6 @@ exclusion.
       14 item 8).
     - *A `kept` field on `DevelopmentExhibit`*: recommended as a follow-up
       with the exhibit's printing, since it adds a public field.
-    - *Decision 13's R reference has no live standard error check*:
-      150 of the 165 standard error rows of
-      `validation/reference/reserving_averages_r.csv` are `Inf`, and the
-      shared check passes any result against an infinite expected value
-      (its relative tolerance is infinite). In this decision's script,
-      weights of 0 on the projected cells made R's `Mack.S.E` `Inf` for
-      the RAA link and origin cases, and keeping them at 1 made them
-      finite; the averages script sets them to 0 too, so that is the
-      likely cause there, not confirmed. A second cause exists: with the
-      weights at 1, leaving out the 1988 diagonal on RAA (which leaves one
-      link at 96 to 108 months) still gave `Inf` from the 1983 origin on,
-      so this script leaves out any case R does not give finitely and its
-      test refuses a value that is not finite. Recommended: regenerate the
-      averages reference with the projected weights at 1, and make
-      `prospicio_validation::check` refuse an infinite expected value,
-      each in a small PR of its own (the second touches the shared
-      validation library).
     - *Backtests*: a name must match an observed link of the triangle
       fitted, so a backtest that refits the method on earlier valuations
       (`diagonal_backtest`) would likely fail on a cut where a recent

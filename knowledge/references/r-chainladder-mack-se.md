@@ -8,6 +8,12 @@ status: stable
 generated: { by: claude-code/cloud-session, at: 2026-12-02T00:00:00Z }
 verified: { by: process:ci, at: 2026-12-02T00:00:00Z }
 sources:
+  - id: masks
+    resource: ../validation/scripts/reserving_averages_r.R
+    title: Weighted RAA and GenIns averages and standard errors
+  - id: parity
+    resource: ../validation/tests/reserving_averages.rs
+    title: matches_r_mack_chain_ladder_with_weights
   - id: design
     resource: ../docs/design/reserving-v02.md
     title: Design note, reserving v0.2, decision 38 item 15
@@ -36,6 +42,19 @@ with alpha 0, 1 and 2, Mack's sigma rule and a log-linear tail (`tail =
 TRUE`), 756 cells.[^test] The tail column's cell of the oldest origin,
 fully developed in the triangle, carries the tail's risk alone.
 
+# Excluding links
+
+R uses the weights both to fit historical links and to divide the future
+process variance. Zero weights on future cells made 135 origin errors
+and 15 totals infinite. Set only the excluded historical links to zero.
+On GenIns, dropping both extremes leaves just the second origin at the
+seventh link. ChainLadder 0.2.21 divides the estimated sigma by the
+square root of the first origin's weighted volume there, yielding infinity.
+The generator substitutes the retained origin's volume for that link and
+runs ChainLadder's own recursive and total error calculations again.[^masks]
+The reference now checks 165 finite standard errors, including 23,577.30
+in total on RAA with the latest three periods.[^parity]
+
 # Installing it
 
 In a cloud session with R 4.3.3, `install.packages("ChainLadder")` fails
@@ -49,3 +68,5 @@ write to it.
 [^design]: Design note, decision 38 item 15.
 [^script]: `validation/scripts/reserving_completed_mack_r.R`.
 [^test]: `validation/tests/reserving_completed_mack.rs`.
+[^masks]: `validation/scripts/reserving_averages_r.R`.
+[^parity]: `validation/tests/reserving_averages.rs`.

@@ -53,9 +53,12 @@ read_triangle <- function(name) {
 # The 0/1 weight matrix of a setting.
 weights_for <- function(tri, s) {
   n <- nrow(tri)
-  w <- matrix(0, nrow(tri), ncol(tri))
+  # Mack.S.E divides by each projected cell's weight. Only mask
+  # observed links, leaving future weights at one.
+  w <- matrix(1, nrow(tri), ncol(tri))
   for (j in seq_len(ncol(tri) - 1)) {
     pairs <- which(!is.na(tri[, j]) & !is.na(tri[, j + 1]))
+    w[pairs, j] <- 0
     if (!is.na(s$n_periods)) {
       # Starting valuation (i - 1) + (j - 1) at least n - 1 - n_periods.
       pairs <- pairs[(pairs - 1) + (j - 1) >= (n - 1) - s$n_periods]
@@ -83,6 +86,7 @@ rows <- character(0)
 notes <- character(0)
 
 emit <- function(dataset, method, quantity, arg, value, source) {
+  stopifnot(is.finite(value))
   abs_tol <- if (value == 0) ZERO_ABS else 0
   rows <<- c(rows, sprintf("%s,%s,%s,%s,%s,%s,%s,%s", dataset, method, quantity,
                            arg, sprintf("%.15g", value), format(abs_tol),
@@ -115,6 +119,22 @@ for (name in DATASETS) {
       for (k in seq_len(n - 1)) {
         emit(name, method, "ldf", k - 1, m$f[k], paste0(call, "$f"))
         emit(name, method, "sigma", k - 1, m$sigma[k], paste0(call, "$sigma"))
+      }
+      # ChainLadder 0.2.21 imputes sigma for a lone link but divides by
+      # the first origin's weighted volume even when another origin is
+      # the one retained. Correct that denominator, then use the package's
+      # own risk recursions. Never substitute an arbitrary finite result.
+      if (any(!is.finite(m$f.se))) {
+        for (j in which(!is.finite(m$f.se))) {
+          kept <- which(!is.na(tri[, j + 1]) & w[, j] == 1)
+          stopifnot(length(kept) == 1L, w[1, j] == 0)
+          m$f.se[j] <- m$sigma[j] / sqrt(tri[kept, j]^ALPHAS[[avg]])
+        }
+        risk <- ChainLadder:::MackRecursive.S.E(m$FullTriangle, m$f, m$f.se, m$F.se)
+        m$Mack.S.E <- sqrt(risk$FullTriangle.procrisk^2 + risk$FullTriangle.paramrisk^2)
+        m$Total.Mack.S.E <- ChainLadder:::TotalMack.S.E(
+          m$FullTriangle, m$f, m$f.se, m$F.se, risk$FullTriangle.procrisk)[1]
+        call <- paste0(call, " with lone-link f.se on the retained origin")
       }
       for (i in seq_along(origins))
         emit(name, method, "se", origins[i], m$Mack.S.E[i, n], paste0(call, "$Mack.S.E[,n]"))
