@@ -36,7 +36,7 @@ def test_shuffled_portfolios_that_share_only_rank_draws_are_dependent():
     import pytest
 
     from prospicio.distributions import PredictiveDistribution
-    from prospicio.risk import ArchimedeanCopula
+    from prospicio.risk import ArchimedeanCopula, iman_conover
 
     def book(a, b):
         values = [[float(v)] for v in range(1, 33)]
@@ -45,9 +45,11 @@ def test_shuffled_portfolios_that_share_only_rank_draws_are_dependent():
              for label, key in (("a", a), ("b", b))], "line"
         )
 
-    shuffled = book(17, 55).reorder_groups("line", [[1.0, 0.4], [0.4, 1.0]], 99)
+    target = [[1.0, 0.4], [0.4, 1.0]]
+    shuffled = book(17, 55).reorder_groups("line", target, 99)
     other = book(23, 65).reorder_groups_by_copula("line", ArchimedeanCopula("clayton", 2.0, 2), 99)
-    saved = PredictiveDistribution.from_json(shuffled.to_json())
-    assert [p["seed"] for p in saved.provenance()["sources"]] == [17, 55, 99]
-    with pytest.raises(ValueError, match="reuses seed 99"):
-        PredictiveDistribution.join([("first", saved), ("second", other)], "portfolio")
+    for run in (shuffled, iman_conover(book(17, 55), target, seed=99)):
+        saved = PredictiveDistribution.from_json(run.to_json())
+        assert [p["seed"] for p in saved.provenance()["sources"]] == [17, 55, 99]
+        with pytest.raises(ValueError, match="reuses seed 99"):
+            PredictiveDistribution.join([("first", saved), ("second", other)], "portfolio")

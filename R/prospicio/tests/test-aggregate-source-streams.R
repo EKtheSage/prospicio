@@ -31,8 +31,12 @@ book <- function(a, b) {
   years <- function(s) total(event_set_from_long(1:32, 1:32, 32, seed = s))
   join_predictive(list(a = years(a), b = years(b)), "line")
 }
-shuffled <- reorder_groups(book(17, 55), "line", matrix(c(1, 0.4, 0.4, 1), 2), 99)
+target <- matrix(c(1, 0.4, 0.4, 1), 2)
+shuffled <- reorder_groups(book(17, 55), "line", target, 99)
 other <- reorder_groups_by_copula(book(23, 65), "line", archimedean_copula("clayton", 2), 99)
-saved <- from_json(to_json(shuffled))
-stopifnot(identical(vapply(provenance(saved)$sources, function(p) p$seed, ""), c("17", "55", "99")))
-expect_error_like(join_predictive(list(first = saved, second = other), "portfolio"), "reuses seed 99")
+for (run in list(shuffled, iman_conover(book(17, 55), target, seed = 99))) {
+  saved <- from_json(to_json(run))
+  records <- provenance(saved)$sources
+  stopifnot(identical(vapply(records, function(p) p$seed, ""), c("17", "55", "99")))
+  expect_error_like(join_predictive(list(first = saved, second = other), "portfolio"), "reuses seed 99")
+}

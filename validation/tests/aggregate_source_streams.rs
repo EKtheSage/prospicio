@@ -399,7 +399,7 @@ fn many_years(run: u64) -> EventSet {
 
 #[test]
 fn reorderings_preserve_the_input_streams_and_add_the_random_ranks() {
-    use prospicio_prob::copula::{Archimedean, ArchimedeanCopula};
+    use prospicio_prob::copula::{Archimedean, ArchimedeanCopula, iman_conover};
     let left = many_years(17).totals().unwrap();
     let right = many_years(55).totals().unwrap();
     let ranks = many_years(99).totals().unwrap();
@@ -408,6 +408,7 @@ fn reorderings_preserve_the_input_streams_and_add_the_random_ranks() {
             .unwrap();
     let copula = ArchimedeanCopula::new(Archimedean::Clayton, 2.0, 2).unwrap();
     for run in [
+        iman_conover(&portfolio, &[1., 0.4, 0.4, 1.], 99).unwrap(),
         portfolio
             .reorder_groups("line", &[1., 0.4, 0.4, 1.], 99)
             .unwrap(),
@@ -526,4 +527,36 @@ fn resampling_an_import_records_its_stream_without_claiming_to_draw_the_losses()
     assert_eq!(p.stream_scheme.as_deref(), Some(SIM_INDEX_SCHEME));
     assert!(p.samplers.is_none());
     assert!(!p.replays_same_draws(p));
+}
+
+#[test]
+fn a_single_column_only_draws_ranks_for_a_row_shuffle() {
+    use prospicio_prob::copula::{ImanConover, iman_conover, iman_conover_with};
+    let one = many_years(17).totals().unwrap();
+    let ranks = many_years(99).totals().unwrap();
+    let sorted = iman_conover(&one, &[1.], 99).unwrap();
+    assert_eq!(sorted.provenance().seed, Some(17));
+    assert!(!sorted.provenance().shares_streams(ranks.provenance()));
+    let shuffled = iman_conover_with(
+        &one,
+        &[1.],
+        99,
+        &ImanConover {
+            shuffle_rows: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let saved = PredictiveDistribution::from_json(&shuffled.to_json()).unwrap();
+    assert_eq!(keys(saved.provenance()), [17, 99]);
+    assert_eq!(saved.provenance().seed, None);
+    assert!(
+        saved
+            .provenance()
+            .model_parameters()
+            .iter()
+            .any(|(key, value)| key == "iman_conover_seed" && value == "99")
+    );
+    assert_dependent(&saved, &one);
+    assert_dependent(&saved, &ranks);
 }

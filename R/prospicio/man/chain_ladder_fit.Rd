@@ -23,7 +23,8 @@ chain_ladder(
   drop_low = 0,
   development = NULL,
   segment_map = NULL,
-  exclude = NULL
+  exclude = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -154,6 +155,12 @@ bootstraps take the same argument, so the standard errors follow it.
 An exclusion that names no observed link ratio is an error, and so is
 an age left with none, unless \code{ldf} fully selects that age.
 \code{\link[=kept_links]{kept_links()}} shows which link ratios are kept.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 A \code{chain_ladder_fit} object.
@@ -237,7 +244,7 @@ variance parameter and standard error, extrapolated log-linearly; 0
 without a tail, a factor of 1; a tail below 1 is read where a tail of
 1.001 would be, as chainladder-python does); and \code{keys}, \code{index} (one
 row per segment, as a triangle's), \code{origins}, \code{development}, \code{alpha} (\code{NaN}
-for the geometric average), \code{total_ultimate} and
+for geometric or mixed averages), \code{total_ultimate} and
 \code{total_reserve} (summed over segments). The
 per-link, per-age and tail properties need a single-segment fit: with
 several segments use \code{\link[=development_frame]{development_frame()}} (\code{ldf}, \code{cdf}, \code{sigma} and

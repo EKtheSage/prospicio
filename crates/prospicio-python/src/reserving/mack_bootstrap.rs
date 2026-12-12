@@ -450,6 +450,9 @@ impl PyMackBootstrap {
     ///     grain, every origin observed from the first age to its latest
     ///     with no negative value.
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     /// cells : bool, default False
     ///     Whether to keep each simulation's future incremental values in
     ///     the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -488,19 +491,21 @@ impl PyMackBootstrap {
     /// [('2020',), ('2021',), ('2022',), ('2023',)]
     /// >>> abs(fit.reserves.mean() / fit.chain_ladder.total_reserve - 1) < 0.05
     /// True
-    #[pyo3(signature = (triangle, column, *, cells = false))]
+    #[pyo3(signature = (triangle, column, *, cells = false, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         cells: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyMackBootstrapFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let boot = &self.resolved(tri.origin_grain())?;
         let inner = py.detach(|| {
             crate::progress::check(
-                |obs| boot.fit_segments_observed(tri, column, cells, Some(obs)),
+                |obs| boot.fit_segments_by_age_observed(tri, column, &settings, cells, Some(obs)),
                 err,
             )
         })?;

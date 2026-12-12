@@ -17,18 +17,26 @@ fn estimate(values: &[f64]) -> (f64, f64) {
 
 #[test]
 fn every_projected_mean_and_variance_matches_the_conditioned_process() {
+    check_arm("reserving_munich_lloyds_bounds.csv", None);
+    check_arm("reserving_munich_lloyds_fixed_bounds.csv", Some([0.1; 2]));
+}
+
+fn check_arm(file: &str, sigmas: Option<[f64; 2]>) {
     let tri = triangle_columns("lloyds_liu_verrall", &["paid", "incurred"]);
-    let cases = reference("reserving_munich_lloyds_bounds.csv");
+    let cases = reference(file);
     assert_eq!(cases.len(), 2 * (45 + 1));
     let mut values = vec![(Vec::new(), Vec::new()); cases.len()];
     for k in 0..BATCHES {
-        let fit = MunichBootstrap {
+        let model = MunichBootstrap {
             n_sims: SIMS,
             seed: 127500 + k as u64,
             cell_levels: vec![0.5],
             ..Default::default()
+        };
+        let fit = match sigmas {
+            Some(pair) => model.fit_with_terminal_sigmas(&tri, "paid", "incurred", pair),
+            None => model.fit(&tri, "paid", "incurred"),
         }
-        .fit(&tri, "paid", "incurred")
         .unwrap();
         let paid = fit.completed_paid(&tri, "paid", &[]).unwrap();
         let incurred = fit.completed_incurred(&tri, "incurred", &[]).unwrap();
@@ -63,7 +71,7 @@ fn every_projected_mean_and_variance_matches_the_conditioned_process() {
         // Independent simulations and refits. Six combined Monte Carlo SEs
         // allow for simultaneous checks on 90 cells and both reserve totals.
         let location = format!(
-            "{} {} age {}",
+            "{file}: {} {} age {}",
             case.get("column"),
             case.get("origin"),
             case.get("age")

@@ -613,6 +613,7 @@ impl NextYear for OdpBootstrapSegment {
         let cl = &self.chain_ladder;
         let nd = segment.n_dev;
         let sim = Simulation {
+            averages: &[],
             segment,
             latest: &cl.latest_position,
             fitted: &self.fitted,
@@ -2526,6 +2527,7 @@ mod tests {
                 .unwrap();
             let (model, draw) = b.model(&segment).unwrap();
             let sim = Simulation {
+                averages: &[],
                 segment: &segment,
                 latest: &model.chain_ladder.latest_position,
                 fitted: &model.fitted,

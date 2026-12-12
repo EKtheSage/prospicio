@@ -1,0 +1,13 @@
+suppressMessages(library(prospicio))
+source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))
+
+x <- utils::read.csv(validation("data", "lloyds_liu_verrall.csv"), comment.char = "#")
+tri <- triangle(x, "origin", "development", c("paid", "incurred"))
+point <- munich_chain_ladder(tri, terminal_sigmas = c(0.1, 0.1))
+near_abs(sum(point@reserve_paid), 16191.749, 1e-3)
+near_abs(sum(point@ultimate_incurred - point@latest_paid), 17092.315, 1e-3)
+boot <- munich_bootstrap(tri, n_sims = 25, terminal_sigmas = c(0.1, 0.2))
+refit <- boot@resampled(seq_len(sum(!is.na(boot@residuals_paid))) - 1)
+stopifnot(utils::tail(refit$sigma_paid, 1) == 0.1, utils::tail(refit$sigma_incurred, 1) == 0.2)
+expect_error_like(munich_chain_ladder(tri, terminal_sigmas = 0.1), "terminal_sigmas")
+expect_error_like(munich_bootstrap(tri, terminal_sigmas = c(0.1, -0.2)), "terminal_sigmas")
