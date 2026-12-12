@@ -24,7 +24,7 @@ fn month(x: f64, name: &str) -> Result<usize> {
 /// documents the arguments.
 #[extendr]
 pub(crate) struct BookDeal {
-    inner: DealRun,
+    pub(crate) inner: DealRun,
 }
 
 #[extendr]
@@ -73,6 +73,32 @@ impl BookDeal {
         Ok(BookDeal {
             inner: run.inception(month(inception, "inception")?),
         })
+    }
+
+    fn from_outwards(
+        name: &str,
+        tower: Robj,
+        result: Robj,
+        gross_premium: f64,
+        inception: f64,
+    ) -> Result<Self> {
+        let tower = <&ReinsuranceTower>::try_from(&tower)
+            .map_err(|_| Error::Other("tower must be a reinsurance_tower".into()))?;
+        let pd = <&PredictiveDistribution>::try_from(&result)
+            .map_err(|_| Error::Other("result must be a predictive_distribution".into()))?;
+        let columns = tower
+            .inner
+            .investor_columns(&pd.inner, gross_premium)
+            .map_err(to_r)?;
+        let run = DealRun::from_columns(name, columns).map_err(to_r)?;
+        Ok(BookDeal {
+            inner: run.inception(month(inception, "inception")?),
+        })
+    }
+
+    fn cashflow_rates(&self) -> Result<List> {
+        let (loss_ratio, commission) = self.inner.cashflow_rates().map_err(to_r)?;
+        Ok(list!(loss_ratio = loss_ratio, commission = commission))
     }
 
     fn with_inception(&self, inception: f64) -> Result<Self> {

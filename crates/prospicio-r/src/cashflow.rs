@@ -6,14 +6,29 @@
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_pricing::cashflow::{
-    ActualState, Adjustment, AdjustmentBase, Base, Buffer, CashflowTerms, Conditioning, Dates,
-    FeeBasis, Funding, FundingRule, FundingSource, Interest, InterestBasis, MonthlyPatterns,
+    ActualState, Adjustment, AdjustmentBase, Base, Buffer, CashflowTerms, Cashflows, Conditioning,
+    Dates, FeeBasis, Funding, FundingRule, FundingSource, Interest, InterestBasis, MonthlyPatterns,
     ObligationReference, Operating, PatternDraws, PerformanceFee, PremiumFlow, Requirement, Term,
     Timing, Trace, Valuation, condition_on_paid, deal_ave, option_key,
 };
 use prospicio_pricing::returns::TieredFee;
 
+use crate::book::BookDeal;
 use crate::{row_major, to_r, whole};
+
+fn flow_list(out: &Cashflows) -> List {
+    list!(
+        flows = row_major(out.flows(), out.months()),
+        months = out.months() as i32,
+        funded = out.funded().to_vec(),
+        opening = out.opening().to_vec(),
+        released = out.released().to_vec(),
+        distributed = out.distributed().to_vec(),
+        fee = out.fee().to_vec(),
+        commutation = out.commutation().to_vec(),
+        paid_first = out.paid_first()
+    )
+}
 
 fn bad(what: &str, value: &str, choices: &str) -> Error {
     Error::Other(format!("unknown {what} {value:?}; use {choices}"))
@@ -177,6 +192,60 @@ fn cashflow_condition_on_paid(
     Ok(list!(kept = kept, ultimate = c.ultimate))
 }
 
+fn class_slices<'a>(
+    names: &'a [String],
+    values: &'a [f64],
+    kind: &str,
+) -> Result<Vec<(&'a str, &'a [f64])>> {
+    let k = names.len();
+    if k == 0 || values.is_empty() || !values.len().is_multiple_of(k) {
+        return Err(Error::Other(format!(
+            "{} {kind} values do not split into {k} class patterns",
+            values.len()
+        )));
+    }
+    Ok(names
+        .iter()
+        .map(String::as_str)
+        .zip(values.chunks(values.len() / k))
+        .collect())
+}
+
+/// Weight the written and earned shares by premium. Each schedule
+/// is row-major and has its own vector of class labels.
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn cashflow_premium_patterns_by_class(
+    names: Vec<String>,
+    premiums: &[f64],
+    written_names: Vec<String>,
+    written: &[f64],
+    earned_names: Vec<String>,
+    earned: &[f64],
+    paid: Vec<f64>,
+    incremental: bool,
+) -> Result<List> {
+    if names.len() != premiums.len() {
+        return Err(Error::Other(
+            "one name per class premium is required".into(),
+        ));
+    }
+    let weights: Vec<_> = names
+        .iter()
+        .map(String::as_str)
+        .zip(premiums.iter().copied())
+        .collect();
+    let p = MonthlyPatterns::from_classes(
+        &weights,
+        &class_slices(&written_names, written, "written")?,
+        &class_slices(&earned_names, earned, "earned")?,
+        paid,
+        incremental,
+    )
+    .map_err(to_r)?;
+    Ok(list!(written = p.written, earned = p.earned, paid = p.paid))
+}
+
 /// Each simulation's paid pattern from patterns by class (#1344), a row a
 /// simulation: `paid` holds the class patterns row-major, a row a class in
 /// the order of `names`. `R/cashflow.R`'s `paid_patterns_by_class()`
@@ -188,23 +257,18 @@ fn cashflow_paid_patterns_by_class(
     names: Vec<String>,
     paid: &[f64],
     weights: &[f64],
+    incremental: bool,
 ) -> Result<RMatrix<f64>> {
     let losses = <&crate::distributions::PredictiveDistribution>::try_from(&losses)
         .map_err(|_| Error::Other("losses must be a predictive_distribution".into()))?;
-    let k = names.len();
-    if k == 0 || paid.is_empty() || !paid.len().is_multiple_of(k) {
-        return Err(Error::Other(format!(
-            "{} paid values do not split into {k} class patterns",
-            paid.len()
-        )));
+    let classes = class_slices(&names, paid, "paid")?;
+    let months = paid.len() / names.len();
+    let draws = if incremental {
+        PatternDraws::from_classes_incremental(&losses.inner, dim, &classes, weights)
+    } else {
+        PatternDraws::from_classes(&losses.inner, dim, &classes, weights)
     }
-    let months = paid.len() / k;
-    let classes: Vec<(&str, &[f64])> = names
-        .iter()
-        .map(String::as_str)
-        .zip(paid.chunks(months))
-        .collect();
-    let draws = PatternDraws::from_classes(&losses.inner, dim, &classes, weights).map_err(to_r)?;
+    .map_err(to_r)?;
     let rows: Vec<f64> = (0..draws.len())
         .flat_map(|j| draws.pattern(j).iter().copied())
         .collect();
@@ -406,17 +470,16 @@ impl Cashflow {
             }
             .map_err(to_r)
         })?;
-        Ok(list!(
-            flows = row_major(out.flows(), out.months()),
-            months = out.months() as i32,
-            funded = out.funded().to_vec(),
-            opening = out.opening().to_vec(),
-            released = out.released().to_vec(),
-            distributed = out.distributed().to_vec(),
-            fee = out.fee().to_vec(),
-            commutation = out.commutation().to_vec(),
-            paid_first = out.paid_first()
-        ))
+        Ok(flow_list(&out))
+    }
+
+    fn run_deal(&self, deal: Robj) -> Result<List> {
+        let deal = <&BookDeal>::try_from(&deal)
+            .map_err(|_| Error::Other("deal must be a deal_run".into()))?;
+        let out = crate::progress::with_progress(|obs| {
+            self.inner.run_deal_observed(&deal.inner, obs).map_err(to_r)
+        })?;
+        Ok(flow_list(&out))
     }
 
     /// Every account line of one simulation, month by month; `paid` empty
@@ -603,5 +666,6 @@ extendr_module! {
     mod cashflow;
     fn cashflow_condition_on_paid;
     fn cashflow_paid_patterns_by_class;
+    fn cashflow_premium_patterns_by_class;
     impl Cashflow;
 }

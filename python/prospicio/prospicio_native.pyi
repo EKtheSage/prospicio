@@ -7360,6 +7360,14 @@ class CashflowTerms:
         >>> cf.flows[1] == terms.run([0.8]).flows[0]
         True
         """
+    def run_deal(self, /, deal: DealRun) -> Cashflows:
+        """
+        Run a ``DealRun`` with each simulation's own premium in place of
+        the terms' premium, including for collateral. ``deal.cashflow_rates()``
+        supplies the loss ratio and total deduction rate. As in ``run``, set
+        ``deduct_commission=True`` to apply it to collections. This credits
+        commissions received by ``DealRun.from_outwards``.
+        """
     def run_with_requirement(self, /, u: Sequence[float], requirement: Sequence[Sequence[float]], commission: Sequence[float] |None = None) -> Cashflows:
         """
         ``run`` with each simulation's requirement given month by month,
@@ -7506,6 +7514,17 @@ class Cashflows:
     def npv(self, /, rate: float) -> list[float]:
         """
         Each simulation's net present value at an annual rate.
+        """
+    def npv_deflated(self, /, deflators: Any) -> list[float]:
+        """
+        Value each simulation on the matching monthly path. Accepts
+        monthly ESG scenarios, a keyed distribution or a monthly matrix
+        beginning with month zero, as in ``pricing.npv_deflated``.
+        """
+    def npv_with(self, /, discount: Any) -> list[float]:
+        """
+        Value each simulation on a shared curve. ``discount(t)`` returns
+        the discount factor for a time in years, starting at zero.
         """
     @property
     def opening(self, /) -> list[float]:
@@ -12804,7 +12823,7 @@ class DealBook:
         patterns, and the investors' flows when every deal has them; book
         month ``m`` falls in ``start_year + m // 12``.
         """
-    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False) -> BookCashflows:
+    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False, discount: Any |None = None, deflators: Any |None = None) -> BookCashflows:
         """
         The investors' flows on the book's calendar, each deal's moved to
         its inception and summed in each simulation, with the book's IRR,
@@ -12815,6 +12834,10 @@ class DealBook:
         ``root_above`` true in ``irr``, and ``extend=True`` (or a larger
         ``upper``) finds it, so leaving those simulations out does not bias
         the IRR statistics downwards.
+        
+        For a curve, pass ``discount(t)`` with ``t`` in years. For a monthly
+        path per simulation, pass ``deflators`` as in ``pricing.npv_deflated``.
+        Both start at book month zero. Use only one discounting method.
         """
     def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
         """
@@ -12943,12 +12966,41 @@ class DealRun:
     def __new__(cls, /, name: str, premium: Sequence[float], loss: Sequence[float], *, deductions: dict |None = None, inception: int = 0) -> DealRun: ...
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
+    def cashflow_rates(self, /) -> tuple[list[float], list[float]]:
+        """
+        Each simulation's loss ratio and total deduction rate as two lists,
+        both over its own premium. ``CashflowTerms.run_deal`` uses both.
+        Raises ``ValueError`` for a non-positive premium or a non-finite rate.
+        """
     @staticmethod
     def from_json(text: str) -> DealRun:
         """
         Reads a document written by ``to_json``; raises ``ValueError`` for
         malformed JSON, another format, a newer format version or a
         run the constructor would refuse.
+        """
+    @staticmethod
+    def from_outwards(name: str, tower: Tower, result: PredictiveDistribution, gross_premium: float, *, inception: int = 0) -> DealRun:
+        """
+        The investor's run after buying the whole outwards ``tower``. Give
+        its complete one-year ``result`` and the premium before reinsurance.
+        Each simulation keeps the gross premium less the placed deposits
+        (or swing premiums) and paid reinstatements, and the retained loss.
+        Ceding and profit commissions and no-claims bonuses received are
+        negative deductions. Brokerage and other reinsurer expenses stay out.
+        In the second year below a loss of 30 costs 1 to reinstate half the limit.
+        >>> from prospicio.pricing import DealRun, CashflowTerms, CollateralRequirement
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> qs = Layer.quota_share("QS", 0.5).with_deposit_premium(100).with_ceding_commission(0.2)
+        >>> cat = Layer("cat", 10, 10, premium=2, reinstatement_rates=[1.0])
+        >>> tower = Tower.inuring([[qs], [cat]])
+        >>> run = DealRun.from_outwards("fund", tower, tower.apply_annual([0, 30, 60]), 100)
+        >>> run.premium, run.loss
+        ([48.0, 47.0, 46.0], [0.0, 10.0, 20.0])
+        >>> terms = CashflowTerms(100, 1, [1.0], [1.0], [1.0], CollateralRequirement({"outstanding": 1}),
+        ...                       deduct_commission=True)
+        >>> [round(row[0], 9) for row in terms.run_deal(run).flows]
+        [58.0, 47.0, 36.0]
         """
     @staticmethod
     def from_tower(name: str, tower: Tower, result: PredictiveDistribution, layer: str, *, inception: int = 0, reinstatement_premium: bool = True) -> DealRun:
@@ -52149,6 +52201,36 @@ def npv(flows: Sequence[Sequence[float]], times: Sequence[float], rate: float, *
     [0.0]
     """
 
+def npv_deflated(flows: Sequence[Sequence[float]], deflators: Any) -> list[float]:
+    """
+    Net present value of monthly flows using one path per simulation.
+    
+    Supply monthly ESG ``Scenarios``, a ``PredictiveDistribution`` with
+    integer ``step`` or ``month`` keys, or a matrix of monthly discount factors.
+    Match rows by simulation order. Both series start at month zero.
+    Paths may extend past the last month of ``flows``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_deflated
+    >>> npv_deflated([[-10, 12], [-10, 12]], [[1, 0.75], [1, 1.0]])
+    [-1.0, 2.0]
+    """
+
+def npv_with(flows: Sequence[Sequence[float]], discount: Any) -> list[float]:
+    """
+    Net present value of each row of monthly flows on a shared curve.
+    
+    ``flows`` starts at month zero. ``discount(t)`` returns a positive
+    discount factor at time ``t`` in years. It runs once per column.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_with
+    >>> npv_with([[-10, 12]], lambda years: 1 - 3 * years)
+    [-1.0]
+    """
+
 def occurrence_cession_statistics(frequency: Any, severity: Grid, layers: Sequence[tuple[float, float, float]]) -> CessionStatistics:
     """
     The statistics of the total cession of several per-occurrence layers
@@ -52329,7 +52411,7 @@ def occurrence_source(frequency: Any, severity: Grid, occurrence: Tower, points:
     0.8
     """
 
-def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class") -> list[list[float]]:
+def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class", incremental: bool = False) -> list[list[float]]:
     """
     The paid pattern of each simulation when each class of business pays
     its losses by its own pattern (#1344): the average of the class
@@ -52364,6 +52446,9 @@ def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallb
         premiums, say. Finite, not negative and not all zero.
     dim : str, default "class"
         The dimension of ``losses`` that holds the class.
+    incremental : bool, default False
+        If true, supply per-class monthly increments. The resulting
+        cumulative patterns must be non-decreasing and end at the same share.
     
     Returns
     -------
@@ -52821,6 +52906,37 @@ def premium_based_expenses(ratios: Sequence[float], fixed_shares: Sequence[float
     >>> fixed, variable = premium_based_expenses([0.06, 0.10], [0.5, 0.0])
     >>> round(fixed, 6), round(variable, 6)
     (0.03, 0.13)
+    """
+
+def premium_patterns_by_class(premiums: dict, written: dict, earned: dict, paid: Sequence[float], *, incremental: bool = False) -> tuple[list[float], list[float], list[float]]:
+    """
+    Weight class written and earned patterns by premium.
+    
+    Parameters
+    ----------
+    premiums : dict
+        Non-negative premium per class with a positive total.
+    written, earned : dict
+        Monthly shares keyed by the same classes as ``premiums``, in any order.
+        Each schedule has the length of ``paid``. Partial earning is allowed.
+    paid : list of float
+        The deal's cumulative paid pattern, passed through unchanged.
+    incremental : bool, default False
+        If true, add each class's monthly written and earned increments
+        before weighting. Otherwise supply cumulative shares.
+    
+    Returns
+    -------
+    tuple of three lists
+        Cumulative written, earned and paid shares for ``CashflowTerms``.
+        For paid patterns weighted by simulated losses, use ``paid_patterns_by_class``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import premium_patterns_by_class
+    >>> premium_patterns_by_class({"a": 3, "b": 1}, {"a": [1, 1], "b": [0, 1]},
+    ...                           {"b": [0, 0.5], "a": [0.5, 1]}, [0, 1])
+    ([0.75, 1.0], [0.375, 0.875], [0.0, 1.0])
     """
 
 def price(losses: Any, assets: Distortion, *, cost_of_capital: float |None = None, distortion: Distortion |None = None) -> Price:
@@ -54684,6 +54800,34 @@ def weighted_quantile(y: Sequence[float], weights: Sequence[float], alpha: float
     >>> from prospicio.models import weighted_quantile
     >>> weighted_quantile([3.0, 1.0, 2.0], [1.0, 1.0, 2.0], 0.5)
     2.0
+    """
+
+def weighted_rmse(y: Sequence[float], pred: Sequence[float], weights: Sequence[float]) -> float:
+    """
+    Root mean squared error weighted by absolute amounts.
+    
+    A recovery counts by its size. Zero weights contribute nothing. All
+    three inputs must be finite and the same length, with at least one
+    nonzero weight.
+    
+    Parameters
+    ----------
+    y : list of float
+        Actual values.
+    pred : list of float
+        Predictions in row order.
+    weights : list of float
+        Signed amounts, for example actual increments.
+    
+    Returns
+    -------
+    float
+    
+    Examples
+    --------
+    >>> from prospicio.models import weighted_rmse
+    >>> weighted_rmse([1.0, -1.0], [0.0, 0.0], [0.0, -2.0])
+    1.0
     """
 
 def wiener_hopf(severity: Grid, wait: Any, rho: float |None = None, *, loss_ratio: float |None = None, points: int |None = None) -> RenewalRuin:
