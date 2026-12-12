@@ -58,6 +58,89 @@ pub(crate) fn pandas(py: Python<'_>) -> PyResult<Option<Bound<'_, PyModule>>> {
     }
 }
 
+/// The long table of `from_long` and `from_long_report`.
+#[allow(clippy::too_many_arguments)]
+fn long_args(
+    origin: &Bound<'_, PyAny>,
+    development: &Bound<'_, PyAny>,
+    values: &Bound<'_, PyAny>,
+    keys: Option<&Bound<'_, PyAny>>,
+    origin_grain: &str,
+    development_grain: &str,
+    cumulative: bool,
+    development_is_valuation: bool,
+) -> PyResult<LongArgs> {
+    let keys = match keys {
+        None => Vec::new(),
+        Some(keys) => {
+            let dict = keys
+                .cast::<PyDict>()
+                .map_err(|_| PyTypeError::new_err("keys must be a dict of key name to column"))?;
+            dict.iter()
+                .map(|(k, v)| {
+                    let name: String = k
+                        .extract()
+                        .map_err(|_| PyTypeError::new_err("key names must be strings"))?;
+                    let column = key_values(&v, &name)?;
+                    Ok((name, column))
+                })
+                .collect::<PyResult<_>>()?
+        }
+    };
+    LongArgs::new(
+        origin,
+        development,
+        development_is_valuation,
+        value_columns(values)?,
+        keys,
+        origin_grain,
+        development_grain,
+        cumulative,
+    )
+}
+
+/// The long table of `from_frame` and `from_frame_report`.
+#[allow(clippy::too_many_arguments)]
+fn frame_args(
+    data: &Bound<'_, PyAny>,
+    origin: &str,
+    development: &str,
+    columns: &Bound<'_, PyAny>,
+    keys: Option<&Bound<'_, PyAny>>,
+    origin_grain: &str,
+    development_grain: &str,
+    cumulative: bool,
+    development_is_valuation: bool,
+) -> PyResult<LongArgs> {
+    let values = names(columns)?
+        .into_iter()
+        .map(|name| {
+            let column = floats(&data.get_item(&name)?, &name)?;
+            Ok((name, column))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let keys = match keys {
+        None => Vec::new(),
+        Some(keys) => names(keys)?
+            .into_iter()
+            .map(|name| {
+                let column = key_values(&data.get_item(&name)?, &name)?;
+                Ok((name, column))
+            })
+            .collect::<PyResult<_>>()?,
+    };
+    LongArgs::new(
+        &data.get_item(origin)?,
+        &data.get_item(development)?,
+        development_is_valuation,
+        values,
+        keys,
+        origin_grain,
+        development_grain,
+        cumulative,
+    )
+}
+
 #[pymethods]
 impl PyTriangle {
     /// Builds a triangle from the columns of a long table, one row per
@@ -146,34 +229,82 @@ impl PyTriangle {
         cumulative: bool,
         development_is_valuation: bool,
     ) -> PyResult<Self> {
-        let keys = match keys {
-            None => Vec::new(),
-            Some(keys) => {
-                let dict = keys.cast::<PyDict>().map_err(|_| {
-                    PyTypeError::new_err("keys must be a dict of key name to column")
-                })?;
-                dict.iter()
-                    .map(|(k, v)| {
-                        let name: String = k
-                            .extract()
-                            .map_err(|_| PyTypeError::new_err("key names must be strings"))?;
-                        let column = key_values(&v, &name)?;
-                        Ok((name, column))
-                    })
-                    .collect::<PyResult<_>>()?
-            }
-        };
-        LongArgs::new(
+        long_args(
             origin,
             development,
-            development_is_valuation,
-            value_columns(values)?,
+            values,
             keys,
             origin_grain,
             development_grain,
             cumulative,
+            development_is_valuation,
         )?
         .build(py)
+    }
+
+    /// Builds a triangle from the columns of a long table as ``from_long``
+    /// does, and lists what an intake check finds in it: the findings of
+    /// ``validate`` and the cells into which several rows with a value were
+    /// summed (kind ``"duplicate_rows"``, a note, with the number of rows
+    /// in its message). A late valuation is found from the rows, so in
+    /// incremental input too.
+    ///
+    /// Parameters
+    /// ----------
+    /// origin, development, values, keys, origin_grain, development_grain, cumulative, development_is_valuation
+    ///     As for ``from_long``.
+    ///
+    /// Returns
+    /// -------
+    /// tuple of (Triangle, DataFrame or dict)
+    ///     The triangle ``from_long`` builds, and the findings as
+    ///     ``validate`` gives them.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As for ``from_long``, or if a key is named as a column of the
+    ///     findings.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reserving import Triangle
+    /// >>> tri, findings = Triangle.from_long_report(
+    /// ...     origin=[2020, 2020, 2020, 2021],
+    /// ...     development=[12, 24, 24, 12],
+    /// ...     values={"paid": [100.0, 60.0, 90.0, 110.0]},
+    /// ... )
+    /// >>> tri.values[0][0][0]
+    /// [100.0, 150.0]
+    /// >>> list(findings["kind"]), list(findings["age"])
+    /// (['duplicate_rows'], [24])
+    #[staticmethod]
+    #[pyo3(signature = (origin, development, values, keys = None, origin_grain = "Y", development_grain = "Y", cumulative = true, development_is_valuation = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn from_long_report<'py>(
+        py: Python<'py>,
+        origin: &Bound<'py, PyAny>,
+        development: &Bound<'py, PyAny>,
+        values: &Bound<'py, PyAny>,
+        keys: Option<&Bound<'py, PyAny>>,
+        origin_grain: &str,
+        development_grain: &str,
+        cumulative: bool,
+        development_is_valuation: bool,
+    ) -> PyResult<(Self, Bound<'py, PyAny>)> {
+        let (tri, findings) = long_args(
+            origin,
+            development,
+            values,
+            keys,
+            origin_grain,
+            development_grain,
+            cumulative,
+            development_is_valuation,
+        )?
+        .build_report(py)?;
+        let table = findings_table(py, tri.inner.key_names(), &findings)?;
+        Ok((tri, table))
     }
 
     /// Builds a triangle from a data frame in long format.
@@ -235,34 +366,79 @@ impl PyTriangle {
         cumulative: bool,
         development_is_valuation: bool,
     ) -> PyResult<Self> {
-        let values = names(columns)?
-            .into_iter()
-            .map(|name| {
-                let column = floats(&data.get_item(&name)?, &name)?;
-                Ok((name, column))
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        let keys = match keys {
-            None => Vec::new(),
-            Some(keys) => names(keys)?
-                .into_iter()
-                .map(|name| {
-                    let column = key_values(&data.get_item(&name)?, &name)?;
-                    Ok((name, column))
-                })
-                .collect::<PyResult<_>>()?,
-        };
-        LongArgs::new(
-            &data.get_item(origin)?,
-            &data.get_item(development)?,
-            development_is_valuation,
-            values,
+        frame_args(
+            data,
+            origin,
+            development,
+            columns,
             keys,
             origin_grain,
             development_grain,
             cumulative,
+            development_is_valuation,
         )?
         .build(py)
+    }
+
+    /// Builds a triangle from a data frame in long format as
+    /// ``from_frame`` does, and lists what an intake check finds in it, as
+    /// ``from_long_report`` does.
+    ///
+    /// Parameters
+    /// ----------
+    /// data, origin, development, columns, keys, origin_grain, development_grain, cumulative, development_is_valuation
+    ///     As for ``from_frame``.
+    ///
+    /// Returns
+    /// -------
+    /// tuple of (Triangle, DataFrame or dict)
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     As for ``from_long_report``.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reserving import Triangle
+    /// >>> df = {
+    /// ...     "lob": ["Auto", "Auto", "Auto", "Home"],
+    /// ...     "year": [2020, 2020, 2021, 2020],
+    /// ...     "age": [12, 24, 12, 12],
+    /// ...     "paid": [100.0, 90.0, 110.0, 50.0],
+    /// ... }
+    /// >>> tri, findings = Triangle.from_frame_report(df, "year", "age", "paid", keys="lob")
+    /// >>> list(findings["lob"]), list(findings["kind"])
+    /// (['Auto', 'Home'], ['negative_increment', 'empty_origin'])
+    #[staticmethod]
+    #[pyo3(signature = (data, origin, development, columns, keys = None, origin_grain = "Y", development_grain = "Y", cumulative = true, development_is_valuation = false))]
+    #[allow(clippy::too_many_arguments)]
+    fn from_frame_report<'py>(
+        py: Python<'py>,
+        data: &Bound<'py, PyAny>,
+        origin: &str,
+        development: &str,
+        columns: &Bound<'py, PyAny>,
+        keys: Option<&Bound<'py, PyAny>>,
+        origin_grain: &str,
+        development_grain: &str,
+        cumulative: bool,
+        development_is_valuation: bool,
+    ) -> PyResult<(Self, Bound<'py, PyAny>)> {
+        let (tri, findings) = frame_args(
+            data,
+            origin,
+            development,
+            columns,
+            keys,
+            origin_grain,
+            development_grain,
+            cumulative,
+            development_is_valuation,
+        )?
+        .build_report(py)?;
+        let table = findings_table(py, tri.inner.key_names(), &findings)?;
+        Ok((tri, table))
     }
 
     /// Reads a triangle from a CSV file, in a long or a wide layout.
@@ -841,6 +1017,56 @@ impl PyTriangle {
         self.inner.max_age(age).map(wrap).map_err(err)
     }
 
+    /// Append a linear combination of measure columns.
+    ///
+    /// A missing input makes the result missing at that cell, even if
+    /// that input has a zero coefficient. The original triangle is unchanged.
+    ///
+    /// Parameters
+    /// ----------
+    /// name : str
+    ///     New measure name.
+    /// terms : dict or sequence of pairs
+    ///     Column names and finite coefficients in summation order,
+    ///     for example ``{"paid": 1, "case": 1}`` for incurred.
+    ///
+    /// Returns
+    /// -------
+    /// Triangle
+    fn with_linear_column(&self, name: &str, terms: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let pairs: Vec<(String, f64)> = if let Ok(mapping) = terms.cast::<PyDict>() {
+            mapping
+                .iter()
+                .map(|(k, v)| Ok((k.extract()?, v.extract()?)))
+                .collect::<PyResult<_>>()?
+        } else {
+            terms.extract()?
+        };
+        let terms: Vec<_> = pairs.iter().map(|(k, w)| (k.as_str(), *w)).collect();
+        self.inner
+            .with_linear_column(name, &terms)
+            .map(wrap)
+            .map_err(err)
+    }
+
+    /// Keep observations through the month of a date, across every
+    /// segment and column. Drop empty origins and ages and keep incremental
+    /// inputs incremental. A cutoff before all observations raises an error.
+    ///
+    /// Parameters
+    /// ----------
+    /// valuation : datetime.date
+    ///     Inclusive valuation month. The day within the month is ignored.
+    ///
+    /// Returns
+    /// -------
+    /// Triangle
+    ///     Valued at the latest retained observation.
+    fn as_at(&self, valuation: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let cutoff = valuation_month(valuation)?;
+        self.inner.as_at(cutoff).map(wrap).map_err(err)
+    }
+
     /// The triangle as a JSON document: keys, index, measures, origins,
     /// ages, grains, valuation and every stored value, numbers bit for bit
     /// (#978). ``from_json`` reads it back; ``pickle`` uses the same
@@ -1065,6 +1291,79 @@ impl PyTriangle {
             Some(pd) => pd.call_method1("DataFrame", (out,)),
             None => Ok(out.into_any()),
         }
+    }
+
+    /// What an intake check finds in the triangle, one row per finding,
+    /// sorted by segment, column, origin and age; no rows for a clean
+    /// triangle.
+    ///
+    /// Kinds (``kind``), each a ``"warning"`` (``severity``):
+    /// ``"negative_increment"`` (a cumulative value below the one before it
+    /// in its row, or a negative incremental value), ``"interior_missing"``
+    /// (a cell not observed between observed cells of its row),
+    /// ``"empty_origin"`` (an origin with no value in the segment and
+    /// column), ``"paid_above_incurred"`` (cumulative paid above
+    /// cumulative incurred in a cell) and ``"valuation_after_diagonal"``
+    /// (a cell valued after the latest diagonal of its segment and column,
+    /// the latest valuation at which two origins or more are observed). Summed rows (``"duplicate_rows"``, a
+    /// ``"note"``) are found only by ``from_long_report`` and
+    /// ``from_frame_report``.
+    ///
+    /// Parameters
+    /// ----------
+    /// paid, incurred : str, optional
+    ///     The columns compared for paid above incurred; give both or
+    ///     neither. By default the columns named ``paid`` and ``incurred``
+    ///     (in any case), when the triangle has both.
+    ///
+    /// Returns
+    /// -------
+    /// DataFrame or dict
+    ///     One column per key, then ``column`` (the paid column for paid
+    ///     above incurred), ``origin`` (a period label, or ``None``),
+    ///     ``age`` (in months, or ``None``), ``severity``, ``kind`` and
+    ///     ``message``. A DataFrame when pandas is installed, its ``age``
+    ///     a nullable ``Int64`` column (a missing age is ``<NA>``); a dict
+    ///     of lists otherwise.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If only one of ``paid`` and ``incurred`` is given, either is not
+    ///     a column or both name one column, or a key is named as a column
+    ///     of the findings.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reserving import Triangle
+    /// >>> tri = Triangle.from_long(
+    /// ...     origin=[2020, 2020, 2021],
+    /// ...     development=[12, 24, 12],
+    /// ...     values={"paid": [100.0, 90.0, 110.0], "incurred": [150.0, 160.0, 100.0]},
+    /// ... )
+    /// >>> f = tri.validate()
+    /// >>> list(f["kind"]), list(f["origin"])
+    /// (['negative_increment', 'paid_above_incurred'], ['2020', '2021'])
+    #[pyo3(signature = (paid = None, incurred = None))]
+    fn validate<'py>(
+        &self,
+        py: Python<'py>,
+        paid: Option<&str>,
+        incurred: Option<&str>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let findings = match (paid, incurred) {
+            (None, None) => self.inner.validate(),
+            (Some(paid), Some(incurred)) => self
+                .inner
+                .validate_paid_incurred(paid, incurred)
+                .map_err(err)?,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "give both paid and incurred, or neither",
+                ));
+            }
+        };
+        findings_table(py, self.inner.key_names(), &findings)
     }
 
     /// The printout as text: the origin × development grid for a triangle

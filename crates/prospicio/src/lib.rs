@@ -40,3 +40,6 @@ pub use prospicio_nn as nn;
 pub use prospicio_pricing as pricing;
 pub use prospicio_prob as prob;
 pub use prospicio_reserving as reserving;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

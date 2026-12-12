@@ -266,6 +266,7 @@ reference:
       - models.OnnxPredictor
       - models.deviance
       - models.mean_deviance
+      - models.weighted_rmse
       - models.pearson_terms
       - models.pearson_dispersion
       - models.f_test
@@ -460,6 +461,7 @@ reference:
     desc: Loss triangles, the chain ladder with tail factors, Mack's model with its one-year view and its assumption tests, the Munich chain ladder, the expected-loss methods, the ODP bootstrap and Clark's growth curves.
     contents:
       - reserving.Triangle
+      - reserving.versions
       - reserving.schedule_p
       - reserving.ChainLadder
       - reserving.ChainLadderFit
@@ -485,6 +487,7 @@ reference:
       - reserving.ExpectedLossFit
       - reserving.CapeCodFit
       - reserving.CompletedTriangle
+      - reserving.DiagonalOutcome
       - reserving.LatestDiagonal
       - reserving.OdpBootstrap
       - reserving.OdpBootstrapFit
@@ -493,6 +496,7 @@ reference:
       - reserving.MunichBootstrap
       - reserving.MunichBootstrapFit
       - reserving.OneYearFit
+      - reserving.MultiYearFit
       - reserving.ClarkLdf
       - reserving.ClarkCapeCod
       - reserving.ClarkFit

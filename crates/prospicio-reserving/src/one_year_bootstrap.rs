@@ -96,6 +96,9 @@
 //! one-year standard deviation of an origin that takes it is its lifetime
 //! tail risk, an upper bound on its one-year risk.
 
+mod multi_year;
+pub use multi_year::MultiYearFit;
+
 use std::sync::Mutex;
 
 use prospicio_core::{Lag, Month, Period, StreamRng};
@@ -480,6 +483,16 @@ impl YearCells {
             .map(|(o, &d)| valuation(o, d))
             .max()
             .expect("a segment has an origin");
+        Self::after(segment, latest, valuation, tail, opening)
+    }
+
+    fn after(
+        segment: &Segment,
+        latest: &[usize],
+        valuation: impl Fn(usize, usize) -> Month,
+        tail: bool,
+        opening: Month,
+    ) -> Vec<Self> {
         let closing = opening.add_months(12);
         let nd = segment.n_dev;
         // One development period past the last age; none with a single age.
@@ -542,7 +555,21 @@ pub(crate) trait NextYear: ReserveFit + Resample + Clone + Send + Sync {
         year: &[YearCells],
         picks: Option<&[usize]>,
         rng: &mut StreamRng,
-    ) -> Result<NextCells>;
+    ) -> Result<NextCells> {
+        let mut path = self.draw_path(draw, segment, &[year], picks, rng)?;
+        Ok(path.pop().expect("one year requested"))
+    }
+
+    /// Draw the parameters only once. Process draws follow calendar years
+    /// in order, so a longer horizon preserves every shorter prefix.
+    fn draw_path(
+        &self,
+        draw: &Self::Draw,
+        segment: &Segment,
+        years: &[&[YearCells]],
+        picks: Option<&[usize]>,
+        rng: &mut StreamRng,
+    ) -> Result<Vec<NextCells>>;
 }
 
 /// What the ODP bootstrap resamples in each simulation.
@@ -574,14 +601,14 @@ impl NextYear for OdpBootstrapSegment {
     /// whose tail step is in the year, one more increment with mean the
     /// pseudo value at the last age times the tail factor less 1, as the
     /// lifetime view draws it.
-    fn year_cells(
+    fn draw_path(
         &self,
         draw: &OdpDraw,
         segment: &Segment,
-        year: &[YearCells],
+        years: &[&[YearCells]],
         picks: Option<&[usize]>,
         rng: &mut StreamRng,
-    ) -> Result<NextCells> {
+    ) -> Result<Vec<NextCells>> {
         let cl = &self.chain_ladder;
         let nd = segment.n_dev;
         let sim = Simulation {
@@ -609,30 +636,43 @@ impl NextYear for OdpBootstrapSegment {
         };
         // Every origin's cells, then the tail steps in origin order: without
         // a tail the draws are as they were before tails.
-        let mut next = NextCells::default();
-        let mut at_last_age = Vec::new();
-        for y in year {
-            let o = y.origin;
-            let (mut expected, mut value) = (pseudo[o * nd + y.latest], cl.latest[o]);
-            for (d, &f) in factors.iter().enumerate().take(y.last).skip(y.latest) {
-                value += sim.with_process(expected * (f - 1.0), rng);
-                expected *= f;
-                if d + 1 >= y.first {
-                    next.cells.push((o, d + 1, value));
+        let mut values = cl.latest.clone();
+        let mut expected_values: Vec<_> = cl
+            .latest_position
+            .iter()
+            .enumerate()
+            .map(|(o, &d)| pseudo[o * nd + d])
+            .collect();
+        let mut path = Vec::with_capacity(years.len());
+        for &year in years {
+            let mut next = NextCells::default();
+            let mut at_last_age = Vec::new();
+            for y in year {
+                let o = y.origin;
+                let (mut expected, mut value) = (expected_values[o], values[o]);
+                for (d, &f) in factors.iter().enumerate().take(y.last).skip(y.latest) {
+                    value += sim.with_process(expected * (f - 1.0), rng);
+                    expected *= f;
+                    if d + 1 >= y.first {
+                        next.cells.push((o, d + 1, value));
+                    }
+                }
+                values[o] = value;
+                expected_values[o] = expected;
+                if y.tail {
+                    at_last_age.push((o, expected, value));
                 }
             }
-            if y.tail {
-                at_last_age.push((o, expected, value));
+            if let Some(factor) = tail {
+                for (o, expected, value) in at_last_age {
+                    let ultimate = expected * factor;
+                    next.closed
+                        .push((o, value + sim.with_process(ultimate - expected, rng)));
+                }
             }
+            path.push(next);
         }
-        if let Some(factor) = tail {
-            for (o, expected, value) in at_last_age {
-                let ultimate = expected * factor;
-                next.closed
-                    .push((o, value + sim.with_process(ultimate - expected, rng)));
-            }
-        }
-        Ok(next)
+        Ok(path)
     }
 }
 
@@ -675,6 +715,7 @@ struct Prepared<B: NextYear> {
     segment: Segment,
     exposure: Option<Segment>,
     year: Vec<YearCells>,
+    tailed: bool,
 }
 
 impl<B: NextYear> Prepared<B> {
@@ -731,6 +772,7 @@ impl<B: NextYear> Prepared<B> {
             segment: segment.clone(),
             exposure: exposure.cloned(),
             year,
+            tailed,
         })
     }
 
@@ -771,19 +813,19 @@ impl<B: NextYear> Run<'_, B> {
             .fit
             .bootstrap
             .year_cells(&p.draw, &p.segment, &p.year, picks, rng)?;
-        self.rereserve(next, cdr)
+        self.rereserve(&next, cdr)
     }
 
     /// Appends `next`'s cells to the observed triangle, refits the method
     /// on it, closes the origins `next` closes at their simulated ultimates
     /// and fills `cdr` with each origin's opening less closing ultimate.
-    fn rereserve(&self, next: NextCells, cdr: &mut [f64]) -> Result<()> {
+    fn rereserve(&self, next: &NextCells, cdr: &mut [f64]) -> Result<()> {
         let p = self.prepared;
-        let closing = p.segment.with_values(next.cells);
+        let closing = p.segment.with_values(next.cells.iter().copied());
         let mut ultimate = self
             .method
             .ultimate(&closing, p.exposure.as_ref(), self.closing)?;
-        for (o, u) in next.closed {
+        for &(o, u) in &next.closed {
             ultimate[o] = u;
         }
         for ((x, u0), u1) in cdr.iter_mut().zip(&p.fit.opening_ultimate).zip(&ultimate) {
@@ -929,6 +971,35 @@ impl Sims {
         Ok(())
     }
 
+    fn prepare_single<B: NextYear>(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
+    ) -> Result<(Prepared<B>, OneYearMethod, Month, InputHasher)> {
+        self.check(method)?;
+        let method = method.keyed(&triangle.origins())?;
+        let (opening, closing) = valuations(triangle)?;
+        let segment = triangle.segment(column)?;
+        let exposure = method.exposure().map(|e| triangle.segment(e)).transpose()?;
+        let prepared = Prepared::new(
+            triangle,
+            &segment,
+            exposure.as_ref(),
+            &method,
+            opening,
+            self.tail,
+            self.pattern.as_ref(),
+            &model,
+        )?;
+
+        let mut hasher = InputHasher::new();
+        hasher.str(column);
+        prepared.hash(&mut hasher);
+        Ok((prepared, method, closing, hasher))
+    }
+
     /// The one-year view of `column` of a single-segment triangle, the
     /// bootstrap model fitted by `model`; `provenance` names it, given the
     /// hash of the inputs.
@@ -940,25 +1011,10 @@ impl Sims {
         model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
         provenance: impl FnOnce(InputHasher) -> Provenance,
     ) -> Result<OneYearFit<B>> {
-        self.check(method)?;
-        let method = &method.keyed(&triangle.origins())?;
-        let (opening, closing) = valuations(triangle)?;
-        let segment = triangle.segment(column)?;
-        let exposure = method.exposure().map(|e| triangle.segment(e)).transpose()?;
-        let prepared = Prepared::new(
-            triangle,
-            &segment,
-            exposure.as_ref(),
-            method,
-            opening,
-            self.tail,
-            self.pattern.as_ref(),
-            &model,
-        )?;
-
-        let mut hasher = InputHasher::new();
-        hasher.str(column);
-        prepared.hash(&mut hasher);
+        let (prepared, method, closing, hasher) =
+            self.prepare_single(triangle, column, method, model)?;
+        let method = &method;
+        let segment = &prepared.segment;
         let run = Run {
             prepared: &prepared,
             method,
@@ -1151,6 +1207,28 @@ impl OdpBootstrap {
             triangle,
             column,
             method,
+            |s| boot.one_year_model(s, level_free),
+            |hasher| boot.one_year_provenance(column, method, hasher),
+        )
+    }
+
+    /// Simulate the annual and cumulative claims development result by
+    /// origin for `years` successive twelve-month periods. The first year
+    /// exactly reproduces [`Self::one_year`] for the same inputs. See
+    /// [`crate::MultiYearFit`] for the sign, alignment and exposure rules.
+    pub fn multi_year(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+    ) -> Result<crate::MultiYearFit> {
+        let (boot, level_free) = self.for_method(method)?;
+        boot.sims().multi_year(
+            triangle,
+            column,
+            method,
+            years,
             |s| boot.one_year_model(s, level_free),
             |hasher| boot.one_year_provenance(column, method, hasher),
         )
@@ -2125,7 +2203,7 @@ mod tests {
                     cells: next,
                     closed: vec![],
                 };
-                run.rereserve(next, row).unwrap();
+                run.rereserve(&next, row).unwrap();
             },
         )
         .unwrap();

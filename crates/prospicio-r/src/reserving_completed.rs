@@ -6,7 +6,10 @@
 
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
-use prospicio_reserving::{CellStatus, CompletedTriangle as CompletedInner, SegmentFits};
+use prospicio_reserving::{
+    CellStatus, CompletedTriangle as CompletedInner, DiagonalOutcome as DiagonalOutcomeInner,
+    SegmentFits,
+};
 
 use prospicio_reserving::bayes::CompartmentalResponse;
 
@@ -155,6 +158,88 @@ impl CompletedTriangle {
     fn html(&self, max_rows: i32, max_cols: i32) -> String {
         self.inner
             .to_html(max_rows.max(0) as usize, max_cols.max(0) as usize)
+    }
+
+    /// The outcome of the diagonals observed between this completed
+    /// triangle (the opening fit's) and `closing`, the refitted one
+    /// (`reserving-v02.md` decision 41, #1388).
+    fn diagonal_outcome(&self, closing: &CompletedTriangle) -> Result<DiagonalOutcome> {
+        Ok(DiagonalOutcome {
+            inner: self.inner.diagonal_outcome(&closing.inner).map_err(to_r)?,
+        })
+    }
+}
+
+/// Per origin, the expected and actual increments, actual less expected,
+/// the opening and closing ultimates and the claims development result
+/// between two completed triangles (`reserving-v02.md` decision 41).
+#[extendr]
+pub(crate) struct DiagonalOutcome {
+    inner: DiagonalOutcomeInner,
+}
+
+#[extendr]
+impl DiagonalOutcome {
+    fn column(&self) -> String {
+        self.inner.column.clone()
+    }
+
+    fn origins(&self) -> Vec<String> {
+        self.inner.origins.iter().map(ToString::to_string).collect()
+    }
+
+    fn opening_age(&self) -> Vec<i32> {
+        self.inner.opening_age.iter().map(|&a| a as i32).collect()
+    }
+
+    fn closing_age(&self) -> Vec<i32> {
+        self.inner.closing_age.iter().map(|&a| a as i32).collect()
+    }
+
+    fn opening_latest(&self) -> Vec<f64> {
+        self.inner.opening_latest.clone()
+    }
+
+    fn expected(&self) -> Vec<f64> {
+        self.inner.expected.clone()
+    }
+
+    fn actual(&self) -> Vec<f64> {
+        self.inner.actual.clone()
+    }
+
+    fn actual_less_expected(&self) -> Vec<f64> {
+        self.inner.actual_less_expected.clone()
+    }
+
+    fn opening_ultimate(&self) -> Vec<f64> {
+        self.inner.opening_ultimate.clone()
+    }
+
+    fn closing_ultimate(&self) -> Vec<f64> {
+        self.inner.closing_ultimate.clone()
+    }
+
+    fn cdr(&self) -> Vec<f64> {
+        self.inner.cdr.clone()
+    }
+
+    /// The totals: expected, actual and actual less expected over the
+    /// origins with an actual; the ultimates and the CDR over every origin.
+    fn totals(&self) -> Vec<f64> {
+        let i = &self.inner;
+        vec![
+            i.total_expected,
+            i.total_actual,
+            i.total_actual_less_expected,
+            i.total_opening_ultimate,
+            i.total_closing_ultimate,
+            i.total_cdr,
+        ]
+    }
+
+    fn long_table(&self) -> List {
+        fit_table(self.inner.to_long())
     }
 }
 
@@ -590,6 +675,7 @@ extendr_module! {
     mod reserving_completed;
     impl CompletedTriangle;
     impl CompletedTriangles;
+    impl DiagonalOutcome;
     fn completed_chain_ladder_rust;
     fn completed_mack_rust;
     fn completed_munich_rust;

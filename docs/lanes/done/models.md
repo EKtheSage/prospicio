@@ -87,3 +87,4 @@ The lane's finished items, oldest first, from [../models.md](../models.md). Appe
 - [lc-s1-per-seed] Accepted approximate S1 population recovery for the all-count Poisson fit in v0.6.0 (#1235). The population slope is 0.98987 and both 50-panel mean checks pass. The original 40-of-50 target remains a published diagnostic with 21 panels meeting both tolerances.
 - [lc-s1-gamma-target] Accepted the S1 positive-count gamma population target for v0.6.0 (#1234, decision 39). The intercept is −5.52616 and the slope is 1.22980. The original Bühlmann–Straub recovery diagnostic remains published with 2 of 8 panels meeting both tolerances.
 - #1333 `docs/design/models.md` no longer says that the Bayesian fits do not save: it names their three documents
+- #1390 Rust, Python and R score actual against predicted increments or ultimates with `weighted_rmse`. Signed weights count by magnitude. Zero weights contribute nothing.

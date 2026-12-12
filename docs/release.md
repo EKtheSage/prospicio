@@ -344,12 +344,22 @@ implementation and validation are on main (#1282, #1284, #1286, #1288,
   incurred across 100 runs of 10,000 simulations. Table 9 reports 1,911
   and 1,994. The bootstrap mean reserves were within 0.5% of the Table 8
   totals. R ChainLadder reproduced all 22 rounded deterministic MCL
-  values in Table 8 with both terminal sigmas fixed at 0.1. A separate
+  values in Table 8 with both terminal sigmas fixed at 0.1. The same
+  optional pair in prospicio matches the R point estimates. A separate
   paired simulation held the final-period ratio dispersions (`rho`) at
   their original fitted values. Total paid prediction error fell by 0.83
   (paired Monte Carlo SE 0.05), and total incurred rose by 1.57 (SE 0.09).
-  Neither total reached the paper's figure. The authors' bootstrap settings
-  remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
+  A further check combined both terminal assumptions and integrated
+  the process error with conditional variance bounds. The estimated
+  lower endpoints for the two total standard deviations were 2,192.75
+  and 2,282.12. For every projected cell and both totals, CI checks
+  the public bootstrap against the conditional bounds at the defaults
+  and with both final sigmas set to 0.1. Both checks re-estimate the
+  ratio dispersions in each draw. For the ordinary chain ladder
+  control on incurred data, the first process shock alone implies
+  a population SD of at least 2,089 for origin 2010 under our
+  resampling conventions. Table 9 reports 1,963. The paper's
+  settings remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
   and #1287, #1293 and #1297.
 - **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source
   package, the platform checks and the faster R example. All three
@@ -392,6 +402,30 @@ non-publishing dry run on `maintenance/0.7`. A tag on `main` would include
 the required `exclude` fields on `Development` and `OdpBootstrap` and two
 new variants of exhaustive error enums (#1410, #1412). Existing Rust
 clients can fail to compile with those changes.
+
+The subset includes occurrence ids (#1383), investor premium netting
+(#1384), triangle intake and checks (#1386, #1398), diagonal outcomes
+(#1388), Arrow interchange (#1389), weighted RMSE (#1390), valuation
+cuts (#1391), multi-year results (#1393), premium patterns (#1394),
+discounted portfolio cash flows (#1396), column arithmetic (#1397) and
+version reporting (#1400). It includes the design corrections (#1333),
+the Munich bootstrap option and reference checks (#1275) and CRAN
+packaging fixes (#1276). Replicating the paper's prediction errors
+and submitting the R package remain separate tasks.
+
+Keep the following changes on `main` for a later minor release.
+
+- Cancellation (#1385) and link exclusions (#1387) change exhaustive
+  Rust matches or struct literals. Age-specific settings (#1399)
+  depend on the new exclusion API.
+- Partial backtest results (#1392) change how a failed fit is reported.
+  Component provenance (#1395) tightens the rules for joining runs.
+- The model writer in #1404 emits a format the 0.7.0 reader cannot open.
+
+For existing calls, keep the 0.7.0 per-risk arithmetic and the original
+year loss table fields. Shared occurrences require an explicit identifier
+in the new document version. Old document versions still interpret
+each loss as a separate occurrence.
 
 Compare the patch with the actual 0.7.0 tag using
 `cargo semver-checks check-release --workspace --baseline-rev v0.7.0 --release-type patch`.

@@ -117,6 +117,15 @@ impl Mack {
     }
 
     pub(crate) fn fit_segment(&self, segment: &Segment, ages: &[Lag]) -> Result<MackFit> {
+        self.fit_segment_with_sigma(segment, ages, None)
+    }
+
+    pub(crate) fn fit_segment_with_sigma(
+        &self,
+        segment: &Segment,
+        ages: &[Lag],
+        terminal_sigma: Option<f64>,
+    ) -> Result<MackFit> {
         self.development.reject_geometric("Mack's model")?;
         if segment.is_latest_diagonal_only() {
             return Err(Error::LatestDiagonalOnly {
@@ -135,7 +144,21 @@ impl Mack {
         }
         .fit_segment(segment, ages)?;
 
-        let dev = &chain_ladder.development;
+        // Munich can supply the missing last sigma. Apply it before
+        // computing Mack errors so that the column fit stays consistent.
+        let dev = &mut chain_ladder.development;
+        if let Some(s) = terminal_sigma {
+            let k = segment.n_dev - 2;
+            if !s.is_finite() || s < 0.0 || dev.n_links[k] != 1 || !self.tail.is_none() {
+                return Err(Error::Munich(
+                    "terminal_sigmas require finite non-negative values, exactly one observed \
+                     final link per column and no tail"
+                        .into(),
+                ));
+            }
+            dev.sigma[k] = s;
+            dev.std_err[k] = s / dev.volume[k].sqrt();
+        }
         if let Some(age) = dev.sigma.iter().position(|s| s.is_nan()) {
             return Err(Error::Factor {
                 age,

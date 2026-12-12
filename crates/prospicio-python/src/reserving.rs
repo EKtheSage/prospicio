@@ -79,9 +79,11 @@ mod compartmental_fits;
 mod compartmental_priors;
 mod completed;
 mod curves;
+mod diagonal_outcome;
 mod exhibits;
 mod expected_loss;
 mod hierarchical_bf;
+mod intake;
 mod latest_diagonal;
 mod mack;
 mod mack_bootstrap;
@@ -109,9 +111,11 @@ pub(crate) use compartmental_fits::*;
 pub(crate) use compartmental_priors::*;
 pub(crate) use completed::*;
 pub(crate) use curves::*;
+pub(crate) use diagonal_outcome::*;
 pub(crate) use exhibits::*;
 pub(crate) use expected_loss::*;
 pub(crate) use hierarchical_bf::*;
+pub(crate) use intake::*;
 pub(crate) use latest_diagonal::*;
 pub(crate) use mack::*;
 pub(crate) use mack_bootstrap::*;
@@ -124,3 +128,15 @@ pub(crate) use patterns::*;
 pub(crate) use priors::*;
 pub(crate) use tails::*;
 pub(crate) use triangle::*;
+
+/// Crate versions to record alongside a deterministic reserving fit.
+///
+/// Returns
+/// -------
+/// dict of str to str
+///     Versions of the running engine, keyed by Rust crate name. Store
+///     the dictionary at fit time to preserve it across upgrades.
+#[pyfunction]
+pub(crate) fn reserving_versions() -> std::collections::BTreeMap<&'static str, &'static str> {
+    prospicio_reserving::versions().iter().copied().collect()
+}
