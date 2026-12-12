@@ -44771,6 +44771,22 @@ class Triangle:
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     def _repr_html_(self, /) -> str: ...
+    def as_at(self, /, valuation: Any) -> Triangle:
+        """
+        Keep observations through the month of a date, across every
+        segment and column. Drop empty origins and ages and keep incremental
+        inputs incremental. A cutoff before all observations raises an error.
+        
+        Parameters
+        ----------
+        valuation : datetime.date
+            Inclusive valuation month. The day within the month is ignored.
+        
+        Returns
+        -------
+        Triangle
+            Valued at the latest retained observation.
+        """
     @property
     def columns(self, /) -> list[str]:
         """
@@ -45558,6 +45574,25 @@ class Triangle:
         >>> v = tri.view(lob="Auto")
         >>> list(v.index), list(v.columns), float(v.loc["2021", 12])
         (['2020', '2021'], [12, 24], 110.0)
+        """
+    def with_linear_column(self, /, name: str, terms: Any) -> Triangle:
+        """
+        Append a linear combination of measure columns.
+        
+        A missing input makes the result missing at that cell, even if
+        that input has a zero coefficient. The original triangle is unchanged.
+        
+        Parameters
+        ----------
+        name : str
+            New measure name.
+        terms : dict or sequence of pairs
+            Column names and finite coefficients in summation order,
+            for example ``{"paid": 1, "case": 1}`` for incurred.
+        
+        Returns
+        -------
+        Triangle
         """
 
 @final
