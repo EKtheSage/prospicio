@@ -41,8 +41,9 @@ value appears as decimal strings in \verb{@keys}. Use those strings in
 \code{\link[=marginal]{marginal()}} or \code{\link[=select_components]{select_components()}} to address each value exactly.
 An event set keeps empty years, individual losses, sums insured, times,
 labels, occurrence ids and annual aggregate amounts when present.
-Both formats preserve all 64 bits of the random number seed, even
-when the numeric \code{event_set} property would round it.
+Both formats preserve all 64 bits of the random number seed. The
+\code{event_set} property \verb{@seed} is numeric below 2^53 and a decimal
+string for larger values, including 2^53.
 }
 \examples{
 years <- events_from_years(list(c(5, 2), numeric(), 9), seed = 3)

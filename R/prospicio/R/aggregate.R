@@ -912,7 +912,13 @@ event_sums_insured <- function(x, sim) rust_result(x@ptr$sums_insured(as.double(
 
 #' Simulated years of losses (class)
 #'
-#' Created by [simulate_events()].
+#' Created by [simulate_events()] or loaded from [read_ipc()] or [from_json()].
+#'
+#' The random number seed in `x@seed` is numeric below 2^53. From 2^53
+#' onwards it is a decimal string, so R can distinguish adjacent values
+#' imported from Rust or Python. R simulation functions accept only the
+#' numeric range. After [merge_event_sets()], `x@seed` is the first key.
+#' Read all input records with `provenance(total(x))$sources`.
 #'
 #' @param ptr Internal.
 #' @returns An `event_set` object with read-only properties `n_sims`, `seed`,
@@ -930,7 +936,9 @@ event_set <- S7::new_class(
   properties = list(
     ptr = S7::new_S3_class("EventSet"),
     n_sims = S7::new_property(S7::class_double, getter = function(self) self@ptr$n_sims()),
-    seed = S7::new_property(S7::class_double, getter = function(self) self@ptr$seed()),
+    seed = S7::new_property(
+      S7::new_union(S7::class_double, S7::class_character), getter = function(self) self@ptr$seed()
+    ),
     has_times = S7::new_property(S7::class_logical, getter = function(self) self@ptr$has_times()),
     input_hash = S7::new_property(S7::class_any, getter = function(self) self@ptr$input_hash()),
     label_dims = S7::new_property(S7::class_character, getter = function(self) self@ptr$label_dims()),
@@ -980,7 +988,9 @@ S7::method(total, event_set) <- function(dist, ...) {
   predictive_distribution(ptr = rust_result(dist@ptr$totals(), S7::S7_generic_call()))
 }
 S7::method(print, event_set) <- function(x, ...) {
-  cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), format(x@seed)))
+  key <- x@seed
+  if (is.double(key)) key <- sprintf("%.0f", key)
+  cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), key))
   invisible(x)
 }
 

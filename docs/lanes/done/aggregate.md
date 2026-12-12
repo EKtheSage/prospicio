@@ -191,3 +191,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - #1396 Discount monthly investor flows and whole books on a curve or matching monthly deflator paths in Rust, Python and R.
 - [deal-streams] #1395 Keep the tower result's stream records in written and investor deal runs, their saved documents, book amounts and calendar results. A mixed book identifies manually entered amounts as unknown (time-value decision 41).
 - [panel-streams] #1395 Keep reinsurer default draws separate from loss draws in annual, term and payout results. Independent joins now detect two panels using the same default stream (reinsurer-default decision (i)).
+- [event-keys-in-r] #1389 R shows all digits of an event set's random number key, including values imported from Rust or Python at or above 2^53. After a merge the first key and all input records remain exact (#1395).

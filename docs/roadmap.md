@@ -139,8 +139,8 @@ what it is aiming for by v1.0.
     audited afterwards as its `sharpen` does),
     Monte Carlo event sets (with sums insured and times), the collective
     model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
-    and R with occurrence ids, labels, aggregate amounts and provenance
-    (#1389).
+    and R with occurrence ids, labels, aggregate amounts and provenance.
+    R displays all digits of an imported 64-bit random number key (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
   - Inuring towers, applied to events, to aggregates, or exactly on the
