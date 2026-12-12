@@ -581,10 +581,16 @@ impl Triangle {
         average: &str,
         sigma_interpolation: &str,
         excl: Robj,
+        ldf: Robj,
     ) -> Result<Robj> {
-        let rows = development(average, sigma_interpolation, &excl, None)?
-            .kept_links(&self.inner, column)
-            .map_err(to_r)?;
+        let rows = development(
+            average,
+            sigma_interpolation,
+            &excl,
+            selected_pattern(&ldf, self.inner.origin_grain())?,
+        )?
+        .kept_links(&self.inner, column)
+        .map_err(to_r)?;
         let n_links = rows.first().map_or(0, Vec::len) as i32;
         Ok(list!(kept = rows.concat(), n_links = n_links).into())
     }

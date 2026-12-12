@@ -971,7 +971,8 @@ link_exclusion_frame <- function(exclude) {
 #'
 #' The link ratios of one column that the development factors average, as
 #' [chain_ladder()] with the same `average`, `n_periods`, `drop_high`,
-#' `drop_low` and `exclude` keeps them (Rust's `Development::kept_links`,
+#' `drop_low`, `exclude` and selected pattern keeps them. A fully selected
+#' age may have no surviving links (Rust's `Development::kept_links`,
 #' `docs/design/reserving-v02.md`, decision 40): a logical matrix, origins
 #' by links (`"12-24"` and so on), `TRUE` where the link ratio is observed
 #' and kept, `FALSE` where it is left out or not observed. An exhibit
@@ -989,11 +990,14 @@ link_exclusion_frame <- function(exclude) {
 #' tri <- triangle(long, "year", "age", "paid")
 #' kept_links(tri, exclude = data.frame(kind = "link", origin = 2019, age = 12))
 kept_links <- function(triangle, column = NULL, average = "volume", n_periods = NULL,
-                       drop_high = 0, drop_low = 0, exclude = NULL) {
+                       drop_high = 0, drop_low = 0, exclude = NULL, ldf = NULL,
+                       ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL,
+                       ldf_underwriting = NULL) {
   column <- fit_column(triangle, column)
   args <- development_args(average, "log-linear", n_periods, drop_high, drop_low,
                            exclude = exclude)
-  out <- rust_result(triangle@ptr$kept_links(column, args$average, args$sigma, args$excl))
+  pattern <- ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting)
+  out <- rust_result(triangle@ptr$kept_links(column, args$average, args$sigma, args$excl, pattern))
   n_links <- out$n_links
   n_origins <- if (n_links > 0) length(out$kept) / n_links else length(triangle@ptr$origins())
   ages <- triangle@ptr$development()

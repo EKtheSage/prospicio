@@ -243,7 +243,9 @@ impl PyChainLadder {
     /// ``n_periods`` and the drops, ``False`` where it is left out or not
     /// observed. An exhibit strikes out the observed ones that are
     /// ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
-    /// single-segment triangle.
+    /// single-segment triangle. Selected factors are converted to the
+    /// triangle's origin grain as in ``fit``. A fully selected age may
+    /// have no surviving links.
     ///
     /// Parameters
     /// ----------
@@ -261,7 +263,7 @@ impl PyChainLadder {
     /// >>> ChainLadder().kept_links(tri, "paid")
     /// [[True], [False]]
     fn kept_links(&self, triangle: &PyTriangle, column: &str) -> PyResult<Vec<Vec<bool>>> {
-        self.inner
+        self.resolved(triangle.inner.origin_grain())?
             .development
             .kept_links(&triangle.inner, column)
             .map_err(err)
