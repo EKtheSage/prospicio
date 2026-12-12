@@ -17,6 +17,7 @@ from a premium and a loss ratio distribution each (attritional_losses). Layers a
 towers are in ``prospicio.reinsurance``."""
 
 import math
+from decimal import Decimal, InvalidOperation
 
 from .prospicio_native import (
     Approximation,
@@ -175,11 +176,17 @@ def _occurrence_id(value, column, row):
         return None
     if isinstance(value, float) and math.isnan(value):
         return None
-    if isinstance(value, str):
-        return _whole(value, column, row)
-    if isinstance(value, float) and not value.is_integer():
+    # Read decimal text and Parquet decimals before converting to either
+    # float (which can round a fraction away) or int (which truncates it).
+    try:
+        number = Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        number = Decimal("NaN")
+    if not number.is_finite() or number != number.to_integral_value():
         raise ValueError(f"row {row}: {column} {value!r} is not a whole number")
-    return int(value)
+    if not 0 <= number < 2**53:
+        raise ValueError(f"row {row}: {column} must be non-negative and below 2^53")
+    return int(number)
 
 
 def _number_or_nan(v):

@@ -183,3 +183,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - [occurrence-ids-decisions] #1383 the user accepted the lane's recommended answer to each of the eleven questions of `aggregate.md`, "One occurrence across classes (#1383)", on 2026-12-11; the branch built those answers, so nothing changed but the note (#1406)
 - [occurrence-ids-front-ends] #1383 occurrence ids in Excel (`xll.md` decision 70) and JavaScript (`wasm.md` decision 16), each in its own lane's PR; this note and the Aggregate design note now say so
 - #1385 Event simulation, tower application, monthly cash flows and deal book returns support progress and cancellation at block boundaries.
+- [occurrence-input-precision] Fractional occurrence ids are rejected before rounding in the CSV and Python Parquet readers. R factors carry their labels. Per-risk payouts respect the recovery even after a much larger event (#1383).

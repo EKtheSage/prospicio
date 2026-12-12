@@ -60,6 +60,20 @@ fn check_per_risk(layer: &Layer, event_limit: Option<f64>) -> Result<()> {
     Ok(())
 }
 
+// Subtracting rounded cumulative recoveries can pay more than the loss
+// (or nothing after a much larger event). Without annual terms use the
+// event directly. With annual terms the increment cannot exceed its input.
+fn event_cession(layer: &Layer, annual: &mut f64, amount: f64) -> f64 {
+    let before = *annual;
+    *annual += amount;
+    let paid = if layer.has_annual_terms() {
+        (layer.after_terms(*annual) - layer.after_terms(before)).clamp(0.0, amount)
+    } else {
+        amount
+    };
+    layer.share * paid
+}
+
 /// [`per_risk_inuring`] on an event set whose losses are risks' losses
 /// and whose occurrence ids ([`EventSet::with_occurrence_ids`]) group the
 /// risks hit by one event (#1383); a risk without an id is an event of its
@@ -131,21 +145,15 @@ pub fn per_risk_inuring_events(
             event[o] += re;
         }
         // Each event's cession, its recoveries capped, in order.
-        let (mut recovery, mut before) = (0.0, 0.0);
+        let mut recovery = 0.0;
         let cession: Vec<f64> = event
             .iter()
-            .map(|&e| {
-                recovery += e.min(cap);
-                let after = layer.share * layer.after_terms(recovery);
-                let c = after - before;
-                before = after;
-                c
-            })
+            .map(|&e| event_cession(layer, &mut recovery, e.min(cap)))
             .collect();
-        ceded.push(before);
+        ceded.push(layer.share * layer.after_terms(recovery));
         for ((&x, &re), &o) in losses.iter().zip(&r).zip(&of) {
             let c = if event[o] > 0.0 {
-                cession[o] * (re / event[o])
+                (re * (cession[o] / event[o])).min(re * layer.share).min(x)
             } else {
                 0.0
             };
@@ -226,7 +234,6 @@ pub fn per_risk_inuring(
     let mut net = Vec::with_capacity(years.len());
     for year in years {
         let mut recovery = 0.0;
-        let mut before = 0.0;
         let mut row = Vec::with_capacity(year.len());
         let mut net_row = Vec::with_capacity(year.len());
         for risks in year {
@@ -238,14 +245,12 @@ pub fn per_risk_inuring(
                 });
             }
             let event: f64 = risks.iter().map(|&x| layer.recovery(x)).sum();
-            recovery += event.min(cap);
-            let after = layer.share * layer.after_terms(recovery);
-            let c = after - before;
-            before = after;
+            let loss = risks.iter().sum::<f64>();
+            let c = event_cession(layer, &mut recovery, event.min(cap)).min(loss);
             row.push(c);
-            net_row.push(risks.iter().sum::<f64>() - c);
+            net_row.push(loss - c);
         }
-        ceded.push(before);
+        ceded.push(layer.share * layer.after_terms(recovery));
         by_event.push(row);
         net.push(net_row);
     }

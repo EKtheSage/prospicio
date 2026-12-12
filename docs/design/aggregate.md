@@ -2126,6 +2126,10 @@ Decisions:
   JavaScript and JSON numbers; a binding reads a file's column as given,
   never renumbered, so that two files keyed by one catalogue agree, and
   refuses a fractional value naming the row.
+  Decimal ids are checked before conversion to avoid rounding a fraction
+  into another event's id. R factors use their labels. A per-risk cession
+  cannot exceed the risk's recovery or leave a negative net, even when a
+  small event follows one many orders of magnitude larger.
 - (h) *Documents*: the event set document is version 3 and the year loss
   table document version 2 with ids, `"occurrence_ids"` a number or
   `null` per loss; without ids both are written as before (versions 2 and
