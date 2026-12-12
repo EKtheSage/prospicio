@@ -2180,8 +2180,9 @@ Decisions:
 - (h) *Documents*: the event set document is version 3 and the year loss
   table document version 2 with ids, `"occurrence_ids"` a number or
   `null` per loss; without ids both are written as before (versions 2 and
-  1, the same bytes), and a version 2 (event set) or 1 (table) document
-  holding the key is refused. The event loss table documents do not move:
+  1, the same bytes). Earlier formats ignore the key as an unknown
+  extension, preserving the 0.7.0 interpretation of those losses.
+  The event loss table documents do not move:
   a table holds no simulated years, and the unit
   tables hold their event ids already. In Python and R `ylt_from_json`
   keeps the seven original fields in order for version 1. Only version 2

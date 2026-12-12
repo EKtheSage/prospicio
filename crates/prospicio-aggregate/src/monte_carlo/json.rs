@@ -30,8 +30,8 @@
 //! loss that is an occurrence of its own. The writer stamps the oldest
 //! version that reads the document, so a set without ids is written as
 //! version 2, without the key, byte for byte as before; version 3 is
-//! written only with ids, and its reader requires the key, which versions
-//! 1 and 2 may not hold.
+//! written only with ids. Its reader requires the key. In versions 1 and 2
+//! the key is an unknown extension and is ignored as in 0.7.0.
 //!
 //! [`to_json`]: EventSet::to_json
 //! [`from_json`]: EventSet::from_json
@@ -212,16 +212,10 @@ fn read(text: &str) -> Parse<EventSet> {
         })
         .transpose()?;
     // Version 3 (#1383) holds the ids, and is written only with them.
-    // Older versions do not write the key at all; `null` reads as absent,
-    // as for the other optional keys (#1332).
+    // Preserve 0.7.0's handling of unknown fields on older documents.
     let ids_value = doc.get("occurrence_ids").filter(|v| !v.is_null());
     let occurrences = match (version >= 3, ids_value) {
-        (false, None) => None,
-        (false, Some(_)) => {
-            return Err(format!(
-                "\"occurrence_ids\" is not part of format_version {version}; it came in 3"
-            ));
-        }
+        (false, _) => None,
         (true, None) => return Err("missing \"occurrence_ids\"".into()),
         (true, Some(v)) => {
             let ids = v
