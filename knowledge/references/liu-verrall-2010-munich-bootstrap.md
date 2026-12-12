@@ -17,6 +17,9 @@ sources:
   - id: revised
     resource: https://openaccess.city.ac.uk/id/eprint/3845/1/Bootstrapping%20MCL%20revised.pdf
     title: Liu and Verrall, revised manuscript, Tables 8 and 9 (PDF page 22)
+  - id: history
+    resource: ../validation/scripts/reserving_munich_lloyds_history.py
+    title: Sensitivity to fitted historical claims and to feeding mean or simulated claims into the next step
   - id: dependence
     resource: ../validation/scripts/reserving_munich_lloyds_dependence.py
     title: Lower bounds for the 2010 Munich prediction errors with arbitrary within-age process dependence
@@ -180,6 +183,17 @@ process dependence only. It keeps the conditional marginal moments
 and the resampling of whole quadruples fixed. A finite sample can
 have a smaller SD, and the authors' Lloyd's draw count is unknown.
 
+**Do fitted values explain the gap?** Working back from the latest
+diagonal preserves each age total. Using these fitted amounts in the
+scaling of the sampled residuals, the recovery of pseudo ratios, or
+both increases the lower estimates of the total paid and incurred SDs
+in the Lloyd's example. Using mean claims instead of simulated claims
+for the next prediction leaves only the final process shocks. At the
+default terminal settings, that gives 935.75 and 969.11, well below
+Table 9's 1911 and 1994. These comparisons use the same 40 batches of
+10,000 refits and the original weights for estimating the factors and
+variances.[^history][^paper]
+
 **The two chain ladder controls.** Using the same triangle twice removes
 the Munich adjustment. With the final factor fixed, the first incurred
 process shock of origin 2010 alone implies a lower bound of about 2089.49
@@ -270,6 +284,7 @@ columns. Turning off the resampling of the factors removes about 121 of the
 rho*`); centring the pool gives 7165. The paper's own Quarg and Mack paid
 mean, 6871, sits at its point estimate.
 
+[^history]: `validation/scripts/reserving_munich_lloyds_history.py` (opt-in) and decision 39 in the reserving design.
 [^dependence]: `validation/scripts/reserving_munich_lloyds_dependence.py` (opt-in) and decision 39 in the reserving design.
 [^controls]: `validation/tests/reserving_munich_chain_controls.rs` and decision 39 in the reserving design.
 [^paper]: Liu and Verrall (2010), Section 4.2 and Tables 3 to 9.

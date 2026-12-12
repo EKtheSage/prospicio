@@ -6990,6 +6990,43 @@ incurred residuals of one draw come from the same cell.
      1761.98 and 1768.32) do not show that separation from 1762 for
      every setting. These are estimates for population SDs. The paper
      gives neither the Lloyd's simulation count nor every refit choice.
+   - **Fitted claims and the next prediction** (#1275, opt-in).
+     Run `uv run validation/scripts/reserving_munich_lloyds_history.py`.
+     Page 129 describes computing fitted claims backwards from the
+     latest diagonal. For each paid and incurred row, divide its latest
+     value by the successive development factors to recover that history.
+     Each age total stays the same, but the individual weights change.
+
+     Use these fitted values under the square root in the donor Pearson
+     residuals, in step 2 when recovering pseudo ratios, or in both.
+     Keep steps 3 and 5 on observed weights and fit the slopes on the
+     sampled residuals in step 4. Substituting the same values in both
+     places cancels when each residual returns to its own cell, except
+     for the slopes. Resampling moves the residuals between cells.
+
+     Across 40 paired batches of 10,000 refits with the default final
+     settings, the estimated lower endpoints of the total SD bounds were
+
+     | Weight substitution | Paid | Incurred |
+     |---|---:|---:|
+     | None | 2190.47 | 2281.20 |
+     | Step 2 | 2192.15 | 2282.73 |
+     | Donors | 2198.45 | 2293.46 |
+     | Both | 2200.08 | 2294.92 |
+
+     The upper endpoints are within 1.3 of the lower ones. Fixing
+     both last sigmas at 0.1 and both ratio dispersions at their
+     fitted values also leaves all estimates above the 1911 and 1994
+     of Table 9. Monte Carlo SEs of the lower endpoints are below 1.
+
+     Separately, using conditional means as the previous predictions in
+     step 7 removes every process shock before the last link from the
+     ultimate. The total variance then adds the mean of the final
+     innovation variances to the variance of the sum of the conditional
+     means. At observed weights the estimated total SDs fall to 935.75
+     and 969.11 (936.29 and 971.43 with both terminal choices fixed).
+     These checks leave the choice of observed weights and recursive
+     simulation unchanged. They do not identify the authors' choices.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
