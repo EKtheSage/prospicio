@@ -14,6 +14,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::book::PyDealRun;
 use crate::payout::{PyIrrResult, irr_options};
 use crate::to_py;
 
@@ -549,6 +550,19 @@ impl PyCashflowTerms {
     #[getter]
     fn commutation_month(&self) -> usize {
         self.inner.commutation_month
+    }
+
+    /// Run a ``DealRun`` with each simulation's own premium in place of
+    /// the terms' premium, including for collateral. ``deal.cashflow_rates()``
+    /// supplies the loss ratio and total deduction rate. As in ``run``, set
+    /// ``deduct_commission=True`` to apply it to collections. This credits
+    /// commissions received by ``DealRun.from_outwards``.
+    fn run_deal(&self, py: Python<'_>, deal: PyRef<'_, PyDealRun>) -> PyResult<PyCashflows> {
+        let deal = &deal.inner;
+        let inner = py.detach(|| {
+            crate::progress::check(|obs| self.inner.run_deal_observed(deal, Some(obs)), to_py)
+        })?;
+        Ok(PyCashflows { inner })
     }
 
     /// Each simulation's cash flows to the investor, from its ultimate
@@ -1095,6 +1109,75 @@ pub(crate) fn condition_on_paid<'py>(
     Ok(d)
 }
 
+fn class_patterns(patterns: &Bound<'_, PyDict>) -> PyResult<Vec<(String, Vec<f64>)>> {
+    patterns
+        .iter()
+        .map(|(name, row)| Ok((name.str()?.to_string(), row.extract()?)))
+        .collect()
+}
+
+fn class_slices(patterns: &[(String, Vec<f64>)]) -> Vec<(&str, &[f64])> {
+    patterns
+        .iter()
+        .map(|(name, row)| (name.as_str(), row.as_slice()))
+        .collect()
+}
+
+/// Weight class written and earned patterns by premium.
+///
+/// Parameters
+/// ----------
+/// premiums : dict
+///     Non-negative premium per class with a positive total.
+/// written, earned : dict
+///     Monthly shares keyed by the same classes as ``premiums``, in any order.
+///     Each schedule has the length of ``paid``. Partial earning is allowed.
+/// paid : list of float
+///     The deal's cumulative paid pattern, passed through unchanged.
+/// incremental : bool, default False
+///     If true, add each class's monthly written and earned increments
+///     before weighting. Otherwise supply cumulative shares.
+///
+/// Returns
+/// -------
+/// tuple of three lists
+///     Cumulative written, earned and paid shares for ``CashflowTerms``.
+///     For paid patterns weighted by simulated losses, use ``paid_patterns_by_class``.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import premium_patterns_by_class
+/// >>> premium_patterns_by_class({"a": 3, "b": 1}, {"a": [1, 1], "b": [0, 1]},
+/// ...                           {"b": [0, 0.5], "a": [0.5, 1]}, [0, 1])
+/// ([0.75, 1.0], [0.375, 0.875], [0.0, 1.0])
+#[pyfunction]
+#[pyo3(signature = (premiums, written, earned, paid, *, incremental = false))]
+pub(crate) fn premium_patterns_by_class(
+    premiums: &Bound<'_, PyDict>,
+    written: &Bound<'_, PyDict>,
+    earned: &Bound<'_, PyDict>,
+    paid: Vec<f64>,
+    incremental: bool,
+) -> PyResult<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let premiums = premiums
+        .iter()
+        .map(|(name, amount)| Ok((name.str()?.to_string(), amount.extract::<f64>()?)))
+        .collect::<PyResult<Vec<_>>>()?;
+    let weights: Vec<_> = premiums
+        .iter()
+        .map(|(name, amount)| (name.as_str(), *amount))
+        .collect();
+    let p = MonthlyPatterns::from_classes(
+        &weights,
+        &class_slices(&class_patterns(written)?),
+        &class_slices(&class_patterns(earned)?),
+        paid,
+        incremental,
+    )
+    .map_err(to_py)?;
+    Ok((p.written, p.earned, p.paid))
+}
+
 /// The paid pattern of each simulation when each class of business pays
 /// its losses by its own pattern (#1344): the average of the class
 /// patterns weighted by each class's share of the simulation's loss.
@@ -1128,6 +1211,9 @@ pub(crate) fn condition_on_paid<'py>(
 ///     premiums, say. Finite, not negative and not all zero.
 /// dim : str, default "class"
 ///     The dimension of ``losses`` that holds the class.
+/// incremental : bool, default False
+///     If true, supply per-class monthly increments. The resulting
+///     cumulative patterns must be non-decreasing and end at the same share.
 ///
 /// Returns
 /// -------
@@ -1152,29 +1238,25 @@ pub(crate) fn condition_on_paid<'py>(
 /// >>> paid_patterns_by_class(losses, patterns, [3.0, 1.0])
 /// [[0.5, 1.0], [0.35, 1.0], [0.425, 1.0]]
 #[pyfunction]
-#[pyo3(signature = (losses, patterns, fallback_weights, *, dim = "class"))]
+#[pyo3(signature = (losses, patterns, fallback_weights, *, dim = "class", incremental = false))]
 pub(crate) fn paid_patterns_by_class(
     py: Python<'_>,
     losses: PyRef<'_, crate::distributions::PyPredictiveDistribution>,
     patterns: &Bound<'_, PyDict>,
     fallback_weights: Vec<f64>,
     dim: &str,
+    incremental: bool,
 ) -> PyResult<Vec<Vec<f64>>> {
-    let mut names = Vec::with_capacity(patterns.len());
-    let mut rows: Vec<Vec<f64>> = Vec::with_capacity(patterns.len());
-    for (name, pattern) in patterns.iter() {
-        names.push(name.str()?.to_string());
-        rows.push(pattern.extract()?);
-    }
+    let patterns = class_patterns(patterns)?;
     let losses = &losses.inner;
     let draws = py
         .detach(|| {
-            let classes: Vec<(&str, &[f64])> = names
-                .iter()
-                .zip(&rows)
-                .map(|(name, row)| (name.as_str(), row.as_slice()))
-                .collect();
-            PatternDraws::from_classes(losses, dim, &classes, &fallback_weights)
+            let classes = class_slices(&patterns);
+            if incremental {
+                PatternDraws::from_classes_incremental(losses, dim, &classes, &fallback_weights)
+            } else {
+                PatternDraws::from_classes(losses, dim, &classes, &fallback_weights)
+            }
         })
         .map_err(to_py)?;
     Ok((0..draws.len())
@@ -1355,6 +1437,22 @@ impl PyCashflows {
     /// Each simulation's net present value at an annual rate.
     fn npv(&self, rate: f64) -> PyResult<Vec<f64>> {
         self.inner.npv(rate).map_err(to_py)
+    }
+
+    /// Value each simulation on a shared curve. ``discount(t)`` returns
+    /// the discount factor for a time in years, starting at zero.
+    fn npv_with(&self, py: Python<'_>, discount: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let factors = crate::payout::curve_factors(discount, self.inner.months())?;
+        py.detach(|| prospicio_pricing::returns::npv_rows_with(self.inner.flows(), &factors))
+            .map_err(to_py)
+    }
+
+    /// Value each simulation on the matching monthly path. Accepts
+    /// monthly ESG scenarios, a keyed distribution or a monthly matrix
+    /// beginning with month zero, as in ``pricing.npv_deflated``.
+    fn npv_deflated(&self, py: Python<'_>, deflators: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let paths = crate::payout::monthly_paths(deflators)?;
+        py.detach(|| self.inner.npv_deflated(&paths)).map_err(to_py)
     }
 
     /// Each simulation's annual internal rate of return, as ``irr``.

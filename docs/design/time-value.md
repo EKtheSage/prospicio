@@ -3,7 +3,8 @@
 Status: **Implemented** · Depends on: `risk_load` prices · Lane: Aggregate ·
 Issues: #195, #480 (return metrics), #479 (the cash-flow engine), #490
 (a book of deals), #603 (a deal valued after binding), #1320 (saved
-inputs)
+inputs), #1384 (investor cash flows after outwards cover), #1396 (curves
+and pathwise discounting)
 
 ## Goal
 
@@ -73,6 +74,8 @@ accounts per simulation:
   (`n × T`, row-major, months `0..T`), funded, opening, released before
   commutation, distributed at it, the fee and the commutation payment,
   with `npv(rate)` and `irr(options)` through `npv_rows` and `irr_rows`.
+  `run_deal` uses each simulation's own premium, loss ratio and deduction
+  rate from a `DealRun` (decision 41).
   `run_with_requirement` takes each simulation's requirement path in
   place of the terms, and `run_with_patterns` each simulation's paid
   pattern (`PatternDraws`, decision 33; `PatternDraws::from_classes`
@@ -641,6 +644,16 @@ frame).
       dim="class")` (`patterns` a dict by class) and R
       `paid_patterns_by_class()` (`patterns` a matrix with a row a class
       named by `rownames`, or a named list).
+    - *Premium weighting* (#1394). `MonthlyPatterns::from_classes` averages
+      written and earned schedules with class premiums, matched by label
+      even when each input has a different order. One premium must be
+      positive. A zero premium still requires valid schedules. The deal's
+      cumulative paid pattern stays unchanged. Use the simulation's loss
+      mix above to replace it. The `incremental` option accumulates the
+      written and earned shares within class. For paid shares use
+      `PatternDraws::from_classes_incremental`. Python and R expose the two
+      routes as `premium_patterns_by_class` and `paid_patterns_by_class`,
+      both with cumulative inputs by default.
 40. **The inputs of a deal save as documents** (#1320): a deal's results
     saved (`risk_rs.deal_run`, `risk_rs.deal_book`), and the monthly
     patterns travelled inside the deal run, but the inputs that shape the
@@ -697,6 +710,53 @@ frame).
       `cashflow_patterns_from_json()` (a list of `written`, `earned` and
       `paid`), `cashflow_terms_to_json()` and
       `cashflow_terms_from_json()`.
+
+41. **The investor after outwards cover** (#1384). Decision 31 prices
+    a written layer. For the buyer, give `DealRun::from_columns` the
+    result of `Tower::investor_columns`. Its premium already includes the
+    cost of reinstating cover, so the extra `reinstatement_premium` field
+    is zero. In simulation `j`, let `P` be that net premium, `L` the
+    retained loss and `D` the sum of signed deductions. The book's margin
+    is `P - L - D`. A commission received makes `D` negative.
+
+    `DealRun::cashflow_rates` gives `L/P` and `D/P`. `CashflowTerms::run_deal`
+    uses these rates and `P` in place of the terms' premium throughout
+    the monthly accounts, including collateral, funding, opening capital
+    and fees. It applies the existing premium schedule to the net amount.
+    Set `deduct_commission` to collect the commission with premium. With
+    the default off, the collection rule ignores it and an adjustment
+    can settle it separately. Amounts remain available if cover uses up
+    the premium. Rates and flows require a positive premium in every
+    simulation and finite rates. The fixed-premium `run` is unchanged.
+    `run_deal_observed` uses the same progress and cancellation boundaries
+    as `run_observed`, including the final partial block. Python checks
+    interrupts there and R calls the configured progress handler.
+
+    Python uses `DealRun.from_outwards`, `run.cashflow_rates()` and
+    `terms.run_deal(run)`. R uses `deal_run_from_outwards()`,
+    `deal_cashflow_rates()` and `cashflow_run_deal()`. In Excel see
+    `PRO.CAP.TOWER.INVESTOR` (`xll.md` decision 71). A worked example and
+    its tests are in `pnl.md` decision 10.
+
+42. **Discount investor flows on the calendar on which they are paid**
+    (#1396). `Cashflows::npv_with` and `DealBook::cashflows_with` sample
+    a curve once per month at times `m / 12` in years. The factor is a
+    multiplier, so a flat annual effective rate `r` uses `(1+r)^(-t)`.
+    The investors' IRR and MOIC continue to use undiscounted flows.
+    - `npv_deflated` and `cashflows_deflated` take one path per simulation,
+      matched by row and integer month key. The deal starts at zero on
+      its own. In a book all paths start at book month zero, including
+      months before a deal incepts. The whole path may be longer.
+    - Monthly `Scenarios::deflators` have a `step` axis and `steps_per_year`
+      of 12. Reject a recorded non-monthly frequency. A caller who needs
+      another frequency chooses how to interpolate before passing a
+      monthly series. A matrix or keys without frequency metadata declare
+      monthly observations, so callers with ESG paths can pass the scenario
+      object directly to retain the frequency check. Factors must be finite
+      and positive. A factor above one can represent negative rates.
+    - Python and R expose `npv_with` and `npv_deflated` for monthly matrices,
+      and `discount` and `deflators` on `DealBook.cashflows` and
+      `book_cashflows()`. Python also has both methods on `Cashflows`.
 
 ## Conventions left as settings (cash-flow engine)
 

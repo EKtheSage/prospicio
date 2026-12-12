@@ -9,6 +9,15 @@
 #' from a result of a tower, the amounts behind [deal_ratios()], with each
 #' year's reinstatement premium added to the deposit (or swing-rated)
 #' premium unless `reinstatement_premium = FALSE`.
+#' `deal_run_from_outwards()` instead buys the whole tower. In each
+#' simulation the investor keeps the gross premium less the placed
+#' deposits (or swing premiums) and paid reinstatements, and bears the
+#' retained loss. Ceding and profit commissions and no-claims bonuses
+#' received are negative deductions. Brokerage and other expenses of
+#' the reinsurer stay out. `deal_cashflow_rates()` gives the loss and
+#' total deductions divided by each simulation's own premium, which
+#' must be positive. [cashflow_run_deal()] uses these rates.
+#'
 #' `deal_book()` holds several deals: simulation `j` of every deal is the
 #' same year, so the book adds them without reordering.
 #'
@@ -33,6 +42,8 @@
 #' @param tower A [reinsurance_tower].
 #' @param result A [predictive_distribution] from `tower`.
 #' @param layer The layer's or deal's name in `tower`.
+#' @param gross_premium The premium before buying the outwards tower.
+#' @param deal A `deal_run()`.
 #' @param reinstatement_premium Whether each year's premium includes the
 #'   reinstatement premium the tower computes for the year, pro rata as to
 #'   amount and, where the layer says so, as to time (`TRUE`, the default),
@@ -68,12 +79,17 @@
 #' @param tail `"upper"`, or `"lower"` to read low values as the risk, as
 #'   for a margin.
 #' @param rate The annual rate the NPV discounts at, to month 0.
+#' @param discount,deflators Optional curve or monthly paths as in [npv_with()]
+#'   and [npv_deflated()]. Both start at book month zero. Use one at a
+#'   time and leave `rate` at zero when supplying either.
 #' @param lower,upper,points,bisections,newton_steps,extend The IRR's
 #'   search, as [irr()]: from -95% to 100% a year by default, a simulation
 #'   whose return is above the range flagged by `root_above` and found with
 #'   `extend = TRUE` (or a larger `upper`).
 #' @param start_year The calendar year of book month 0.
-#' @returns `deal_run()` and `deal_run_from_tower()` a `deal_run`;
+#' @returns `deal_run()`, `deal_run_from_tower()` and `deal_run_from_outwards()`
+#'   give a `deal_run`. `deal_cashflow_rates()` gives a list of `loss_ratio`
+#'   and `commission` vectors.
 #'   `deal_book()`, `book_select()` and `book_shift()` a `deal_book`;
 #'   `book_names()` the deals' names in order, `book_n_sims()` the number of
 #'   simulations and `book_items()` the items of `book_amounts()`
@@ -102,6 +118,14 @@
 #'               flows = matrix(c(-10, 0, 10.1), 4, 3, byrow = TRUE),
 #'               funded = rep(0, 4), opening = rep(10, 4))
 #' book_cashflows(deal_book(list(a)))$irr
+#' qs <- with_ceding_commission(with_deposit_premium(quota_share("QS", 0.5), 100), 0.2)
+#' cat_layer <- xol_layer("cat", 10, 10, premium = 2, reinstatement_rates = 1)
+#' tw <- inuring_tower(list(list(qs), list(cat_layer)))
+#' fund <- deal_run_from_outwards("fund", tw, apply_tower(tw, c(0, 30, 60)), 100)
+#' deal_cashflow_rates(fund)
+#' terms <- cashflow_terms(100, 1, 1, 1, 1, cashflow_requirement(c(outstanding = 1)),
+#'                         deduct_commission = TRUE)
+#' cashflow_run_deal(terms, fund)$flows
 deal_run <- function(name, premium, loss, deductions = list(), outside_nmbf = character(),
                      inception = 0, cashflows = NULL, terms = NULL, flows = NULL,
                      funded = NULL, opening = NULL, patterns = NULL) {
@@ -130,6 +154,25 @@ deal_run_from_tower <- function(name, tower, result, layer, inception = 0, cashf
                                          isTRUE(reinstatement_premium)))
   deal_extras(structure(list(ptr = ptr), class = "deal_run"), cashflows, terms, flows,
               funded, opening, patterns)
+}
+
+#' @rdname deal_run
+#' @export
+deal_run_from_outwards <- function(name, tower, result, gross_premium, inception = 0,
+                                   cashflows = NULL, terms = NULL, flows = NULL, funded = NULL,
+                                   opening = NULL, patterns = NULL) {
+  if (length(gross_premium) != 1L) stop("give one gross_premium", call. = FALSE)
+  ptr <- rust_result(BookDeal$from_outwards(as.character(name), tower@ptr, result@ptr,
+                                            as.double(gross_premium), as.double(inception)))
+  deal_extras(structure(list(ptr = ptr), class = "deal_run"), cashflows, terms, flows,
+              funded, opening, patterns)
+}
+
+#' @rdname deal_run
+#' @export
+deal_cashflow_rates <- function(deal) {
+  if (!inherits(deal, "deal_run")) stop("deal must be a deal_run()", call. = FALSE)
+  rust_result(deal$ptr$cashflow_rates())
 }
 
 deal_extras <- function(deal, cashflows, terms, flows, funded, opening, patterns) {
@@ -324,11 +367,17 @@ book_adequacy <- function(book, assets, cost_of_capital = NULL, distortion = NUL
 #' @rdname deal_run
 #' @export
 book_cashflows <- function(book, rate = 0, lower = -0.95, upper = 1, points = 400L,
-                           bisections = 8L, newton_steps = 3L, extend = FALSE) {
+                           bisections = 8L, newton_steps = 3L, extend = FALSE,
+                           discount = NULL, deflators = NULL) {
   check_book(book)
+  if (sum(rate != 0, !is.null(discount), !is.null(deflators)) > 1) {
+    stop("choose one of rate, discount or deflators", call. = FALSE)
+  }
   r <- rust_result(book$ptr$cashflows(as.double(rate), as.double(lower), as.double(upper),
                                       as.double(points), as.double(bisections),
                                       as.double(newton_steps), isTRUE(extend)))
+  if (!is.null(discount)) r$npv <- npv_with(r$flows, discount)
+  if (!is.null(deflators)) r$npv <- npv_deflated(r$flows, deflators)
   irr_frame <- function(x) {
     data.frame(rate = x$rate, found = x$found, npv = x$npv, sign_changes = x$sign_changes,
                root_above = x$root_above, root_below = x$root_below)

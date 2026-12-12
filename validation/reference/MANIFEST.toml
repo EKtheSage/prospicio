@@ -1096,6 +1096,16 @@ generators = ["aggregate_ruin.py"]
 sha256 = "541bfef0b044e274c1c4418e0b124aa301eb0ad3dfe75e417fd84852736d5141"
 
 [[file]]
+path = "rust_event_set_v1.arrow"
+generators = ["validation/tests/aggregate_ipc.rs (aggregate_ipc::write_missing_ipc_files)"]
+sha256 = "c0d3c08016b39f592c1afd63ecac30e0fee8aaa6917b3399f1e66de59cfb077e"
+
+[[file]]
+path = "rust_predictive_distribution_v1.arrow"
+generators = ["validation/tests/aggregate_ipc.rs (aggregate_ipc::write_missing_ipc_files)"]
+sha256 = "008409039e24cc99f5b0dc4241a0dc2e40d0e53b6b3788f8c194f9b6ec95dfdb"
+
+[[file]]
 path = "severity_fits_scipy.csv"
 generators = ["scipy_severity_fits.py"]
 sha256 = "3473d9b0ffe75b5c8bb532299f67c925c402378ebfb7d61f41736533f123d047"

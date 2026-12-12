@@ -41,11 +41,11 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use arrow_array::{Array, ArrayRef, Float64Array, RecordBatch};
-use arrow_ipc::reader::FileReader;
+use arrow_ipc::reader::{FileReader, read_footer_length};
 use arrow_ipc::writer::FileWriter;
 use arrow_schema::{ArrowError, DataType, Field, Schema};
 use serde_json::{Value, json};
@@ -174,11 +174,75 @@ impl PredictiveDistribution {
     /// file may hold several record batches; their rows are the simulations
     /// in order.
     pub fn read_ipc<R: Read + Seek>(r: R) -> Result<Self, IpcError> {
-        let reader = FileReader::try_new(r, None)?;
-        let schema = reader.schema();
-        let batches = reader.collect::<Result<Vec<_>, _>>()?;
+        let (schema, batches) = read_ipc_file(r)?;
         from_batches(&schema, &batches)
     }
+}
+
+/// Check the physical ranges before Arrow allocates the footer and
+/// blocks. Arrow 60 assumes signed block lengths fit usize. R also uses
+/// the format tag here to dispatch without loading the table twice.
+#[doc(hidden)]
+pub fn ipc_file_format<R: Read + Seek>(mut r: R) -> Result<Option<String>, ArrowError> {
+    let invalid = || ArrowError::ParseError("invalid Arrow IPC file or block length".into());
+    let trailer = r.seek(SeekFrom::End(-10))?;
+    let mut buf = [0; 10];
+    r.read_exact(&mut buf)?;
+    let len = read_footer_length(buf)?;
+    let start = trailer.checked_sub(len as u64).ok_or_else(invalid)?;
+    r.rewind()?;
+    let mut magic = [0; 6];
+    r.read_exact(&mut magic)?;
+    if &magic != b"ARROW1" {
+        return Err(invalid());
+    }
+    r.seek(SeekFrom::Start(start))?;
+    let mut bytes = vec![0; len];
+    r.read_exact(&mut bytes)?;
+    let footer = arrow_ipc::root_as_footer(&bytes)
+        .map_err(|e| ArrowError::ParseError(format!("invalid Arrow IPC footer: {e}")))?;
+    for blocks in [footer.dictionaries(), footer.recordBatches()]
+        .into_iter()
+        .flatten()
+    {
+        for block in blocks {
+            let offset = u64::try_from(block.offset()).map_err(|_| invalid())?;
+            let body = u64::try_from(block.bodyLength()).map_err(|_| invalid())?;
+            let meta = u64::try_from(block.metaDataLength()).map_err(|_| invalid())?;
+            if meta < 8
+                || offset
+                    .checked_add(meta)
+                    .and_then(|n| n.checked_add(body))
+                    .is_none_or(|end| end > start)
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(footer
+        .schema()
+        .and_then(|s| s.custom_metadata())
+        .and_then(|kv| {
+            kv.iter()
+                .find(|pair| pair.key() == Some(FORMAT_KEY))
+                .and_then(|pair| pair.value())
+                .map(str::to_owned)
+        }))
+}
+
+/// Shared by the predictive and event set readers. Keep a decoder panic
+/// on corrupt nested buffers inside the Rust boundary.
+#[doc(hidden)]
+pub fn read_ipc_file<R: Read + Seek>(
+    mut r: R,
+) -> Result<(Arc<Schema>, Vec<RecordBatch>), ArrowError> {
+    ipc_file_format(&mut r)?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let reader = FileReader::try_new(r, None)?;
+        let schema = reader.schema();
+        Ok((schema, reader.collect::<Result<_, _>>()?))
+    }))
+    .map_err(|_| ArrowError::ParseError("malformed Arrow IPC data".into()))?
 }
 
 fn from_batches(
@@ -223,8 +287,12 @@ fn from_batches(
     }
 
     let n_components = components.len();
-    let n_sims: usize = batches.iter().map(RecordBatch::num_rows).sum();
-    let mut draws = vec![0.0; n_sims * n_components];
+    let len = batches
+        .iter()
+        .try_fold(0usize, |n, batch| n.checked_add(batch.num_rows()))
+        .and_then(|n| n.checked_mul(n_components))
+        .ok_or_else(|| format_error("draw matrix is too large"))?;
+    let mut draws = vec![0.0; len];
     let mut first_row = 0;
     for batch in batches {
         for (j, column) in batch.columns().iter().enumerate() {

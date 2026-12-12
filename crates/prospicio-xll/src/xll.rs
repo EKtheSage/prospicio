@@ -659,6 +659,7 @@ mod exports {
     udf!(pro_cap_allocate_total, draws, total, method, measure, level);
     udf!(pro_cap_tower_apply, losses, layers, years, n_years, times, hours, output, probabilities, quantile, occurrence_ids);
     udf_async!(pro_cap_tower_sim, count_mean, dispersion, family, p1, p2, p3, layers, sims, seed, output, probabilities, quantile);
+    udf!(pro_cap_tower_investor, tower_result, layers, gross_premium, patterns, requirement, commutation_requirement);
     udf!(pro_cap_panel_apply, tower_result, reinsurers, lines, seed, output, probabilities, quantile, driver, factor, factor_param);
     udf!(pro_cap_panel_reinsurers, tower_result, reinsurers, lines, seed, output, probabilities, quantile, driver, factor, factor_param);
 }

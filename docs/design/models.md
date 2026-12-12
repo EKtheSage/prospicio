@@ -1604,6 +1604,14 @@ A Poisson prediction of -1 and a missing Gaussian prediction have undefined devi
 
 A response outside the family's range is undefined as well: a missing or infinite response, an inverse Gaussian or gamma response of 0 or below, a binomial response outside [0, 1], and a negative Tweedie or negative binomial response. A negative quasi-Poisson increment is defined only at a positive mean. A count's or proportion's mean on its boundary (0, or 1 for the binomial) stays a degenerate prediction rather than an undefined one, so a model that predicts 0 for a positive count loses with infinite deviance rather than being refused. `metrics::deviance` also refuses a negative or non-finite weight, and `mean_deviance` a total weight of 0.
 
+For origin backtests, `metrics::weighted_rmse` (#1390) weights errors by
+absolute amounts. A recovery of 50 and a payment of 50 get the same weight.
+This preserves the contribution of recoveries without letting squared
+errors cancel. A row with weight zero contributes nothing. Inputs must be
+finite, and the sum of the magnitudes must be positive. For nonnegative
+weights this is the square root of Gaussian mean deviance. Python exposes
+`prospicio.models.weighted_rmse` and R exposes `weighted_rmse()`.
+
 The other scores refuse NaN everywhere and infinities in amounts: losses, predictions, draws, outcomes, exposures, premiums and weights must be finite, and weights and exposures not negative with a positive total (positive each in `lift` and `normalized_gini`, whose rates divide by them). An infinite ranking score, threshold or interval bound is kept, since it still orders: the ROC's first threshold is +inf and a one-sided interval has an infinite bound. PIT values must lie in [0, 1], with exactly 1 in the last histogram bin. `Glm` refuses a tolerance that is not finite and positive, `max_iterations` of 0 and a fixed dispersion that is not finite and positive, in `Glm::fit` and `Gam::fit`.
 
 Gini, normalized Gini and ROC require every ranking score to be present. Equal scores enter a single group, including signed zero. Two tied scores for opposite outcomes give Gini zero and ROC AUC 0.5.

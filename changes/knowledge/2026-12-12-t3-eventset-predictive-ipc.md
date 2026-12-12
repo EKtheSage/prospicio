@@ -1,0 +1,1 @@
+* **Creation**: [Event sets in Arrow IPC](/findings/event-set-ipc.md). The Rust example has aggregate amounts in years without events and a class that occurs only on an aggregate column. Python and R read the same files (#1389).
