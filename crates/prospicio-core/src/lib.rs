@@ -10,3 +10,6 @@ pub mod rng;
 pub use error::{Error, Result};
 pub use period::{Grain, Lag, Month, Period};
 pub use rng::StreamRng;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
