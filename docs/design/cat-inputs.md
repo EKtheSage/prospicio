@@ -313,7 +313,7 @@ and newer versions are refused. Python `EventLossTable.to_json` and
 and `ylt_from_json()`. A year loss table with occurrence ids (#1383) is
 written at version 2, with `"occurrence_ids"` (a number below 2^53 or
 `null` per row); without ids it is written at version 1 as before, and a
-version 1 document holding the key is refused.
+version 1 document ignores the key as an unknown extension, as in 0.7.0.
 
 Decisions:
 

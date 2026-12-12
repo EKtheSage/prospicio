@@ -26,6 +26,11 @@ are local to a column. The labels identify events across files.[^factors]
 If a fully covered loss of 3 follows 10^16, the difference between rounded
 cumulative recoveries is 4. The event's own recovery is 3.[^recoveries]
 
+On the 0.7 maintenance branch, only event set version 3 and year loss
+table version 2 interpret `occurrence_ids`. Earlier formats ignore that
+field as 0.7.0 did. The document test in
+`validation/tests/aggregate_occurrence_ids.rs` checks both behaviours.
+
 [^ids]: Python occurrence input tests.
 [^factors]: R occurrence input tests.
 [^recoveries]: Rust per-risk rounding tests.

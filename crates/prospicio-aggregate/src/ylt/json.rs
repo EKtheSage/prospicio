@@ -18,8 +18,8 @@
 //! below 2^53 or `null` for a row that is an occurrence of its own. The
 //! writer stamps the oldest version that reads the document, so a table
 //! without ids is written as version 1, byte for byte as before, and
-//! version 2 only with ids; its reader requires the key, which version 1
-//! may not hold.
+//! version 2 only with ids. Version 2 requires the key. In version 1
+//! the key is an unknown extension and is ignored as in 0.7.0.
 //!
 //! ```json
 //! {"format": "risk_rs.year_loss_table", "format_version": 1,
@@ -174,12 +174,8 @@ impl YearLossTable {
         }
         // Version 2 (#1383) holds the ids, and is written only with them.
         match (version >= 2, optional("occurrence_ids")) {
-            (false, None) => {}
-            (false, Some(_)) => {
-                return Err(Error::Data(
-                    "occurrence_ids is not part of format_version 1; it came in 2".into(),
-                ));
-            }
+            // 0.7.0 ignored unknown fields in version 1.
+            (false, _) => {}
             (true, None) => return Err(Error::Data("occurrence_ids is missing".into())),
             (true, Some(v)) => {
                 let ids = v

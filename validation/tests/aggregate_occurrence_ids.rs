@@ -603,8 +603,18 @@ fn the_documents_hold_the_ids_and_keep_their_old_versions_without() {
     let text = with.to_json();
     assert_eq!(version(&text), 2);
     assert_eq!(YearLossTable::from_json(&text).unwrap(), with);
-    // Version 1 may not hold ids; version 2 must.
-    assert!(YearLossTable::from_json(&text.replace("\"format_version\":2", "\"format_version\":1")).is_err());
+    // A 0.7.0 reader ignored extension fields. Only the new versions
+    // interpret this field, and those versions require it.
+    let old_table = text.replace("\"format_version\":2", "\"format_version\":1");
+    assert_eq!(YearLossTable::from_json(&old_table).unwrap(), ylt);
+    let old_events = e
+        .to_json()
+        .replace("\"format_version\":3", "\"format_version\":2");
+    assert_eq!(EventSet::from_json(&old_events).unwrap(), plain);
+    let missing_ids = plain
+        .to_json()
+        .replace("\"format_version\":2", "\"format_version\":3");
+    assert!(EventSet::from_json(&missing_ids).is_err());
     assert!(
         YearLossTable::from_json(&ylt.to_json().replace("\"format_version\":1", "\"format_version\":2"))
             .is_err()
