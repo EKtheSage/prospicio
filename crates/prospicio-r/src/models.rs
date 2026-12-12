@@ -1600,6 +1600,11 @@ fn family_deviance_rust(
     metrics::deviance(f, y, mu, w).map_err(to_r)
 }
 
+#[extendr]
+fn weighted_rmse_rust(y: &[f64], pred: &[f64], weights: &[f64]) -> Result<f64> {
+    metrics::weighted_rmse(y, pred, weights).map_err(to_r)
+}
+
 /// The F test (`"f"`) or likelihood ratio test (`"lr"`) of `small` within
 /// `big`: `list(statistic, df, df_resid, deviance_drop, p_value)`.
 #[extendr]
@@ -3445,6 +3450,7 @@ extendr_module! {
     impl ElasticNetPath;
     impl GamModel;
     fn family_deviance_rust;
+    fn weighted_rmse_rust;
     fn gini_rust;
     fn lift_rust;
     fn normalized_gini_rust;

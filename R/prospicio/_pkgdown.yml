@@ -441,6 +441,7 @@ reference:
       - predict_dispersion
       - predict_distribution
       - model_metrics
+      - weighted_rmse
       - conformal_split
       - isotonic_fit
       - model_charts
