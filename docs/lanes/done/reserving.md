@@ -176,3 +176,5 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - #1397 Rust, Python and R triangles append linear combinations such as incurred from paid and case. The result uses the intersection of the observation masks.
 - #1398 Rust reads a triangle from typed table cells or a seekable workbook stream with the existing layout, duplicate and validation rules (decision 6 of `docs/design/triangle.md`).
 - #1392 Rust diagonal backtests accept all five point methods in `OneYearMethod` with historical exposure. Failed forecasts leave explicit gaps and messages without discarding successful fits.
+- #1400 Every published Rust crate exposes its compiled version. Deterministic fits report engine versions through `ReserveFit::versions()`, with the same report available from Rust, Python and R.
+- [munich-conditional-moments] #1275 All 90 future cells of the Lloyd's example and both totals checked against conditional means and variance bounds. Fixing the last sigmas and ratio dispersions together matches the oldest open origin to rounding but leaves the Table 9 total discrepancy open.

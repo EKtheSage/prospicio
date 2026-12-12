@@ -268,6 +268,7 @@ mod prospicio_native {
         PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates, PyTailBondy,
         PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
         PyUnderwritingBasis, calendar_year_effect, development_correlation, diagonal_backtest,
+        reserving_versions,
     };
     #[pymodule_export]
     use super::reserving_apc::{PyApcGlm, PyApcGlmFit};
