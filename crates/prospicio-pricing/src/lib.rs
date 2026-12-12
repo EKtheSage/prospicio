@@ -67,3 +67,6 @@ pub mod retro;
 pub mod returns;
 pub mod risk_load;
 pub mod tower;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

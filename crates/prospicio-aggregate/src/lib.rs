@@ -95,3 +95,6 @@ pub use sizing::{
 pub use structural::{StructuralPanel, StructuralReinsurer};
 pub use trials::TrialStatistics;
 pub use ylt::YearLossTable;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

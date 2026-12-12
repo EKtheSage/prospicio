@@ -322,3 +322,6 @@ mod tests {
         assert!(rhat(&refs).unwrap() > 1.1);
     }
 }
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -931,3 +931,6 @@ mod tests {
         assert_eq!(pd.draw_matrix(), again.draw_matrix());
     }
 }
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

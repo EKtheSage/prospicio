@@ -32,6 +32,21 @@ year_month <- function(x, arg, month) {
 # First day of each (year, month).
 month_start <- function(year, month) as.Date(sprintf("%04d-%02d-01", year, month))
 
+#' Compiled engine versions for reserving results
+#'
+#' Record these versions when fitting a deterministic reserving model.
+#' The values describe the running engine. Save them with the result to
+#' preserve the original versions across upgrades.
+#'
+#' @return A character vector named by Rust crate.
+#' @export
+#' @examples
+#' reserving_versions()[["prospicio-reserving"]]
+reserving_versions <- function() {
+  parts <- reserving_versions_rust()
+  stats::setNames(parts$versions, parts$names)
+}
+
 #' Loss triangle
 #'
 #' A loss triangle with four axes, in chainladder-python's order: index

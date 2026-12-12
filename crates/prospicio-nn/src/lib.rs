@@ -765,3 +765,6 @@ mod tests {
         assert!(trained.history.iter().all(|s| s.is_finite()));
     }
 }
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

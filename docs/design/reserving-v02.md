@@ -11,6 +11,16 @@ one-year view of Merz and Wüthrich. Every method lands in Rust, Python and R
 in the same PR, with parity tests against chainladder-python and R
 ChainLadder.
 
+## Recording engine versions (#1400)
+
+Use `ReserveFit::versions()` or `prospicio_reserving::versions()` when
+writing a deterministic result. Each name is paired with the version
+compiled into that crate. Python exposes `prospicio.reserving.versions()`
+and R exposes `reserving_versions()`. The Bayesian crate appears when
+the feature is enabled. These functions report the running build. Store
+their results with the fit to preserve the original identifiers across
+an upgrade. For a saved stochastic result, read its stored provenance.
+
 ## Pull requests
 
 Each PR holds one family, in this order, so that each can merge on its own:

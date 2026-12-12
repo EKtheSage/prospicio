@@ -187,3 +187,24 @@ pub use tail::{CurveShape, Tail, TailBondy, TailConstant, TailCurve, TailFit};
 pub use triangle::intake::{Finding, FindingKind, FindingSeverity};
 pub use triangle::{CalendarView, DevelopmentColumn, Diagonal, Label, Long, LongTable, Triangle};
 pub use view::{SummaryRow, TriangleSummary, TriangleView};
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Crate versions to record alongside a deterministic reserving result.
+///
+/// This reports the running engine. Save the pairs at fit time to keep
+/// the original versions when a result is read by a later release.
+/// [`ReserveFit::versions`] returns the same record.
+pub fn versions() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("prospicio-reserving", VERSION),
+        ("prospicio-core", prospicio_core::VERSION),
+        ("prospicio-math", prospicio_math::VERSION),
+        ("prospicio-prob", prospicio_prob::VERSION),
+        ("prospicio-models", prospicio_models::VERSION),
+        ("prospicio-glm", prospicio_glm::VERSION),
+        #[cfg(feature = "bayes")]
+        ("prospicio-bayes", prospicio_bayes::VERSION),
+    ]
+}
