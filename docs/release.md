@@ -350,8 +350,10 @@ implementation and validation are on main (#1282, #1284, #1286, #1288,
   A further check combined both terminal assumptions and integrated
   the process error with conditional variance bounds. The estimated
   lower endpoints for the two total standard deviations were 2,192.75
-  and 2,282.12. CI checks the public bootstrap against those calculations
-  at its defaults for every projected cell and both totals. The paper's
+  and 2,282.12. For every projected cell and both totals, CI checks
+  the public bootstrap against the conditional bounds at the defaults
+  and with both final sigmas set to 0.1. Both checks re-estimate the
+  ratio dispersions in each draw. The paper's
   settings remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
   and #1287, #1293 and #1297.
 - **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source
