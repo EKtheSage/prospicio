@@ -898,7 +898,9 @@ draw_matrix <- S7::new_generic("draw_matrix", "dist", function(dist, ...) S7::S7
 #'
 #' @inheritParams marginal
 #' @returns A list with `model`, `parameters`, `seed`, `stream_scheme`,
-#'   `samplers`, `versions`, `input_hash` and `build`.
+#'   `samplers`, `versions`, `input_hash` and `build`. Results from merged
+#'   events or joined distributions also carry `sources`, the input
+#'   records in combination order.
 #' @seealso [provenance_to_json()] to save the record apart from the draws.
 #' @export
 #' @examples
@@ -950,10 +952,12 @@ provenance_record <- function(raw) {
     data.frame(name = as.character(x$name), value = as.character(x$value),
                stringsAsFactors = FALSE)
   }
-  list(model = raw$model, parameters = pairs(raw$parameters), seed = raw$seed,
-       stream_scheme = raw$stream_scheme, samplers = pairs(raw$samplers),
-       versions = pairs(raw$versions), input_hash = raw$input_hash,
-       build = raw$build)
+  result <- list(model = raw$model, parameters = pairs(raw$parameters), seed = raw$seed,
+                 stream_scheme = raw$stream_scheme, samplers = pairs(raw$samplers),
+                 versions = pairs(raw$versions), input_hash = raw$input_hash,
+                 build = raw$build)
+  if (length(raw$sources)) result$sources <- lapply(raw$sources, provenance_record)
+  result
 }
 
 S7::method(marginal, predictive_distribution) <- function(dist, key, ...) {

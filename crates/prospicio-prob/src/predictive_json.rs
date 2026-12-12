@@ -222,6 +222,12 @@ pub(crate) fn provenance_to_json(p: &Provenance) -> Value {
 }
 
 pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance, String> {
+    provenance_record(v, false)
+}
+
+/// Source entries must be complete, flat input records. Reject malformed
+/// data here, before a missing stream could make a pairing look independent.
+pub(crate) fn provenance_record(v: &Value, leaf: bool) -> std::result::Result<Provenance, String> {
     let optional_str = |name: &str| -> std::result::Result<Option<String>, String> {
         match v.get(name) {
             None | Some(Value::Null) => Ok(None),
@@ -267,9 +273,19 @@ pub(crate) fn provenance_from_json(v: &Value) -> std::result::Result<Provenance,
             Some(pairs)
         }
     };
+    let parameters = pairs_from_json(v.get("parameters"), "parameters")?;
+    for (name, text) in &parameters {
+        if name == crate::provenance::SOURCE_RECORD {
+            if leaf {
+                return Err("a source cannot contain another source".into());
+            }
+            Provenance::read_record(text, true)
+                .map_err(|e| format!("invalid provenance source: {e}"))?;
+        }
+    }
     Ok(Provenance {
         model,
-        parameters: pairs_from_json(v.get("parameters"), "parameters")?,
+        parameters,
         seed,
         stream_scheme: optional_str("stream_scheme")?,
         samplers,

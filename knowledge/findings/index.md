@@ -226,3 +226,4 @@
 * [A severity with a negative origin where no test looks, judged by reading the code](negative-severity-unchecked-paths.md) - the functions judged right by reading them, those guarded through the grid builders, the reason for each refusal, and what is not covered: prospicio-reserving takes a severity with no check, and layer_share of a lognormal shifted by -100 returns 1.07 (#1340)
 * [Block boundaries preserve the random stream of every simulation](observed-simulation.md) - absolute indices and stable sums across progress reports (#1385)
 * [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)
+* [Component streams in a merged portfolio](merged-streams.md) - stable component paths and a shared stream in a later input (#1395)

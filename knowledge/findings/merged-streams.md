@@ -1,0 +1,30 @@
+---
+type: Finding
+title: A later input can share a simulation stream
+description: Independent pairing of portfolios must check every input's random number stream, including when the first inputs differ.
+tags: [simulation, provenance, event-set]
+status: stable
+generated: { by: codex/local-session, at: 2026-12-12T12:04:00Z }
+verified: { by: process:ci, at: 2026-12-12T12:04:00Z }
+sources:
+  - id: overlap
+    resource: ../validation/tests/aggregate_source_streams.rs
+    title: Independent pairing, document round trips and BLAKE3 reference values
+  - id: counts
+    resource: ../validation/tests/aggregate_hawkes_substreams.rs
+    title: Stability of loss amounts under a changed frequency
+---
+
+# Stream overlap in a portfolio
+
+Merge simulated events from runs 17 and 55 with the same stream scheme.
+Pairing that result independently with another result from run 55 reuses
+random numbers. Looking only at 17 would miss the overlap. Reversing the
+two inputs preserves overlap but changes replay order.
+
+With run number 1395 the component labels `attritional` and `property` give
+8578253984056555508 under the v1 convention. The single label `cat` gives
+18287528724739682162. Both were checked with the Python BLAKE3 package,
+using a byte tag, an eight-byte little-endian length and the bytes of each
+field in order. Separate length prefixes distinguish (`ab`, `c`) from
+(`a`, `bc`).

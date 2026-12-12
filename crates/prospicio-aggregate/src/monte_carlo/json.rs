@@ -33,10 +33,15 @@
 //! written only with ids, and its reader requires the key, which versions
 //! 1 and 2 may not hold.
 //!
+//! Merged sets also write an optional `sources` array of full provenance
+//! documents, one per original event set in merge order (#1395). Earlier
+//! readers ignore this metadata. Unmerged documents are unchanged.
+//!
 //! [`to_json`]: EventSet::to_json
 //! [`from_json`]: EventSet::from_json
 
 use prospicio_core::{Error, Result};
+use prospicio_prob::Provenance;
 use serde_json::{Value, json};
 
 use super::{AggregatePart, EventSet, Labels, NO_ID, OCCURRENCE_ID_BOUND, Occurrences};
@@ -99,6 +104,14 @@ impl EventSet {
             "versions": self.versions,
             "input_hash": self.input_hash,
         });
+        if !self.sources.is_empty() {
+            let records = self
+                .sources
+                .iter()
+                .map(|p| serde_json::from_str(&p.to_json()).expect("a provenance document is JSON"))
+                .collect();
+            doc["sources"] = Value::Array(records);
+        }
         if let Some(o) = &self.occurrences {
             let ids: Vec<Value> = o
                 .ids
@@ -253,6 +266,30 @@ fn read(text: &str) -> Parse<EventSet> {
             Some(Occurrences::new(ids, &offsets))
         }
     };
+    let sources = match doc.get("sources") {
+        None => Vec::new(),
+        Some(Value::Array(items)) if items.len() >= 2 => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let p = Provenance::from_json(&item.to_string())
+                    .map_err(|e| format!("source {i}: {e}"))?;
+                if p.seed.is_none() || !p.source_records().is_empty() {
+                    return Err(format!(
+                        "source {i} must be a single event set with a random number seed"
+                    ));
+                }
+                Ok(p)
+            })
+            .collect::<Parse<Vec<_>>>()?,
+        _ => return Err("sources must be an array of at least two input records".into()),
+    };
+    let seed = seed(field("seed")?)?;
+    if let Some(first) = sources.first()
+        && first.seed != Some(seed)
+    {
+        return Err("the first source and event set disagree on the random number seed".into());
+    }
     Ok(EventSet {
         offsets,
         losses,
@@ -260,7 +297,8 @@ fn read(text: &str) -> Parse<EventSet> {
         times,
         labels,
         aggregate,
-        seed: seed(field("seed")?)?,
+        seed,
+        sources,
         samplers,
         stream_scheme,
         versions,

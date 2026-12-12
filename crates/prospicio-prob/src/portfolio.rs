@@ -196,8 +196,7 @@ impl PredictiveDistribution {
             // their uniforms.
             let prov = pd.provenance();
             if pairing == Pairing::Independent {
-                let shared = seeded.iter().any(|p| prov.shares_streams(p));
-                if let (true, Some(seed)) = (shared, prov.seed) {
+                if let Some(seed) = seeded.iter().find_map(|p| prov.shared_seed(p)) {
                     return Err(Error::Data(format!(
                         "part {label:?} reuses seed {seed} with the same stream scheme as an \
                          earlier part, so their simulations would share random numbers; \
@@ -241,7 +240,11 @@ impl PredictiveDistribution {
                 format!("model {}, seed {seed}", p.model),
             );
         }
-        Self::from_draws(dims, components, draws, provenance)
+        let sources = parts
+            .iter()
+            .map(|(_, pd)| pd.provenance().clone())
+            .collect();
+        Self::from_draws(dims, components, draws, provenance.sources(sources))
     }
 
     /// Sets the dependence between the groups of dimension `dim` (the

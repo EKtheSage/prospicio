@@ -200,6 +200,19 @@ origin in a reserve distribution and an origin in a triangle compare equal.
 
 ## Provenance
 
+Merged events and joined distributions record their original inputs in
+order (#1395). `Provenance::sources` takes a vector of records and
+`source_records()` reads them. Each leaf is a complete provenance document
+in a repeated `prospicio.source.v1` parameter. The existing public Rust
+struct literals and the JSON and IPC formats remain valid. Python and R
+also expose the decoded records as `sources` on the combined result.
+Results based on earlier draws carry these records through `draws_from`.
+
+A stream shared by any two components prevents independent pairing, even
+when that component appears last in a merge. Replay requires matching
+streams and known matching samplers in the same order for every input.
+Imported event years keep unknown schemes and samplers unknown.
+
 | Field | Example |
 |---|---|
 | `model` | `"odp_bootstrap"` |

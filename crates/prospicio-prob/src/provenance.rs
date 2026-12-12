@@ -166,7 +166,18 @@ impl PartialEq for Provenance {
             build: _,
         } = self;
         *model == other.model
-            && *parameters == other.parameters
+            && parameters.len() == other.parameters.len()
+            && parameters.iter().zip(&other.parameters).all(|(a, b)| {
+                if a == b {
+                    return true;
+                }
+                // A source's build is diagnostic too. Preserve it on disk,
+                // but do not make it part of equality.
+                a.0 == SOURCE_RECORD
+                    && b.0 == SOURCE_RECORD
+                    && matches!((Self::read_record(&a.1, true), Self::read_record(&b.1, true)),
+                        (Ok(x),Ok(y)) if x == y)
+            })
             && *seed == other.seed
             && *stream_scheme == other.stream_scheme
             && *samplers == other.samplers
@@ -209,6 +220,10 @@ pub fn set_build(id: &str) -> Result<()> {
 pub fn build() -> Option<&'static str> {
     BUILD.get().map(String::as_str)
 }
+
+// Repeated named parameters already survive every provenance transport.
+// This keeps existing public Provenance struct literals valid in a patch.
+pub(crate) const SOURCE_RECORD: &str = "prospicio.source.v1";
 
 impl Provenance {
     /// Provenance for `model`, recording this crate's version and the
@@ -256,7 +271,82 @@ impl Provenance {
         self.seed = source.seed;
         self.stream_scheme = source.stream_scheme.clone();
         self.samplers = source.samplers.clone();
+        self.sources(source.source_records())
+    }
+
+    /// Derives a random number seed for one component of a run.
+    ///
+    /// Use stable, case-sensitive path components such as
+    /// `&["attritional", "property"]`. Each UTF-8 label has a length prefix.
+    /// Reordering components or adding another component leaves the existing
+    /// streams unchanged. See `docs/design/rng.md` for the byte convention.
+    pub fn derive_seed(run: u64, path: &[&str]) -> u64 {
+        let mut h = InputHasher::new();
+        h.str("prospicio.component.v1").u64(run);
+        for part in path {
+            h.str(part);
+        }
+        let hash = h.inner.finalize();
+        u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight digest bytes"))
+    }
+
+    /// Records all input streams in order. Repeated inputs are significant.
+    ///
+    /// A combined input contributes its original sources, so combining many
+    /// sets in succession keeps a flat list. Each source is a complete
+    /// `risk_rs.provenance` document in a repeated `prospicio.source.v1`
+    /// parameter. Existing JSON and Arrow readers keep these parameters.
+    /// Use [`source_records`](Self::source_records) to read them.
+    pub fn sources(mut self, sources: Vec<Self>) -> Self {
+        self.parameters.retain(|(k, _)| k != SOURCE_RECORD);
+        for source in sources {
+            let records = source.source_records();
+            if records.is_empty() {
+                self.parameters
+                    .push((SOURCE_RECORD.into(), source.to_json()));
+            } else {
+                self.parameters.extend(
+                    records
+                        .into_iter()
+                        .map(|p| (SOURCE_RECORD.into(), p.to_json())),
+                );
+            }
+        }
         self
+    }
+
+    /// Original input records in combination order. A single run has none.
+    pub fn source_records(&self) -> Vec<Self> {
+        self.parameters
+            .iter()
+            .filter(|(name, _)| name == SOURCE_RECORD)
+            .filter_map(|(_, text)| Self::read_record(text, true).ok())
+            .collect()
+    }
+
+    /// A shared stream anywhere in either result rules out independent pairing.
+    pub(crate) fn shared_seed(&self, other: &Self) -> Option<u64> {
+        let a = self.source_records();
+        let b = other.source_records();
+        let stream = |x: &Self, y: &Self| {
+            x.seed.is_some()
+                && x.seed == y.seed
+                && x.stream_scheme.is_some()
+                && x.stream_scheme == y.stream_scheme
+        };
+        let left = if a.is_empty() {
+            std::slice::from_ref(self)
+        } else {
+            &a
+        };
+        let right = if b.is_empty() {
+            std::slice::from_ref(other)
+        } else {
+            &b
+        };
+        left.iter()
+            .find(|x| right.iter().any(|y| stream(x, y)))
+            .and_then(|x| x.seed)
     }
 
     /// Records the hash of the model's canonical input, normally
@@ -285,10 +375,7 @@ impl Provenance {
     /// assert!(!Provenance::new("fit").shares_streams(&Provenance::new("fit")));
     /// ```
     pub fn shares_streams(&self, other: &Provenance) -> bool {
-        self.seed.is_some()
-            && self.stream_scheme.is_some()
-            && self.seed == other.seed
-            && self.stream_scheme == other.stream_scheme
+        self.shared_seed(other).is_some()
     }
 
     /// Whether `self` and `other` make the same draws simulation by
@@ -316,7 +403,20 @@ impl Provenance {
     /// assert!(!old.replays_same_draws(&now));
     /// ```
     pub fn replays_same_draws(&self, other: &Provenance) -> bool {
-        self.shares_streams(other) && self.samplers.is_some() && self.samplers == other.samplers
+        let a = self.source_records();
+        let b = other.source_records();
+        let same = |x: &Self, y: &Self| {
+            x.seed.is_some()
+                && x.seed == y.seed
+                && x.stream_scheme.is_some()
+                && x.stream_scheme == y.stream_scheme
+                && x.samplers.is_some()
+                && x.samplers == y.samplers
+        };
+        if a.is_empty() && b.is_empty() {
+            return same(self, other);
+        }
+        a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| same(x, y))
     }
 }
 

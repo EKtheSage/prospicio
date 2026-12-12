@@ -175,6 +175,8 @@ pub struct EventSet {
     /// per-occurrence terms see.
     aggregate: Option<AggregatePart>,
     seed: u64,
+    /// Original sets in merge order. Empty on a set from a single source.
+    sources: Vec<Provenance>,
     /// The samplers the losses were drawn with, for results' provenance:
     /// this build's when it drew them, `None` for years from elsewhere.
     samplers: Option<Vec<(String, String)>>,
@@ -424,6 +426,7 @@ where
         labels: None,
         aggregate: None,
         seed,
+        sources: Vec::new(),
         samplers: Some(current_samplers()),
         stream_scheme: Some(SIM_INDEX_SCHEME.into()),
         versions: Some(drawn_versions()),
@@ -576,6 +579,7 @@ where
         labels: None,
         aggregate: None,
         seed,
+        sources: Vec::new(),
         samplers: Some(current_samplers()),
         stream_scheme: Some(SIM_INDEX_SCHEME.into()),
         versions: Some(drawn_versions()),
@@ -638,6 +642,7 @@ impl EventSet {
             labels: None,
             aggregate: None,
             seed,
+            sources: Vec::new(),
             samplers: None,
             stream_scheme: None,
             versions: None,
@@ -1139,11 +1144,17 @@ impl EventSet {
     /// scheme (this build's, [`SIM_INDEX_SCHEME`], when the set records
     /// none) and its samplers. The versions are this build's, which
     /// computed the result; the set's own [`versions`](Self::versions)
-    /// name the build that drew the years.
+    /// name the build that drew the years. Merged years record every
+    /// source instead of claiming a single stream for the combined losses.
     pub(crate) fn provenance(&self, model: &str) -> Provenance {
-        let scheme = self.stream_scheme.as_deref().unwrap_or(SIM_INDEX_SCHEME);
-        let mut p = with_aggregate_version(Provenance::new(model)).seed(self.seed, scheme);
-        p.samplers = self.samplers.clone();
+        let mut p = with_aggregate_version(Provenance::new(model));
+        if self.sources.is_empty() {
+            let scheme = self.stream_scheme.as_deref().unwrap_or(SIM_INDEX_SCHEME);
+            p = p.seed(self.seed, scheme);
+            p.samplers = self.samplers.clone();
+        } else {
+            p = p.sources(self.sources.clone());
+        }
         p.input_hash = self.input_hash.clone();
         if let Some(a) = &self.aggregate {
             p = p.param("aggregate_part", format!("{} columns", a.of_column.len()));
@@ -1431,6 +1442,7 @@ impl EventSet {
                 amounts: aggregate,
             }),
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -1583,6 +1595,7 @@ impl EventSet {
             }),
             aggregate: None,
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -1691,6 +1704,7 @@ impl EventSet {
             labels: Some(new_labels),
             aggregate,
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -1788,6 +1802,7 @@ impl EventSet {
             labels,
             aggregate,
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: None,
             stream_scheme: None,
             versions: None,
@@ -1806,8 +1821,10 @@ impl EventSet {
     /// value in a dimension gets `""` (so a labelled catastrophe set merged
     /// with an unlabelled one leaves the other's losses labelled `""`).
     /// Either set's aggregate part is kept, and the two sets' columns
-    /// with the same labels are added. The seed is this set's; the samplers, the stream scheme
-    /// and the versions are each kept only when the two sets agree.
+    /// with the same labels are added. [`sources`](Self::sources) keeps
+    /// both inputs' original streams, samplers, versions and hashes. The
+    /// samplers, scheme and versions of the combined set itself are each
+    /// kept only when the two sets agree.
     ///
     /// Occurrence ids ([`with_occurrence_ids`](Self::with_occurrence_ids))
     /// are kept when either set carries them, a loss of a set without
@@ -1973,6 +1990,10 @@ impl EventSet {
             labels,
             aggregate: aggregate_amounts.map(|amounts| AggregatePart { of_column, amounts }),
             seed: self.seed,
+            sources: [self, other]
+                .into_iter()
+                .flat_map(Self::merge_inputs)
+                .collect(),
             samplers: if self.samplers == other.samplers {
                 self.samplers.clone()
             } else {
@@ -2198,6 +2219,7 @@ impl EventSet {
             labels,
             aggregate,
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -2265,6 +2287,7 @@ impl EventSet {
             }),
             aggregate: None,
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -2300,6 +2323,7 @@ impl EventSet {
                 }
             }),
             seed: self.seed,
+            sources: self.sources.clone(),
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -2353,7 +2377,28 @@ impl EventSet {
         self.offsets.windows(2).map(|w| w[1] - w[0]).collect()
     }
 
-    /// The seed the years were drawn from.
+    /// Original inputs in merge order, with their own random streams.
+    /// An unmerged set returns an empty slice.
+    pub fn sources(&self) -> &[Provenance] {
+        &self.sources
+    }
+
+    fn merge_inputs(&self) -> Vec<Provenance> {
+        if !self.sources.is_empty() {
+            return self.sources.clone();
+        }
+        let mut p = self.provenance("event_set");
+        // A source records the writer of the losses, when known. Never
+        // attribute imported years to the build doing the merge.
+        p.stream_scheme = self.stream_scheme.clone();
+        p.versions = self.versions.clone().unwrap_or_default();
+        p.build = None;
+        vec![p]
+    }
+
+    /// The random number seed used for further operations such as assigning
+    /// times. On a merged set this remains the first set's value. See
+    /// [`sources`](Self::sources) for the inputs that produced the losses.
     pub fn seed(&self) -> u64 {
         self.seed
     }
