@@ -3787,6 +3787,8 @@ MackBootstrapFit$ultimates <- function() rust_native_result(.Call(wrap__MackBoot
 
 MackFit <- new.env(parent = emptyenv())
 
+MackFit$alpha_by_age <- function() .Call(wrap__MackFit__alpha_by_age, self)
+
 MackFit$calendar_year_effect <- function(ci) rust_native_result(.Call(wrap__MackFit__calendar_year_effect, self, ci))
 
 MackFit$chain_ladder <- function() .Call(wrap__MackFit__chain_ladder, self)
@@ -5475,7 +5477,7 @@ Triangle$index_names <- function() .Call(wrap__Triangle__index_names, self)
 
 Triangle$is_cumulative <- function() .Call(wrap__Triangle__is_cumulative, self)
 
-Triangle$kept_links <- function(column, average, sigma_interpolation, excl) rust_native_result(.Call(wrap__Triangle__kept_links, self, column, average, sigma_interpolation, excl))
+Triangle$kept_links <- function(column, average, sigma_interpolation, excl, ldf) rust_native_result(.Call(wrap__Triangle__kept_links, self, column, average, sigma_interpolation, excl, ldf))
 
 Triangle$keys <- function() .Call(wrap__Triangle__keys, self)
 
