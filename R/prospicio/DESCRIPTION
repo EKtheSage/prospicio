@@ -52,6 +52,7 @@ Collate:
     'reserving_expense.R'
     'reserving_ifrs17.R'
     'reserving_inflation_draws.R'
+    'reserving_intake.R'
     'reserving_separation.R'
     'retro.R'
     'risk.R'

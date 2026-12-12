@@ -9,6 +9,7 @@ use std::fmt;
 use crate::error::{Error, Result};
 use prospicio_core::{Grain, Lag, Month, Period};
 
+pub(crate) mod intake;
 pub(crate) mod json;
 
 /// A position on the index axis (a segment such as a company or line of
@@ -179,7 +180,17 @@ impl Triangle {
     /// movement, so in every (index, column, origin) with any value, cells
     /// up to the valuation are zero increments, and ages run to the oldest
     /// origin's age at the valuation.
+    ///
+    /// [`Triangle::from_long_report`] builds the same triangle and lists
+    /// what an intake check finds in it, the summed rows included.
     pub fn from_long(long: &Long<'_>) -> Result<Self> {
+        Self::from_long_counted(long, false).map(|(tri, _)| tri)
+    }
+
+    /// [`Triangle::from_long`], and with `count` the number of rows with a
+    /// value that landed in each cell (in the triangle's cell order, before
+    /// the incremental fill); an empty vector without `count`.
+    pub(crate) fn from_long_counted(long: &Long<'_>, count: bool) -> Result<(Self, Vec<u32>)> {
         let n = long.origin.len();
         if n == 0 || long.values.is_empty() {
             return Err(Error::Empty);
@@ -322,6 +333,7 @@ impl Triangle {
             valuation,
             cumulative: long.cumulative,
         };
+        let mut rows = if count { vec![0u32; size] } else { Vec::new() };
 
         for row in 0..n {
             let i = tri
@@ -338,12 +350,15 @@ impl Triangle {
                 let at = tri.offset(i, c, o, d);
                 tri.values[at] += v;
                 tri.mask[at] = true;
+                if count {
+                    rows[at] = rows[at].saturating_add(1);
+                }
             }
         }
         if !long.cumulative {
             tri.fill_missing_increments();
         }
-        Ok(tri)
+        Ok((tri, rows))
     }
 
     /// Marks every unobserved cell up to the valuation as a zero increment,

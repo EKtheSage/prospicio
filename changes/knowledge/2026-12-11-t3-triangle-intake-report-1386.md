@@ -1,0 +1,1 @@
+* **Update**: [MCL paid and incurred triangles](/datasets/mcl.md), from the triangle intake report (#1386, branch t3/triangle-intake-report-1386): incurred falls five times from one age to the next, paid never falls and is at or below incurred in every cell; the report finds [RAA](/datasets/raa.md)'s one negative increment (1982 at 84 months).
