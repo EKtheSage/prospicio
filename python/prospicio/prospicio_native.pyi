@@ -8189,7 +8189,7 @@ class ChainLadder:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> ChainLadderFit:
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> ChainLadderFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -8199,6 +8199,11 @@ class ChainLadder:
         triangle : Triangle
             Cumulative or incremental, with any number of segments.
         column : str
+        by_age : dict, optional
+            Starting months mapped to estimators, e.g. ``{12: {"average": "simple",
+            "n_periods": 5}}``. Each entry defaults to volume weighting over
+            all periods with ``drop_high`` and ``drop_low`` both zero.
+            Unlisted ages keep the model settings.
         
         Returns
         -------
@@ -8269,7 +8274,7 @@ class ChainLadder:
         >>> ChainLadder().fit_diagonal(d, development=own).ultimate
         [150.0, 300.0]
         """
-    def kept_links(self, /, triangle: Triangle, column: str) -> list[list[bool]]:
+    def kept_links(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> list[list[bool]]:
         """
         Which link ratios of one measure column the factors average, by
         origin then link (link ``k`` runs from age ``k`` to the next):
@@ -8277,7 +8282,9 @@ class ChainLadder:
         ``n_periods`` and the drops, ``False`` where it is left out or not
         observed. An exhibit strikes out the observed ones that are
         ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
-        single-segment triangle.
+        single-segment triangle. Selected factors are converted to the
+        triangle's origin grain as in ``fit``. A fully selected age may
+        have no surviving links.
         
         Parameters
         ----------
@@ -8294,6 +8301,8 @@ class ChainLadder:
         >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
         >>> ChainLadder().kept_links(tri, "paid")
         [[True], [False]]
+        
+        ``by_age`` accepts the same estimators as ``fit``.
         """
     @property
     def ldf(self, /) -> dict |None:
@@ -28445,7 +28454,7 @@ class Mack:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> MackFit:
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> MackFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -28454,6 +28463,9 @@ class Mack:
         ----------
         triangle : Triangle
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         
         Returns
         -------
@@ -28701,7 +28713,7 @@ class MackBootstrap:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> MackBootstrapFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> MackBootstrapFit:
         """
         The lifetime view: bootstraps one measure column in every segment of
         a cumulative triangle, each with its own Mack model and residuals,
@@ -28727,6 +28739,9 @@ class MackBootstrap:
             grain, every origin observed from the first age to its latest
             with no negative value.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -29256,6 +29271,11 @@ class MackFit:
     """
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def alpha_by_age(self, /) -> list[float]:
+        """
+        Mack's regression exponent at each link, in development order.
+        """
     @property
     def blended_ldf(self, /) -> list[float]:
         """
@@ -31716,6 +31736,9 @@ class MunichBootstrap:
         The percentile levels, each in ``[0, 1]``, at which each projected
         cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
         none with an empty list.
+    terminal_sigmas : tuple of float, optional
+        Final paid and incurred sigmas as in ``MunichChainLadder``.
+        The supplied values apply to the fit and every resample.
     
     Raises
     ------
@@ -31740,7 +31763,7 @@ class MunichBootstrap:
     >>> fit.completed(tri).std_dev[3][3] > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None) -> MunichBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def cell_levels(self, /) -> list[float]:
@@ -31786,6 +31809,11 @@ class MunichBootstrap:
     def seed(self, /) -> int:
         """
         Seed of the simulation streams.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -31974,6 +32002,11 @@ class MunichChainLadder:
         default.
     tail_incurred : float or tail estimator, optional
         The incurred tail (R's ``tailI``).
+    terminal_sigmas : tuple of float, optional
+        Fixed paid and incurred sigmas, in that order, for the final
+        development link. Requires one observed ratio there and no tails.
+        For example, ``(0.1, 0.1)`` reproduces the rounded Lloyd's
+        Munich point estimates of Liu and Verrall (2010), Table 8.
     
     Examples
     --------
@@ -31990,7 +32023,7 @@ class MunichChainLadder:
     >>> fit.ultimate_paid[0]
     170.0
     """
-    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None) -> MunichChainLadder: ...
+    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichChainLadder: ...
     def __repr__(self, /) -> str: ...
     def fit(self, /, triangle: Triangle, paid: str, incurred: str) -> MunichFit:
         """
@@ -32037,6 +32070,11 @@ class MunichChainLadder:
         """
         The paid tail: a constant factor as a number, otherwise its
         estimator.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -33097,7 +33135,7 @@ class OdpBootstrap:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> OdpBootstrapFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> OdpBootstrapFit:
         """
         Bootstraps one measure column in every segment of a cumulative
         triangle, each with its own residuals and scale, into one joint
@@ -33110,6 +33148,9 @@ class OdpBootstrap:
         triangle : Triangle
             Cumulative, with any number of segments.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The

@@ -98,6 +98,9 @@ pub struct MackFit {
     /// ([`MackFit::calendar_year_effect`],
     /// [`MackFit::development_correlation`]).
     pub(crate) links: LinkRatios,
+    // Only mixed averages need this vector. A common exponent remains
+    // in DevelopmentFit::alpha, including in older serialised fits.
+    pub(crate) mixed_alpha: Vec<f64>,
 }
 
 impl Mack {
@@ -107,18 +110,59 @@ impl Mack {
     /// sigmas, Mack's rule the two before the gap. A square triangle
     /// therefore needs at least four ages.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<MackFit> {
+        self.fit_by_age(triangle, column, &[])
+    }
+
+    /// A single-segment fit using a complete estimator at each listed
+    /// starting age in months. Unlisted ages use the global settings.
+    pub fn fit_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<MackFit> {
         let segment = triangle.segment(column)?;
-        self.fit_segment(&segment, &segment.ages)
+        self.fit_segment_by_age(&segment, &segment.ages, by_age)
     }
 
     /// Fits `column` in every segment of `triangle`, each on its own; see
     /// [`SegmentFits`] for the long tables. A failure names its segment.
     pub fn fit_segments(&self, triangle: &Triangle, column: &str) -> Result<SegmentFits<MackFit>> {
-        fit_each(triangle, column, |s| self.fit_segment(s, &s.ages))
+        self.fit_segments_by_age(triangle, column, &[])
     }
 
-    pub(crate) fn fit_segment(&self, segment: &Segment, ages: &[Lag]) -> Result<MackFit> {
-        self.development.reject_geometric("Mack's model")?;
+    /// [`Self::fit_by_age`] on each segment, validating the named ages on
+    /// each segment's own development grid.
+    pub fn fit_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<SegmentFits<MackFit>> {
+        fit_each(triangle, column, |s| {
+            self.fit_segment_by_age(s, &s.ages, by_age)
+        })
+    }
+
+    pub(crate) fn fit_segment_by_age(
+        &self,
+        segment: &Segment,
+        ages: &[Lag],
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<MackFit> {
+        self.fit_segment_with_sigma(segment, ages, by_age, None)
+    }
+
+    pub(crate) fn fit_segment_with_sigma(
+        &self,
+        segment: &Segment,
+        ages: &[Lag],
+        by_age: &[(Lag, crate::AgeEstimator)],
+        terminal_sigma: Option<f64>,
+    ) -> Result<MackFit> {
+        let averages = self
+            .development
+            .regression_averages(segment, by_age, "Mack's model")?;
         if segment.is_latest_diagonal_only() {
             return Err(Error::LatestDiagonalOnly {
                 method: "Mack's model",
@@ -134,9 +178,23 @@ impl Mack {
             development: self.development.clone(),
             tail: self.tail,
         }
-        .fit_segment(segment, ages)?;
+        .fit_segment_by_age(segment, ages, by_age)?;
 
-        let dev = &chain_ladder.development;
+        // Munich can supply the missing last sigma. Apply it before
+        // computing Mack errors so that the column fit stays consistent.
+        let dev = &mut chain_ladder.development;
+        if let Some(s) = terminal_sigma {
+            let k = segment.n_dev - 2;
+            if !s.is_finite() || s < 0.0 || dev.n_links[k] != 1 || !self.tail.is_none() {
+                return Err(Error::Munich(
+                    "terminal_sigmas require finite non-negative values, exactly one observed \
+                     final link per column and no tail"
+                        .into(),
+                ));
+            }
+            dev.sigma[k] = s;
+            dev.std_err[k] = s / dev.volume[k].sqrt();
+        }
         if let Some(age) = dev.sigma.iter().position(|s| s.is_nan()) {
             return Err(Error::Factor {
                 age,
@@ -164,8 +222,16 @@ impl Mack {
                 ));
             }
         }
-        let links = LinkRatios::of(segment, Some(&self.development))?;
-        let (cells, total_parameter_var) = recursions(&chain_ladder);
+        let links = LinkRatios::by_age(segment, Some(&self.development), by_age)?;
+        let mixed_alpha: Vec<_> = if dev.alpha.is_nan() {
+            averages
+                .iter()
+                .map(|a| a.alpha().expect("regression checked"))
+                .collect()
+        } else {
+            vec![]
+        };
+        let (cells, total_parameter_var) = recursions(&chain_ladder, &mixed_alpha);
         let last = |o: usize| cells[o].last().copied().unwrap_or((0.0, 0.0));
         let process_var: Vec<f64> = (0..cells.len()).map(|o| last(o).0).collect();
         let parameter_var: Vec<f64> = (0..cells.len()).map(|o| last(o).1).collect();
@@ -182,7 +248,10 @@ impl Mack {
             total_process_risk: total_process_var.sqrt(),
             total_parameter_risk: total_parameter_var.sqrt(),
             total_standard_error: (total_process_var + total_parameter_var).sqrt(),
-            exclusions_set: self.development.has_exclusions(),
+            exclusions_set: self
+                .development
+                .has_exclusions_by_age(averages.len(), by_age),
+            mixed_alpha,
             links,
             chain_ladder,
         })
@@ -196,10 +265,9 @@ impl Mack {
 /// the projected values of every origin still developing at each age. With
 /// no tail (factor 1, sigma and standard error 0) the last step changes
 /// nothing.
-fn recursions(chain_ladder: &ChainLadderFit) -> (Vec<Vec<(f64, f64)>>, f64) {
+fn recursions(chain_ladder: &ChainLadderFit, mixed_alpha: &[f64]) -> (Vec<Vec<(f64, f64)>>, f64) {
     let tail = &chain_ladder.tail;
     let dev = &chain_ladder.development;
-    let alpha = dev.alpha;
     // The selected factors, then the tail as one more step to ultimate.
     let ldf: Vec<f64> = chain_ladder
         .ldf()
@@ -221,6 +289,12 @@ fn recursions(chain_ladder: &ChainLadderFit) -> (Vec<Vec<(f64, f64)>>, f64) {
     let mut total_parameter_var = 0.0;
     let projections: Vec<Vec<f64>> = (0..n_origins).map(|o| chain_ladder.projection(o)).collect();
     for k in 0..ldf.len() {
+        // An additional tail step uses the last fitted link's variance scale.
+        let alpha = mixed_alpha
+            .get(k)
+            .or_else(|| mixed_alpha.last())
+            .copied()
+            .unwrap_or(dev.alpha);
         let f2 = ldf[k] * ldf[k];
         let mut developing = 0.0;
         for o in 0..n_origins {
@@ -242,13 +316,24 @@ fn recursions(chain_ladder: &ChainLadderFit) -> (Vec<Vec<(f64, f64)>>, f64) {
 }
 
 impl MackFit {
+    /// Mack's regression exponent for each development interval.
+    /// Zero denotes simple averaging, one volume, and two regression.
+    pub fn alpha_by_age(&self) -> Vec<f64> {
+        let dev = &self.chain_ladder.development;
+        if self.mixed_alpha.is_empty() {
+            vec![dev.alpha; dev.ldf.len()]
+        } else {
+            self.mixed_alpha.clone()
+        }
+    }
+
     /// Coefficient of variation of the total reserve.
     /// Mack's standard error of each origin's cumulative value after each
     /// development step from its latest age on, `sqrt(process + parameter
     /// variance)` by the same recursions as [`standard_error`](Self::standard_error),
     /// whose value is each row's last; the last step is the tail's.
     pub(crate) fn cell_standard_errors(&self) -> Vec<Vec<f64>> {
-        recursions(&self.chain_ladder)
+        recursions(&self.chain_ladder, &self.mixed_alpha)
             .0
             .into_iter()
             .map(|row| row.into_iter().map(|(p, q)| (p + q).sqrt()).collect())

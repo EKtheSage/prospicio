@@ -243,7 +243,9 @@ impl PyChainLadder {
     /// ``n_periods`` and the drops, ``False`` where it is left out or not
     /// observed. An exhibit strikes out the observed ones that are
     /// ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
-    /// single-segment triangle.
+    /// single-segment triangle. Selected factors are converted to the
+    /// triangle's origin grain as in ``fit``. A fully selected age may
+    /// have no surviving links.
     ///
     /// Parameters
     /// ----------
@@ -260,10 +262,18 @@ impl PyChainLadder {
     /// >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
     /// >>> ChainLadder().kept_links(tri, "paid")
     /// [[True], [False]]
-    fn kept_links(&self, triangle: &PyTriangle, column: &str) -> PyResult<Vec<Vec<bool>>> {
-        self.inner
+    ///
+    /// ``by_age`` accepts the same estimators as ``fit``.
+    #[pyo3(signature = (triangle, column, *, by_age = None))]
+    fn kept_links(
+        &self,
+        triangle: &PyTriangle,
+        column: &str,
+        by_age: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Vec<Vec<bool>>> {
+        self.resolved(triangle.inner.origin_grain())?
             .development
-            .kept_links(&triangle.inner, column)
+            .kept_links_by_age(&triangle.inner, column, &age_estimators(by_age)?)
             .map_err(err)
     }
 
@@ -348,6 +358,11 @@ impl PyChainLadder {
     /// triangle : Triangle
     ///     Cumulative or incremental, with any number of segments.
     /// column : str
+    /// by_age : dict, optional
+    ///     Starting months mapped to estimators, e.g. ``{12: {"average": "simple",
+    ///     "n_periods": 5}}``. Each entry defaults to volume weighting over
+    ///     all periods with ``drop_high`` and ``drop_low`` both zero.
+    ///     Unlisted ages keep the model settings.
     ///
     /// Returns
     /// -------
@@ -360,15 +375,20 @@ impl PyChainLadder {
     ///     cannot be fitted (a constant that is not positive, a curve with
     ///     fewer than two factors above 1 to fit); with keys, the message
     ///     names the segment.
+    #[pyo3(signature = (triangle, column, *, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyChainLadderFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let cl = self.resolved(tri.origin_grain())?;
-        let inner = py.detach(|| cl.fit_segments(tri, column)).map_err(err)?;
+        let inner = py
+            .detach(|| cl.fit_segments_by_age(tri, column, &settings))
+            .map_err(err)?;
         Ok(PyChainLadderFit { inner })
     }
 

@@ -269,6 +269,43 @@ pub(crate) fn link_exclusions(excl: &Robj) -> Result<Vec<LinkExclusion>> {
         .collect()
 }
 
+/// Read the optional, named list without changing other consumers of exclusions.
+pub(crate) fn age_estimators(excl: &Robj) -> Result<Vec<(Lag, AgeEstimator)>> {
+    let list = List::try_from(excl)
+        .map_err(|_| Error::Other("the link ratio exclusions must be a list".into()))?;
+    let Some((_, by_age)) = list.iter().find(|(name, _)| *name == "by_age") else {
+        return Ok(Vec::new());
+    };
+    if by_age.is_null() {
+        return Ok(Vec::new());
+    }
+    let by_age =
+        List::try_from(&by_age).map_err(|_| Error::Other("by_age must be a named list".into()))?;
+    by_age
+        .iter()
+        .map(|(key, entry)| {
+            let age: Lag = key
+                .parse()
+                .map_err(|_| Error::Other("by_age names must be whole months".into()))?;
+            let (n_periods, drop_high, drop_low) = exclusions(&entry)?;
+            let average = List::try_from(&entry)?
+                .iter()
+                .find(|(key, _)| *key == "average")
+                .and_then(|(_, value)| value.as_str().and_then(Average::from_name))
+                .ok_or_else(|| Error::Other(format!("by_age at {age} has an invalid average")))?;
+            Ok((
+                age,
+                AgeEstimator {
+                    average,
+                    n_periods,
+                    drop_high,
+                    drop_low,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// The link ratio exclusions as `development_args()` in R encodes them: a
 /// list of `n_periods` (`NULL` or a whole number), `drop_high` and
 /// `drop_low` (whole numbers from 0), and `exclude` ([`link_exclusions`]).

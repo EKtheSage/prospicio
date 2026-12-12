@@ -451,16 +451,10 @@ impl PredictiveDistribution {
                 draws[i * m + j] = self.row(index[gi][i]).expect("in range")[j];
             }
         }
-        let mut provenance = self.provenance().clone();
-        if let Some(stream) = rank_stream {
-            // Both the original draws and the ordering contribute. Keep
-            // the model parameters and input hash on the result.
-            provenance = provenance.sources(vec![self.provenance().clone(), stream]);
-            provenance.seed = None;
-            provenance.stream_scheme = None;
-            provenance.samplers = None;
-        }
-        let provenance = provenance.param("reorder_groups", note);
+        let provenance = self
+            .provenance()
+            .with_rank_stream(rank_stream)
+            .param("reorder_groups", note);
         let result = Self::from_draws(
             self.dims().to_vec(),
             self.components().to_vec(),

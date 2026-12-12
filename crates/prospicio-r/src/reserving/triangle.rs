@@ -566,7 +566,7 @@ impl Triangle {
             &ldf,
             self.inner.origin_grain(),
         )?
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(ChainLadderFit { inner })
     }
@@ -581,10 +581,16 @@ impl Triangle {
         average: &str,
         sigma_interpolation: &str,
         excl: Robj,
+        ldf: Robj,
     ) -> Result<Robj> {
-        let rows = development(average, sigma_interpolation, &excl, None)?
-            .kept_links(&self.inner, column)
-            .map_err(to_r)?;
+        let rows = development(
+            average,
+            sigma_interpolation,
+            &excl,
+            selected_pattern(&ldf, self.inner.origin_grain())?,
+        )?
+        .kept_links_by_age(&self.inner, column, &age_estimators(&excl)?)
+        .map_err(to_r)?;
         let n_links = rows.first().map_or(0, Vec::len) as i32;
         Ok(list!(kept = rows.concat(), n_links = n_links).into())
     }
@@ -756,7 +762,7 @@ impl Triangle {
             tail_sigma: optional(tail_sigma),
             tail_std_err: optional(tail_std_err),
         }
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(MackFit { inner })
     }
@@ -764,6 +770,7 @@ impl Triangle {
     /// The Munich chain ladder on the `paid` and `incurred` columns; each
     /// sigma interpolation is `"log-linear"` or `"mack"`, each tail a
     /// `ReservingTail`.
+    #[allow(clippy::too_many_arguments)]
     fn munich_chain_ladder(
         &self,
         paid: &str,
@@ -772,6 +779,7 @@ impl Triangle {
         sigma_incurred: &str,
         tail_paid: Robj,
         tail_incurred: Robj,
+        terminal_sigmas: Vec<f64>,
     ) -> Result<MunichFit> {
         let dev = |sigma: &str| -> Result<Development> {
             let sigma_interpolation = SigmaInterpolation::from_name(sigma).ok_or_else(|| {
@@ -788,7 +796,12 @@ impl Triangle {
             tail_paid: tail_arg(&tail_paid)?,
             tail_incurred: tail_arg(&tail_incurred)?,
         }
-        .fit_segments(&self.inner, paid, incurred)
+        .fit_segments_with_terminal_sigmas(
+            &self.inner,
+            paid,
+            incurred,
+            super::munich::terminal_pair(&terminal_sigmas)?,
+        )
         .map_err(to_r)?;
         Ok(MunichFit { inner })
     }
@@ -951,8 +964,9 @@ impl Triangle {
             cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };
+        let settings = age_estimators(&excl)?;
         let inner = crate::progress::with_progress(|obs| {
-            boot.fit_segments_observed(&self.inner, column, cells, obs)
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
                 .map_err(to_r)
         })?;
         Ok(OdpBootstrapFit { inner })
@@ -1905,8 +1919,9 @@ impl Triangle {
                 selected_pattern(&ldf, self.inner.origin_grain())?,
             )?
         };
+        let settings = age_estimators(&excl)?;
         let inner = crate::progress::with_progress(|obs| {
-            boot.fit_segments_observed(&self.inner, column, cells, obs)
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
                 .map_err(to_r)
         })?;
         Ok(MackBootstrapFit { inner })

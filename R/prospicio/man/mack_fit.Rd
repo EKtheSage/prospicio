@@ -23,7 +23,8 @@ mack(
   n_periods = NULL,
   drop_high = 0,
   drop_low = 0,
-  exclude = NULL
+  exclude = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -144,6 +145,12 @@ bootstraps take the same argument, so the standard errors follow it.
 An exclusion that names no observed link ratio is an error, and so is
 an age left with none, unless \code{ldf} fully selects that age.
 \code{\link[=kept_links]{kept_links()}} shows which link ratios are kept.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 A \code{mack_fit} object.
@@ -168,7 +175,8 @@ read where a tail of 1.001 would be. R's \code{MackChainLadder()} ignores a
 tail below 1 altogether.
 
 The fit has the properties of a \link{chain_ladder_fit} (and the fit itself
-as \code{m@chain_ladder}), plus per origin \code{process_risk}, \code{parameter_risk}
+as \code{m@chain_ladder}), plus \code{alpha_by_age} (the regression exponent of each
+link), per origin \code{process_risk}, \code{parameter_risk}
 and \code{standard_error}, and \code{total_process_risk}, \code{total_parameter_risk},
 \code{total_standard_error} and \code{total_cv} (the total standard error over the
 total reserve). Risks are standard errors, not variances. Its

@@ -331,6 +331,9 @@ impl PyOdpBootstrap {
     /// triangle : Triangle
     ///     Cumulative, with any number of segments.
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     /// cells : bool, default False
     ///     Whether to keep each simulation's future incremental values in
     ///     the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -355,19 +358,21 @@ impl PyOdpBootstrap {
     ///     refitted on some simulation's pseudo factors (the message counts
     ///     them and gives one); with ``cells=True``, if no segment has a
     ///     future cell (a fully developed triangle with no ``tail``).
-    #[pyo3(signature = (triangle, column, *, cells = false))]
+    #[pyo3(signature = (triangle, column, *, cells = false, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         cells: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyOdpBootstrapFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let boot = &self.resolved(tri.origin_grain())?;
         let inner = py.detach(|| {
             crate::progress::check(
-                |obs| boot.fit_segments_observed(tri, column, cells, Some(obs)),
+                |obs| boot.fit_segments_by_age_observed(tri, column, &settings, cells, Some(obs)),
                 err,
             )
         })?;
