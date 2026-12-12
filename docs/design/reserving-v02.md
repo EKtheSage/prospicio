@@ -6696,8 +6696,8 @@ incurred residuals of one draw come from the same cell.
      gives 6596.497 and 7194.513, and prospicio's default (log-linear,
      which R replaces by Mack's rule on this data) 6918.531 and 7182.824;
      the rhos, lambdas and other sigmas are the same under all three.
-     The public `MunichBootstrap` offers log-linear interpolation and Mack's
-     rule for its terminal sigmas.
+     The public `MunichBootstrap` offers log-linear interpolation, Mack's
+     rule and an explicit pair of final sigmas (item 8).
    - **Its effect on the bootstrap** (a wrapper around the numpy port, not
      kept in the repository; Quarg and Mack's data, normal process, 100,000
      simulations, the last link's sigma held at the convention's value in
@@ -6720,13 +6720,43 @@ incurred residuals of one draw come from the same cell.
      987.16 (6.58) against 991; two copies of the incurred history gave
      995.29 (6.42) against 980. The internal control of item 8 gives the
      same within error. R's analytic Mack with Mack's rule gives paid
-     origins 2 to 5 14.8, 52.9, 69.6 and 71.7. A delta-method estimate (not
-     a simulation of the paper) of Mack's rule for the last sigma plus a
-     parameter error on the single-ratio last factor, which this bootstrap
-     keeps at its observed ratio, gives about 13.8, 52.2, 69.0 and 71.4:
-     the paper may resample that link too, reading its "zero residuals ...
-     left out" as leaving them out of the pool only. This is a hypothesis,
-     not built: it would widen, not narrow, the Munich columns below.
+     origins 2 to 5 14.8, 52.9, 69.6 and 71.7.
+   - **An extra draw at the last link** (#1275, Table 4). This checks
+     the earlier delta-method conjecture against the Mack *controls*.
+     In all three runs first estimate the terminal sigma by Mack's rule
+     on the observed triangle, then hold that value fixed during every
+     refit. The public comparison uses `fit_with_terminal_sigmas`.
+     Applying Mack's rule anew within each refit would be different.
+
+     Keep the observed final factor, or add `sigma r / sqrt(D)`, where
+     `D` is the one observed exposure. One draw `r` from the 20 available
+     residuals affects *all* unfinished origins. Use either the original
+     pool or the pool standardised to mean zero and variance one. The
+     extra draw is independent of earlier links and process noise.
+     Propagate its first two moments through the sum before calculating
+     the total variance, including the covariance across origins.
+
+     | Final factor | Paid origin 2 | Incurred origin 2 | Paid total SD | Incurred total SD |
+     |---|---:|---:|---:|---:|
+     | Fixed | 10.18 | 5.95 | 988.86 to 989.24 | 994.42 to 994.58 |
+     | Draw from the pool | 14.79 | 8.67 | 998.07 to 998.45 | 997.72 to 997.89 |
+     | Standardised draw | 14.81 | 8.67 | 997.80 to 998.18 | 997.63 to 997.80 |
+     | Table 4 | 15 | 9 | 991 | 980 |
+
+     For origin 2 only the final step remains. A standardised draw
+     restores exactly the parameter variance of the analytic Mack fit.
+     Drawing from the original pool also gives 52.76, 69.49 and 71.57
+     for paid origins 3 to 5. The ranges bound the population SD using
+     `|E X| <= E |X| <= sqrt(E X²)` for process variance. Table 4 gives
+     sample estimates from 10,000 simulations. Agreement at origin 2
+     cannot establish how the authors drew the final factor, and these
+     controls do not identify their Munich adjustments.
+
+     Run `cargo test -p prospicio-validation --test validation reserving_munich_terminal_draw:: -- --nocapture`
+     for all years and both totals. An independent check with R ChainLadder
+     0.2.21 (`validation/scripts/reserving_munich_terminal_draw.R`) uses
+     60 batches of 10,000 paths per column. All 42 estimates were within
+     three Monte Carlo standard errors of the calculated ranges.
    - **Lloyd's Munich prediction errors.** On the published head 1da7fa22
      (default normal process, log-linear sigma, 10,000 simulations), 100
      independent public runs gave mean within-run standard deviations
