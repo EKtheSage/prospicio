@@ -8,10 +8,10 @@ generated: { by: codex/local-session, at: 2026-12-12T10:35:00Z }
 verified: { by: process:ci, at: 2026-12-12T10:35:00Z }
 sources:
   - id: test
-    resource: ../../validation/tests/aggregate_discount_cashflows.rs
+    resource: ../validation/tests/aggregate_discount_cashflows.rs
     title: Reordered month keys and a book with 257 paths
   - id: esg
-    resource: ../../crates/prospicio-esg/src/scenarios.rs
+    resource: ../crates/prospicio-esg/src/scenarios.rs
     title: Deflators carry the steps per year as a model parameter
 ---
 
