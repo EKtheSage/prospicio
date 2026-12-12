@@ -30,6 +30,7 @@
 
 use prospicio_aggregate::{DealColumns, Tower};
 use prospicio_core::{Error, Result};
+use prospicio_core::{RunObserver, observe::run_blocks};
 use prospicio_prob::statistics::{IndexRule, Statistics, StatisticsGrid};
 use prospicio_prob::{
     ComponentKey, Distortion, KeyValue, PredictiveDistribution, Provenance, Sampled,
@@ -1030,6 +1031,17 @@ impl DealBook {
     /// Fails if a deal has no flows ([`DealRun::cashflows`] or
     /// [`DealRun::flows`]) or the capital is not positive in a simulation.
     pub fn cashflows(&self, rate: f64, options: &IrrOptions) -> Result<BookCashflows> {
+        self.cashflows_observed(rate, options, None)
+    }
+
+    /// [`Self::cashflows`] reporting progress in blocks of up to 256 simulations.
+    /// A simulation includes every deal and the portfolio return calculations.
+    pub fn cashflows_observed(
+        &self,
+        rate: f64,
+        options: &IrrOptions,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<BookCashflows> {
         let flows: Vec<&Flows> = self
             .deals
             .iter()
@@ -1048,33 +1060,39 @@ impl DealBook {
             .max()
             .expect("a book has a deal");
         let mut total = vec![0.0; n * months];
-        let mut mean_by_deal = Vec::with_capacity(self.deals.len());
-        let mut irr_by_deal = Vec::with_capacity(self.deals.len());
-        for (d, f) in self.deals.iter().zip(&flows) {
-            let mut mean = vec![0.0; months];
-            for j in 0..n {
-                let row = &f.flows[j * f.months..(j + 1) * f.months];
-                for (t, &x) in row.iter().enumerate() {
-                    total[j * months + d.inception + t] += x;
-                    mean[d.inception + t] += x / n as f64;
+        let mut mean_by_deal = vec![vec![0.0; months]; flows.len()];
+        let mut irr_by_deal: Vec<_> = flows.iter().map(|_| Vec::with_capacity(n)).collect();
+        let years_for =
+            |width| TimeUnit::Months.years(&(0..width).map(|t| t as f64).collect::<Vec<_>>());
+        let own: Vec<_> = flows.iter().map(|f| years_for(f.months)).collect();
+        let years = years_for(months);
+        let mut irr = Vec::with_capacity(n);
+        let mut npv = Vec::with_capacity(n);
+        let mut moic_values = Vec::with_capacity(n);
+        run_blocks(n, 256, observer, |range| {
+            for (k, (d, f)) in self.deals.iter().zip(&flows).enumerate() {
+                let mean = &mut mean_by_deal[k];
+                for j in range.clone() {
+                    let row = &f.flows[j * f.months..(j + 1) * f.months];
+                    for (t, &x) in row.iter().enumerate() {
+                        total[j * months + d.inception + t] += x;
+                        mean[d.inception + t] += x / n as f64;
+                    }
                 }
+                let rows = &f.flows[range.start * f.months..range.end * f.months];
+                irr_by_deal[k].extend(irr_rows(rows, &own[k], options)?);
             }
-            mean_by_deal.push(mean);
-            let own: Vec<f64> = (0..f.months).map(|t| t as f64).collect();
-            irr_by_deal.push(irr_rows(&f.flows, &TimeUnit::Months.years(&own), options)?);
-        }
-        let offsets: Vec<f64> = (0..months).map(|t| t as f64).collect();
-        let years = TimeUnit::Months.years(&offsets);
-        let irr = irr_rows(&total, &years, options)?;
-        let npv = npv_rows(&total, &years, rate)?;
-        let moic = (0..n)
-            .map(|j| {
+            let rows = &total[range.start * months..range.end * months];
+            irr.extend(irr_rows(rows, &years, options)?);
+            npv.extend(npv_rows(rows, &years, rate)?);
+            for j in range {
                 let net: f64 = total[j * months..(j + 1) * months].iter().sum();
                 let funded: f64 = flows.iter().map(|f| f.funded[j]).sum();
                 let opening: f64 = flows.iter().map(|f| f.opening[j]).sum();
-                moic(net, funded, opening)
-            })
-            .collect::<Result<_>>()?;
+                moic_values.push(moic(net, funded, opening)?);
+            }
+            Ok(())
+        })?;
         Ok(BookCashflows {
             months,
             deals: self.deals.iter().map(|d| d.name.clone()).collect(),
@@ -1082,7 +1100,7 @@ impl DealBook {
             mean_by_deal,
             irr,
             npv,
-            moic,
+            moic: moic_values,
             irr_by_deal,
         })
     }

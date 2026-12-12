@@ -44,6 +44,7 @@ mod pareto;
 mod payout;
 mod pnl;
 mod pricing;
+mod progress;
 mod ratemaking;
 mod reinsurance;
 mod reserving;

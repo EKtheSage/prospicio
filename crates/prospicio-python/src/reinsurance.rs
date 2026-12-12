@@ -1948,7 +1948,9 @@ impl PyTower {
         events: PyRef<'_, PyEventSet>,
     ) -> PyResult<PyPredictiveDistribution> {
         let (tower, events) = (&self.inner, &events.inner);
-        let inner = py.detach(|| tower.apply(events)).map_err(to_py)?;
+        let inner = py.detach(|| {
+            crate::progress::check(|obs| tower.apply_observed(events, Some(obs)), to_py)
+        })?;
         Ok(PyPredictiveDistribution { inner })
     }
 
