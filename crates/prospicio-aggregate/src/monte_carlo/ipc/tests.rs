@@ -229,3 +229,11 @@ fn refuses_offsets_that_skip_duplicate_or_overrun_a_loss() {
         assert!(EventSet::read_ipc(Cursor::new(file)).is_err());
     }
 }
+
+#[test]
+fn a_label_dictionary_is_limited_by_total_utf8_bytes() {
+    let limit = i32::MAX as usize;
+    assert!(super::check_dictionary_bytes([limit - 3, 3].into_iter()).is_ok());
+    assert!(super::check_dictionary_bytes([limit - 3, 4].into_iter()).is_err());
+    assert!(super::check_dictionary_bytes([limit + 1].into_iter()).is_err());
+}

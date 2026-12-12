@@ -47,6 +47,15 @@ fn invalid(message: impl std::fmt::Display) -> ArrowError {
     ArrowError::ParseError(format!("event set IPC: {message}"))
 }
 
+// Arrow Utf8 uses signed 32-bit byte offsets. Its infallible constructor
+// panics on overflow, even when the dictionary keys themselves fit i32.
+fn check_dictionary_bytes(mut lengths: impl Iterator<Item = usize>) -> Result<(), ArrowError> {
+    lengths
+        .try_fold(0_i32, |n, len| n.checked_add(i32::try_from(len).ok()?))
+        .ok_or_else(|| invalid("label dictionary exceeds the Arrow Utf8 size limit"))?;
+    Ok(())
+}
+
 impl EventSet {
     /// Writes the simulated years as an Arrow IPC file. The loss columns
     /// share a list's offsets, so years without losses have empty lists.
@@ -113,6 +122,7 @@ impl EventSet {
                 .map_err(invalid)?;
             let keys = Int32Array::from(indices);
             for (d, dim) in labels.dims.iter().enumerate() {
+                check_dictionary_bytes(labels.combinations.iter().map(|c| c[d].len()))?;
                 let values = StringArray::from_iter_values(
                     labels.combinations.iter().map(|c| c[d].as_str()),
                 );

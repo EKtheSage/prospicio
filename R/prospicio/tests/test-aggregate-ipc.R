@@ -115,3 +115,29 @@ expect_error_like(from_json("{}"), "format")
 expect_error_like(from_json(c("{}", "{}")), "one JSON string")
 expect_error_like(from_json(sub('"format_version":3', '"format_version":99', to_json(e),
                                fixed = TRUE)), "format_version")
+
+# Choose the document type from the decoded top-level format only.
+escaped <- sub("risk_rs.event_set", "risk_rs\\u002eevent_set", to_json(e), fixed = TRUE)
+stopifnot(identical(to_json(from_json(escaped)), to_json(e)))
+embedded <- sub("{", '{"metadata":{"format":"risk_rs.event_set"},', to_json(pd), fixed = TRUE)
+stopifnot(identical(to_json(from_json(embedded)), to_json(pd)))
+
+# R doubles cannot distinguish adjacent integers at and above 2^53.
+# Start with typed integer keys as a Rust or Python writer would.
+small <- predictive_distribution(matrix(1:4, ncol = 2), data.frame(id = 1:2))
+big <- c("9007199254740992", "9007199254740993")
+text <- to_json(small)
+for (i in 1:2) {
+  text <- sub(sprintf('"int":%d', i), paste0('"int":', big[i]), text, fixed = TRUE)
+}
+for (back in round_trips(from_json(text))) {
+  stopifnot(identical(back@keys$id, big))
+  for (i in 1:2) {
+    k <- back@keys$id[i]
+    stopifnot(identical(marginal(back, list(id = k))@draws, draw_matrix(small)[, i]),
+              identical(draw_matrix(select_components(back, "id", k)), draw_matrix(small)[, i, drop = FALSE]))
+  }
+}
+literal <- predictive_distribution(matrix(1:4, ncol = 2), data.frame(id = big))
+stopifnot(identical(marginal(literal, list(id = big[2]))@draws, c(3, 4)),
+          grepl('"text":"9007199254740993"', to_json(from_json(to_json(literal))), fixed = TRUE))

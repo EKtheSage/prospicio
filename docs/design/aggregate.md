@@ -618,7 +618,11 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   a year's amounts in column order, with the combination indices in
   `risk_rs.of_column` field metadata. The reader checks column types,
   nulls, offsets, dictionary agreement, occurrence ids and aggregate
-  shape before returning the years. Python exposes `EventSet.write_ipc`
+  shape before returning the years. Both formats require at least one
+  year, ordered times within years, valid insured amounts and distinct
+  sorted label combinations. The Arrow writer checks each dictionary's
+  total UTF-8 byte length against the signed 32-bit offset limit.
+  Python exposes `EventSet.write_ipc`
   and `EventSet.read_ipc` beside `to_json` and `from_json`. R uses
   `write_ipc(x, path)`, `read_ipc(path)`, `to_json(x)` and `from_json(text)`
   for event sets and predictive distributions. The two Rust-written

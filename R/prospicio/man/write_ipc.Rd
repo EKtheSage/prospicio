@@ -36,6 +36,9 @@ either format.
 }
 \details{
 A predictive distribution keeps its typed keys and joint draws.
+An integer key column containing values at or beyond 2^53 in absolute
+value appears as decimal strings in \verb{@keys}. Use those strings in
+\code{\link[=marginal]{marginal()}} or \code{\link[=select_components]{select_components()}} to address each value exactly.
 An event set keeps empty years, individual losses, sums insured, times,
 labels, occurrence ids and annual aggregate amounts when present.
 Both formats preserve all 64 bits of the random number seed, even

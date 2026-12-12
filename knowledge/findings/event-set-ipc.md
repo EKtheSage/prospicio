@@ -5,7 +5,7 @@ description: The event list and the aggregate amounts have different lengths. Ye
 tags: [prospicio-aggregate, arrow, reinsurance, provenance, bindings]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T07:09:00Z }
-verified: { by: process:local-tests, at: 2026-12-12T09:53:44Z }
+verified: { by: process:ci, at: 2026-12-12T13:55:00Z }
 sources:
   - id: run
     resource: ../validation/tests/aggregate_ipc.rs
@@ -39,6 +39,12 @@ The tests in Python and R read the Rust files and check the signs of
 zeros and the smallest positive double. The original random number seed
 `9007199254740993` survives both formats as a decimal string, even though
 the numeric property of an R event set rounds it.[^python][^r]
+
+An integer key has a second use. It identifies a column to select. The
+two keys `9007199254740992` and `9007199254740993` become the same R
+double. Displaying the entire affected integer dimension as decimal
+strings keeps both columns separately selectable in R before and after
+a JSON or Arrow round trip.[^r]
 
 The Python test also prices 10,000 years of property and marine losses
 with one aggregate amount per class and year. On Windows on 2026-12-12

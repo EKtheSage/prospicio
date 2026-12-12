@@ -831,7 +831,8 @@ predictive_distribution <- S7::new_class(
 #' One component of a predictive distribution
 #'
 #' @param key A named list (or vector) with one value per dimension. An origin
-#'   period is named by its label (`"2021"`, `2021`, `"2021Q3"`).
+#'   period is named by its label (`"2021"`, `2021`, `"2021Q3"`). For an integer
+#'   dimension shown as decimal strings, use the strings from `@keys`.
 #' @param ... Unused; for methods.
 #' @returns A [sampled] object, or `NULL` when no component has this key.
 #' @param dist A predictive distribution: a [predictive_distribution] or a fit that holds one.
@@ -917,6 +918,9 @@ provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_d
 #' either format.
 #'
 #' A predictive distribution keeps its typed keys and joint draws.
+#' An integer key column containing values at or beyond 2^53 in absolute
+#' value appears as decimal strings in `@keys`. Use those strings in
+#' [marginal()] or [select_components()] to address each value exactly.
 #' An event set keeps empty years, individual losses, sums insured, times,
 #' labels, occurrence ids and annual aggregate amounts when present.
 #' Both formats preserve all 64 bits of the random number seed, even
@@ -962,11 +966,8 @@ from_json <- function(text) {
   if (!is.character(text) || length(text) != 1L || is.na(text)) {
     stop("text must be one JSON string", call. = FALSE)
   }
-  if (grepl('"format"\\s*:\\s*"risk_rs\\.event_set"', text)) {
-    event_set(ptr = rust_result(EventSet$from_json(text)))
-  } else {
-    predictive_distribution(ptr = rust_result(PredictiveDistribution$from_json(text)))
-  }
+  ptr <- rust_result(read_json_rust(text))
+  if (inherits(ptr, "EventSet")) event_set(ptr) else predictive_distribution(ptr = ptr)
 }
 
 saved_run_ptr <- function(x) {

@@ -623,6 +623,8 @@ ratio_development_rust <- function(triangle, numerator, denominator, ultimate_cl
 
 read_ipc_rust <- function(path) rust_native_result(.Call(wrap__read_ipc_rust, path))
 
+read_json_rust <- function(text) rust_native_result(.Call(wrap__read_json_rust, text))
+
 read_stan_csv_rust <- function(paths) rust_native_result(.Call(wrap__read_stan_csv_rust, paths))
 
 rearrange_rust <- function(x, ncol, rotate, seed, tolerance) rust_native_result(.Call(wrap__rearrange_rust, x, ncol, rotate, seed, tolerance))
@@ -2741,8 +2743,6 @@ EventSet$events <- function(sim) rust_native_result(.Call(wrap__EventSet__events
 
 EventSet$filter <- function(label, values) rust_native_result(.Call(wrap__EventSet__filter, self, label, values))
 
-EventSet$from_json <- function(text) rust_native_result(.Call(wrap__EventSet__from_json, text))
-
 EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values, occurrence_ids))
 
 EventSet$from_years <- function(years, sums_insured, seed, times) rust_native_result(.Call(wrap__EventSet__from_years, years, sums_insured, seed, times))
@@ -4708,8 +4708,6 @@ PredictiveDistribution$aggregate <- function(keep) rust_native_result(.Call(wrap
 PredictiveDistribution$dims <- function() .Call(wrap__PredictiveDistribution__dims, self)
 
 PredictiveDistribution$draw_matrix <- function() .Call(wrap__PredictiveDistribution__draw_matrix, self)
-
-PredictiveDistribution$from_json <- function(text) rust_native_result(.Call(wrap__PredictiveDistribution__from_json, text))
 
 PredictiveDistribution$keys <- function() .Call(wrap__PredictiveDistribution__keys, self)
 

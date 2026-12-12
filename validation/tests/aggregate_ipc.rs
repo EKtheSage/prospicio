@@ -238,3 +238,57 @@ fn write_missing_ipc_files() {
             .unwrap();
     }
 }
+
+#[test]
+fn json_import_cannot_create_an_unreadable_ipc_file() {
+    let events = EventSet::from_years(vec![vec![1., 2.]], 7).unwrap();
+    let mut doc: Value = serde_json::from_str(&events.to_json()).unwrap();
+    for version in 1..=3 {
+        doc["format_version"] = json!(version);
+        if version == 3 {
+            doc["occurrence_ids"] = json!([null, null]);
+        }
+        let valid = EventSet::from_json(&doc.to_string()).unwrap();
+        round_trip(&valid);
+        for (k, v) in [
+            ("times", json!([0.7, 0.6])),
+            ("times", json!([0., 1.1])),
+            ("sums_insured", json!([1., 1.])),
+            ("aggregate", json!({"of_column":[], "amounts":[]})),
+            (
+                "labels",
+                json!({"dims":[], "combinations":[[]], "of_loss":[0,0]}),
+            ),
+            (
+                "labels",
+                json!({"dims":["layer"], "combinations":[["L"]], "of_loss":[0,0]}),
+            ),
+            (
+                "labels",
+                json!({"dims":["a","a"], "combinations":[["L","R"]], "of_loss":[0,0]}),
+            ),
+            (
+                "labels",
+                json!({"dims":["a"], "combinations":[["B"],["A"]], "of_loss":[0,1]}),
+            ),
+            (
+                "labels",
+                json!({"dims":["a"], "combinations":[["A"],["A"]], "of_loss":[0,1]}),
+            ),
+        ] {
+            let mut bad = doc.clone();
+            bad[k] = v;
+            assert!(
+                EventSet::from_json(&bad.to_string()).is_err(),
+                "accepted {bad}"
+            );
+        }
+        let mut empty = doc.clone();
+        empty["offsets"] = json!([0]);
+        empty["losses"] = json!([]);
+        if version == 3 {
+            empty["occurrence_ids"] = json!([]);
+        }
+        assert!(EventSet::from_json(&empty.to_string()).is_err());
+    }
+}

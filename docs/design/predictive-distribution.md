@@ -123,7 +123,12 @@ Status: **Core implemented** (draws only) · v0.1 · Depends on: `distributions.
   draws stored in simulation order. R's `write_ipc(x, path)`,
   `read_ipc(path)`, `to_json(x)` and `from_json(text)` also handle
   `EventSet` (see `aggregate.md`). The readers select the class from
-  the saved format. They wrap the original Rust value directly, keeping
+  the saved format. R dispatches on the decoded top-level JSON format.
+  When an integer dimension includes an identifier of magnitude at
+  least 2^53, R displays that column as decimal strings. Marginal
+  lookup and selection recover the exact integers only on that type of
+  column. Text identifiers keep their original type.
+  Both bindings wrap the original Rust value directly, keeping
   period keys, repeated parameters, the complete random number seed,
   the recorded build and all other provenance. The bindings compile
   with the Arrow feature and need no Arrow package installed in Python

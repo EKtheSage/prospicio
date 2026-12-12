@@ -435,12 +435,6 @@ impl EventSet {
         self.inner.to_json()
     }
 
-    fn from_json(text: &str) -> Result<Self> {
-        Ok(Self {
-            inner: EventSetInner::from_json(text).map_err(to_r)?,
-        })
-    }
-
     fn write_ipc(&self, path: &str) -> Result<()> {
         let file = std::fs::File::create(path).map_err(|e| Error::Other(e.to_string()))?;
         self.inner

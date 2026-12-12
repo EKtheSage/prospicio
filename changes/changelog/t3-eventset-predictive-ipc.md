@@ -8,4 +8,6 @@
 
 - Python and R can read and write predictive distributions as Arrow IPC
   files. R also reads and writes JSON for predictive distributions and
-  event sets. Reopening a run preserves its provenance (#1389, #1431).
+  event sets. Reopening a run preserves its provenance. R uses decimal
+  strings for large integer keys so that adjacent identifiers remain
+  separately selectable (#1389, #1431).

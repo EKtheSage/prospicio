@@ -141,7 +141,8 @@ fn read(text: &str) -> Parse<EventSet> {
 
     let offsets = counts(field("offsets")?, "\"offsets\"")?;
     let losses = floats(field("losses")?, "\"losses\"")?;
-    if offsets.first() != Some(&0)
+    if offsets.len() < 2
+        || offsets.first() != Some(&0)
         || offsets.last() != Some(&losses.len())
         || offsets.windows(2).any(|w| w[0] > w[1])
     {
@@ -165,6 +166,14 @@ fn read(text: &str) -> Parse<EventSet> {
     let labels = optional("labels")?
         .map(|v| -> Parse<Labels> {
             let dims = strings(field_of(v, "dims")?, "label dims")?;
+            if dims.is_empty()
+                || dims
+                    .iter()
+                    .enumerate()
+                    .any(|(i, d)| matches!(d.as_str(), "kind" | "layer") || dims[..i].contains(d))
+            {
+                return Err("missing, repeated or reserved label dimension".into());
+            }
             let combinations = field_of(v, "combinations")?
                 .as_array()
                 .ok_or("label combinations are not an array")?
@@ -173,6 +182,9 @@ fn read(text: &str) -> Parse<EventSet> {
                 .collect::<Parse<Vec<_>>>()?;
             if combinations.iter().any(|c| c.len() != dims.len()) {
                 return Err("a label combination does not have one value per dimension".into());
+            }
+            if combinations.windows(2).any(|w| w[0] >= w[1]) {
+                return Err("label combinations must be distinct and sorted".into());
             }
             let of_loss = counts(field_of(v, "of_loss")?, "label of_loss")?;
             if of_loss.len() != losses.len() || of_loss.iter().any(|&i| i >= combinations.len()) {
@@ -190,7 +202,8 @@ fn read(text: &str) -> Parse<EventSet> {
         .map(|v| -> Parse<AggregatePart> {
             let of_column = counts(field_of(v, "of_column")?, "aggregate of_column")?;
             let amounts = floats(field_of(v, "amounts")?, "aggregate amounts")?;
-            if of_column.iter().any(|&i| i >= n_combinations)
+            if of_column.is_empty()
+                || of_column.iter().any(|&i| i >= n_combinations)
                 || n_years.checked_mul(of_column.len()) != Some(amounts.len())
             {
                 return Err("the aggregate part does not fit the years and labels".into());
@@ -237,8 +250,14 @@ fn read(text: &str) -> Parse<EventSet> {
         }
     };
     let mut events = from_saved_losses(offsets, losses, &doc, version)?;
-    events.sums_insured = sums_insured;
-    events.times = times;
+    if let Some(values) = sums_insured {
+        events = events
+            .with_sums_insured(values)
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(values) = times {
+        events = events.with_times(values).map_err(|e| e.to_string())?;
+    }
     events.labels = labels;
     events.aggregate = aggregate;
     events.occurrences = occurrences;
