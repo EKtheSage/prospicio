@@ -150,6 +150,9 @@ what it is aiming for by v1.0.
     to extinction or for a number of years. Franchise deductibles,
     nth-event and top-and-drop covers (#591). (Also done: towers saved
     as JSON, seasonal event times, loss corridors.)
+  - The investor after outwards cover (`Tower::investor_columns`, #1384).
+    Each simulation has its own premium after deposits and reinstatements,
+    retained loss and commission credits.
   - The occurrence exceedance (OEP) curve and occurrence PMLs for any
     count, exact and simulated; compound moments to third order and the
     moment approximations (normal, gamma, lognormal, shifted gamma and
@@ -203,6 +206,9 @@ what it is aiming for by v1.0.
 
 - **Now:**
   - Layer rating, ILFs and Pareto extrapolation, tower matching.
+  - A deal's collateral and monthly investor flows at each simulation's
+    own premium and rates (`CashflowTerms::run_deal`, #1384, Rust,
+    Python and R).
   - Exposure curves (MBBEFD, tabulated, from a severity, with the Swiss
     Re `c` calibrated to a mean rate or a layer's share) and risk
     profiles with spread sums insured.
@@ -879,7 +885,9 @@ what it is aiming for by v1.0.
   `PRO.CAP.TOWER.SIM`) and counterparty reinsurer `Panel` default
   (`PRO.CAP.PANEL.APPLY`, `PRO.CAP.PANEL.REINSURERS`) via spilled
   year-by-year tables and summary exhibits with explicit `seed` handling
-  (decision 69, #1223).
+  (decision 69, #1223). `PRO.CAP.TOWER.INVESTOR` gives the investor's
+  amounts, rates and monthly flows from a tower's year table
+  (decision 71, #1384).
 - **Next:**
   1. Parity with the Python and R packages where a function has a sheet
      form (`xll.md`, parity plan): all nine groups done (the eighth,

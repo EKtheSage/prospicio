@@ -109,7 +109,9 @@ case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_o
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
 
-cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights))
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights, incremental) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights, incremental))
+
+cashflow_premium_patterns_by_class <- function(names, premiums, written_names, written, earned_names, earned, paid, incremental) rust_native_result(.Call(wrap__cashflow_premium_patterns_by_class, names, premiums, written_names, written, earned_names, earned, paid, incremental))
 
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 
@@ -1435,6 +1437,10 @@ Book$summary <- function() rust_native_result(.Call(wrap__Book__summary, self))
 
 BookDeal <- new.env(parent = emptyenv())
 
+BookDeal$cashflow_rates <- function() rust_native_result(.Call(wrap__BookDeal__cashflow_rates, self))
+
+BookDeal$from_outwards <- function(name, tower, result, gross_premium, inception) rust_native_result(.Call(wrap__BookDeal__from_outwards, name, tower, result, gross_premium, inception))
+
 BookDeal$from_tower <- function(name, tower, result, layer, inception, reinstatement_premium) rust_native_result(.Call(wrap__BookDeal__from_tower, name, tower, result, layer, inception, reinstatement_premium))
 
 BookDeal$inception <- function() .Call(wrap__BookDeal__inception, self)
@@ -1590,6 +1596,8 @@ Cashflow$new <- function(premium, commutation_month, written, earned, paid, base
 Cashflow$premium <- function() .Call(wrap__Cashflow__premium, self)
 
 Cashflow$run <- function(u, commission, requirement, paid, n_patterns, index) rust_native_result(.Call(wrap__Cashflow__run, self, u, commission, requirement, paid, n_patterns, index))
+
+Cashflow$run_deal <- function(deal) rust_native_result(.Call(wrap__Cashflow__run_deal, self, deal))
 
 Cashflow$to_json <- function() .Call(wrap__Cashflow__to_json, self)
 

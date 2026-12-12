@@ -114,6 +114,7 @@ mod prospicio_native {
     use super::cashflow::{
         PyCashflowTerms, PyCashflows, PyCollateralRequirement, PyForward, PyPremiumAdjustment,
         PyValuation, condition_on_paid, deal_ave, paid_patterns_by_class,
+        premium_patterns_by_class,
     };
     #[pymodule_export]
     use super::casualty::{

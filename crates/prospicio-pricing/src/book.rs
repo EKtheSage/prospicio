@@ -176,8 +176,9 @@ impl DealRun {
         Self::from_columns(name, columns)
     }
 
-    /// A run from the columns [`Tower::deal_columns`] gives, its premium
-    /// the columns' premium plus their reinstatement premium.
+    /// A run from [`Tower::deal_columns`] or [`Tower::investor_columns`].
+    /// The premium adds the columns' reinstatement premium, zero when
+    /// the investor's outwards costs have already come off.
     pub fn from_columns(name: &str, columns: DealColumns) -> Result<Self> {
         if columns.reinstatement_premium.len() != columns.premium.len() {
             return Err(Error::Data(format!(
@@ -326,6 +327,34 @@ impl DealRun {
     /// The loss in each simulation.
     pub fn loss(&self) -> &[f64] {
         &self.loss
+    }
+
+    /// The ultimate loss ratio and the total deduction rate in each
+    /// simulation, both over that simulation's premium. These are the two
+    /// rates [`CashflowTerms::run_deal`] uses. On an investor run the
+    /// commissions received give a negative rate.
+    ///
+    /// Fails if a premium is zero or negative or a ratio is not finite.
+    pub fn cashflow_rates(&self) -> Result<(Vec<f64>, Vec<f64>)> {
+        let mut loss = Vec::with_capacity(self.n_sims());
+        let mut deductions = Vec::with_capacity(self.n_sims());
+        for (j, &p) in self.premium.iter().enumerate() {
+            if p <= 0.0 {
+                return Err(Error::Data(format!(
+                    "cash flows need a positive premium, got {p} in simulation {j}"
+                )));
+            }
+            let u = self.loss[j] / p;
+            let c = self.lines.iter().map(|line| line.values[j]).sum::<f64>() / p;
+            if !u.is_finite() || !c.is_finite() {
+                return Err(Error::Data(format!(
+                    "non-finite cash flow rate in simulation {j}"
+                )));
+            }
+            loss.push(u);
+            deductions.push(c);
+        }
+        Ok((loss, deductions))
     }
 
     /// The inception month.
