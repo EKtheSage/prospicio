@@ -116,8 +116,16 @@ pub(crate) use priors::*;
 pub(crate) use tails::*;
 pub(crate) use triangle::*;
 
+#[extendr]
+fn reserving_versions_rust() -> List {
+    let (names, versions): (Vec<_>, Vec<_>) =
+        prospicio_reserving::versions().iter().copied().unzip();
+    list!(names = names, versions = versions)
+}
+
 extendr_module! {
     mod reserving;
+    fn reserving_versions_rust;
     use basis;
     use bayes_bf;
     use bayes_odp;

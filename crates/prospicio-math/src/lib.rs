@@ -17,3 +17,6 @@ pub mod roots;
 mod sobol_table;
 pub mod special;
 pub mod spline;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

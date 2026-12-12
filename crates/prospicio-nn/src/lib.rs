@@ -608,6 +608,9 @@ impl Fitted for CannFit {
     }
 }
 
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(test)]
 mod tests {
     use super::*;

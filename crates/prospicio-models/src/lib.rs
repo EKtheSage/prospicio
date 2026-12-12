@@ -40,3 +40,6 @@ pub use design::{Coding, Column, Design, Frame, Term, Terms};
 pub use family::{Family, FamilyKind};
 pub use link::{Link, LinkKind};
 pub use model::{Fitted, Model};
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

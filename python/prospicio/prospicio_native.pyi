@@ -53169,6 +53169,17 @@ def reliability(y: Sequence[float], pred: Sequence[float], weights: Sequence[flo
         ``count`` per band.
     """
 
+def reserving_versions() -> dict[str, str]:
+    """
+    Crate versions to record alongside a deterministic reserving fit.
+    
+    Returns
+    -------
+    dict of str to str
+        Versions of the running engine, keyed by Rust crate name. Store
+        the dictionary at fit time to preserve it across upgrades.
+    """
+
 def risk_ratios(dist: Any, *, threshold: float = 0.0, sortino: str = "downside_deviation", omega: str = "partial_moments", tvar_levels: Sequence[float] |None = None, tvar: str = "exact") -> dict:
     """
     Risk ratios of a per-simulation result such as a margin, where large is

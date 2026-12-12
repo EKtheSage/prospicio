@@ -221,6 +221,11 @@ pub(crate) fn labelled(keyed: bool, label: &Label, e: Error) -> Error {
 /// A per-segment fit built on a chain-ladder projection, whose results go
 /// into the long tables of [`SegmentFits`].
 pub trait ReserveFit {
+    /// Versions of the running engine to store with this fit. See [`crate::versions`].
+    fn versions(&self) -> &'static [(&'static str, &'static str)] {
+        crate::versions()
+    }
+
     /// The chain-ladder projection: origins, development pattern and latest
     /// values.
     fn chain_ladder(&self) -> &ChainLadderFit;
