@@ -38,7 +38,10 @@ stream but leaves the event streams in place.[^overlap]
 
 Reordering otherwise independent portfolios using the same random
 number key for a copula and an Iman-Conover shuffle can also share
-draws. The second group and the second simulation both use stream 1.
+draws. The second group or component and the second simulation both
+use stream 1. Iman-Conover leaves the first score column in order.
+With one component it draws only for an optional row shuffle, which
+also uses stream 1.
 For correlated years, sorting by the event and aggregate sum can reverse the order of
 the event rows. Changing the aggregate amounts afterwards leaves that
 ordering in place, so the original stream still matters. A year loss

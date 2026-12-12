@@ -331,6 +331,19 @@ impl Provenance {
         self
     }
 
+    /// Ranking keeps the model parameters and input hash, but both the
+    /// original draws and the shuffle determine the new simulation order.
+    pub(crate) fn with_rank_stream(&self, stream: Option<Self>) -> Self {
+        let Some(stream) = stream else {
+            return self.clone();
+        };
+        let mut ranked = self.clone().sources(vec![self.clone(), stream]);
+        ranked.seed = None;
+        ranked.stream_scheme = None;
+        ranked.samplers = None;
+        ranked
+    }
+
     /// All records to carry when this result becomes another model's input.
     /// Keep a single unrecorded input as such, so it cannot claim a replay.
     pub fn into_source_records(mut self) -> Vec<Self> {
