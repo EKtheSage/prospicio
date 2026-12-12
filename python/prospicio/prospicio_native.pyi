@@ -54580,6 +54580,34 @@ def weighted_quantile(y: Sequence[float], weights: Sequence[float], alpha: float
     2.0
     """
 
+def weighted_rmse(y: Sequence[float], pred: Sequence[float], weights: Sequence[float]) -> float:
+    """
+    Root mean squared error weighted by absolute amounts.
+    
+    A recovery counts by its size. Zero weights contribute nothing. All
+    three inputs must be finite and the same length, with at least one
+    nonzero weight.
+    
+    Parameters
+    ----------
+    y : list of float
+        Actual values.
+    pred : list of float
+        Predictions in row order.
+    weights : list of float
+        Signed amounts, for example actual increments.
+    
+    Returns
+    -------
+    float
+    
+    Examples
+    --------
+    >>> from prospicio.models import weighted_rmse
+    >>> weighted_rmse([1.0, -1.0], [0.0, 0.0], [0.0, -2.0])
+    1.0
+    """
+
 def wiener_hopf(severity: Grid, wait: Any, rho: float |None = None, *, loss_ratio: float |None = None, points: int |None = None) -> RenewalRuin:
     """
     The probability of eventual ruin when the waits between claims follow

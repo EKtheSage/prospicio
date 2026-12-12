@@ -1261,6 +1261,23 @@ pit_histogram <- function(pit, bins = 10) {
   rust_result(pit_histogram_rust(as.double(pit), as.double(bins)))
 }
 
+#' Root mean squared error weighted by absolute amounts
+#'
+#' A recovery counts by its size. Zero weights contribute nothing. All
+#' three inputs must be finite and of equal length. At least one weight
+#' must be nonzero.
+#'
+#' @param y Actual values.
+#' @param pred Predictions in row order.
+#' @param weights Signed amounts, for example actual increments.
+#' @return The square root of the weighted mean of the squared errors.
+#' @examples
+#' weighted_rmse(c(1, -1), c(0, 0), c(2, -2))
+#' @export
+weighted_rmse <- function(y, pred, weights) {
+  rust_result(weighted_rmse_rust(as.double(y), as.double(pred), as.double(weights)))
+}
+
 #' @rdname model_metrics
 #' @export
 deviance_score <- function(family, response, theta = NULL, power = NULL, weight_column = NULL) {
