@@ -1,6 +1,6 @@
 # Design note: Reserving v0.2 (expected-loss methods, tails, Clark, one-year view, dependence between lines)
 
-Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open; decision 40 built on branch `t3/link-exclusions-1387`, issue #1387, in Rust, Python and R, its item 11 open) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
+Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open; decision 40 built on branch `t3/link-exclusions-1387`, issue #1387, in Rust, Python and R, its item 11 open; decision 41 built on branch `t3/diagonal-outcome-1388`, issue #1388, in Rust, Python and R, its item 11 open for the user) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
 
 ## Goal
 
@@ -7016,3 +7016,122 @@ data.frame(kind, origin, age, valuation)` on `chain_ladder()`, `mack()`,
 `mack_bootstrap()` and `odp_bootstrap()`, unused columns `NA`, the origin a
 year or a Date and the valuation a Date, and `kept_links(triangle, ...)`, a
 logical matrix of origins by links.
+
+### 41. The outcome of a new diagonal: actual less expected and the claims development result
+
+Status: **Built** (2026-12-11), issue #1388, branch
+`t3/diagonal-outcome-1388`, in Rust, Python and R.
+
+A reserving roll-forward reports, per origin, the increment the opening
+fit expected over the new diagonal, the increment that came, actual less
+expected, and the change in ultimate between the opening fit and the refit
+(the claims development result, CDR). Before this decision no call gave
+these signed amounts:
+
+- `ClaimsDevelopmentResult` (`one_year.rs`) holds Merz and Wuthrich's
+  standard errors of the CDR, and `OneYearFit.cdr`
+  (`one_year_bootstrap.rs`) and the Bayesian one-year fits a simulated
+  distribution of it with mean near zero, not the observed result between
+  two valuations.
+- `prospicio_models::monitor::actual_vs_expected` sums actual and expected
+  over the rows of a GLM by period (its `PeriodSummary` keeps both, so
+  their difference is one subtraction away) but knows nothing of
+  triangles, origins or two fits.
+- `diagonal_backtest`'s `actual_vs_expected` metric (`backtest.rs`) is the
+  ratio of a held-out diagonal's total to its forecast within one triangle.
+- `UltimateExhibit` shows ultimates side by side with no difference, and
+  the IFRS 17 groups' `roll_forward` takes actual and expected cash flows
+  as inputs: its period result reports the experience adjustment, paid
+  less expected claims for a group of contracts (`ifrs17/mod.rs`, the
+  `experience` of `roll_forward`), from cash flows the user gives, not per
+  origin from two reserving fits.
+
+1. **The call.** `CompletedTriangle::diagonal_outcome(&self, closing:
+   &CompletedTriangle) -> Result<DiagonalOutcome>`, on the opening fit's
+   completed triangle (decision 38) and the closing (refitted) one, in
+   place of the issue's five-argument `diagonal_outcome(opening_fit,
+   opening_triangle, closing_fit, closing_triangle, column)` or a method of
+   `ReserveFit`. A completed triangle already carries the observed cells,
+   each origin's latest age, the projected cells, the tail age and the
+   ultimate, so the outcome needs nothing else; every fit with a completed
+   triangle takes part (the chain ladder, Mack, Clark, the expected-loss
+   methods, Munich, the paid-incurred chain, the GLMs, the bootstraps and
+   the Bayesian models), a wider set than the `ReserveFit` implementors,
+   and the bindings bind one method and one type rather than one call per
+   fit class. The five-argument form is
+   `opening_fit.completed(opening_triangle, column)?.diagonal_outcome(&closing_fit.completed(closing_triangle, column)?)`.
+2. **`DiagonalOutcome`.** Per origin, oldest first: `opening_age`,
+   `closing_age`, `opening_latest`, `expected`, `actual`,
+   `actual_less_expected`, `opening_ultimate`, `closing_ultimate` and
+   `cdr`; the totals `total_expected`, `total_actual`,
+   `total_actual_less_expected`, `total_opening_ultimate`,
+   `total_closing_ultimate` and `total_cdr`; `to_long()` one row per
+   origin.
+3. **Signs.** `actual_less_expected = actual - expected`, positive when
+   more came than expected (adverse). `cdr = opening_ultimate -
+   closing_ultimate`, the sign of the one-year views (decision 8), negative
+   when the ultimate rose (adverse). With the reserves `U - latest`,
+   `cdr = opening reserve - actual - closing reserve` for every origin with
+   an actual, exactly; the tests assert it.
+4. **Matching.** Origins by period, cells by age, never by position: the
+   closing triangle may add an origin and an age. The two columns must be
+   the same, every opening origin must be in the closing triangle and observed
+   there at an age no earlier than in the opening one (an origin the
+   opening triangle observes and the closing one observes at no age is
+   refused too), and the closing triangle's latest
+   valuation must be after the opening one's; each is an error.
+5. **The window.** Each opening origin's increment runs from its opening
+   latest age to its latest age in the closing triangle: one development
+   period for an annual roll-forward of an annual triangle, several for a
+   longer step or a finer grain. The actual is the closing latest value
+   less the opening latest value as the opening triangle has it, so a
+   restated earlier cell lands in the actual (and the identity of item 3
+   still holds).
+6. **Expected.** The opening completed triangle's cell at the closing age
+   less the opening latest value: the chain ladder's `latest (CDF(l) /
+   CDF(k) - 1)` and, for a method with its own ultimate, its reserve
+   emerging by the pattern, `reserve (1/CDF(k) - 1/CDF(l)) / (1 -
+   1/CDF(l))` (decision 38), which for the Bornhuetter-Ferguson method is
+   `expected loss (1/CDF(k) - 1/CDF(l))`. For a method with a
+   distribution the cells and the ultimates are means of the simulations.
+   A closing age between two ages of the opening grid is an error.
+7. **The oldest origin and the tail.** Past the opening triangle's oldest
+   age (not counting a tail age) the opening ultimate is expected: the
+   oldest origin without a tail expects 0, and with a tail it expects the
+   whole tail in the one step, as the one-year bootstrap values the tail
+   (decision 11). Spread over several periods (a decayed constant, a
+   curve), the whole tail is an upper bound on one year's tail
+   development.
+8. **No actual.** An origin the closing triangle observes at no later age
+   than the opening one (the oldest origin when the closing triangle adds
+   no age, or a missing cell) has `actual` and `actual_less_expected` NaN;
+   its `closing_age` is the age it reaches at the closing valuation and
+   `expected` runs to it. The totals of expected, actual and actual less
+   expected run over the origins with an actual only, so that total actual
+   less expected is the sum of the rows'; the ultimates' and the CDR's
+   totals run over every origin, since the CDR is defined without an
+   actual.
+9. **A new origin.** An origin the closing triangle adds has no opening
+   ultimate and is left out of the rows and the totals, as in Merz and
+   Wuthrich's CDR. An opening origin with no observed cell (a
+   compartmental model's population origin) starts from 0 at age 0.
+10. **Bindings.** Python: `CompletedTriangle.diagonal_outcome(closing)`
+    returning `DiagonalOutcome` with the fields as properties and
+    `to_frame()`. R: `diagonal_outcome(opening, closing)` on two
+    `completed()` triangles, returning a `diagonal_outcome` with the
+    per-origin vectors named by origin (`NA` with no actual), `totals` (a
+    named vector) and `as.data.frame()`. Tests:
+    `validation/tests/reserving_diagonal_outcome.rs` (hand values on a 4 x
+    4 triangle: the chain ladder without a tail, a constant tail, the
+    Bornhuetter-Ferguson method, an origin with no actual, a restatement,
+    the refusals), `python/tests/test_reserving_diagonal_outcome.py` and
+    `R/prospicio/tests/test-reserving-diagonal-outcome.R`.
+11. **Open, for the user.** (a) Whether to add the issue's five-argument
+    free function as a convenience over item 1; the recommendation is no,
+    since it would need one binding per fit class for what one chained
+    call does. (b) Whether the tail step should expect only the first
+    period's share of a spread tail (`TailFit::ldf` past the oldest age)
+    rather than the whole tail; the recommendation is to keep the whole
+    tail, the one-year bootstrap's convention, until a user needs the
+    split. (c) Whether to give the outcome over segments (`SegmentFits` of
+    completed triangles); not built, one segment at a time for now.

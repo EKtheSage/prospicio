@@ -275,6 +275,11 @@ what it is aiming for by v1.0.
     each segment's completed triangle by label and one long table with the
     key columns, and a fit of a latest diagonal completed on its pattern's
     grid (#1250).
+  - The outcome of a new diagonal (`reserving-v02.md` decision 41, #1388):
+    from the opening and the refitted completed triangles, per origin the
+    expected and actual increments, actual less expected, the opening and
+    closing ultimates and the claims development result, in Rust, Python
+    and R.
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,

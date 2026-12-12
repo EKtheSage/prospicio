@@ -122,7 +122,7 @@ pub use bootstrap::{
 };
 pub use chain_ladder::{ChainLadder, ChainLadderFit};
 pub use clark::{ClarkCapeCod, ClarkFit, ClarkLdf, GrowthCurve};
-pub use completed::{CellSpread, CellStatus, CellSummary, CompletedTriangle};
+pub use completed::{CellSpread, CellStatus, CellSummary, CompletedTriangle, DiagonalOutcome};
 pub use curve::{DevelopmentCurve, DevelopmentCurveFit};
 pub use dependence::SegmentDependence;
 pub use development::{Average, Development, DevelopmentFit, LinkExclusion, SigmaInterpolation};
