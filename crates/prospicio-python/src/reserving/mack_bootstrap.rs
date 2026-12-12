@@ -86,7 +86,7 @@ pub(crate) fn one_year_method(
 ///     How Mack's model averages the link ratios (its ``alpha``).
 /// sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
 ///     How a sigma behind a single link ratio is filled in.
-/// n_periods, drop_high, drop_low : optional
+/// n_periods, drop_high, drop_low, exclude : optional
 ///     As ``ChainLadder``. The bootstrap keeps the link ratios that are
 ///     kept at the observed triangle (the drops are not ranked again in
 ///     each simulation): only they have residuals and enter the pseudo
@@ -228,6 +228,7 @@ impl PyMackBootstrap {
         ldf_origin = None,
         ldf_underwriting = None,
         cell_levels = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -251,6 +252,7 @@ impl PyMackBootstrap {
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
         cell_levels: Option<Vec<f64>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         if n_sims == 0 {
@@ -262,14 +264,17 @@ impl PyMackBootstrap {
                 n_sims,
                 seed,
                 process: mack_process(process)?,
-                development: development(
-                    average,
-                    sigma_interpolation,
-                    selected_pattern(ldf, ldf_kind, ldf_weight)?,
-                    n_periods,
-                    drop_high,
-                    drop_low,
-                )?,
+                development: Development {
+                    exclude: link_exclusions(exclude)?,
+                    ..development(
+                        average,
+                        sigma_interpolation,
+                        selected_pattern(ldf, ldf_kind, ldf_weight)?,
+                        n_periods,
+                        drop_high,
+                        drop_low,
+                    )?
+                },
                 centre_residuals,
                 tail: tail_arg(tail)?,
                 tail_sigma,
@@ -285,6 +290,13 @@ impl PyMackBootstrap {
     #[getter]
     fn n_sims(&self) -> usize {
         self.inner.n_sims
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.development.exclude)
     }
 
     /// The percentile levels each projected cell is summarised at; empty

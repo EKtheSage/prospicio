@@ -848,13 +848,96 @@ exclusion_count <- function(x, arg, null_ok = FALSE) {
 }
 
 development_args <- function(average, sigma_interpolation, n_periods = NULL, drop_high = 0,
-                             drop_low = 0, args = c("n_periods", "drop_high", "drop_low")) {
+                             drop_low = 0, args = c("n_periods", "drop_high", "drop_low"),
+                             exclude = NULL) {
   list(average = match.arg(average, c("volume", "simple", "regression", "geometric")),
        sigma = match.arg(option_alias(sigma_interpolation, log_linear_aliases),
                          c("log-linear", "mack")),
        excl = list(n_periods = exclusion_count(n_periods, args[1], null_ok = TRUE),
                    drop_high = exclusion_count(drop_high, args[2]),
-                   drop_low = exclusion_count(drop_low, args[3])))
+                   drop_low = exclusion_count(drop_low, args[3]),
+                   exclude = link_exclusion_frame(exclude)))
+}
+
+# The `exclude` argument as the binding takes it: NULL, or a list of
+# equal-length vectors kind, origin_year, origin_month, age, valuation_year
+# and valuation_month, NA where a kind does not use them. `exclude` is a
+# data frame (or list) with a `kind` column ("link", "origin" or
+# "valuation") and the columns its kinds need: `origin` (a year or a Date
+# in the origin's period) and `age` (months) for "link", `origin` for
+# "origin", `valuation` (a Date) for "valuation".
+link_exclusion_frame <- function(exclude) {
+  if (is.null(exclude)) return(NULL)
+  if (!is.list(exclude) || is.null(exclude$kind) || !is.character(exclude$kind)) {
+    stop("exclude must be NULL or a data frame with a character column `kind` ",
+         "(\"link\", \"origin\" or \"valuation\")", call. = FALSE)
+  }
+  n <- length(exclude$kind)
+  column <- function(name) {
+    x <- exclude[[name]]
+    if (is.null(x)) return(rep(NA, n))
+    if (length(x) != n) stop(sprintf("exclude's %s must have one value per row", name), call. = FALSE)
+    x
+  }
+  ym <- function(x, name, years_ok) {
+    if (inherits(x, c("Date", "POSIXt"))) {
+      lt <- as.POSIXlt(x)
+      return(list(year = as.double(lt$year + 1900), month = as.double(lt$mon + 1)))
+    }
+    if (all(is.na(x))) return(list(year = rep(NA_real_, n), month = rep(NA_real_, n)))
+    if (!years_ok || !is.numeric(x)) {
+      stop(sprintf("exclude's %s must be %s", name,
+                   if (years_ok) "years or Dates" else "Dates (a year would read as January)"),
+           call. = FALSE)
+    }
+    list(year = as.double(x), month = ifelse(is.na(x), NA_real_, 1))
+  }
+  origin <- ym(column("origin"), "origin", TRUE)
+  valuation <- ym(column("valuation"), "valuation", FALSE)
+  age <- column("age")
+  if (!all(is.na(age)) && !is.numeric(age)) {
+    stop("exclude's age must be a number of months", call. = FALSE)
+  }
+  list(kind = as.character(exclude$kind), origin_year = origin$year,
+       origin_month = origin$month, age = as.double(age),
+       valuation_year = valuation$year, valuation_month = valuation$month)
+}
+
+#' Which link ratios the factors average
+#'
+#' The link ratios of one column that the development factors average, as
+#' [chain_ladder()] with the same `average`, `n_periods`, `drop_high`,
+#' `drop_low` and `exclude` keeps them (Rust's `Development::kept_links`,
+#' `docs/design/reserving-v02.md`, decision 40): a logical matrix, origins
+#' by links (`"12-24"` and so on), `TRUE` where the link ratio is observed
+#' and kept, `FALSE` where it is left out or not observed. An exhibit
+#' strikes out the observed ones that are `FALSE`. Needs a single-segment
+#' triangle.
+#'
+#' @inheritParams chain_ladder_fit
+#' @param column The column, for a triangle with several.
+#' @returns A logical matrix, origins by links.
+#' @export
+#' @examples
+#' long <- data.frame(year = rep(2018:2021, 4:1),
+#'                    age = c(12, 24, 36, 48, 12, 24, 36, 12, 24, 12),
+#'                    paid = c(100, 150, 165, 170, 110, 170, 180, 120, 175, 130))
+#' tri <- triangle(long, "year", "age", "paid")
+#' kept_links(tri, exclude = data.frame(kind = "link", origin = 2019, age = 12))
+kept_links <- function(triangle, column = NULL, average = "volume", n_periods = NULL,
+                       drop_high = 0, drop_low = 0, exclude = NULL) {
+  column <- fit_column(triangle, column)
+  args <- development_args(average, "log-linear", n_periods, drop_high, drop_low,
+                           exclude = exclude)
+  out <- rust_result(triangle@ptr$kept_links(column, args$average, args$sigma, args$excl))
+  n_links <- out$n_links
+  n_origins <- if (n_links > 0) length(out$kept) / n_links else length(triangle@ptr$origins())
+  ages <- triangle@ptr$development()
+  origins <- triangle@ptr$origins()
+  matrix(out$kept, nrow = n_origins, ncol = n_links, byrow = TRUE,
+         dimnames = list(if (length(origins) == n_origins) origins else NULL,
+                         if (length(ages) == n_links + 1)
+                           paste0(utils::head(ages, -1), "-", utils::tail(ages, -1)) else NULL))
 }
 
 #' How an underwriting period's policies are written and earned
@@ -1451,6 +1534,19 @@ S7::method(print, tail_log_linear) <- tail_print
 #'   the observed triangle keeps), and [claims_development_result()]
 #'   rejects any of them, even one that removes nothing. The fit's
 #'   `n_links` and `excluded` report what was used.
+#' @param exclude `NULL` (the default), or link ratios to leave out by name,
+#'   before `n_periods` and the drops (which rank only the rest): a data
+#'   frame with a `kind` column and the columns its kinds need. `"link"`
+#'   leaves out one origin's link from `age` months to the next age,
+#'   `"origin"` every link of `origin`, `"valuation"` every link whose
+#'   starting cell is valued at `valuation` (chainladder-python's
+#'   `drop_valuation`). `origin` is a year or any Date in the origin's
+#'   period, `valuation` a Date; unused columns are `NA`. For example
+#'   `data.frame(kind = "link", origin = 1982, age = 12)`. [mack()] and the
+#'   bootstraps take the same argument, so the standard errors follow it.
+#'   An exclusion that names no observed link ratio is an error, and so is
+#'   an age left with none, unless `ldf` fully selects that age.
+#'   [kept_links()] shows which link ratios are kept.
 #' @param ptr A `ChainLadderFit` pointer; used internally.
 #' @returns A `chain_ladder_fit` object.
 #' @seealso [mack()] for standard errors, [segment()] for one segment.
@@ -1497,8 +1593,10 @@ chain_ladder_fit <- S7::new_class(
 chain_ladder <- function(triangle, column = NULL, average = "volume",
                          sigma_interpolation = "log-linear", tail = 1, ldf = NULL,
                          ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL, n_periods = NULL,
-                         drop_high = 0, drop_low = 0, development = NULL, segment_map = NULL) {
-  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low)
+                         drop_high = 0, drop_low = 0, development = NULL, segment_map = NULL,
+                         exclude = NULL) {
+  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
+                           exclude = exclude)
   pattern <- ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting)
   if (is_latest_valuation(triangle)) {
     return(chain_ladder_fit(ptr = latest_valuation_fit(triangle, "chain_ladder", list(), args, tail,
@@ -1611,9 +1709,11 @@ mack_fit <- S7::new_class(
 #' @export
 mack <- function(triangle, column = NULL, average = "volume", sigma_interpolation = "log-linear",
                  tail = 1, tail_sigma = NULL, tail_std_err = NULL, ldf = NULL, ldf_kind = NULL,
-                 ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL, n_periods = NULL, drop_high = 0, drop_low = 0) {
+                 ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL, n_periods = NULL, drop_high = 0, drop_low = 0,
+                 exclude = NULL) {
   column <- fit_column(triangle, column)
-  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low)
+  args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
+                           exclude = exclude)
   ptr <- reserving_result(triangle@ptr$mack(
     column, args$average, args$sigma, args$excl, tail_ptr(tail),
     optional_number(tail_sigma, "tail_sigma"), optional_number(tail_std_err, "tail_std_err"),
@@ -2971,7 +3071,7 @@ S7::method(summary, development_correlation_test) <- function(object, ...) {
 #'   `tail`, a cumulative pattern to the oldest age implies a constant tail
 #'   (`pattern_tail` of [chain_ladder()]), the same in every simulation
 #'   unless `tail_std_err` is given.
-#' @param n_periods,drop_high,drop_low Which link ratios the volume-weighted
+#' @param n_periods,drop_high,drop_low,exclude Which link ratios the volume-weighted
 #'   chain ladder behind [odp_bootstrap()] averages, as in [chain_ladder()]
 #'   (the bootstrap has no `average`). The fitted values are back-cast with
 #'   the factors under the exclusions; an incremental cell has a residual
@@ -3076,11 +3176,12 @@ odp_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                           dependence = c("independent", "synchronized", "rank_correlation"),
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                           n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE,
-                          cell_levels = c(0.05, 0.5, 0.95)) {
+                          cell_levels = c(0.05, 0.5, 0.95), exclude = NULL) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
-  excl <- development_args("volume", "log-linear", n_periods, drop_high, drop_low)$excl
+  excl <- development_args("volume", "log-linear", n_periods, drop_high, drop_low,
+                           exclude = exclude)$excl
   ptr <- reserving_result(triangle@ptr$odp_bootstrap(column, single_number(n_sims, "n_sims"),
                                                 single_number(seed, "seed"), process,
                                                 tail_ptr(tail),
@@ -5429,7 +5530,7 @@ bayes_bf_normalised_one_year <- function(triangle, column, exposure, apriori = 1
 #'   pattern to the oldest age implies a constant tail (`pattern_tail` of
 #'   [chain_ladder()]), the same in every simulation unless `tail_std_err`
 #'   is given.
-#' @param n_periods,drop_high,drop_low Which link ratios the factors average,
+#' @param n_periods,drop_high,drop_low,exclude Which link ratios the factors average,
 #'   as in [chain_ladder()]. Only the link ratios that the observed
 #'   triangle keeps have residuals and enter the pseudo factors (the drops
 #'   are not ranked again in each simulation), so [mack()]'s standard error
@@ -5495,11 +5596,12 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                            dependence = c("independent", "synchronized", "rank_correlation"),
                            spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                            n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE,
-                           cell_levels = c(0.05, 0.5, 0.95)) {
+                           cell_levels = c(0.05, 0.5, 0.95), exclude = NULL) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
-  model <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low)
+  model <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
+                            exclude = exclude)
   ptr <- reserving_result(triangle@ptr$mack_bootstrap(
     column, single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
     model$average, model$sigma, model$excl, isTRUE(centre_residuals), tail_ptr(tail),

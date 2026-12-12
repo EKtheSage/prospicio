@@ -18,7 +18,7 @@ use super::*;
 /// ----------
 /// average : {"volume", "simple", "regression", "geometric"}, default "volume"
 /// sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
-/// n_periods, drop_high, drop_low : optional
+/// n_periods, drop_high, drop_low, exclude : optional
 ///     As ``ChainLadder``. Mack's standard errors follow the link ratios
 ///     that are kept (R's ``MackChainLadder(weights = ...)``).
 /// tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
@@ -77,6 +77,7 @@ impl PyMack {
         drop_low = 0,
         ldf_origin = None,
         ldf_underwriting = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -93,25 +94,36 @@ impl PyMack {
         drop_low: usize,
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         let pattern = selected_pattern(ldf, ldf_kind, ldf_weight)?;
         Ok(Self {
             ldf_basis,
             inner: Mack {
-                development: development(
-                    average,
-                    sigma_interpolation,
-                    pattern,
-                    n_periods,
-                    drop_high,
-                    drop_low,
-                )?,
+                development: Development {
+                    exclude: link_exclusions(exclude)?,
+                    ..development(
+                        average,
+                        sigma_interpolation,
+                        pattern,
+                        n_periods,
+                        drop_high,
+                        drop_low,
+                    )?
+                },
                 tail: tail_arg(tail)?,
                 tail_sigma,
                 tail_std_err,
             },
         })
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.development.exclude)
     }
 
     /// How link ratios are averaged.

@@ -82,7 +82,7 @@ use super::*;
 ///     ``one_year``, a bootstrap without a pattern takes ``method``'s
 ///     (``bootstrap_ldf``); one with a pattern needs ``method`` to select the
 ///     same factors, and the tail its pattern implies to be ``method``'s.
-/// n_periods, drop_high, drop_low : optional
+/// n_periods, drop_high, drop_low, exclude : optional
 ///     As ``ChainLadder``, for the volume-weighted chain ladder the
 ///     bootstrap fits (it has no average setting). The fitted values are
 ///     back-cast with the factors under the exclusions; an incremental cell
@@ -158,6 +158,7 @@ impl PyOdpBootstrap {
         ldf_origin = None,
         ldf_underwriting = None,
         cell_levels = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -177,6 +178,7 @@ impl PyOdpBootstrap {
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
         cell_levels: Option<Vec<f64>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         if n_sims == 0 {
@@ -196,9 +198,17 @@ impl PyOdpBootstrap {
                 n_periods,
                 drop_high,
                 drop_low,
+                exclude: link_exclusions(exclude)?,
                 cell_levels: cell_levels_arg(cell_levels)?,
             },
         })
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.exclude)
     }
 
     /// Number of simulations.
@@ -501,7 +511,7 @@ impl PyOdpBootstrap {
             .tail_std_err
             .map_or(String::new(), |v| format!(", tail_std_err={v:?}"));
         format!(
-            "OdpBootstrap(n_sims={}, seed={}, process={:?}, tail={}{std_err}{}{}{})",
+            "OdpBootstrap(n_sims={}, seed={}, process={:?}, tail={}{std_err}{}{}{}{})",
             self.inner.n_sims,
             self.inner.seed,
             self.process(),
@@ -512,6 +522,7 @@ impl PyOdpBootstrap {
                 self.inner.drop_high,
                 self.inner.drop_low,
             ),
+            exclude_arg_repr(&self.inner.exclude),
             pattern_arg_repr(self.inner.pattern.as_ref()),
         )
     }

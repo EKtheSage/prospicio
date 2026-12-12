@@ -22,7 +22,8 @@ mack(
   ldf_underwriting = NULL,
   n_periods = NULL,
   drop_high = 0,
-  drop_low = 0
+  drop_low = 0,
+  exclude = NULL
 )
 }
 \arguments{
@@ -129,6 +130,20 @@ views accept them (the bootstraps and views keep the link ratios that
 the observed triangle keeps), and \code{\link[=claims_development_result]{claims_development_result()}}
 rejects any of them, even one that removes nothing. The fit's
 \code{n_links} and \code{excluded} report what was used.}
+
+\item{exclude}{\code{NULL} (the default), or link ratios to leave out by name,
+before \code{n_periods} and the drops (which rank only the rest): a data
+frame with a \code{kind} column and the columns its kinds need. \code{"link"}
+leaves out one origin's link from \code{age} months to the next age,
+\code{"origin"} every link of \code{origin}, \code{"valuation"} every link whose
+starting cell is valued at \code{valuation} (chainladder-python's
+\code{drop_valuation}). \code{origin} is a year or any Date in the origin's
+period, \code{valuation} a Date; unused columns are \code{NA}. For example
+\code{data.frame(kind = "link", origin = 1982, age = 12)}. \code{\link[=mack]{mack()}} and the
+bootstraps take the same argument, so the standard errors follow it.
+An exclusion that names no observed link ratio is an error, and so is
+an age left with none, unless \code{ldf} fully selects that age.
+\code{\link[=kept_links]{kept_links()}} shows which link ratios are kept.}
 }
 \value{
 A \code{mack_fit} object.

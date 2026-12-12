@@ -33,7 +33,7 @@ fn key_columns(keys: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<(String, Vec<Str
 /// One valuation month: a date (``datetime.date``, a pandas ``Timestamp``
 /// or a numpy ``datetime64``), not an integer year, which would read as
 /// January.
-fn valuation_month(obj: &Bound<'_, PyAny>) -> PyResult<Month> {
+pub(crate) fn valuation_month(obj: &Bound<'_, PyAny>) -> PyResult<Month> {
     if obj.is_instance_of::<PyBool>()
         || obj.is_instance_of::<PyInt>()
         || (obj.hasattr("__index__")? && !obj.hasattr("dtype")?)

@@ -89,7 +89,8 @@ pub struct MackFit {
     /// Mack standard error of the total reserve.
     pub total_standard_error: f64,
     /// Whether the `Development` the model was fitted with sets `n_periods`,
-    /// `drop_high` or `drop_low` (even one that removes nothing today),
+    /// `drop_high`, `drop_low` or `exclude` (even one that removes nothing
+    /// today), saved with the fit,
     /// which the closed-form one-year view rejects.
     pub(crate) exclusions_set: bool,
     /// The link ratios the factors averaged (after `n_periods` and the

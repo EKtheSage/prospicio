@@ -25,6 +25,18 @@ use super::*;
 ///     none.
 /// drop_low : int, default 0
 ///     As ``drop_high``, for the lowest link ratios.
+/// exclude : list of tuple, optional
+///     Link ratios to leave out by name, before ``n_periods`` and the drops
+///     (which rank only the rest): ``("link", origin, age)`` for one
+///     origin's link from ``age`` months to the next age, ``("origin",
+///     origin)`` for every link of an origin, ``("valuation", date)`` for
+///     every link whose starting cell is valued at that month
+///     (chainladder-python's ``drop_valuation``). An origin is an integer
+///     year or any date in its period; a valuation must be a date.
+///     ``Mack`` and the bootstraps take the same list, so the standard
+///     errors follow it. An exclusion that names no observed link ratio is
+///     an error, and so is an age left with none, unless ``ldf`` fully
+///     selects that age. See ``kept_links``.
 /// tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
 ///     Development past the oldest age: a number is a constant factor from
 ///     the oldest age to ultimate. No tail (a factor of 1) by default.
@@ -180,6 +192,7 @@ impl PyChainLadder {
         drop_low = 0,
         ldf_origin = None,
         ldf_underwriting = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -194,23 +207,64 @@ impl PyChainLadder {
         drop_low: usize,
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         let pattern = selected_pattern(ldf, ldf_kind, ldf_weight)?;
         Ok(Self {
             ldf_basis,
             inner: ChainLadder {
-                development: development(
-                    average,
-                    sigma_interpolation,
-                    pattern,
-                    n_periods,
-                    drop_high,
-                    drop_low,
-                )?,
+                development: Development {
+                    exclude: link_exclusions(exclude)?,
+                    ..development(
+                        average,
+                        sigma_interpolation,
+                        pattern,
+                        n_periods,
+                        drop_high,
+                        drop_low,
+                    )?
+                },
                 tail: tail_arg(tail)?,
             },
         })
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.development.exclude)
+    }
+
+    /// Which link ratios of one measure column the factors average, by
+    /// origin then link (link ``k`` runs from age ``k`` to the next):
+    /// ``True`` where the link ratio is observed and kept by ``exclude``,
+    /// ``n_periods`` and the drops, ``False`` where it is left out or not
+    /// observed. An exhibit strikes out the observed ones that are
+    /// ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
+    /// single-segment triangle.
+    ///
+    /// Parameters
+    /// ----------
+    /// triangle : Triangle
+    /// column : str
+    ///
+    /// Returns
+    /// -------
+    /// list of list of bool
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reserving import ChainLadder, Triangle
+    /// >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+    /// >>> ChainLadder().kept_links(tri, "paid")
+    /// [[True], [False]]
+    fn kept_links(&self, triangle: &PyTriangle, column: &str) -> PyResult<Vec<Vec<bool>>> {
+        self.inner
+            .development
+            .kept_links(&triangle.inner, column)
+            .map_err(err)
     }
 
     /// How link ratios are averaged.

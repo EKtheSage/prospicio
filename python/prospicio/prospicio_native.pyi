@@ -8000,6 +8000,18 @@ class ChainLadder:
         none.
     drop_low : int, default 0
         As ``drop_high``, for the lowest link ratios.
+    exclude : list of tuple, optional
+        Link ratios to leave out by name, before ``n_periods`` and the drops
+        (which rank only the rest): ``("link", origin, age)`` for one
+        origin's link from ``age`` months to the next age, ``("origin",
+        origin)`` for every link of an origin, ``("valuation", date)`` for
+        every link whose starting cell is valued at that month
+        (chainladder-python's ``drop_valuation``). An origin is an integer
+        year or any date in its period; a valuation must be a date.
+        ``Mack`` and the bootstraps take the same list, so the standard
+        errors follow it. An exclusion that names no observed link ratio is
+        an error, and so is an age left with none, unless ``ldf`` fully
+        selects that age. See ``kept_links``.
     tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
         Development past the oldest age: a number is a constant factor from
         the oldest age to ultimate. No tail (a factor of 1) by default.
@@ -8135,7 +8147,7 @@ class ChainLadder:
     >>> round(fit.pattern_tail, 4), round(fit.ultimate[2], 2)
     (1.0526, 240.0)
     """
-    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None) -> ChainLadder: ...
+    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, exclude: Any |None = None) -> ChainLadder: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
@@ -8151,6 +8163,12 @@ class ChainLadder:
     def drop_low(self, /) -> int:
         """
         Lowest link ratios left out at each age.
+        """
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
         """
     def fit(self, /, triangle: Triangle, column: str) -> ChainLadderFit:
         """
@@ -8231,6 +8249,32 @@ class ChainLadder:
         >>> d = LatestDiagonal.from_triangle(tri, "paid")
         >>> ChainLadder().fit_diagonal(d, development=own).ultimate
         [150.0, 300.0]
+        """
+    def kept_links(self, /, triangle: Triangle, column: str) -> list[list[bool]]:
+        """
+        Which link ratios of one measure column the factors average, by
+        origin then link (link ``k`` runs from age ``k`` to the next):
+        ``True`` where the link ratio is observed and kept by ``exclude``,
+        ``n_periods`` and the drops, ``False`` where it is left out or not
+        observed. An exhibit strikes out the observed ones that are
+        ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
+        single-segment triangle.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+        column : str
+        
+        Returns
+        -------
+        list of list of bool
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import ChainLadder, Triangle
+        >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+        >>> ChainLadder().kept_links(tri, "paid")
+        [[True], [False]]
         """
     @property
     def ldf(self, /) -> dict |None:
@@ -28249,7 +28293,7 @@ class Mack:
     ----------
     average : {"volume", "simple", "regression", "geometric"}, default "volume"
     sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
-    n_periods, drop_high, drop_low : optional
+    n_periods, drop_high, drop_low, exclude : optional
         As ``ChainLadder``. Mack's standard errors follow the link ratios
         that are kept (R's ``MackChainLadder(weights = ...)``).
     tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
@@ -28286,7 +28330,7 @@ class Mack:
     >>> fit.total_standard_error > 0 and fit.standard_error[0] == 0
     True
     """
-    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None) -> Mack: ...
+    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, exclude: Any |None = None) -> Mack: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
@@ -28302,6 +28346,12 @@ class Mack:
     def drop_low(self, /) -> int:
         """
         Lowest link ratios left out at each age.
+        """
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
         """
     def fit(self, /, triangle: Triangle, column: str) -> MackFit:
         """
@@ -28415,7 +28465,7 @@ class MackBootstrap:
         How Mack's model averages the link ratios (its ``alpha``).
     sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
         How a sigma behind a single link ratio is filled in.
-    n_periods, drop_high, drop_low : optional
+    n_periods, drop_high, drop_low, exclude : optional
         As ``ChainLadder``. The bootstrap keeps the link ratios that are
         kept at the observed triangle (the drops are not ranked again in
         each simulation): only they have residuals and enter the pseudo
@@ -28519,7 +28569,7 @@ class MackBootstrap:
     >>> fit.cdr.variance() ** 0.5 < Mack().fit(tri, "values").total_standard_error
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", average: str = "volume", sigma_interpolation: str = "log-linear", centre_residuals: bool = True, tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None) -> MackBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", average: str = "volume", sigma_interpolation: str = "log-linear", centre_residuals: bool = True, tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None, exclude: Any |None = None) -> MackBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
@@ -28552,6 +28602,12 @@ class MackBootstrap:
     def drop_low(self, /) -> int:
         """
         Lowest link ratios left out at each age.
+        """
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
         """
     def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> MackBootstrapFit:
         """
@@ -32822,7 +32878,7 @@ class OdpBootstrap:
         ``one_year``, a bootstrap without a pattern takes ``method``'s
         (``bootstrap_ldf``); one with a pattern needs ``method`` to select the
         same factors, and the tail its pattern implies to be ``method``'s.
-    n_periods, drop_high, drop_low : optional
+    n_periods, drop_high, drop_low, exclude : optional
         As ``ChainLadder``, for the volume-weighted chain ladder the
         bootstrap fits (it has no average setting). The fitted values are
         back-cast with the factors under the exclusions; an incremental cell
@@ -32873,7 +32929,7 @@ class OdpBootstrap:
     >>> fit.reserves.mean() > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", tail: Any |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None) -> OdpBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", tail: Any |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None, exclude: Any |None = None) -> OdpBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def cell_levels(self, /) -> list[float]:
@@ -32896,6 +32952,12 @@ class OdpBootstrap:
     def drop_low(self, /) -> int:
         """
         How many of the lowest link ratios at each age are left out.
+        """
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
         """
     def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> OdpBootstrapFit:
         """

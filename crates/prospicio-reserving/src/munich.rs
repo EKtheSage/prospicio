@@ -316,7 +316,7 @@ fn check_development(dev: &Development) -> Result<()> {
         return unsupported("a selected pattern");
     }
     if dev.has_exclusions() {
-        return unsupported("n_periods, drop_high or drop_low");
+        return unsupported("n_periods, drop_high, drop_low or exclude");
     }
     Ok(())
 }
