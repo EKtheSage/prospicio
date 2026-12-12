@@ -6,7 +6,7 @@ resource: ../validation/scripts/reserving_munich_bootstrap_python.py
 tags: [reserving, munich, bootstrap, paid-incurred, liu-verrall, validation, reference]
 status: stable
 generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00-07:00 }
-verified: { by: process:ci, at: 2026-12-12T13:18:00Z }
+verified: { by: process:ci, at: 2026-12-12T14:35:00Z }
 sources:
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf
@@ -17,6 +17,9 @@ sources:
   - id: revised
     resource: https://openaccess.city.ac.uk/id/eprint/3845/1/Bootstrapping%20MCL%20revised.pdf
     title: Liu and Verrall, revised manuscript, Tables 8 and 9 (PDF page 22)
+  - id: controls
+    resource: ../validation/tests/reserving_munich_chain_controls.rs
+    title: Moments of the two Lloyd's chain ladder controls from the observed pairs
   - id: numeric
     resource: ../validation/tests/reserving_munich_fixed_sigmas.rs
     title: Numeric terminal sigmas in the public Munich fit, the Mack errors and the bootstrap
@@ -163,6 +166,21 @@ compares all 90 projected means and variances and the two reserve totals
 under both the defaults and fixed last sigmas of 0.1, allowing for
 uncertainty on both sides (#1275).
 
+**The two chain ladder controls.** Using the same triangle twice removes
+the Munich adjustment. With the final factor fixed, the first incurred
+process shock of origin 2010 alone implies a lower bound of about 2089.49
+on its population SD. Multiply the first process SD (1717.06) by the
+product of later mean factors. The bound holds for any final sigma.
+Table 9 reports 1963 for CL incurred. With the final sigma at 0.1,
+the bounds on total SD, rounded to two decimals, are 2284.11 to 2286.88
+for paid and 2519.32 to 2520.89 for incurred. These bounds
+use all 44 donors, independent resampling by slot and a shared factor
+for all origins at each age. They come from the data without simulation.
+A test compares the public bootstrap with these moments for every
+unfinished origin and both totals[^controls]. The paper gives neither
+the detailed conventions for its CL columns nor the Lloyd's draw count.
+A finite sample SD can fall outside the population bounds.
+
 **Exact answers on small triangles.** Five links give 5^5 = 3125
 equiprobable resamples, few enough to enumerate: with one future cell the
 normal process's predictive distribution is a mixture of 3125 pairs of
@@ -238,6 +256,7 @@ columns. Turning off the resampling of the factors removes about 121 of the
 rho*`); centring the pool gives 7165. The paper's own Quarg and Mack paid
 mean, 6871, sits at its point estimate.
 
+[^controls]: `validation/tests/reserving_munich_chain_controls.rs` and decision 39 in the reserving design.
 [^paper]: Liu and Verrall (2010), Section 4.2 and Tables 3 to 9.
 [^qm]: Quarg and Mack (2004), the Munich chain ladder.
 [^port]: The numpy port and its reference file.

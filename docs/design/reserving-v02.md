@@ -6908,6 +6908,31 @@ incurred residuals of one draw come from the same cell.
      batches from the public bootstrap with these estimates using six
      combined Monte Carlo standard errors. The paper's Table 9 is a
      separate, open replication question.
+   - **Chain ladder controls.** Passing the same column for paid and
+     incurred removes the Munich correction. The controls in
+     `validation/tests/reserving_munich_chain_controls.rs` integrate the
+     refits directly from the Lloyd's observations. For the `n > 1`
+     observed pairs `(x, y)` at an age, write `D = sum(x)`,
+     `B = sum(sqrt(x))` and `f = sum(y) / D`. Pool the 44 adjusted
+     residuals `(y - f x) / (sigma sqrt(x)) sqrt(n / (n - 1))`.
+     Call their population mean and variance `m` and `v`. Sampling each
+     slot independently with replacement gives
+     `E(F*) = f + sigma m B / D` and `Var(F*) = sigma² v / D`.
+     Subtracting the weighted fitted mean in each refit gives
+     `E(sigma*²) = sigma² (v + m² (n - B² / D) / (n - 1))`.
+     The single-ratio final factor stays fixed.
+     For a cumulative value with mean `M` and variance `V`, the next
+     variance is `E(F*²) V + Var(F*) M² + E(sigma*²) E|X|`. Bound
+     `E|X|` by `|M|` and `sqrt(M² + V)`. For the total, apply the
+     shared factor to the sum of the origins at that step and add
+     their independent process variances. CI checks all nine unfinished
+     origins and the total against 24 batches of 1024 simulations per
+     column, allowing six Monte Carlo standard errors.
+     The first incurred process innovation of 2010, propagated even
+     at the later mean factors alone, gives a population SD lower
+     bound of about 2089.49 whatever the last sigma. Table 9 gives 1963
+     for the chain ladder incurred control. This comparison neither
+     bounds a finite sample SD nor assumes the paper used this control.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
