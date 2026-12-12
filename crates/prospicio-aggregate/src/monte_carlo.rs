@@ -175,8 +175,11 @@ pub struct EventSet {
     /// per-occurrence terms see.
     aggregate: Option<AggregatePart>,
     seed: u64,
-    /// Original sets in merge order. Empty on a set from a single source.
+    /// Original event sets in merge order, then aggregate inputs in merge order.
+    /// Empty on a set from a single source.
     sources: Vec<Provenance>,
+    /// Number of trailing records to remove if the aggregate part is replaced.
+    aggregate_sources: usize,
     /// The samplers the losses were drawn with, for results' provenance:
     /// this build's when it drew them, `None` for years from elsewhere.
     samplers: Option<Vec<(String, String)>>,
@@ -427,6 +430,7 @@ where
         aggregate: None,
         seed,
         sources: Vec::new(),
+        aggregate_sources: 0,
         samplers: Some(current_samplers()),
         stream_scheme: Some(SIM_INDEX_SCHEME.into()),
         versions: Some(drawn_versions()),
@@ -580,6 +584,7 @@ where
         aggregate: None,
         seed,
         sources: Vec::new(),
+        aggregate_sources: 0,
         samplers: Some(current_samplers()),
         stream_scheme: Some(SIM_INDEX_SCHEME.into()),
         versions: Some(drawn_versions()),
@@ -643,6 +648,7 @@ impl EventSet {
             aggregate: None,
             seed,
             sources: Vec::new(),
+            aggregate_sources: 0,
             samplers: None,
             stream_scheme: None,
             versions: None,
@@ -941,6 +947,25 @@ impl EventSet {
             return Err(Error::Data(format!(
                 "label dimension {dim:?}: names must not be \"kind\" or \"layer\""
             )));
+        }
+        // The replacement supersedes all prior aggregate amounts, including
+        // those attached before an event merge. A table without a recorded
+        // stream contributes no random number key.
+        if self.aggregate_sources > 0 {
+            self.sources
+                .truncate(self.sources.len() - self.aggregate_sources);
+            self.aggregate_sources = 0;
+            if self.sources.len() == 1 {
+                self.sources.clear();
+            }
+        }
+        let extra = part.provenance().clone().into_source_records();
+        if extra.iter().any(|p| p.seed.is_some()) {
+            if self.sources.is_empty() {
+                self.sources = self.merge_inputs();
+            }
+            self.aggregate_sources = extra.len();
+            self.sources.extend(extra);
         }
         let mut dims = self.label_dims().to_vec();
         dims.extend(
@@ -1443,6 +1468,7 @@ impl EventSet {
             }),
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -1596,6 +1622,7 @@ impl EventSet {
             aggregate: None,
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -1705,6 +1732,7 @@ impl EventSet {
             aggregate,
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -1803,6 +1831,7 @@ impl EventSet {
             aggregate,
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: None,
             stream_scheme: None,
             versions: None,
@@ -1982,6 +2011,15 @@ impl EventSet {
         } else {
             (None, vec![0; columns.len()])
         };
+        // Keep event and aggregate inputs separately replaceable. Within
+        // each group, flatten in left-to-right order, including duplicates.
+        let mut sources = self.merge_inputs();
+        let mut right = other.merge_inputs();
+        let left_part = sources.split_off(sources.len() - self.aggregate_sources);
+        let right_part = right.split_off(right.len() - other.aggregate_sources);
+        sources.extend(right);
+        sources.extend(left_part);
+        sources.extend(right_part);
         Ok(Self {
             offsets,
             losses,
@@ -1990,10 +2028,8 @@ impl EventSet {
             labels,
             aggregate: aggregate_amounts.map(|amounts| AggregatePart { of_column, amounts }),
             seed: self.seed,
-            sources: [self, other]
-                .into_iter()
-                .flat_map(Self::merge_inputs)
-                .collect(),
+            sources,
+            aggregate_sources: self.aggregate_sources + other.aggregate_sources,
             samplers: if self.samplers == other.samplers {
                 self.samplers.clone()
             } else {
@@ -2220,6 +2256,7 @@ impl EventSet {
             aggregate,
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -2288,6 +2325,7 @@ impl EventSet {
             aggregate: None,
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -2324,6 +2362,7 @@ impl EventSet {
             }),
             seed: self.seed,
             sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
             stream_scheme: self.stream_scheme.clone(),
             versions: self.versions.clone(),
@@ -2377,13 +2416,13 @@ impl EventSet {
         self.offsets.windows(2).map(|w| w[1] - w[0]).collect()
     }
 
-    /// Original inputs in merge order, with their own random streams.
-    /// An unmerged set returns an empty slice.
+    /// Event streams followed by attached aggregate streams. Each group
+    /// retains merge order. Empty for a single input.
     pub fn sources(&self) -> &[Provenance] {
         &self.sources
     }
 
-    fn merge_inputs(&self) -> Vec<Provenance> {
+    pub(crate) fn merge_inputs(&self) -> Vec<Provenance> {
         if !self.sources.is_empty() {
             return self.sources.clone();
         }

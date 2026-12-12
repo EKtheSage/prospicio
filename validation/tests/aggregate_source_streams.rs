@@ -157,8 +157,207 @@ fn sources_keep_build_ids_but_ignore_them_in_equality_and_reject_bad_documents()
         Some("build-a")
     );
     let mut doc: Value = serde_json::from_str(&x.to_json()).unwrap();
-    for bad in ["{".to_string(), x.to_json()] {
-        doc["parameters"][0][1] = Value::String(bad);
+    for bad in [json!("{"), json!([]), json!([{}]), json!([doc.clone()])] {
+        doc["sources"] = bad;
         assert!(Provenance::from_json(&doc.to_string()).is_err());
+    }
+}
+
+fn keys(p: &Provenance) -> Vec<u64> {
+    p.source_records()
+        .iter()
+        .filter_map(|part| part.seed)
+        .collect()
+}
+
+fn assert_dependent(both: &PredictiveDistribution, other: &PredictiveDistribution) {
+    assert!(both.provenance().shares_streams(other.provenance()));
+    assert!(
+        PredictiveDistribution::join(
+            &[("both", both), ("single", other)],
+            "group",
+            Pairing::Independent
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn an_additional_draw_remains_distinct_from_the_streams_it_uses() {
+    let a = years(17);
+    let b = years(55);
+    let input = a.merge(&b).unwrap().totals().unwrap();
+    let simulate = |number| {
+        PredictiveDistribution::simulate(
+            vec![],
+            vec![vec![]],
+            2,
+            number,
+            input.provenance().clone(),
+            |rng, row| row[0] = rng.next_open01(),
+        )
+        .unwrap()
+    };
+    let result = simulate(99);
+    assert_dependent(&result, &years(99).totals().unwrap());
+    assert_dependent(&result, &b.totals().unwrap());
+    assert!(
+        !result
+            .provenance()
+            .replays_same_draws(simulate(100).provenance())
+    );
+    assert!(
+        result
+            .provenance()
+            .replays_same_draws(simulate(99).provenance())
+    );
+    let nested = Provenance::new("next").sources(vec![result.provenance().clone()]);
+    assert_eq!(keys(&nested), [99, 17, 55]);
+    assert!(nested.shares_streams(years(99).totals().unwrap().provenance()));
+}
+
+#[test]
+fn blends_report_the_selection_and_the_contributing_models() {
+    let first = years(17).merge(&years(55)).unwrap().totals().unwrap();
+    let second = years(42).totals().unwrap();
+    let models = [&first, &second];
+    for mixture in [
+        PredictiveDistribution::blend(&models, &[0.25, 0.75], 99).unwrap(),
+        PredictiveDistribution::blend_by_component(&models, &[vec![0.25, 0.75]], 99).unwrap(),
+    ] {
+        assert_eq!(mixture.provenance().seed, Some(99));
+        assert_eq!(keys(mixture.provenance()), [17, 55, 42]);
+        for key in [99, 17, 55, 42] {
+            assert_dependent(&mixture, &years(key).totals().unwrap());
+        }
+    }
+    let omitted = PredictiveDistribution::blend(&models, &[0., 1.], 99).unwrap();
+    assert!(!omitted.provenance().shares_streams(first.provenance()));
+}
+
+#[test]
+fn multi_year_terms_keep_merged_sources_even_in_later_years() {
+    use prospicio_aggregate::{Layer, Tower};
+    let tower = Tower::new(vec![Layer::xol("Layer", 5.0, 1.0).unwrap()]).unwrap();
+    let inputs = [years(17), years(33).merge(&years(55)).unwrap()];
+    let totals = inputs.each_ref().map(|s| s.totals().unwrap());
+    for term in [
+        tower.apply_term(&inputs).unwrap(),
+        tower.apply_aggregate_term(&totals).unwrap(),
+    ] {
+        assert_eq!(keys(term.provenance()), [17, 33, 55]);
+        assert_dependent(&term, &years(55).totals().unwrap());
+    }
+}
+
+#[test]
+fn ordinary_parameter_names_are_never_source_records() {
+    let unrelated = years(55).totals().unwrap().provenance().to_json();
+    let mut legacy: Value = serde_json::from_str(&Provenance::new("legacy").to_json()).unwrap();
+    legacy["parameters"] = json!([
+        ["prospicio.source.v1", "old"],
+        ["prospicio.source.v1", unrelated],
+        ["\0prospicio.source.v1", unrelated]
+    ]);
+    let input = Provenance::from_json(&legacy.to_string()).unwrap();
+    assert_eq!(
+        input,
+        Provenance::new("legacy")
+            .param("prospicio.source.v1", "old")
+            .param("prospicio.source.v1", &unrelated)
+            .param("\0prospicio.source.v1", &unrelated)
+    );
+    assert!(input.source_records().is_empty());
+    let result = input.sources(vec![years(17).totals().unwrap().provenance().clone()]);
+    let doc: Value = serde_json::from_str(&result.to_json()).unwrap();
+    assert_eq!(doc["parameters"], legacy["parameters"]);
+    assert_eq!(
+        keys(&Provenance::from_json(&doc.to_string()).unwrap()),
+        [17]
+    );
+    assert_eq!(result, Provenance::from_json(&result.to_json()).unwrap());
+}
+
+#[test]
+fn catastrophe_and_hawkes_sets_identify_their_streams() {
+    use prospicio_aggregate::{EventLossTable, Hawkes, UnitEventLossTables};
+    let cat = EventLossTable::new(&[2.], &[3.], &[0.], &[0.], &[9.]).unwrap();
+    let units =
+        UnitEventLossTables::new(&["storm"], &["A"], &[2.], &[3.], &[0.], &[0.], &[9.]).unwrap();
+    let severity = prospicio_prob::Exponential::new(1.).unwrap();
+    let hawkes = Hawkes::new(1., 0.5, 2.).unwrap();
+    for set in [
+        cat.simulate(2, 55).unwrap().0,
+        units.simulate(2, 55).unwrap().0,
+        hawkes.event_set(&severity, 2, 0., 55).unwrap(),
+    ] {
+        assert_eq!(set.stream_scheme(), Some(SIM_INDEX_SCHEME));
+        let source = set.totals().unwrap();
+        let joined = set.merge(&set).unwrap();
+        assert_dependent(&joined.totals().unwrap(), &source);
+        assert_eq!(joined.sources()[0].samplers.as_deref(), set.samplers());
+        assert_eq!(joined.sources()[0].versions, set.versions().unwrap());
+    }
+}
+
+#[test]
+fn an_aggregate_part_keeps_its_own_streams_until_replaced() {
+    let part = years(55).merge(&years(65)).unwrap().totals().unwrap();
+    let mix = years(17).with_aggregate_part(&part).unwrap();
+    let with_both = mix
+        .merge(
+            &years(19)
+                .with_aggregate_part(&years(70).totals().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    let saved = EventSet::from_json(&with_both.to_json()).unwrap();
+    let totals = saved.totals().unwrap();
+    for key in [17, 19, 55, 65, 70] {
+        assert_dependent(&totals, &years(key).totals().unwrap());
+    }
+    let replacement = saved
+        .with_aggregate_part(&years(77).totals().unwrap())
+        .unwrap();
+    let new = replacement.totals().unwrap();
+    assert_eq!(keys(new.provenance()), [17, 19, 77]);
+    assert!(!new.provenance().shares_streams(part.provenance()));
+    assert_eq!(
+        replacement,
+        EventSet::from_json(&replacement.to_json()).unwrap()
+    );
+}
+
+#[test]
+fn repeated_inputs_only_conflict_across_independent_parts() {
+    let a = years(17);
+    let twice = a.merge(&a).unwrap().totals().unwrap();
+    let separate = years(55).totals().unwrap();
+    let joined = PredictiveDistribution::join(
+        &[("twice", &twice), ("other", &separate)],
+        "group",
+        Pairing::Independent,
+    )
+    .unwrap();
+    assert_eq!(keys(joined.provenance()), [17, 17, 55]);
+    let single = a.totals().unwrap();
+    let error = PredictiveDistribution::join(
+        &[("joined", &joined), ("single", &single)],
+        "outer",
+        Pairing::Independent,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("reuses seed 17"), "{error}");
+}
+
+#[test]
+fn invalid_counts_cannot_hide_an_event_stream_on_reload() {
+    let attached = years(17)
+        .with_aggregate_part(&years(55).totals().unwrap())
+        .unwrap();
+    let mut doc: Value = serde_json::from_str(&attached.to_json()).unwrap();
+    for count in [json!(-1), json!(2), json!(3), json!("1"), json!(u64::MAX)] {
+        doc["aggregate_sources"] = count;
+        assert!(EventSet::from_json(&doc.to_string()).is_err());
     }
 }

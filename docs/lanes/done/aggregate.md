@@ -184,4 +184,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - [occurrence-ids-front-ends] #1383 occurrence ids in Excel (`xll.md` decision 70) and JavaScript (`wasm.md` decision 16), each in its own lane's PR; this note and the Aggregate design note now say so
 - #1385 Event simulation, tower application, monthly cash flows and deal book returns support progress and cancellation at block boundaries.
 - [occurrence-input-precision] Fractional occurrence ids are rejected before rounding in the CSV and Python Parquet readers. R factors carry their labels. Per-risk payouts respect the recovery even after a much larger event (#1383).
-- #1395 Merged event sets retain each original input's provenance through grouping, totals and JSON. Python and R expose the source records on the result.
+- #1395 Preserve each input's provenance on merged events, aggregate parts and multi-year terms through grouping, totals, JSON and Arrow IPC. Python and R expose the records on the result.

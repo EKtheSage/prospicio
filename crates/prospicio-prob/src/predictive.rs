@@ -815,7 +815,15 @@ impl PredictiveDistribution {
                 .unwrap_or(models.len() - 1);
             draws.extend_from_slice(&models[k].draws[i * m..(i + 1) * m]);
         }
-        let mut provenance = Provenance::new("blend").seed(seed, SIM_INDEX_SCHEME);
+        let inputs = models
+            .iter()
+            .zip(weights)
+            .filter(|(_, w)| **w > 0.)
+            .map(|(model, _)| model.provenance.clone())
+            .collect();
+        let mut provenance = Provenance::new("blend")
+            .seed(seed, SIM_INDEX_SCHEME)
+            .sources(inputs);
         provenance.samplers = common_samplers(models);
         for (model, w) in models.iter().zip(weights) {
             provenance = provenance.param(model.provenance.model.clone(), w / total);
@@ -893,7 +901,15 @@ impl PredictiveDistribution {
                 draws.push(models[k].draws[i * c + j]);
             }
         }
-        let mut provenance = Provenance::new("blend_by_component").seed(seed, SIM_INDEX_SCHEME);
+        let inputs = models
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| weights.iter().any(|w| w[*i] > 0.))
+            .map(|(_, model)| model.provenance.clone())
+            .collect();
+        let mut provenance = Provenance::new("blend_by_component")
+            .seed(seed, SIM_INDEX_SCHEME)
+            .sources(inputs);
         provenance.samplers = common_samplers(models);
         for model in models {
             provenance = provenance.param("model", model.provenance.model.clone());

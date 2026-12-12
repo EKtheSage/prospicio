@@ -534,7 +534,7 @@ pub(crate) fn provenance_from_json<'py>(
 fn provenance_dict<'py>(py: Python<'py>, p: &Provenance) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("model", &p.model)?;
-    d.set_item("parameters", p.parameters.clone())?;
+    d.set_item("parameters", p.model_parameters())?;
     d.set_item("seed", p.seed)?;
     d.set_item("stream_scheme", p.stream_scheme.clone())?;
     d.set_item("samplers", p.samplers.clone())?;

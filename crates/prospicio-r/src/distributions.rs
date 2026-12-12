@@ -873,7 +873,7 @@ fn provenance_to_robj(p: &Provenance) -> Robj {
     };
     list!(
         model = p.model.clone(),
-        parameters = pairs(&p.parameters),
+        parameters = pairs(&p.model_parameters()),
         sources = List::from_values(p.source_records().iter().map(provenance_to_robj)),
         seed = p
             .seed

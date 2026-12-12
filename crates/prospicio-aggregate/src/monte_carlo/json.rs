@@ -33,9 +33,11 @@
 //! written only with ids, and its reader requires the key, which versions
 //! 1 and 2 may not hold.
 //!
-//! Merged sets also write an optional `sources` array of full provenance
-//! documents, one per original event set in merge order (#1395). Earlier
-//! readers ignore this metadata. Unmerged documents are unchanged.
+//! Combined sets also write an optional `sources` array of provenance
+//! documents (#1395). Event sources come first, then aggregate inputs,
+//! each in merge order. The optional `aggregate_sources` count identifies
+//! the trailing records to drop when replacing the aggregate part.
+//! Earlier readers ignore these keys. Single-input files are unchanged.
 //!
 //! [`to_json`]: EventSet::to_json
 //! [`from_json`]: EventSet::from_json
@@ -111,6 +113,9 @@ impl EventSet {
                 .map(|p| serde_json::from_str(&p.to_json()).expect("a provenance document is JSON"))
                 .collect();
             doc["sources"] = Value::Array(records);
+            if self.aggregate_sources != 0 {
+                doc["aggregate_sources"] = json!(self.aggregate_sources);
+            }
         }
         if let Some(o) = &self.occurrences {
             let ids: Vec<Value> = o
@@ -274,16 +279,28 @@ fn read(text: &str) -> Parse<EventSet> {
             .map(|(i, item)| {
                 let p = Provenance::from_json(&item.to_string())
                     .map_err(|e| format!("source {i}: {e}"))?;
-                if p.seed.is_none() || !p.source_records().is_empty() {
-                    return Err(format!(
-                        "source {i} must be a single event set with a random number seed"
-                    ));
+                if !p.source_records().is_empty() {
+                    return Err(format!("source {i} must be a single record"));
                 }
                 Ok(p)
             })
             .collect::<Parse<Vec<_>>>()?,
         _ => return Err("sources must be an array of at least two input records".into()),
     };
+    let aggregate_sources = match doc.get("aggregate_sources") {
+        None => 0,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n > 0 && n < sources.len())
+            .ok_or("invalid aggregate source count")?,
+    };
+    if sources[..sources.len() - aggregate_sources]
+        .iter()
+        .any(|p| p.seed.is_none())
+    {
+        return Err("each event source needs a random number seed".into());
+    }
     let seed = seed(field("seed")?)?;
     if let Some(first) = sources.first()
         && first.seed != Some(seed)
@@ -299,6 +316,7 @@ fn read(text: &str) -> Parse<EventSet> {
         aggregate,
         seed,
         sources,
+        aggregate_sources,
         samplers,
         stream_scheme,
         versions,

@@ -174,7 +174,7 @@ impl PredictiveDistribution {
             .ok_or_else(|| Error::Data("join needs at least one part".into()))?;
         let n = first.n_sims();
         let mut labels = HashSet::new();
-        let mut seeded: Vec<&Provenance> = Vec::new();
+        let mut seen_streams = HashSet::new();
         let mut dims: Vec<String> = vec![dim.to_string()];
         for (label, pd) in parts {
             if pd.n_sims() != n {
@@ -196,14 +196,17 @@ impl PredictiveDistribution {
             // their uniforms.
             let prov = pd.provenance();
             if pairing == Pairing::Independent {
-                if let Some(seed) = seeded.iter().find_map(|p| prov.shared_seed(p)) {
+                // Check across parts, preserving repetitions within one
+                // input. Each saved record is decoded once for this check.
+                let streams: Vec<_> = prov.stream_keys().collect();
+                if let Some((seed, _)) = streams.iter().find(|k| seen_streams.contains(*k)) {
                     return Err(Error::Data(format!(
                         "part {label:?} reuses seed {seed} with the same stream scheme as an \
                          earlier part, so their simulations would share random numbers; \
                          simulate it with another seed"
                     )));
                 }
-                seeded.push(prov);
+                seen_streams.extend(streams);
             }
             for d in pd.dims() {
                 if !dims.contains(d) {

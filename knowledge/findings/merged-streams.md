@@ -28,3 +28,12 @@ With run number 1395 the component labels `attritional` and `property` give
 using a byte tag, an eight-byte little-endian length and the bytes of each
 field in order. Separate length prefixes distinguish (`ab`, `c`) from
 (`a`, `bc`).
+
+A blend using stream 99 to choose between models from streams 17 and
+55 uses three streams. Checking only 99 misses dependence on model 55.
+Checking only 17 and 55 incorrectly reports a replay if 99 changes.
+A second year of cover and a separate aggregate loss have the same
+effect on independence. Replacing the aggregate input removes the old
+stream but leaves the event streams in place.[^overlap]
+
+[^overlap]: validation/tests/aggregate_source_streams.rs

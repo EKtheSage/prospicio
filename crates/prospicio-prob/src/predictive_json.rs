@@ -204,7 +204,7 @@ fn pairs_from_json(
 pub(crate) fn provenance_to_json(p: &Provenance) -> Value {
     let mut v = json!({
         "model": p.model,
-        "parameters": pairs_to_json(&p.parameters),
+        "parameters": pairs_to_json(&p.model_parameters()),
         "seed": p.seed.map(|s| s.to_string()),
         "stream_scheme": p.stream_scheme,
         "samplers": p.samplers.as_deref().map(pairs_to_json),
@@ -213,6 +213,10 @@ pub(crate) fn provenance_to_json(p: &Provenance) -> Value {
     });
     // Written only when known, so a record without a build writes the text
     // it wrote before the field existed (#1323).
+    let sources = p.source_records();
+    if !sources.is_empty() {
+        v["sources"] = Value::Array(sources.iter().map(provenance_to_json).collect());
+    }
     if let Some(build) = &p.build {
         v.as_object_mut()
             .expect("the provenance object is a JSON object")
@@ -273,16 +277,21 @@ pub(crate) fn provenance_record(v: &Value, leaf: bool) -> std::result::Result<Pr
             Some(pairs)
         }
     };
-    let parameters = pairs_from_json(v.get("parameters"), "parameters")?;
-    for (name, text) in &parameters {
-        if name == crate::provenance::SOURCE_RECORD {
-            if leaf {
-                return Err("a source cannot contain another source".into());
-            }
-            Provenance::read_record(text, true)
-                .map_err(|e| format!("invalid provenance source: {e}"))?;
-        }
-    }
+    let parameters = pairs_from_json(v.get("parameters"), "parameters")?
+        .into_iter()
+        .map(|(name, value)| crate::provenance::stored_parameter(name, value))
+        .collect();
+    let sources = match v.get("sources") {
+        None => Vec::new(),
+        Some(_) if leaf => return Err("a source cannot contain another source".into()),
+        Some(Value::Array(items)) if !items.is_empty() => items
+            .iter()
+            .map(|item| {
+                provenance_record(item, true).map_err(|e| format!("invalid provenance source: {e}"))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?,
+        _ => return Err("sources must be a non-empty array of provenance records".into()),
+    };
     Ok(Provenance {
         model,
         parameters,
@@ -294,7 +303,8 @@ pub(crate) fn provenance_record(v: &Value, leaf: bool) -> std::result::Result<Pr
         // Absent from records without a known build and from files written
         // before the field (#1323).
         build: optional_str("build")?,
-    })
+    }
+    .sources(sources))
 }
 
 #[cfg(test)]
