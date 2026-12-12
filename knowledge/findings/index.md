@@ -233,6 +233,7 @@
 * [Block boundaries preserve the random stream of every simulation](observed-simulation.md) - absolute indices and stable sums across progress reports (#1385)
 * [Premium restatements and point forecasts](backtest-historical-premium.md) - historical exposure in calendar-diagonal backtests (#1392)
 * [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)
+* [Component streams in a merged portfolio](merged-streams.md) - stable component paths and a shared stream in a later input (#1395)
 * [Successive annual claims development results](multi-year-cdr.md) - Mack calendar-year errors and first-year parity on joint bootstrap paths (#1393)
 * [Selected factors and the link mask](selected-link-mask.md) - an excluded annual link covered by a monthly pattern (#1387)
 * [Mack variance scales by age](mack-variance-scales.md) - how a change of average affects interpolation and the tail (#1399)

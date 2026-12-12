@@ -349,7 +349,7 @@ impl EventLossTable {
             }
             Ok(events)
         })?;
-        let set = EventSet::from_flat(years.offsets, years.losses, seed)?;
+        let set = EventSet::from_flat(years.offsets, years.losses, seed)?.drawn_by_this_build();
         Ok((set, years.per_year))
     }
 }
@@ -601,6 +601,7 @@ impl UnitEventLossTables {
             years.push(year);
         }
         let events = EventSet::from_years(years, seed)?
+            .drawn_by_this_build()
             .with_labels(vec![("unit".into(), labels)])?
             .with_occurrence_ids(ids)?;
         Ok((events, rows))

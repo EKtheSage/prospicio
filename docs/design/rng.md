@@ -111,9 +111,23 @@ implementation can regenerate a stream for audit.
      a year's copula samples one after another on one stream, a change of
      the copula's parameters moves the later samples; the attritional
      classes draw one sample a simulation, so nothing follows it.
-4. **Independent model components** (two lines simulated separately) use
-   different seeds derived from the user seed with a documented label hash,
-   never offsets of stream ids, so their stream ranges cannot collide.
+4. **Independent model components** (#1395) use a stable path per component.
+   For example, `Provenance::derive_seed(run, &["attritional", "property"])`
+   gives one random number seed for the property class. Call it separately
+   with `&["cat"]` for catastrophe events. The component's simulation i uses
+   stream i. Keep labels stable across scenarios and check for duplicate
+   results before treating components as independent. Compressing a digest
+   to 64 bits admits collisions.
+
+   The v1 convention passes the string `prospicio.component.v1`, the run
+   number as a u64 and then each label separately as UTF-8 to `InputHasher`.
+   Read the first eight digest bytes as an unsigned little-endian integer.
+   Labels are case-sensitive and receive no Unicode normalisation. Inside
+   a component with a variable-width frequency draw, reserve sub-stream 0
+   for the count or event times and 1 for severity, as in the Hawkes model
+   above. The fixed-width event generators keep their pinned draws.
+   `validation/tests/aggregate_source_streams.rs` checks the derivation
+   against an independent Python BLAKE3 calculation.
 
 ## Distribution sampling
 

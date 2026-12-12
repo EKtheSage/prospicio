@@ -26,7 +26,7 @@
 use prospicio_core::{Error, Result};
 use serde_json::Value;
 
-use crate::predictive_json::{provenance_from_json, provenance_to_json};
+use crate::predictive_json::{provenance_record, provenance_to_json};
 use crate::provenance::Provenance;
 use crate::serial::json::{format_version, object};
 
@@ -77,6 +77,10 @@ impl Provenance {
     /// by family, or a `parameters` or `versions` entry that is not a pair
     /// of strings.
     pub fn from_json(text: &str) -> Result<Self> {
+        Self::read_record(text, false)
+    }
+
+    pub(crate) fn read_record(text: &str, leaf: bool) -> Result<Self> {
         let bad = |msg: String| Error::Data(format!("provenance JSON: {msg}"));
         let doc: Value =
             serde_json::from_str(text).map_err(|e| bad(format!("not a JSON document: {e}")))?;
@@ -89,7 +93,7 @@ impl Provenance {
             return Err(bad(format!("format is not {FORMAT:?}")));
         }
         format_version(top, FORMAT_VERSION).map_err(inner)?;
-        provenance_from_json(&doc).map_err(bad)
+        provenance_record(&doc, leaf).map_err(bad)
     }
 }
 

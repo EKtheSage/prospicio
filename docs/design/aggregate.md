@@ -590,6 +590,21 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   scheme (this build's when the set records none) and its samplers, but
   this build's crate versions, since this build computed the result; the
   set's `versions` name the build that drew the years.
+  An event merge keeps the source records of all its inputs (#1395).
+  A simulation of an event loss table or Hawkes process records this
+  build's stream scheme and samplers. An imported table keeps the
+  evidence available at import. Multi-year terms preserve every year's
+  inputs in year order. A combined result has no single simulation key.
+  The event set still uses its first key to assign uniform event times.
+  In `sources`, event records come first, then the streams of attached
+  aggregate amounts. Within each group the order is the merge order.
+  `aggregate_sources` counts the trailing entries so that replacing
+  the aggregate part removes its old streams, including after saving.
+  Once an aggregate amount determines the event order in correlated
+  years, its stream stays with those events even if the amount changes.
+  The first year's scores are in order. Each later year records the
+  random shuffle in its inputs. Without a recorded stream the aggregate
+  part adds no key.
   A version 1 document reads with both `None`. Version 2 writes the random
   number seed as a string of its decimal digits, and the reader takes
   that string (no sign, no leading zeros) or a JSON number in either

@@ -26,7 +26,6 @@
 
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::optimize::{NelderMead, nelder_mead};
-use prospicio_prob::provenance::current_samplers;
 use prospicio_prob::{Counting, Distribution, Poisson};
 use rayon::prelude::*;
 
@@ -256,7 +255,7 @@ impl Hawkes {
             Ok(())
         })?;
         EventSet::from_flat(years.offsets, years.losses, seed)?
-            .with_samplers(Some(current_samplers()))
+            .drawn_by_this_build()
             .with_times(years.times)
     }
 

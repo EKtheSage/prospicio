@@ -17,7 +17,7 @@ use prospicio_core::{Error, Result, StreamRng};
 
 use crate::copula::{Copula, target_ranks};
 use crate::predictive::{ComponentKey, KeyValue, PredictiveDistribution};
-use crate::provenance::Provenance;
+use crate::provenance::{Provenance, SIM_INDEX_SCHEME};
 
 /// How the simulations of joined parts relate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,7 +174,7 @@ impl PredictiveDistribution {
             .ok_or_else(|| Error::Data("join needs at least one part".into()))?;
         let n = first.n_sims();
         let mut labels = HashSet::new();
-        let mut seeded: Vec<&Provenance> = Vec::new();
+        let mut seen_streams = HashSet::new();
         let mut dims: Vec<String> = vec![dim.to_string()];
         for (label, pd) in parts {
             if pd.n_sims() != n {
@@ -196,15 +196,17 @@ impl PredictiveDistribution {
             // their uniforms.
             let prov = pd.provenance();
             if pairing == Pairing::Independent {
-                let shared = seeded.iter().any(|p| prov.shares_streams(p));
-                if let (true, Some(seed)) = (shared, prov.seed) {
+                // Check across parts, preserving repetitions within one
+                // input. Each saved record is decoded once for this check.
+                let streams: Vec<_> = prov.stream_keys().collect();
+                if let Some((seed, _)) = streams.iter().find(|k| seen_streams.contains(*k)) {
                     return Err(Error::Data(format!(
                         "part {label:?} reuses seed {seed} with the same stream scheme as an \
                          earlier part, so their simulations would share random numbers; \
                          simulate it with another seed"
                     )));
                 }
-                seeded.push(prov);
+                seen_streams.extend(streams);
             }
             for d in pd.dims() {
                 if !dims.contains(d) {
@@ -241,7 +243,11 @@ impl PredictiveDistribution {
                 format!("model {}, seed {seed}", p.model),
             );
         }
-        Self::from_draws(dims, components, draws, provenance)
+        let sources = parts
+            .iter()
+            .map(|(_, pd)| pd.provenance().clone())
+            .collect();
+        Self::from_draws(dims, components, draws, provenance.sources(sources))
     }
 
     /// Sets the dependence between the groups of dimension `dim` (the
@@ -324,6 +330,10 @@ impl PredictiveDistribution {
             &group_of,
             &ranks,
             format!("{dim}: {correlation:?}, seed {seed}"),
+            // Only columns after the first draw a shuffle. Group j
+            // uses the same RNG stream as simulation j of this key.
+            (groups.len() > 1)
+                .then(|| Provenance::new("iman_conover").seed(seed, SIM_INDEX_SCHEME)),
         )
     }
 
@@ -402,7 +412,12 @@ impl PredictiveDistribution {
                 rank
             })
             .collect();
-        self.reorder_to_ranks(&group_of, &ranks, format!("{dim}: copula, seed {seed}"))
+        self.reorder_to_ranks(
+            &group_of,
+            &ranks,
+            format!("{dim}: copula, seed {seed}"),
+            Some(Provenance::new("copula_ranks").seed(seed, SIM_INDEX_SCHEME)),
+        )
     }
 
     /// Simulation `i` of the result takes, for group `g`, the row of rank
@@ -415,6 +430,7 @@ impl PredictiveDistribution {
         group_of: &[usize],
         ranks: &[Vec<usize>],
         note: String,
+        rank_stream: Option<Provenance>,
     ) -> Result<(Self, Vec<Vec<usize>>)> {
         let (n, m) = (self.n_sims(), self.n_components());
         let totals = self.group_totals(ranks.len(), group_of);
@@ -435,7 +451,10 @@ impl PredictiveDistribution {
                 draws[i * m + j] = self.row(index[gi][i]).expect("in range")[j];
             }
         }
-        let provenance = self.provenance().clone().param("reorder_groups", note);
+        let provenance = self
+            .provenance()
+            .with_rank_stream(rank_stream)
+            .param("reorder_groups", note);
         let result = Self::from_draws(
             self.dims().to_vec(),
             self.components().to_vec(),
@@ -646,12 +665,12 @@ mod tests {
         )
         .unwrap();
         let (r, index) = pd
-            .reorder_to_ranks(&[0, 0], &[vec![1, 0]], "ties".into())
+            .reorder_to_ranks(&[0, 0], &[vec![1, 0]], "ties".into(), None)
             .unwrap();
         assert_eq!(index, [[1, 0]]);
         assert_eq!(r.draw_matrix(), [2.0, 3.0, 5.0, 0.0]);
         let (r, index) = pd
-            .reorder_to_ranks(&[0, 0], &[vec![0, 1]], "ties".into())
+            .reorder_to_ranks(&[0, 0], &[vec![0, 1]], "ties".into(), None)
             .unwrap();
         assert_eq!(index, [[0, 1]]);
         assert_eq!(r.draw_matrix(), pd.draw_matrix());

@@ -39,6 +39,14 @@ together (a cat event set with a non-cat one), and `EventSet::grouped(
 window_hours)` groups each year's losses into occurrences by an hours
 clause.
 
+As of #1395 a merge retains the original input records in order, including
+repeated inputs. Event set JSON includes an optional `sources` array of
+provenance documents. Single-source documents remain unchanged. The first
+input still supplies the random number seed for later operations such as
+drawing event times. The total's provenance identifies all input streams.
+A merge records each input's own scheme, versions, samplers and hash when
+known. Filtering and grouping preserve those origins.
+
 PR 3 (#484): `prospicio_aggregate::ylt::YearLossTable` holds a vendor's
 year loss table as columns (each row's year from 1, loss, optional event
 slot and labels), checks it (`check_unique(dims)`: no repeated year and
@@ -130,7 +138,10 @@ Bindings: Python `prospicio.aggregate.EventLossTable`,
     bytes they read (blake3 through `InputHasher`, so it is not a plain
     blake3 of the file), and the events pass it to provenance's
     `input_hash`; merging two sets with hashes hashes the pair in order.
-    The samplers stay unrecorded, as for any years from elsewhere.
+    The loss samplers stay unrecorded, as for any years from elsewhere.
+    Resampling records this build's stream scheme and versions for the
+    choice of year, so a merge can detect another use of those draws.
+    Tiling makes no random choice (#1395).
 13. **A YLT's times order its rows** (#594). With times, rows are ordered
     by year, then time, then slot, the file's order breaking the last
     ties, since an `EventSet`'s losses are chronological within a year.
