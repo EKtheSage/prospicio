@@ -105,3 +105,35 @@ def test_each_closing_ultimate_uses_the_updated_window_and_ranked_links(engine):
                     ultimate *= factor
                 booked = fit.opening_ultimate[i] - result[t * 10 + i]
                 assert booked == pytest.approx(ultimate, rel=1e-12)
+
+
+@pytest.mark.parametrize("process", ["gamma", "none"])
+def test_resampled_zero_start_is_reported_at_every_horizon(process):
+    tri = Triangle.from_long(
+        [2018] * 3 + [2019] * 2 + [2020],
+        [12, 24, 36, 12, 24, 12],
+        {"paid": [1, 2, 3, 2, 0, 3]},
+    )
+    selection = {12: {"average": "simple"}}
+    method = ChainLadder()
+    assert method.fit(tri, "paid", by_age=selection).ldf == [1.0, 1.5]
+    boot = OdpBootstrap(n_sims=4, seed=11, process=process)
+    for call, args in [
+        (boot.fit, ()),
+        (boot.one_year, (method,)),
+        (boot.multi_year, (method, 2)),
+    ]:
+        with pytest.raises(ValueError, match="4 of 4 simulations.*resampled link starts at zero") as err:
+            call(tri, "paid", *args, by_age=selection)
+        assert "tail" not in str(err.value)
+
+
+def test_process_shape_overflow_is_an_error_instead_of_a_panic():
+    tri = Triangle.from_long(
+        [2018] * 3 + [2019] * 2 + [2020],
+        [12, 24, 36, 12, 24, 12],
+        {"paid": [1e-20, 2e-20, 3e-20, 1e-20, 3e-20, 1e300]},
+    )
+    boot = OdpBootstrap(n_sims=1, seed=11)
+    with pytest.raises(ValueError, match="1 of 1 simulations.*gamma shape"):
+        boot.one_year(tri, "paid", ChainLadder())
