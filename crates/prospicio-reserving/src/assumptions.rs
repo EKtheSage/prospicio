@@ -82,9 +82,19 @@ impl LinkRatios {
     /// Every observed link ratio of `segment`, or only those `development`
     /// keeps when given.
     pub(crate) fn of(segment: &Segment, development: Option<&Development>) -> Result<Self> {
+        Self::by_age(segment, development, &[])
+    }
+
+    pub(crate) fn by_age(
+        segment: &Segment,
+        development: Option<&Development>,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<Self> {
         let n_links = segment.n_dev.saturating_sub(1);
         let kept = match development {
-            Some(d) if d.has_exclusions() => Some(d.kept_mask(segment)?),
+            Some(d) if d.has_exclusions() || by_age.iter().any(|(_, e)| e.has_exclusions()) => {
+                Some(d.kept_mask_by_age(segment, by_age)?)
+            }
             _ => None,
         };
         let mut ratios = vec![None; segment.n_origins * n_links];

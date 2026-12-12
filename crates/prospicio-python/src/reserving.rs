@@ -10,7 +10,7 @@
 
 use prospicio_core::{Grain, Lag, Month, Period};
 use prospicio_reserving::{
-    AnnualReading, Apriori, Average, BenchmarkCurve, BenchmarkCurveFit, Benktander,
+    AgeEstimator, AnnualReading, Apriori, Average, BenchmarkCurve, BenchmarkCurveFit, Benktander,
     BornhuetterFerguson, CapeCod, CapeCodFit, ChainLadder, ChainLadderFit, ClaimsDevelopmentResult,
     ClarkCapeCod, ClarkFit, ClarkLdf, CurveShape, Development, DevelopmentColumn, DevelopmentCurve,
     DevelopmentCurveFit, DevelopmentPatterns, DiagonalAge, ExpectedLoss, ExpectedLossFit,

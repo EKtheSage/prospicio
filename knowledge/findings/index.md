@@ -232,3 +232,4 @@
 * [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)
 * [Successive annual claims development results](multi-year-cdr.md) - Mack calendar-year errors and first-year parity on joint bootstrap paths (#1393)
 * [Selected factors and the link mask](selected-link-mask.md) - an excluded annual link covered by a monthly pattern (#1387)
+* [Mack variance scales by age](mack-variance-scales.md) - how a change of average affects interpolation and the tail (#1399)

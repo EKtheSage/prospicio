@@ -330,7 +330,7 @@ fn chain_ladder_from_value(v: &Value) -> Read<ChainLadderFit> {
 }
 
 fn mack_value(fit: &MackFit) -> Value {
-    json!({
+    let mut value = json!({
         "chain_ladder": chain_ladder_value(&fit.chain_ladder),
         "process_risk": numbers(&fit.process_risk),
         "parameter_risk": numbers(&fit.parameter_risk),
@@ -340,7 +340,11 @@ fn mack_value(fit: &MackFit) -> Value {
         "total_standard_error": number_to_json(fit.total_standard_error),
         "exclusions_set": fit.exclusions_set,
         "links": links_value(&fit.links),
-    })
+    });
+    if !fit.mixed_alpha.is_empty() {
+        value["alpha_by_age"] = Value::Array(numbers(&fit.mixed_alpha));
+    }
+    value
 }
 
 fn mack_from_value(v: &Value) -> Read<MackFit> {
@@ -356,7 +360,25 @@ fn mack_from_value(v: &Value) -> Read<MackFit> {
             .as_bool()
             .ok_or("\"exclusions_set\" is not a boolean")?,
         links: links_from_value(field(v, "links")?)?,
+        mixed_alpha: if v.get("alpha_by_age").is_some() {
+            floats(v, "alpha_by_age")?
+        } else {
+            Vec::new()
+        },
     };
+    let dev = &fit.chain_ladder.development;
+    if dev.alpha.is_nan() {
+        if fit.mixed_alpha.len() != dev.ldf.len()
+            || fit
+                .mixed_alpha
+                .iter()
+                .any(|&a| !matches!(a, 0.0 | 1.0 | 2.0))
+        {
+            return Err("alpha_by_age needs one Mack exponent per link".into());
+        }
+    } else if !fit.mixed_alpha.is_empty() {
+        return Err("alpha_by_age and a common alpha cannot both be set".into());
+    }
     let n = fit.chain_ladder.origins.len();
     if [
         fit.process_risk.len(),

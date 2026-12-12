@@ -898,14 +898,36 @@ exclusion_count <- function(x, arg, null_ok = FALSE) {
 
 development_args <- function(average, sigma_interpolation, n_periods = NULL, drop_high = 0,
                              drop_low = 0, args = c("n_periods", "drop_high", "drop_low"),
-                             exclude = NULL) {
+                             exclude = NULL, by_age = NULL) {
   list(average = match.arg(average, c("volume", "simple", "regression", "geometric")),
        sigma = match.arg(option_alias(sigma_interpolation, log_linear_aliases),
                          c("log-linear", "mack")),
        excl = list(n_periods = exclusion_count(n_periods, args[1], null_ok = TRUE),
                    drop_high = exclusion_count(drop_high, args[2]),
                    drop_low = exclusion_count(drop_low, args[3]),
-                   exclude = link_exclusion_frame(exclude)))
+                   exclude = link_exclusion_frame(exclude), by_age = age_estimators(by_age)))
+}
+
+age_estimators <- function(by_age) {
+  if (is.null(by_age)) return(NULL)
+  if (!is.list(by_age) || (length(by_age) > 0L &&
+      (is.null(names(by_age)) || anyNA(names(by_age)) || anyDuplicated(names(by_age)) ||
+       any(!grepl("^[0-9]+$", names(by_age)))))) {
+    stop("by_age must be a list named by starting month", call. = FALSE)
+  }
+  lapply(by_age, function(x) {
+    if (!is.list(x) || (length(x) > 0L &&
+        (is.null(names(x)) || anyDuplicated(names(x)) ||
+         any(!names(x) %in% c("average", "n_periods", "drop_high", "drop_low"))))) {
+      stop("by_age entries take average, n_periods, drop_high and drop_low", call. = FALSE)
+    }
+    value <- function(key, default) if (key %in% names(x)) x[[key]] else default
+    list(average = match.arg(value("average", "volume"),
+                             c("volume", "simple", "regression", "geometric")),
+         n_periods = exclusion_count(x[["n_periods"]], "n_periods", null_ok = TRUE),
+         drop_high = exclusion_count(value("drop_high", 0), "drop_high"),
+         drop_low = exclusion_count(value("drop_low", 0), "drop_low"))
+  })
 }
 
 # The `exclude` argument as the binding takes it: NULL, or a list of
@@ -977,10 +999,10 @@ link_exclusion_frame <- function(exclude) {
 kept_links <- function(triangle, column = NULL, average = "volume", n_periods = NULL,
                        drop_high = 0, drop_low = 0, exclude = NULL, ldf = NULL,
                        ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL,
-                       ldf_underwriting = NULL) {
+                       ldf_underwriting = NULL, by_age = NULL) {
   column <- fit_column(triangle, column)
   args <- development_args(average, "log-linear", n_periods, drop_high, drop_low,
-                           exclude = exclude)
+                           exclude = exclude, by_age = by_age)
   pattern <- ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting)
   out <- rust_result(triangle@ptr$kept_links(column, args$average, args$sigma, args$excl, pattern))
   n_links <- out$n_links
@@ -1479,7 +1501,7 @@ S7::method(print, tail_log_linear) <- tail_print
 #' without a tail, a factor of 1; a tail below 1 is read where a tail of
 #' 1.001 would be, as chainladder-python does); and `keys`, `index` (one
 #' row per segment, as a triangle's), `origins`, `development`, `alpha` (`NaN`
-#' for the geometric average), `total_ultimate` and
+#' for geometric or mixed averages), `total_ultimate` and
 #' `total_reserve` (summed over segments). The
 #' per-link, per-age and tail properties need a single-segment fit: with
 #' several segments use [development_frame()] (`ldf`, `cdf`, `sigma` and
@@ -1576,6 +1598,11 @@ S7::method(print, tail_log_linear) <- tail_print
 #'   one segment serves every segment), or a named character vector from a
 #'   segment of the latest valuation to one of the source, each label its key
 #'   values joined by `" / "`.
+#' @param by_age A list named by starting month, e.g.
+#'   `list("12" = list(average = "simple", n_periods = 5))`. Each entry defaults to
+#'   volume weighting over all periods with `drop_high` and `drop_low` both zero.
+#'   Other ages use the model settings. Mack and the bootstraps accept volume,
+#'   simple and regression averages.
 #' @param n_periods,drop_high,drop_low Which link ratios the factor at each
 #'   age averages. `n_periods` keeps the latest `n_periods` calendar
 #'   diagonals (`NULL`, the default, keeps every one; an age with fewer
@@ -1647,11 +1674,12 @@ chain_ladder <- function(triangle, column = NULL, average = "volume",
                          sigma_interpolation = "log-linear", tail = 1, ldf = NULL,
                          ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL, n_periods = NULL,
                          drop_high = 0, drop_low = 0, development = NULL, segment_map = NULL,
-                         exclude = NULL) {
+                         exclude = NULL, by_age = NULL) {
   args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
-                           exclude = exclude)
+                           exclude = exclude, by_age = by_age)
   pattern <- ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting)
   if (is_latest_valuation(triangle)) {
+    if (length(by_age)) stop("by_age needs a triangle with observed links", call. = FALSE)
     return(chain_ladder_fit(ptr = latest_valuation_fit(triangle, "chain_ladder", list(), args, tail,
                                                        pattern, development, segment_map,
                                                        !is.null(column))))
@@ -1683,7 +1711,8 @@ chain_ladder <- function(triangle, column = NULL, average = "volume",
 #' tail below 1 altogether.
 #'
 #' The fit has the properties of a [chain_ladder_fit] (and the fit itself
-#' as `m@chain_ladder`), plus per origin `process_risk`, `parameter_risk`
+#' as `m@chain_ladder`), plus `alpha_by_age` (the regression exponent of each
+#' link), per origin `process_risk`, `parameter_risk`
 #' and `standard_error`, and `total_process_risk`, `total_parameter_risk`,
 #' `total_standard_error` and `total_cv` (the total standard error over the
 #' total reserve). Risks are standard errors, not variances. Its
@@ -1730,6 +1759,9 @@ mack_fit <- S7::new_class(
     list(ptr = S7::new_S3_class("MackFit"), chain_ladder = chain_ladder_fit),
     chain_ladder_properties(function(self) self@chain_ladder@ptr),
     list(
+      alpha_by_age = S7::new_property(S7::class_double, getter = function(self) {
+        self@ptr$alpha_by_age()
+      }),
       process_risk = S7::new_property(S7::class_double, getter = function(self) {
         stats::setNames(self@ptr$process_risk(), origin_names(self@chain_ladder@ptr))
       }),
@@ -1763,10 +1795,10 @@ mack_fit <- S7::new_class(
 mack <- function(triangle, column = NULL, average = "volume", sigma_interpolation = "log-linear",
                  tail = 1, tail_sigma = NULL, tail_std_err = NULL, ldf = NULL, ldf_kind = NULL,
                  ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL, n_periods = NULL, drop_high = 0, drop_low = 0,
-                 exclude = NULL) {
+                 exclude = NULL, by_age = NULL) {
   column <- fit_column(triangle, column)
   args <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
-                           exclude = exclude)
+                           exclude = exclude, by_age = by_age)
   ptr <- reserving_result(triangle@ptr$mack(
     column, args$average, args$sigma, args$excl, tail_ptr(tail),
     optional_number(tail_sigma, "tail_sigma"), optional_number(tail_std_err, "tail_std_err"),
@@ -3018,7 +3050,7 @@ S7::method(summary, development_correlation_test) <- function(object, ...) {
 #'
 #' Over-dispersed Poisson bootstrap of the chain ladder (England and Verrall
 #' 2002), as R ChainLadder's `BootChainLadder()`: adjusted Pearson residuals
-#' of the volume-weighted chain ladder are resampled into pseudo triangles,
+#' of the fitted chain ladder (volume-weighted by default) are resampled into pseudo triangles,
 #' each is re-projected, and process error is added to every future
 #' incremental value. The scale and residuals match `BootChainLadder()`
 #' exactly, and the reserve distribution within Monte Carlo error
@@ -3109,7 +3141,7 @@ S7::method(summary, development_correlation_test) <- function(object, ...) {
 #'   must be positive definite.
 #' @param ldf,ldf_kind,ldf_weight,ldf_origin,ldf_underwriting A selected development pattern, as in
 #'   [chain_ladder()]. The residuals and the scale come from the triangle's
-#'   own volume-weighted factors; each simulation then uses
+#'   own estimated factors. Each simulation then uses
 #'   `w * selected + (1 - w) * pseudo` at the selected ages, so a fully
 #'   selected factor is the same in every simulation (no parameter error)
 #'   and a blended one moves by `1 - w` times the pseudo factor's
@@ -3124,7 +3156,12 @@ S7::method(summary, development_correlation_test) <- function(object, ...) {
 #'   `tail`, a cumulative pattern to the oldest age implies a constant tail
 #'   (`pattern_tail` of [chain_ladder()]), the same in every simulation
 #'   unless `tail_std_err` is given.
-#' @param n_periods,drop_high,drop_low,exclude Which link ratios the volume-weighted
+#' @param by_age A list named by starting month, e.g.
+#'   `list("12" = list(average = "simple", n_periods = 5))`. Each entry defaults to
+#'   volume weighting over all periods with `drop_high` and `drop_low` both zero.
+#'   Other ages use the model settings. Mack and the bootstraps accept volume,
+#'   simple and regression averages.
+#' @param n_periods,drop_high,drop_low,exclude Which link ratios the fitted
 #'   chain ladder behind [odp_bootstrap()] averages, as in [chain_ladder()]
 #'   (the bootstrap has no `average`). The fitted values are back-cast with
 #'   the factors under the exclusions; an incremental cell has a residual
@@ -3229,12 +3266,12 @@ odp_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                           dependence = c("independent", "synchronized", "rank_correlation"),
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                           n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE,
-                          cell_levels = c(0.05, 0.5, 0.95), exclude = NULL) {
+                          cell_levels = c(0.05, 0.5, 0.95), exclude = NULL, by_age = NULL) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
   excl <- development_args("volume", "log-linear", n_periods, drop_high, drop_low,
-                           exclude = exclude)$excl
+                           exclude = exclude, by_age = by_age)$excl
   ptr <- reserving_result(triangle@ptr$odp_bootstrap(column, single_number(n_sims, "n_sims"),
                                                 single_number(seed, "seed"), process,
                                                 tail_ptr(tail),
@@ -5583,6 +5620,11 @@ bayes_bf_normalised_one_year <- function(triangle, column, exposure, apriori = 1
 #'   pattern to the oldest age implies a constant tail (`pattern_tail` of
 #'   [chain_ladder()]), the same in every simulation unless `tail_std_err`
 #'   is given.
+#' @param by_age A list named by starting month, e.g.
+#'   `list("12" = list(average = "simple", n_periods = 5))`. Each entry defaults to
+#'   volume weighting over all periods with `drop_high` and `drop_low` both zero.
+#'   Other ages use the model settings. Mack and the bootstraps accept volume,
+#'   simple and regression averages.
 #' @param n_periods,drop_high,drop_low,exclude Which link ratios the factors average,
 #'   as in [chain_ladder()]. Only the link ratios that the observed
 #'   triangle keeps have residuals and enter the pseudo factors (the drops
@@ -5649,12 +5691,12 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
                            dependence = c("independent", "synchronized", "rank_correlation"),
                            spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                            n_periods = NULL, drop_high = 0, drop_low = 0, cells = FALSE,
-                           cell_levels = c(0.05, 0.5, 0.95), exclude = NULL) {
+                           cell_levels = c(0.05, 0.5, 0.95), exclude = NULL, by_age = NULL) {
   column <- fit_column(triangle, column)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
   model <- development_args(average, sigma_interpolation, n_periods, drop_high, drop_low,
-                            exclude = exclude)
+                            exclude = exclude, by_age = by_age)
   ptr <- reserving_result(triangle@ptr$mack_bootstrap(
     column, single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
     model$average, model$sigma, model$excl, isTRUE(centre_residuals), tail_ptr(tail),

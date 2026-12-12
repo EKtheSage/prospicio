@@ -11,19 +11,20 @@
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_reserving::{
-    AnnualReading, Apriori, Average, BenchmarkCurve, BenchmarkCurveFit as BenchmarkCurveInner,
-    Benktander, BornhuetterFerguson, CapeCod, CapeCodFit as CapeCodInner, ChainLadder,
-    ChainLadderFit as ChainLadderInner, ClaimsDevelopmentResult as ClaimsDevelopmentInner,
-    ClarkCapeCod, ClarkFit as ClarkInner, ClarkLdf, CurveShape, Development, DevelopmentColumn,
-    DiagonalAge, ExpectedLoss, ExpectedLossFit as ExpectedLossInner, FileLayout, FitTable, Grain,
-    GrowthCurve, Label, Lag, LatestDiagonals as LatestDiagonalsInner, LinkExclusion, Long,
-    LongDiagonal, Mack, MackBootstrap, MackBootstrapFits, MackBootstrapSegment,
-    MackFit as MackInner, MackProcess, Month, MunichBootstrap,
-    MunichBootstrapFit as MunichBootstrapInner, MunichChainLadder, MunichFit as MunichInner,
-    MunichResample, OdpBootstrap, OdpBootstrapFits, OneYearFits, OneYearMethod, OneYearPattern,
-    PastPatternEnd, PatternKind, PatternWeight, Period, ProcessDistribution, ReserveFit,
-    SegmentDependence, SegmentFits, SegmentMap, SelectedPattern, SigmaInterpolation, Tail,
-    TailBondy, TailConstant, TailCurve, Triangle as TriangleInner, UnderwritingBasis,
+    AgeEstimator, AnnualReading, Apriori, Average, BenchmarkCurve,
+    BenchmarkCurveFit as BenchmarkCurveInner, Benktander, BornhuetterFerguson, CapeCod,
+    CapeCodFit as CapeCodInner, ChainLadder, ChainLadderFit as ChainLadderInner,
+    ClaimsDevelopmentResult as ClaimsDevelopmentInner, ClarkCapeCod, ClarkFit as ClarkInner,
+    ClarkLdf, CurveShape, Development, DevelopmentColumn, DiagonalAge, ExpectedLoss,
+    ExpectedLossFit as ExpectedLossInner, FileLayout, FitTable, Grain, GrowthCurve, Label, Lag,
+    LatestDiagonals as LatestDiagonalsInner, LinkExclusion, Long, LongDiagonal, Mack,
+    MackBootstrap, MackBootstrapFits, MackBootstrapSegment, MackFit as MackInner, MackProcess,
+    Month, MunichBootstrap, MunichBootstrapFit as MunichBootstrapInner, MunichChainLadder,
+    MunichFit as MunichInner, MunichResample, OdpBootstrap, OdpBootstrapFits, OneYearFits,
+    OneYearMethod, OneYearPattern, PastPatternEnd, PatternKind, PatternWeight, Period,
+    ProcessDistribution, ReserveFit, SegmentDependence, SegmentFits, SegmentMap, SelectedPattern,
+    SigmaInterpolation, Tail, TailBondy, TailConstant, TailCurve, Triangle as TriangleInner,
+    UnderwritingBasis,
 };
 use prospicio_reserving::{
     CalendarYearTest as CalendarYearInner,

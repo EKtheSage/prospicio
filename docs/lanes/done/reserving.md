@@ -178,3 +178,4 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - #1392 Rust diagonal backtests accept all five point methods in `OneYearMethod` with historical exposure. Failed forecasts leave explicit gaps and messages without discarding successful fits.
 - #1393 ODP and Mack bootstrap paths now give annual and cumulative claims development results per origin over successive years in Rust, Python and R (decision 8).
 - [kept-links-selected] Python and R resolve the selected pattern on the triangle's origin grain for `kept_links` as for the fit (#1387, #1410).
+- #1399 Fit a separate average, window and drops at each starting month in the chain ladder, Mack and their ultimate bootstraps. Rust, Python and R keep parameter error and use the same link mask (decision 13).
