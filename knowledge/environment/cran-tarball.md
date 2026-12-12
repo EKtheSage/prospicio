@@ -48,6 +48,14 @@ From CRAN's Rust note and repository policy, as read on 2026-12-03:
   seconds each; a package uses at most two cores while checked; nothing is
   written outside the session's temporary directory (so not `~/.cargo`).
 
+The [current policy](https://cran.r-project.org/web/packages/policies.html)
+(checked 2026-12-12) prefers bundled third-party sources and allows a
+request for a larger source archive at submission. It asks for the archive
+built with released or patched R to be checked with current R-devel, or
+an explanation if that is impractical. The workflow passes that same
+file to both Linux jobs. The R-devel logs have a separate artifact name
+so the three released-R downloads keep their names.
+
 rextendr 0.5.0's templates do the same things: they unpack
 `src/rust/vendor.tar.xz` and copy `vendor-config.toml` into a
 `CARGO_HOME` under `src/`, build with `-j 2 --offline`, print the cargo
