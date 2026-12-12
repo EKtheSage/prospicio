@@ -13,3 +13,4 @@
 * **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) compares the observed and backward-fitted claims in residual scaling, then measures the effect of feeding conditional means into later projections (#1275).
 * **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) tests the effect of a shared final factor draw on the two Table 4 chain ladder controls, with a separate R simulation (#1275).
 * **Update**: [Successive annual claims development results](/findings/multi-year-cdr.md) explains why a single-segment R path cannot ignore rank reordering.
+* **Update**: [ODP annual results](/findings/multi-year-cdr.md) records a gamma shape overflow on finite data at three horizons.

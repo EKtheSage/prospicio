@@ -589,9 +589,9 @@ pub(crate) fn origin_keys(label: &Label, origins: &[Period]) -> Vec<Vec<KeyValue
 impl OdpBootstrap {
     /// Bootstraps `column` of a single-segment cumulative triangle. Every
     /// origin must be observed at every age from the first up to its latest.
-    /// With a [`tail`](Self::tail), a simulation whose pseudo factors the
-    /// tail cannot be refitted on fails, and the call returns
-    /// [`Error::TailRefit`] with the number that failed.
+    /// If a simulated gamma shape overflows or the [`tail`](Self::tail)
+    /// cannot be refitted on the simulated factors, the call returns
+    /// [`Error::TailRefit`] with the number of failed simulations.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFit> {
         self.fit_lifetime(triangle, column, false)
     }
@@ -1183,8 +1183,8 @@ pub(crate) fn in_segment(label: &Option<String>, error: Error) -> Error {
 }
 
 /// [`PredictiveDistribution::simulate`] for a lifetime view whose
-/// simulations can fail (a tail that cannot be refitted on a simulation's
-/// pseudo factors). A failed simulation's row is zeroed, and once all have
+/// simulations can fail during process draws or tail fitting.
+/// A failed simulation's row is zeroed, and once all have
 /// run the call returns [`Error::TailRefit`] with the number that failed
 /// and the failure whose message sorts first, so the error does not depend
 /// on the threads. Without failures the draws are `simulate`'s.
@@ -1426,7 +1426,7 @@ impl Simulation<'_> {
             let mut total = 0.0;
             for f in factors[self.latest[o]..].iter().chain(&tail) {
                 let next = cum * f;
-                let increment = self.with_process(next - cum, rng);
+                let increment = self.with_process(next - cum, rng)?;
                 total += increment;
                 if let Some(cells) = cells.as_deref_mut() {
                     cells[at] = increment;
@@ -1488,31 +1488,46 @@ impl Simulation<'_> {
 
     /// An incremental value with expected value `mean` and the process
     /// error of [`ProcessDistribution`].
-    pub(crate) fn with_process(&self, mean: f64, rng: &mut StreamRng) -> f64 {
-        process_draw(self.process, self.scale, mean, rng)
+    pub(crate) fn with_process(&self, mean: f64, rng: &mut StreamRng) -> Result<f64> {
+        try_process_draw(self.process, self.scale, mean, rng)
     }
 }
 
 /// An incremental value with expected value `mean` and the process error of
 /// `process` at scale `scale`: for [`ProcessDistribution::Gamma`], shape
 /// `|mean| / scale` and scale `scale` (variance `scale |mean|`), signed like
-/// the mean. Shared by the bootstraps and the Bayesian ODP.
+/// the mean. The Bayesian models call this wrapper. The bootstrap uses
+/// the fallible form to count failures across simulations.
+#[cfg(feature = "bayes")]
 pub(crate) fn process_draw(
     process: ProcessDistribution,
     scale: f64,
     mean: f64,
     rng: &mut StreamRng,
 ) -> f64 {
+    try_process_draw(process, scale, mean, rng).expect("shape and scale are finite and positive")
+}
+
+// In a bootstrap the resampled mean and fitted scale can differ enough
+// for their ratio to overflow even when both are finite.
+fn try_process_draw(
+    process: ProcessDistribution,
+    scale: f64,
+    mean: f64,
+    rng: &mut StreamRng,
+) -> Result<f64> {
     match process {
-        ProcessDistribution::None => mean,
+        ProcessDistribution::None => Ok(mean),
         ProcessDistribution::Gamma => {
             // A mean so small that its shape underflows draws itself.
             let shape = mean.abs() / scale;
             if mean == 0.0 || scale == 0.0 || shape == 0.0 {
-                return mean;
+                return Ok(mean);
             }
-            let gamma = Gamma::new(shape, scale).expect("shape and scale are finite and positive");
-            mean.signum() * gamma.sample_one(rng)
+            let gamma = Gamma::new(shape, scale).map_err(|_| {
+                Error::Bootstrap("the gamma shape and scale must be finite and positive")
+            })?;
+            Ok(mean.signum() * gamma.sample_one(rng))
         }
     }
 }

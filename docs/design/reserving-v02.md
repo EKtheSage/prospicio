@@ -536,7 +536,10 @@ refits its development assumptions at each date. A completed tail stays
 closed on later refits. With ultimate `U(t)` the release during year `t`
 is `U(t-1) - U(t)` and the cumulative release is `U(0) - U(t)`. Thus the
 draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
-year (from one) and origin. A failed simulation fails the result. Python exposes `multi_year`
+year (from one) and origin. A failed simulation fails the result.
+An overflowing gamma shape fails the simulation in the lifetime and
+annual ODP views. The same data can still run without process noise.
+Python exposes `multi_year`
 on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
 Both require one segment. Rank correlation reorders the one-year
 draws across segments, so R rejects that option for multi-year paths.

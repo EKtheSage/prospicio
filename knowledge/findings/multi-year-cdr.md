@@ -7,6 +7,9 @@ status: stable
 generated: { by: codex/local-session, at: 2026-12-12T09:40:00Z }
 verified: { by: process:ci, at: 2026-12-12T09:40:00Z }
 sources:
+  - id: gamma
+    resource: ../validation/tests/reserving_bootstrap_gamma_shape.rs
+    title: ODP lifetime and annual paths when a gamma shape overflows
   - id: r-path
     resource: ../R/prospicio/tests/test-reserving-bootstrap-options.R
     title: Single-segment draw order and named bootstrap options in R
@@ -31,4 +34,10 @@ a one-by-one correlation matrix. A single-segment path would otherwise
 ignore that permutation. The multi-year calls reject rank correlation
 and preserve first-year order under independent and synchronized draws.[^r-path]
 
+In a three-origin ODP triangle with payments near `1e-20` and a
+latest observation of `1e300`, the projected increment and dispersion
+can be finite while their ratio overflows. A gamma draw then fails
+at every horizon. Disabling process noise permits all three fits.[^gamma]
+
+[^gamma]: ODP gamma shape test.
 [^r-path]: R bootstrap option tests.

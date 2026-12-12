@@ -651,7 +651,7 @@ impl NextYear for OdpBootstrapSegment {
                 let o = y.origin;
                 let (mut expected, mut value) = (expected_values[o], values[o]);
                 for (d, &f) in factors.iter().enumerate().take(y.last).skip(y.latest) {
-                    value += sim.with_process(expected * (f - 1.0), rng);
+                    value += sim.with_process(expected * (f - 1.0), rng)?;
                     expected *= f;
                     if d + 1 >= y.first {
                         next.cells.push((o, d + 1, value));
@@ -667,7 +667,7 @@ impl NextYear for OdpBootstrapSegment {
                 for (o, expected, value) in at_last_age {
                     let ultimate = expected * factor;
                     next.closed
-                        .push((o, value + sim.with_process(ultimate - expected, rng)));
+                        .push((o, value + sim.with_process(ultimate - expected, rng)?));
                 }
             }
             path.push(next);
