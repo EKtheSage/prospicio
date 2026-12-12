@@ -480,6 +480,7 @@ reference:
   - title: Reserving
     contents:
       - triangle
+      - reserving_versions
       - read_triangle
       - schedule_p_triangle
       - validate_triangle
