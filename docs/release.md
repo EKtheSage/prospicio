@@ -342,15 +342,21 @@ implementation and validation are on main (#1282, #1284, #1286, #1288,
   incurred across 100 runs of 10,000 simulations. Table 9 reports 1,911
   and 1,994. The bootstrap mean reserves were within 0.5% of the Table 8
   totals. R ChainLadder reproduced all 22 rounded deterministic MCL
-  values in Table 8 with both terminal sigmas fixed at 0.1. A separate
+  values in Table 8 with both terminal sigmas fixed at 0.1. The same
+  optional pair in prospicio matches the R point estimates. A separate
   paired simulation held the final-period ratio dispersions (`rho`) at
   their original fitted values. Total paid prediction error fell by 0.83
   (paired Monte Carlo SE 0.05), and total incurred rose by 1.57 (SE 0.09).
   A further check combined both terminal assumptions and integrated
   the process error with conditional variance bounds. The estimated
   lower endpoints for the two total standard deviations were 2,192.75
-  and 2,282.12. CI checks the public bootstrap against those calculations
-  at its defaults for every projected cell and both totals. The paper's
+  and 2,282.12. For every projected cell and both totals, CI checks
+  the public bootstrap against the conditional bounds at the defaults
+  and with both final sigmas set to 0.1. Both checks re-estimate the
+  ratio dispersions in each draw. For the ordinary chain ladder
+  control on incurred data, the first process shock alone implies
+  a population SD of at least 2,089 for origin 2010 under our
+  resampling conventions. Table 9 reports 1,963. The paper's
   settings remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
   and #1287, #1293 and #1297.
 - **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source

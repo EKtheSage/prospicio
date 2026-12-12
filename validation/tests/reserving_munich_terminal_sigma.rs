@@ -11,7 +11,8 @@
 //! - `est.sigma = 0.1` sets the last link's sigma to 0.1 and nothing else
 //!   (lambda, the rhos and the other sigmas are the Mack arm's), and its
 //!   totals are Liu and Verrall's (2010) Table 3 MCL column, 6846 and 7163.
-//!   prospicio has no fixed sigma; its default, log-linear without R's
+//!   `reserving_munich_fixed_sigmas.rs` checks this option in prospicio.
+//!   The default, log-linear without R's
 //!   fallback, gives 6919 and 7183.
 //!
 //! The reference's `lloyds` rows, the same three arms on Liu and Verrall's

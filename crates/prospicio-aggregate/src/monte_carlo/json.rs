@@ -33,10 +33,17 @@
 //! written only with ids, and its reader requires the key, which versions
 //! 1 and 2 may not hold.
 //!
+//! Combined sets also write an optional `sources` array of provenance
+//! documents (#1395). Event sources come first, then aggregate inputs,
+//! each in merge order. The optional `aggregate_sources` count identifies
+//! the trailing records to drop when replacing the aggregate part.
+//! Earlier readers ignore these keys. Single-input files are unchanged.
+//!
 //! [`to_json`]: EventSet::to_json
 //! [`from_json`]: EventSet::from_json
 
 use prospicio_core::{Error, Result};
+use prospicio_prob::Provenance;
 use serde_json::{Value, json};
 
 use super::{AggregatePart, EventSet, Labels, NO_ID, OCCURRENCE_ID_BOUND, Occurrences};
@@ -63,13 +70,25 @@ fn check_version(doc: &Value) -> std::result::Result<u64, String> {
 impl EventSet {
     /// The same record in a JSON document and in the Arrow schema (#1389).
     pub(super) fn provenance_json(&self) -> Value {
-        json!({
+        let mut doc = json!({
             "seed": self.seed.to_string(),
             "samplers": self.samplers,
             "stream_scheme": self.stream_scheme,
             "versions": self.versions,
             "input_hash": self.input_hash,
-        })
+        });
+        if !self.sources.is_empty() {
+            let records = self
+                .sources
+                .iter()
+                .map(|p| serde_json::from_str(&p.to_json()).expect("a provenance document is JSON"))
+                .collect();
+            doc["sources"] = Value::Array(records);
+            if self.aggregate_sources != 0 {
+                doc["aggregate_sources"] = json!(self.aggregate_sources);
+            }
+        }
+        doc
     }
 
     /// These years as a JSON document; [`from_json`](Self::from_json)
@@ -299,6 +318,42 @@ pub(super) fn from_saved_losses(
                 .ok_or("\"input_hash\" is not a string")
         })
         .transpose()?;
+    let sources = match doc.get("sources") {
+        None => Vec::new(),
+        Some(Value::Array(items)) if items.len() >= 2 => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let p = Provenance::from_json(&item.to_string())
+                    .map_err(|e| format!("source {i}: {e}"))?;
+                if !p.source_records().is_empty() {
+                    return Err(format!("source {i} must be a single record"));
+                }
+                Ok(p)
+            })
+            .collect::<Parse<Vec<_>>>()?,
+        _ => return Err("sources must be an array of at least two input records".into()),
+    };
+    let aggregate_sources = match doc.get("aggregate_sources") {
+        None => 0,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n > 0 && n < sources.len())
+            .ok_or("invalid aggregate source count")?,
+    };
+    if sources[..sources.len() - aggregate_sources]
+        .iter()
+        .any(|p| p.seed.is_none())
+    {
+        return Err("each event source needs a random number seed".into());
+    }
+    let seed = seed(field_of(doc, "seed")?)?;
+    if let Some(first) = sources.first()
+        && first.seed != Some(seed)
+    {
+        return Err("the first source and event set disagree on the random number seed".into());
+    }
     Ok(EventSet {
         offsets,
         losses,
@@ -306,7 +361,9 @@ pub(super) fn from_saved_losses(
         times: None,
         labels: None,
         aggregate: None,
-        seed: seed(field_of(doc, "seed")?)?,
+        seed,
+        sources,
+        aggregate_sources,
         samplers,
         stream_scheme,
         versions,

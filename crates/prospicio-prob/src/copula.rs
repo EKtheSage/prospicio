@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use crate::distribution::Distribution;
 use crate::gamma::standard_gamma;
 use crate::predictive::{ComponentKey, PredictiveDistribution};
-use crate::provenance::Provenance;
+use crate::provenance::{Provenance, SIM_INDEX_SCHEME};
 
 /// A `d`-dimensional copula.
 pub trait Copula: Sync {
@@ -1060,9 +1060,13 @@ pub fn iman_conover_with(
             draws[rows[i] * m + j] = v;
         }
     }
+    // Column zero keeps its scores in order. A one-column result only
+    // draws from this key if the caller also shuffles the output rows.
+    let rank_stream = (m > 1 || options.shuffle_rows)
+        .then(|| Provenance::new("iman_conover").seed(seed, SIM_INDEX_SCHEME));
     let mut provenance = pd
         .provenance()
-        .clone()
+        .with_rank_stream(rank_stream)
         .param("iman_conover_correlation", format!("{correlation:?}"))
         .param("iman_conover_seed", seed);
     if options != &ImanConover::default() {

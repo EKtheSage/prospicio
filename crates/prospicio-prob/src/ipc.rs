@@ -31,6 +31,8 @@
 //! `[["gamma", "marsaglia-tsang/2026-10"]]`, or `null`; see
 //! [`Provenance::samplers`]; readers reject any other order). The seed is
 //! a decimal string because JSON numbers lose precision above 2^53.
+//! The optional `sources` array contains one flat provenance object per
+//! input, preserving order, repeated inputs and full precision (#1395).
 //!
 //! A change to any of this is a new `format_version`, except a new
 //! optional provenance key: readers look keys up by name and ignore the

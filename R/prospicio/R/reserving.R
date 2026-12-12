@@ -1870,6 +1870,11 @@ mack <- function(triangle, column = NULL, average = "volume", sigma_interpolatio
 #'   or `"mack"` (R's `est.sigmaP` and `est.sigmaI`).
 #' @param tail_paid,tail_incurred Each column's tail, as [mack()]'s `tail`
 #'   (R's `tailP` and `tailI`); none by default.
+#' @param terminal_sigmas Optional pair of finite non-negative sigmas for
+#'   the last link, paid then incurred. Supply them only with one observed
+#'   ratio at that link and no tail. For example, `c(0.1, 0.1)` reproduces
+#'   the rounded Lloyd's Munich point estimates of Liu and Verrall (2010),
+#'   Table 8. By default each column uses its chosen interpolation.
 #' @param ptr Internal: the Rust fit.
 #' @returns A `munich_fit` object.
 #' @export
@@ -1948,16 +1953,24 @@ munich_fit <- S7::new_class(
 munich_chain_ladder <- function(triangle, paid = "paid", incurred = "incurred",
                                 sigma_interpolation_paid = "log-linear",
                                 sigma_interpolation_incurred = "log-linear",
-                                tail_paid = 1, tail_incurred = 1) {
+                                tail_paid = 1, tail_incurred = 1, terminal_sigmas = NULL) {
   check_triangle(triangle)
   sigma <- c("log-linear", "mack")
   ptr <- rust_result(triangle@ptr$munich_chain_ladder(
     as.character(paid), as.character(incurred),
     match.arg(option_alias(sigma_interpolation_paid, log_linear_aliases), sigma),
     match.arg(option_alias(sigma_interpolation_incurred, log_linear_aliases), sigma),
-    tail_ptr(tail_paid), tail_ptr(tail_incurred)
+    tail_ptr(tail_paid), tail_ptr(tail_incurred), munich_sigmas_arg(terminal_sigmas)
   ))
   munich_fit(ptr = ptr)
+}
+
+munich_sigmas_arg <- function(x) {
+  if (is.null(x)) return(numeric())
+  if (!is.numeric(x) || length(x) != 2L || !is.null(dim(x))) {
+    stop("terminal_sigmas must be a numeric pair, paid then incurred")
+  }
+  as.numeric(x)
 }
 
 S7::method(as.data.frame, munich_fit) <- function(x, ...) fit_table_frame(x@ptr$long_table())
@@ -2021,6 +2034,8 @@ S7::method(print, munich_fit) <- function(x, ...) {
 #' @param sigma_interpolation_paid,sigma_interpolation_incurred As
 #'   [munich_chain_ladder()]: `"log-linear"` (the default) or `"mack"`, used
 #'   for the fit and for each resampled sigma.
+#' @param terminal_sigmas Fixed final paid and incurred sigmas as in
+#'   [munich_chain_ladder()]. They apply to the fit and every resample.
 #' @param cell_levels The percentile levels at which each projected cell is
 #'   summarised for [completed()]; `c(0.05, 0.5, 0.95)` by default, none
 #'   with `numeric(0)`.
@@ -2095,7 +2110,8 @@ munich_bootstrap <- function(triangle, paid = "paid", incurred = "incurred", n_s
                              process = c("normal", "gamma", "lognormal", "residuals", "none"),
                              sigma_interpolation_paid = "log-linear",
                              sigma_interpolation_incurred = "log-linear",
-                             cell_levels = c(0.05, 0.5, 0.95)) {
+                             cell_levels = c(0.05, 0.5, 0.95),
+                             terminal_sigmas = NULL) {
   check_triangle(triangle)
   process <- match.arg(process)
   sigma <- c("log-linear", "mack")
@@ -2104,7 +2120,7 @@ munich_bootstrap <- function(triangle, paid = "paid", incurred = "incurred", n_s
     single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
     match.arg(option_alias(sigma_interpolation_paid, log_linear_aliases), sigma),
     match.arg(option_alias(sigma_interpolation_incurred, log_linear_aliases), sigma),
-    cell_levels_arg(cell_levels)
+    cell_levels_arg(cell_levels), munich_sigmas_arg(terminal_sigmas)
   ))
   munich_bootstrap_fit(ptr = ptr)
 }

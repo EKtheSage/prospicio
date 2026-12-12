@@ -7,7 +7,8 @@
 //!   columns (`reference/reserving_munich_terminal_sigma_r.csv`, the `lloyds`
 //!   rows of `scripts/reserving_munich_terminal_sigma_r.R`) rounds to the
 //!   paper's column at every origin and in both totals, paid and incurred.
-//!   prospicio has no fixed sigma; its stock default (log-linear) and Mack's
+//!   See `reserving_munich_fixed_sigmas.rs` for the public numeric option.
+//!   The stock default (log-linear) and Mack's
 //!   rule are R's arms of the same names to round-off, and the default
 //!   misses the printed column by up to 4.6 on a paid origin (2008's
 //!   1322.6 against 1318) and 1 on the paid total (16193 against 16192).
