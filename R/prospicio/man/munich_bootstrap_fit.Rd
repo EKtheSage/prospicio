@@ -16,7 +16,8 @@ munich_bootstrap(
   process = c("normal", "gamma", "lognormal", "residuals", "none"),
   sigma_interpolation_paid = "log-linear",
   sigma_interpolation_incurred = "log-linear",
-  cell_levels = c(0.05, 0.5, 0.95)
+  cell_levels = c(0.05, 0.5, 0.95),
+  terminal_sigmas = NULL
 )
 }
 \arguments{
@@ -44,6 +45,9 @@ for the fit and for each resampled sigma.}
 \item{cell_levels}{The percentile levels at which each projected cell is
 summarised for \code{\link[=completed]{completed()}}; \code{c(0.05, 0.5, 0.95)} by default, none
 with \code{numeric(0)}.}
+
+\item{terminal_sigmas}{Fixed final paid and incurred sigmas as in
+\code{\link[=munich_chain_ladder]{munich_chain_ladder()}}. They apply to the fit and every resample.}
 }
 \value{
 A \code{munich_bootstrap_fit} object with \code{munich} (the
