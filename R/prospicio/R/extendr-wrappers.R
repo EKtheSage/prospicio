@@ -435,7 +435,7 @@ mes_rust <- function(pd, p) rust_native_result(.Call(wrap__mes_rust, pd, p))
 
 monotone_violations_rust <- function(means, direction, tol) rust_native_result(.Call(wrap__monotone_violations_rust, means, direction, tol))
 
-munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels))
+munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels, terminal_sigmas) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels, terminal_sigmas))
 
 murphy_rust <- function(y, pred, family_name, weights, theta, power) rust_native_result(.Call(wrap__murphy_rust, y, pred, family_name, weights, theta, power))
 
@@ -5475,7 +5475,7 @@ Triangle$meyers_one_year_segments <- function(column, premium, model, priors, ru
 
 Triangle$meyers_segments <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__meyers_segments, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels))
 
-Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred))
+Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred, terminal_sigmas) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred, terminal_sigmas))
 
 Triangle$odp_bootstrap <- function(column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__odp_bootstrap, self, column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels))
 
