@@ -429,6 +429,12 @@ impl Triangle {
             .into())
     }
 
+    /// Observations through the given valuation month.
+    fn as_at(&self, year: i32, month: i32) -> Result<Self> {
+        let cutoff = months(&[year], &[month], "valuation")?[0];
+        Ok(self.inner.as_at(cutoff).map_err(to_r)?.into())
+    }
+
     /// The ages up to `age` months (a whole number, 0 or more).
     fn max_age(&self, age: i32) -> Result<Self> {
         let age = u32::try_from(age).map_err(|_| Error::Other("`age` must be 0 or more".into()))?;

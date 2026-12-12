@@ -84,6 +84,7 @@ pub struct Triangle {
 | `select(key = values)` / `select_columns(names)` | segments by key value (conditions ANDed), measures by name |
 | `group_by(keys)` | sum segments over the other keys; `group_by([])` is the total |
 | `max_age(age)` | the development ages up to `age` months (#667) |
+| `as_at(valuation)` | all cells observed through a calendar month (#1391) |
 | `from_long` / `to_long` | long ↔ wide: rows of (key columns by name, origin, development or valuation, value columns) |
 | `view(keys, column)` / `summary()` | one segment × measure as a grid; one row per segment × measure |
 
@@ -193,6 +194,18 @@ the month) in both bindings, as `valuation` is.
   falling last age in the Bayesian chain ladder models
   (`reserving-bayes.md` decision 26). Bindings: Python `tri.max_age(age)`,
   R `max_age(tri, age)` (no base or dplyr generic has the name).
+
+### Valuation cuts (#1391)
+
+`as_at` compares the last month of each development period with the
+inclusive cutoff. It retains every measure and segment, including a segment
+whose first observation comes later. It drops each origin and age without
+any observed cell across the whole triangle. A retained age keeps its
+original month number even when another age between two observations drops
+out. A cut returns the latest retained observation month as its valuation
+and fails if there is none. It preserves the input basis, including
+observed zero increments. Python takes a date and R also accepts a year
+for December.
 
 ## Relationship to reserving methods
 
