@@ -3965,6 +3965,24 @@ MixtureDist$weights <- function() .Call(wrap__MixtureDist__weights, self)
 #' @export
 `[[.MixtureDist` <- `$.MixtureDist`
 
+MultiYearFit <- new.env(parent = emptyenv())
+
+MultiYearFit$cdr <- function() .Call(wrap__MultiYearFit__cdr, self)
+
+MultiYearFit$cumulative_cdr <- function() .Call(wrap__MultiYearFit__cumulative_cdr, self)
+
+MultiYearFit$opening_reserve <- function() .Call(wrap__MultiYearFit__opening_reserve, self)
+
+MultiYearFit$opening_ultimate <- function() .Call(wrap__MultiYearFit__opening_ultimate, self)
+
+MultiYearFit$origins <- function() .Call(wrap__MultiYearFit__origins, self)
+
+#' @export
+`$.MultiYearFit` <- function (self, name) { func <- MultiYearFit[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.MultiYearFit` <- `$.MultiYearFit`
+
 MunichBootstrapFit <- new.env(parent = emptyenv())
 
 MunichBootstrapFit$completed <- function(triangle, column, levels, response) rust_native_result(.Call(wrap__MunichBootstrapFit__completed, self, triangle, column, levels, response))
@@ -5351,6 +5369,8 @@ TowerModel$severity <- function() .Call(wrap__TowerModel__severity, self)
 
 Triangle <- new.env(parent = emptyenv())
 
+Triangle$as_at <- function(year, month) rust_native_result(.Call(wrap__Triangle__as_at, self, year, month))
+
 Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))
@@ -5439,7 +5459,7 @@ Triangle$mack <- function(column, average, sigma_interpolation, excl, tail, tail
 
 Triangle$mack_bootstrap <- function(column, n_sims, seed, process, average, sigma_interpolation, excl, centre_residuals, tail, tail_sigma, tail_std_err, dependence, spearman, ldf, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__mack_bootstrap, self, column, n_sims, seed, process, average, sigma_interpolation, excl, centre_residuals, tail, tail_sigma, tail_std_err, dependence, spearman, ldf, cells, cell_levels))
 
-Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf) rust_native_result(.Call(wrap__Triangle__mack_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf))
+Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf, years) rust_native_result(.Call(wrap__Triangle__mack_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf, years))
 
 Triangle$max_age <- function(age) rust_native_result(.Call(wrap__Triangle__max_age, self, age))
 
@@ -5455,7 +5475,7 @@ Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incur
 
 Triangle$odp_bootstrap <- function(column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__odp_bootstrap, self, column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels))
 
-Triangle$odp_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf) rust_native_result(.Call(wrap__Triangle__odp_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf))
+Triangle$odp_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf, years) rust_native_result(.Call(wrap__Triangle__odp_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf, years))
 
 Triangle$origin_grain <- function() .Call(wrap__Triangle__origin_grain, self)
 
@@ -5488,6 +5508,8 @@ Triangle$valuation <- function() .Call(wrap__Triangle__valuation, self)
 Triangle$values <- function() .Call(wrap__Triangle__values, self)
 
 Triangle$view <- function(keys, values, column) rust_native_result(.Call(wrap__Triangle__view, self, keys, values, column))
+
+Triangle$with_linear_column <- function(name, columns, weights) rust_native_result(.Call(wrap__Triangle__with_linear_column, self, name, columns, weights))
 
 #' @export
 `$.Triangle` <- function (self, name) { func <- Triangle[[name]]; environment(func) <- environment(); func }
