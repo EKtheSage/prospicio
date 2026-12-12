@@ -166,6 +166,30 @@ Risk measures are **not** implemented here. `var` / `tvar` delegate to the
 shared risk-measure functions in `prospicio-prob` (the plan's rule: reserving
 never implements its own quantiles).
 
+## Progress and cancellation (#1385)
+
+Pass a `RunObserver` to the Rust `_observed` entry points. Only the calling
+thread invokes it. A run reports zero, then the number finished after each
+block, including a short last block. A cancellation request at any of these
+boundaries returns `Error::Cancelled` and discards the result. The ordinary
+Rust calls have no callback. An absolute row index chooses the random
+stream even when a new block starts.
+
+| Entry point | Maximum work between reports |
+| --- | --- |
+| Predictive distribution, ODP, Mack, one-year and Munich bootstrap | 256 simulations |
+| Event simulation and tower | 4096 years |
+| Cash flows and deal book returns | 256 scenarios |
+| Diagonal backtest | One candidate fit and its scoring for one split |
+
+Input preparation and assembly of the final result can also take time.
+A signal arriving during a block waits for the next boundary.
+In Python the bindings check for pending signals at these points on the
+calling thread. Run on the main Python thread to receive Ctrl+C as
+`KeyboardInterrupt`. In R, set `options(prospicio.progress = function(done,
+total) { ... })`. Return `FALSE` to stop, or `TRUE` or `NULL` to continue.
+Remove the handler with `options(prospicio.progress = NULL)`.
+
 ## Component keys
 
 A `ComponentKey` is an ordered set of `(dimension, value)` pairs with a

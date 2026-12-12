@@ -14,6 +14,7 @@
 //! ([`Backtest::diagnostics`]); a fit with warnings is still scored. The pointwise held-out log densities feed
 //! [`prospicio_models::stack::stacking_weights`].
 
+use prospicio_core::RunObserver;
 use prospicio_core::{Error as CoreError, StreamRng};
 use prospicio_glm::{Glm, GlmFit, ParameterDraws};
 use prospicio_math::linalg::{cholesky, lower_mul};
@@ -467,6 +468,19 @@ pub fn diagonal_backtest(
     seed: u64,
     interval: f64,
 ) -> Result<Backtest> {
+    diagonal_backtest_observed(cells, models, n_diagonals, n_sims, seed, interval, None)
+}
+
+/// [`diagonal_backtest`] with progress before and after each model and split.
+pub fn diagonal_backtest_observed(
+    cells: &TriangleFrame,
+    models: &[&dyn TriangleModel],
+    n_diagonals: usize,
+    n_sims: usize,
+    seed: u64,
+    interval: f64,
+    observer: Option<&dyn RunObserver>,
+) -> Result<Backtest> {
     if models.is_empty() {
         return Err(data("the backtest needs at least one model".into()));
     }
@@ -479,6 +493,16 @@ pub fn diagonal_backtest(
     } = scored_splits(cells, models, n_diagonals)?;
     let n_splits = splits.len();
 
+    let report = |done| -> Result<()> {
+        if let Some(observer) = observer {
+            observer.progress(done, models.len() * n_splits);
+            if observer.cancelled() {
+                return Err(CoreError::Cancelled.into());
+            }
+        }
+        Ok(())
+    };
+    report(0)?;
     let n_metrics = METRICS.len();
     let mut scores = vec![f64::NAN; models.len() * n_metrics * n_splits];
     let mut log_densities: Vec<Option<Vec<f64>>> = vec![Some(Vec::new()); models.len()];
@@ -509,6 +533,7 @@ pub fn diagonal_backtest(
                 }
                 _ => None,
             };
+            report(k * models.len() + m + 1)?;
         }
     }
     Ok(Backtest {

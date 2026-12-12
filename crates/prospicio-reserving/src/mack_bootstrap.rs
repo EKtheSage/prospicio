@@ -97,6 +97,7 @@
 //! constant tail is still one step to ultimate, its factors' product
 //! (decision 11).
 
+use prospicio_core::RunObserver;
 use prospicio_core::StreamRng;
 use prospicio_math::special::norm_quantile;
 use prospicio_prob::{
@@ -883,7 +884,7 @@ impl MackBootstrap {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<MackBootstrapFit> {
-        self.fit_lifetime(triangle, column, false)
+        self.fit_observed(triangle, column, false, None)
     }
 
     /// [`fit`](Self::fit), keeping each simulation's future incremental
@@ -899,15 +900,18 @@ impl MackBootstrap {
     /// the distribution). Fails with [`Error::Bootstrap`] when
     /// there is no future cell (a fully developed triangle with no tail).
     pub fn fit_with_cells(&self, triangle: &Triangle, column: &str) -> Result<MackBootstrapFit> {
-        self.fit_lifetime(triangle, column, true)
+        self.fit_observed(triangle, column, true, None)
     }
 
     /// [`fit`](Self::fit), keeping the cells when `with_cells`.
-    fn fit_lifetime(
+    /// Observed version of [`Self::fit`]. Set `with_cells` to keep cell draws.
+    /// Progress counts simulations, in blocks of at most 256.
+    pub fn fit_observed(
         &self,
         triangle: &Triangle,
         column: &str,
         with_cells: bool,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<MackBootstrapFit> {
         self.check()?;
         check_levels(&self.cell_levels)?;
@@ -949,6 +953,7 @@ impl MackBootstrap {
             self.n_sims,
             self.seed,
             self.lifetime_provenance(column, hasher),
+            observer,
             |rng, row| {
                 let (reserves, rest) = row.split_at_mut(offset);
                 let (shares, values) = rest.split_at_mut(width);
@@ -995,7 +1000,7 @@ impl MackBootstrap {
     /// as [`dependence`](Self::dependence) says; see
     /// [`MackBootstrapFits`]. A failure names its segment.
     pub fn fit_segments(&self, triangle: &Triangle, column: &str) -> Result<MackBootstrapFits> {
-        self.fit_segments_lifetime(triangle, column, false)
+        self.fit_segments_observed(triangle, column, false, None)
     }
 
     /// [`fit_segments`](Self::fit_segments), keeping each simulation's
@@ -1011,16 +1016,19 @@ impl MackBootstrap {
         triangle: &Triangle,
         column: &str,
     ) -> Result<MackBootstrapFits> {
-        self.fit_segments_lifetime(triangle, column, true)
+        self.fit_segments_observed(triangle, column, true, None)
     }
 
     /// [`fit_segments`](Self::fit_segments), keeping the cells when
     /// `with_cells`.
-    fn fit_segments_lifetime(
+    /// Observed version of [`Self::fit_segments`]. Set `with_cells` to keep cell draws.
+    /// Progress counts simulations, in blocks of at most 256.
+    pub fn fit_segments_observed(
         &self,
         triangle: &Triangle,
         column: &str,
         with_cells: bool,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<MackBootstrapFits> {
         self.check()?;
         check_levels(&self.cell_levels)?;
@@ -1090,6 +1098,7 @@ impl MackBootstrap {
             self.lifetime_provenance(column, hasher)
                 .param("segments", prepared.len())
                 .param("dependence", format!("{:?}", self.dependence)),
+            observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
                 let (reserves, rest) = row.split_at_mut(n_reserves);
@@ -1207,12 +1216,24 @@ impl MackBootstrap {
         column: &str,
         method: &OneYearMethod,
     ) -> Result<OneYearFit<MackBootstrapSegment>> {
+        self.one_year_observed(triangle, column, method, None)
+    }
+
+    /// [`Self::one_year`] with progress in blocks of up to 256 simulations.
+    pub fn one_year_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFit<MackBootstrapSegment>> {
         let (boot, level_free) = self.for_method(method)?;
         boot.sims().one_year(
             triangle,
             column,
             method,
             |s| boot.one_year_model(s, level_free),
+            observer,
             |hasher| boot.provenance(column, method, hasher),
         )
     }
@@ -1228,6 +1249,17 @@ impl MackBootstrap {
         column: &str,
         method: &OneYearMethod,
     ) -> Result<OneYearFits<MackBootstrapSegment>> {
+        self.one_year_segments_observed(triangle, column, method, None)
+    }
+
+    /// [`Self::one_year_segments`] with progress in blocks of up to 256 simulations.
+    pub fn one_year_segments_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFits<MackBootstrapSegment>> {
         let (boot, level_free) = self.for_method(method)?;
         boot.sims().one_year_segments(
             triangle,
@@ -1235,6 +1267,7 @@ impl MackBootstrap {
             method,
             &boot.dependence,
             |s| boot.one_year_model(s, level_free),
+            observer,
             |hasher| boot.provenance(column, method, hasher),
         )
     }

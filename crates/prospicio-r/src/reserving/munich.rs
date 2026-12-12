@@ -354,7 +354,10 @@ fn munich_bootstrap_rust(
         process,
         cell_levels,
     };
-    let inner = boot.fit(&triangle.inner, paid, incurred).map_err(to_r)?;
+    let inner = crate::progress::with_progress(|obs| {
+        boot.fit_observed(&triangle.inner, paid, incurred, obs)
+            .map_err(to_r)
+    })?;
     Ok(MunichBootstrapFit { inner })
 }
 

@@ -52,7 +52,7 @@ use prospicio_reserving::bayes::{
 };
 use prospicio_reserving::{
     Backtest, BayesOdp, BayesOdpFit, Diagnostics, GlmCandidate, Meyers, MeyersFit, MeyersModel,
-    NamedModel, TriangleFrame, TriangleModel, diagonal_backtest as run_backtest,
+    NamedModel, TriangleFrame, TriangleModel, diagonal_backtest_observed as run_backtest,
 };
 
 use prospicio_glm::Glm;
