@@ -1,0 +1,1 @@
+* **Update**: [Liu and Verrall's Lloyd's example](/references/liu-verrall-2010-munich-bootstrap.md) now covers conditional variance bounds, the first incurred innovation, and both terminal assumptions together (#1275).

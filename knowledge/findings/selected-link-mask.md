@@ -8,10 +8,10 @@ generated: { by: codex/local-session, at: 2026-12-12T10:54:00Z }
 verified: { by: process:ci, at: 2026-12-12T10:54:00Z }
 sources:
   - id: py
-    resource: ../../python/tests/test_reserving_selected_links.py
+    resource: ../python/tests/test_reserving_selected_links.py
     title: Monthly selections on an annual triangle
   - id: r
-    resource: ../../R/prospicio/tests/test-reserving-selected-links.R
+    resource: ../R/prospicio/tests/test-reserving-selected-links.R
     title: The same selection and an excluded origin on RAA
 ---
 
