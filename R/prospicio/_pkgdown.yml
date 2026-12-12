@@ -564,6 +564,7 @@ reference:
       - compartmental_priors
       - compartmental_prior_predictive
       - one_year_fit
+      - multi_year_fit
       - bayes_one_year_fit
       - bayes_bf_one_year
       - bayes_bf_normalised_one_year

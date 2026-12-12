@@ -28792,6 +28792,19 @@ class MackBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
+        """
     @property
     def n_periods(self, /) -> int |None:
         """
@@ -31409,6 +31422,39 @@ class Mixture:
         """
 
 @final
+class MultiYearFit:
+    """
+    Successive year ends on a single segment. Both distributions use
+    one-based year, then origin. A release has a positive sign. Each
+    simulation reuses the same bootstrap factors throughout its path.
+    """
+    @property
+    def cdr(self, /) -> PredictiveDistribution:
+        """
+        Previous ultimate less the newly estimated ultimate in each year.
+        """
+    @property
+    def cumulative_cdr(self, /) -> PredictiveDistribution:
+        """
+        Opening ultimate less the estimate at the end of each year.
+        """
+    @property
+    def opening_reserve(self, /) -> list[float]:
+        """
+        Opening ultimate less the latest cumulative amount.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        Opening ultimate by origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin labels, oldest first, repeated in this order within each year.
+        """
+
+@final
 class MultivariateLognormal:
     """
     The multivariate lognormal: ``exp(Y)`` for ``Y`` multivariate normal.
@@ -33114,6 +33160,19 @@ class OdpBootstrap:
         """
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
+        """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
         """
     @property
     def n_periods(self, /) -> int |None:

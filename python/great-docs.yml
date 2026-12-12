@@ -496,6 +496,7 @@ reference:
       - reserving.MunichBootstrap
       - reserving.MunichBootstrapFit
       - reserving.OneYearFit
+      - reserving.MultiYearFit
       - reserving.ClarkLdf
       - reserving.ClarkCapeCod
       - reserving.ClarkFit
