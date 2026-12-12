@@ -19,6 +19,13 @@ An \code{event_set} object with read-only properties \code{n_sims}, \code{seed},
 \code{\link[=with_aggregate_part]{with_aggregate_part()}}).
 }
 \description{
-Created by \code{\link[=simulate_events]{simulate_events()}}.
+Created by \code{\link[=simulate_events]{simulate_events()}} or loaded from \code{\link[=read_ipc]{read_ipc()}} or \code{\link[=from_json]{from_json()}}.
+}
+\details{
+The random number seed in \code{x@seed} is numeric below 2^53. From 2^53
+onwards it is a decimal string, so R can distinguish adjacent values
+imported from Rust or Python. R simulation functions accept only the
+numeric range. After \code{\link[=merge_event_sets]{merge_event_sets()}}, \code{x@seed} is the first key.
+Read all input records with \code{provenance(total(x))$sources}.
 }
 \keyword{internal}
