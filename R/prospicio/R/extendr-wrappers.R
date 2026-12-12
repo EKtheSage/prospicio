@@ -5361,6 +5361,8 @@ TowerModel$severity <- function() .Call(wrap__TowerModel__severity, self)
 
 Triangle <- new.env(parent = emptyenv())
 
+Triangle$as_at <- function(year, month) rust_native_result(.Call(wrap__Triangle__as_at, self, year, month))
+
 Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))

@@ -1017,6 +1017,24 @@ impl PyTriangle {
         self.inner.max_age(age).map(wrap).map_err(err)
     }
 
+    /// Keep observations through the month of a date, across every
+    /// segment and column. Drop empty origins and ages and keep incremental
+    /// inputs incremental. A cutoff before all observations raises an error.
+    ///
+    /// Parameters
+    /// ----------
+    /// valuation : datetime.date
+    ///     Inclusive valuation month. The day within the month is ignored.
+    ///
+    /// Returns
+    /// -------
+    /// Triangle
+    ///     Valued at the latest retained observation.
+    fn as_at(&self, valuation: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let cutoff = valuation_month(valuation)?;
+        self.inner.as_at(cutoff).map(wrap).map_err(err)
+    }
+
     /// The triangle as a JSON document: keys, index, measures, origins,
     /// ages, grains, valuation and every stored value, numbers bit for bit
     /// (#978). ``from_json`` reads it back; ``pickle`` uses the same

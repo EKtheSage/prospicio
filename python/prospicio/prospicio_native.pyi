@@ -44808,6 +44808,22 @@ class Triangle:
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     def _repr_html_(self, /) -> str: ...
+    def as_at(self, /, valuation: Any) -> Triangle:
+        """
+        Keep observations through the month of a date, across every
+        segment and column. Drop empty origins and ages and keep incremental
+        inputs incremental. A cutoff before all observations raises an error.
+        
+        Parameters
+        ----------
+        valuation : datetime.date
+            Inclusive valuation month. The day within the month is ignored.
+        
+        Returns
+        -------
+        Triangle
+            Valued at the latest retained observation.
+        """
     @property
     def columns(self, /) -> list[str]:
         """
