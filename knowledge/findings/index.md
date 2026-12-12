@@ -226,3 +226,4 @@
 * [A severity with a negative origin where no test looks, judged by reading the code](negative-severity-unchecked-paths.md) - the functions judged right by reading them, those guarded through the grid builders, the reason for each refusal, and what is not covered: prospicio-reserving takes a severity with no check, and layer_share of a lognormal shifted by -100 returns 1.07 (#1340)
 * [A valuation cutoff on annual origins and quarterly development](triangle-valuation-cut.md) - 15 months for 2020 and 3 months for 2021 both fall in March 2021 (#1391)
 * [Recovering case reserves from incurred and paid](triangle-linear-masks.md) - only cells on the common observation mask can round-trip (#1397)
+* [The RAA workbook as an in-memory triangle](triangle-memory-inputs.md) - typed rows, dates, blank cells and workbook locations (#1398)

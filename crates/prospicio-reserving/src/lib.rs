@@ -156,7 +156,7 @@ pub use industry_prior::{IndustryPrior, IndustryPriorSettings, PatternPrior, Pri
 pub use inflation::{CalendarIndex, FutureCell, FutureCells, Indexation, Reinflated};
 pub use inflation_draws::IndexPaths;
 #[cfg(feature = "io")]
-pub use io::FileLayout;
+pub use io::{Cell, FileLayout};
 pub use latest_diagonal::{
     DiagonalAge, LatestDiagonal, LatestDiagonals, LongDiagonal, PastPatternEnd, SegmentMap,
 };
