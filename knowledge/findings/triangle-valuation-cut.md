@@ -5,6 +5,7 @@ description: Quarterly ages from different annual origins can fall in the same v
 tags: [reserving, triangle, valuation]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T07:47:00Z }
+verified: { by: process:ci, at: 2026-12-12T09:18:00Z }
 sources:
   - id: dates
     resource: ../validation/tests/reserving_as_at.rs
