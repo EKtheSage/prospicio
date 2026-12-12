@@ -133,6 +133,12 @@ cashflow_dates <- function(x, name, commutation = FALSE) {
 #' [irr()] read them. `cashflow_trace()` gives every account line of one
 #' simulation.
 #'
+#' `cashflow_run_deal()` uses each simulation's premium from a deal in
+#' place of the terms' premium, including for collateral. Its loss ratio
+#' and total deduction rate come from [deal_cashflow_rates()]. Set
+#' `deduct_commission = TRUE` to apply deductions to collections. This
+#' credits commissions received by [deal_run_from_outwards()].
+#'
 #' Dates (`funding_dates`, `collateral_release`, `equity_release`) are
 #' `"monthly"`, `"quarterly"`, a number of months (an interval from month
 #' 0), several months, `list(months = ...)` or `list(every = n, first = m)`;
@@ -179,7 +185,8 @@ cashflow_dates <- function(x, name, commutation = FALSE) {
 #'   [tiered_fee()].
 #' @param fee_basis What the fee's tiers read: `"profit"`,
 #'   `"profit-over-premium"` or `"profit-over-capital"`.
-#' @returns `cashflow_terms()` a `cashflow_terms`; `cashflow_run()` a list
+#' @returns `cashflow_terms()` gives a `cashflow_terms`.
+#'   `cashflow_run()` and `cashflow_run_deal()` give a list
 #'   of `flows` (a matrix), `months` and, a value a simulation, `funded`,
 #'   `opening`, `released`, `distributed`, `fee`, `commutation` and
 #'   `paid_first` (whether the first nonzero investor flow is positive: the
@@ -343,6 +350,17 @@ cashflow_run <- function(terms, u, commission = 0, months_requirement = NULL,
   }
   index <- if (is.null(pattern_index)) double() else as.double(pattern_index) - 1
   r <- rust_result(terms$ptr$run(u, commission, req, paid, n_patterns, index))
+  r$months <- seq_len(r$months) - 1
+  r
+}
+
+#' @rdname cashflow_terms
+#' @param deal A [deal_run()] with positive premiums.
+#' @export
+cashflow_run_deal <- function(terms, deal) {
+  if (!inherits(terms, "cashflow_terms")) stop("terms must be a cashflow_terms()")
+  if (!inherits(deal, "deal_run")) stop("deal must be a deal_run()")
+  r <- rust_result(terms$ptr$run_deal(deal$ptr))
   r$months <- seq_len(r$months) - 1
   r
 }

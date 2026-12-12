@@ -2163,6 +2163,21 @@ real Excel.
       six-row table with a two-class storm and its counts beside the
       add-in's.
 
+71. **An investor after outwards reinsurance** (#1384).
+    `PRO.CAP.TOWER.INVESTOR(tower_result, layers, gross_premium,
+    [patterns], [requirement], [commutation_requirement])` takes the
+    year table and the same layers as decision 69. A number for
+    `gross_premium` gives `Year`, `Premium`, `Loss` and the signed
+    deductions present in `Tower::investor_columns`. Pass the cash flow
+    terms block of decision 42 in place of the number, with `premium`
+    set to gross, and give the patterns and requirement to append the
+    loss ratio, commission rate and monthly flows. `CashflowTerms::run_deal`
+    uses the net premium for each year. Set `deduct_commission` to TRUE
+    to collect commission credits with premium. The Tower & Panel sheet
+    and `tests/tower_investor.rs` use the quota share and reinstated
+    layer of `pnl.md` decision 10. The fake Excel checks the new export
+    and all 168 registrations.
+
 ## Parity plan
 
 The user's direction (2026-10-16): move toward parity with the Python and

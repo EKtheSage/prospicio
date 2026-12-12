@@ -293,7 +293,7 @@ fee_basis, irr_lower, irr_upper, irr_extend";
 
 /// The deal: the terms block, the patterns and the requirements; and the
 /// IRR search's options, from the block's `irr_*` rows.
-fn deal(
+pub(crate) fn deal(
     terms_arg: &Grid,
     patterns_arg: &Grid,
     requirement_arg: &Grid,

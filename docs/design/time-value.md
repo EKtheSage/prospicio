@@ -3,7 +3,7 @@
 Status: **Implemented** · Depends on: `risk_load` prices · Lane: Aggregate ·
 Issues: #195, #480 (return metrics), #479 (the cash-flow engine), #490
 (a book of deals), #603 (a deal valued after binding), #1320 (saved
-inputs)
+inputs), #1384 (investor cash flows after outwards cover)
 
 ## Goal
 
@@ -73,6 +73,8 @@ accounts per simulation:
   (`n × T`, row-major, months `0..T`), funded, opening, released before
   commutation, distributed at it, the fee and the commutation payment,
   with `npv(rate)` and `irr(options)` through `npv_rows` and `irr_rows`.
+  `run_deal` uses each simulation's own premium, loss ratio and deduction
+  rate from a `DealRun` (decision 41).
   `run_with_requirement` takes each simulation's requirement path in
   place of the terms, and `run_with_patterns` each simulation's paid
   pattern (`PatternDraws`, decision 33; `PatternDraws::from_classes`
@@ -697,6 +699,33 @@ frame).
       `cashflow_patterns_from_json()` (a list of `written`, `earned` and
       `paid`), `cashflow_terms_to_json()` and
       `cashflow_terms_from_json()`.
+
+41. **The investor after outwards cover** (#1384). Decision 31 prices
+    a written layer. For the buyer, give `DealRun::from_columns` the
+    result of `Tower::investor_columns`. Its premium already includes the
+    cost of reinstating cover, so the extra `reinstatement_premium` field
+    is zero. In simulation `j`, let `P` be that net premium, `L` the
+    retained loss and `D` the sum of signed deductions. The book's margin
+    is `P - L - D`. A commission received makes `D` negative.
+
+    `DealRun::cashflow_rates` gives `L/P` and `D/P`. `CashflowTerms::run_deal`
+    uses these rates and `P` in place of the terms' premium throughout
+    the monthly accounts, including collateral, funding, opening capital
+    and fees. It applies the existing premium schedule to the net amount.
+    Set `deduct_commission` to collect the commission with premium. With
+    the default off, the collection rule ignores it and an adjustment
+    can settle it separately. Amounts remain available if cover uses up
+    the premium. Rates and flows require a positive premium in every
+    simulation and finite rates. The fixed-premium `run` is unchanged.
+    `run_deal_observed` uses the same progress and cancellation boundaries
+    as `run_observed`, including the final partial block. Python checks
+    interrupts there and R calls the configured progress handler.
+
+    Python uses `DealRun.from_outwards`, `run.cashflow_rates()` and
+    `terms.run_deal(run)`. R uses `deal_run_from_outwards()`,
+    `deal_cashflow_rates()` and `cashflow_run_deal()`. In Excel see
+    `PRO.CAP.TOWER.INVESTOR` (`xll.md` decision 71). A worked example and
+    its tests are in `pnl.md` decision 10.
 
 ## Conventions left as settings (cash-flow engine)
 
