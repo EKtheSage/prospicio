@@ -106,7 +106,11 @@ impl PredictiveDistribution {
             .and_then(|a| a.iter().map(Value::as_f64).collect())
             .ok_or_else(|| bad("draws is not an array of numbers".into()))?;
         let n_sims = doc.get("n_sims").and_then(Value::as_u64);
-        if n_sims.map(|n| n as usize * components.len()) != Some(draws.len()) {
+        if n_sims
+            .and_then(|n| usize::try_from(n).ok())
+            .and_then(|n| n.checked_mul(components.len()))
+            != Some(draws.len())
+        {
             return Err(bad(
                 "n_sims times the components is not the number of draws".into(),
             ));

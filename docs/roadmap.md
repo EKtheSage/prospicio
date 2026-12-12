@@ -86,7 +86,8 @@ what it is aiming for by v1.0.
     Third raw moments on `Severity` and `Counting`; `aggregate`'s named
     fixed, Bernoulli and geometric counts.
   - `PredictiveDistribution`: join, reorder, blend, select (one part of a
-    result, such as a tower's cession, before joining it), Arrow IPC; provenance
+    result, such as a tower's cession, before joining it), Arrow IPC and
+    JSON in Rust, Python and R (#1389). Provenance
     records the stream scheme and, apart from it, the sampler versions
     (`docs/design/rng.md`).
   - Risk measures and distortions, copulas (Gaussian, t, Archimedean,
@@ -137,7 +138,9 @@ what it is aiming for by v1.0.
   - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
     audited afterwards as its `sharpen` does),
     Monte Carlo event sets (with sums insured and times), the collective
-    model.
+    model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
+    and R with occurrence ids, labels, aggregate amounts and provenance
+    (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
   - Inuring towers, applied to events, to aggregates, or exactly on the
@@ -815,7 +818,9 @@ what it is aiming for by v1.0.
 ### `prospicio-python`, `prospicio-r`, `python/`, `R/` (each lane its own module)
 
 - **Now:** every crate's API in both languages; docs generated from the
-  doc comments (great-docs, pkgdown).
+  doc comments (great-docs, pkgdown). Both bindings read and write Arrow
+  IPC files and JSON documents for event sets and predictive distributions
+  (#1389).
 - **Next:**
   1. (Done, #576: the JavaScript package over the WASM scope, its own
      section below.)

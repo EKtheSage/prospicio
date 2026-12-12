@@ -123,6 +123,7 @@ reference:
       - draw_matrix
       - provenance
       - provenance_to_json
+      - write_ipc
       - multivariate_normal
       - predictive_from_gaussian
   - title: Aggregate loss

@@ -361,3 +361,32 @@ fn invalid_counts_cannot_hide_an_event_stream_on_reload() {
         assert!(EventSet::from_json(&doc.to_string()).is_err());
     }
 }
+
+#[cfg(feature = "arrow")]
+#[test]
+fn event_ipc_keeps_the_sources_of_shared_occurrences_and_aggregate_amounts() {
+    let left = years(u64::MAX)
+        .with_occurrence_ids(vec![Some(42), None])
+        .unwrap();
+    let right = years(55).with_occurrence_ids(vec![Some(42), None]).unwrap();
+    let both = left
+        .merge(&right)
+        .unwrap()
+        .with_aggregate_part(&years(71).totals().unwrap())
+        .unwrap();
+    let mut bytes = Vec::new();
+    both.write_ipc(&mut bytes).unwrap();
+    let read = EventSet::read_ipc(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(read, both);
+    assert_eq!(read.to_json(), both.to_json());
+    let totals = read.totals().unwrap();
+    assert_eq!(keys(totals.provenance()), [u64::MAX, 55, 71]);
+    assert_dependent(&totals, &years(71).totals().unwrap());
+    let replaced = read
+        .with_aggregate_part(&years(80).totals().unwrap())
+        .unwrap();
+    assert_eq!(
+        keys(replaced.totals().unwrap().provenance()),
+        [u64::MAX, 55, 80]
+    );
+}

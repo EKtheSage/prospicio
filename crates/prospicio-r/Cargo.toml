@@ -16,14 +16,14 @@ crate-type = ["staticlib"]
 
 [dependencies]
 prospicio-core.workspace = true
-prospicio-aggregate.workspace = true
+prospicio-aggregate = { workspace = true, features = ["arrow"] }
 prospicio-bayes.workspace = true
 prospicio-esg.workspace = true
 prospicio-glm.workspace = true
 prospicio-models.workspace = true
 # Neural networks on Burn, behind the default `nn` feature.
 prospicio-nn = { workspace = true, optional = true }
-prospicio-prob.workspace = true
+prospicio-prob = { workspace = true, features = ["arrow"] }
 prospicio-pricing.workspace = true
 # The bayes feature: BayesOdp (docs/design/reserving-bayes.md, decision 2);
 # io: read_triangle() (docs/design/triangle.md, decision 6).
@@ -32,6 +32,7 @@ prospicio-reserving = { workspace = true, features = ["bayes", "io"] }
 # R/prospicio/R/distributions.R) instead of panics, so R prints no Rust
 # panic message for ordinary input errors.
 extendr-api = { version = "0.9.0", features = ["result_condition"] }
+serde_json.workspace = true
 
 [features]
 default = ["nn"]

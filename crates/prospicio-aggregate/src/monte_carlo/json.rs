@@ -68,6 +68,29 @@ fn check_version(doc: &Value) -> std::result::Result<u64, String> {
 }
 
 impl EventSet {
+    /// The same record in a JSON document and in the Arrow schema (#1389).
+    pub(super) fn provenance_json(&self) -> Value {
+        let mut doc = json!({
+            "seed": self.seed.to_string(),
+            "samplers": self.samplers,
+            "stream_scheme": self.stream_scheme,
+            "versions": self.versions,
+            "input_hash": self.input_hash,
+        });
+        if !self.sources.is_empty() {
+            let records = self
+                .sources
+                .iter()
+                .map(|p| serde_json::from_str(&p.to_json()).expect("a provenance document is JSON"))
+                .collect();
+            doc["sources"] = Value::Array(records);
+            if self.aggregate_sources != 0 {
+                doc["aggregate_sources"] = json!(self.aggregate_sources);
+            }
+        }
+        doc
+    }
+
     /// These years as a JSON document; [`from_json`](Self::from_json)
     /// reads them back to an equal event set, every number bit for bit.
     ///
@@ -100,22 +123,9 @@ impl EventSet {
                 "of_column": a.of_column,
                 "amounts": numbers(&a.amounts),
             })),
-            "seed": self.seed.to_string(),
-            "samplers": self.samplers,
-            "stream_scheme": self.stream_scheme,
-            "versions": self.versions,
-            "input_hash": self.input_hash,
         });
-        if !self.sources.is_empty() {
-            let records = self
-                .sources
-                .iter()
-                .map(|p| serde_json::from_str(&p.to_json()).expect("a provenance document is JSON"))
-                .collect();
-            doc["sources"] = Value::Array(records);
-            if self.aggregate_sources != 0 {
-                doc["aggregate_sources"] = json!(self.aggregate_sources);
-            }
+        if let (Value::Object(fields), Value::Object(record)) = (&mut doc, self.provenance_json()) {
+            fields.extend(record);
         }
         if let Some(o) = &self.occurrences {
             let ids: Vec<Value> = o
@@ -150,7 +160,8 @@ fn read(text: &str) -> Parse<EventSet> {
 
     let offsets = counts(field("offsets")?, "\"offsets\"")?;
     let losses = floats(field("losses")?, "\"losses\"")?;
-    if offsets.first() != Some(&0)
+    if offsets.len() < 2
+        || offsets.first() != Some(&0)
         || offsets.last() != Some(&losses.len())
         || offsets.windows(2).any(|w| w[0] > w[1])
     {
@@ -174,6 +185,14 @@ fn read(text: &str) -> Parse<EventSet> {
     let labels = optional("labels")?
         .map(|v| -> Parse<Labels> {
             let dims = strings(field_of(v, "dims")?, "label dims")?;
+            if dims.is_empty()
+                || dims
+                    .iter()
+                    .enumerate()
+                    .any(|(i, d)| matches!(d.as_str(), "kind" | "layer") || dims[..i].contains(d))
+            {
+                return Err("missing, repeated or reserved label dimension".into());
+            }
             let combinations = field_of(v, "combinations")?
                 .as_array()
                 .ok_or("label combinations are not an array")?
@@ -182,6 +201,9 @@ fn read(text: &str) -> Parse<EventSet> {
                 .collect::<Parse<Vec<_>>>()?;
             if combinations.iter().any(|c| c.len() != dims.len()) {
                 return Err("a label combination does not have one value per dimension".into());
+            }
+            if combinations.windows(2).any(|w| w[0] >= w[1]) {
+                return Err("label combinations must be distinct and sorted".into());
             }
             let of_loss = counts(field_of(v, "of_loss")?, "label of_loss")?;
             if of_loss.len() != losses.len() || of_loss.iter().any(|&i| i >= combinations.len()) {
@@ -199,38 +221,13 @@ fn read(text: &str) -> Parse<EventSet> {
         .map(|v| -> Parse<AggregatePart> {
             let of_column = counts(field_of(v, "of_column")?, "aggregate of_column")?;
             let amounts = floats(field_of(v, "amounts")?, "aggregate amounts")?;
-            if of_column.iter().any(|&i| i >= n_combinations)
-                || amounts.len() != n_years * of_column.len()
+            if of_column.is_empty()
+                || of_column.iter().any(|&i| i >= n_combinations)
+                || n_years.checked_mul(of_column.len()) != Some(amounts.len())
             {
                 return Err("the aggregate part does not fit the years and labels".into());
             }
             Ok(AggregatePart { of_column, amounts })
-        })
-        .transpose()?;
-    let samplers = optional("samplers")?
-        .map(|v| pairs(v, "samplers"))
-        .transpose()?;
-    // Absent from version 1, which did not record them.
-    let (stream_scheme, versions) = if version < 2 {
-        (None, None)
-    } else {
-        let stream_scheme = optional("stream_scheme")?
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .ok_or("\"stream_scheme\" is not a string")
-            })
-            .transpose()?;
-        let versions = optional("versions")?
-            .map(|v| pairs(v, "versions"))
-            .transpose()?;
-        (stream_scheme, versions)
-    };
-    let input_hash = optional("input_hash")?
-        .map(|v| {
-            v.as_str()
-                .map(str::to_owned)
-                .ok_or("\"input_hash\" is not a string")
         })
         .transpose()?;
     // Version 3 (#1383) holds the ids, and is written only with them.
@@ -271,6 +268,56 @@ fn read(text: &str) -> Parse<EventSet> {
             Some(Occurrences::new(ids, &offsets))
         }
     };
+    let mut events = from_saved_losses(offsets, losses, &doc, version)?;
+    if let Some(values) = sums_insured {
+        events = events
+            .with_sums_insured(values)
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(values) = times {
+        events = events.with_times(values).map_err(|e| e.to_string())?;
+    }
+    events.labels = labels;
+    events.aggregate = aggregate;
+    events.occurrences = occurrences;
+    Ok(events)
+}
+
+/// Restore the original run's record without substituting this build's
+/// samplers or versions. IPC v1 uses the record from JSON v2 and later.
+pub(super) fn from_saved_losses(
+    offsets: Vec<usize>,
+    losses: Vec<f64>,
+    doc: &Value,
+    version: u64,
+) -> Parse<EventSet> {
+    let optional = |name: &str| field_of(doc, name).map(|v| (!v.is_null()).then_some(v));
+    let samplers = optional("samplers")?
+        .map(|v| pairs(v, "samplers"))
+        .transpose()?;
+    // Absent from version 1, which did not record them.
+    let (stream_scheme, versions) = if version < 2 {
+        (None, None)
+    } else {
+        let stream_scheme = optional("stream_scheme")?
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or("\"stream_scheme\" is not a string")
+            })
+            .transpose()?;
+        let versions = optional("versions")?
+            .map(|v| pairs(v, "versions"))
+            .transpose()?;
+        (stream_scheme, versions)
+    };
+    let input_hash = optional("input_hash")?
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or("\"input_hash\" is not a string")
+        })
+        .transpose()?;
     let sources = match doc.get("sources") {
         None => Vec::new(),
         Some(Value::Array(items)) if items.len() >= 2 => items
@@ -301,7 +348,7 @@ fn read(text: &str) -> Parse<EventSet> {
     {
         return Err("each event source needs a random number seed".into());
     }
-    let seed = seed(field("seed")?)?;
+    let seed = seed(field_of(doc, "seed")?)?;
     if let Some(first) = sources.first()
         && first.seed != Some(seed)
     {
@@ -310,10 +357,10 @@ fn read(text: &str) -> Parse<EventSet> {
     Ok(EventSet {
         offsets,
         losses,
-        sums_insured,
-        times,
-        labels,
-        aggregate,
+        sums_insured: None,
+        times: None,
+        labels: None,
+        aggregate: None,
         seed,
         sources,
         aggregate_sources,
@@ -321,7 +368,7 @@ fn read(text: &str) -> Parse<EventSet> {
         stream_scheme,
         versions,
         input_hash,
-        occurrences,
+        occurrences: None,
     })
 }
 

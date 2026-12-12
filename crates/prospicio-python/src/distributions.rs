@@ -1828,6 +1828,54 @@ impl PyPredictiveDistribution {
         })
     }
 
+    /// Write the joint draws, typed component keys and provenance to an Arrow IPC file.
+    /// A file at the same path is replaced.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Destination for the file, readable by Rust, Python and R.
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be written.
+    fn write_ipc(&self, py: Python<'_>, path: std::path::PathBuf) -> PyResult<()> {
+        py.detach(|| {
+            let file = std::fs::File::create(path)?;
+            self.inner
+                .write_ipc(std::io::BufWriter::new(file))
+                .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))
+        })
+    }
+
+    /// Read a PredictiveDistribution saved by ``write_ipc`` in Rust, Python or R.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Path to the Arrow IPC file.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be opened.
+    /// ValueError
+    ///     If the file is malformed or has another format or version.
+    #[staticmethod]
+    fn read_ipc(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
+        py.detach(|| {
+            let file = std::fs::File::open(path)?;
+            let inner = PredictiveDistribution::read_ipc(file)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+            Ok(Self { inner })
+        })
+    }
+
     fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
         let from_json = slf.get_type().getattr("from_json")?;
         Ok((from_json, (slf.get().inner.to_json(),)))

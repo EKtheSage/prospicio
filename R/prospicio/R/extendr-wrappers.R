@@ -625,6 +625,10 @@ ratio_column_rust <- function(triangle, numerator, denominator, name) rust_nativ
 
 ratio_development_rust <- function(triangle, numerator, denominator, ultimate_claims, average, sigma, excl, tail, ldf, selected, additive, additive_ages, additive_values, additive_tail) rust_native_result(.Call(wrap__ratio_development_rust, triangle, numerator, denominator, ultimate_claims, average, sigma, excl, tail, ldf, selected, additive, additive_ages, additive_values, additive_tail))
 
+read_ipc_rust <- function(path) rust_native_result(.Call(wrap__read_ipc_rust, path))
+
+read_json_rust <- function(text) rust_native_result(.Call(wrap__read_json_rust, text))
+
 read_stan_csv_rust <- function(paths) rust_native_result(.Call(wrap__read_stan_csv_rust, paths))
 
 rearrange_rust <- function(x, ncol, rotate, seed, tolerance) rust_native_result(.Call(wrap__rearrange_rust, x, ncol, rotate, seed, tolerance))
@@ -2795,6 +2799,8 @@ EventSet$term_years <- function(n_years) rust_native_result(.Call(wrap__EventSet
 
 EventSet$times <- function(sim) rust_native_result(.Call(wrap__EventSet__times, self, sim))
 
+EventSet$to_json <- function() .Call(wrap__EventSet__to_json, self)
+
 EventSet$totals <- function() rust_native_result(.Call(wrap__EventSet__totals, self))
 
 EventSet$with_aggregate_part <- function(part) rust_native_result(.Call(wrap__EventSet__with_aggregate_part, self, part))
@@ -2808,6 +2814,8 @@ EventSet$with_seasonal_times <- function(weights) rust_native_result(.Call(wrap_
 EventSet$with_uniform_times <- function() .Call(wrap__EventSet__with_uniform_times, self)
 
 EventSet$without_occurrence_ids <- function() .Call(wrap__EventSet__without_occurrence_ids, self)
+
+EventSet$write_ipc <- function(path) rust_native_result(.Call(wrap__EventSet__write_ipc, self, path))
 
 #' @export
 `$.EventSet` <- function (self, name) { func <- EventSet[[name]]; environment(func) <- environment(); func }
@@ -4727,6 +4735,8 @@ PredictiveDistribution$scale_to_totals <- function(totals) rust_native_result(.C
 
 PredictiveDistribution$select <- function(dim, keys) rust_native_result(.Call(wrap__PredictiveDistribution__select, self, dim, keys))
 
+PredictiveDistribution$to_json <- function() .Call(wrap__PredictiveDistribution__to_json, self)
+
 PredictiveDistribution$total <- function() .Call(wrap__PredictiveDistribution__total, self)
 
 PredictiveDistribution$tvar <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__tvar, self, p))
@@ -4738,6 +4748,8 @@ PredictiveDistribution$var <- function(p) rust_native_result(.Call(wrap__Predict
 PredictiveDistribution$var_excess <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__var_excess, self, p))
 
 PredictiveDistribution$variance <- function() .Call(wrap__PredictiveDistribution__variance, self)
+
+PredictiveDistribution$write_ipc <- function(path) rust_native_result(.Call(wrap__PredictiveDistribution__write_ipc, self, path))
 
 #' @export
 `$.PredictiveDistribution` <- function (self, name) { func <- PredictiveDistribution[[name]]; environment(func) <- environment(); func }

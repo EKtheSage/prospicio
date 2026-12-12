@@ -232,4 +232,5 @@
 * [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)
 * [Component streams in a merged portfolio](merged-streams.md) - stable component paths and a shared stream in a later input (#1395)
 * [Premium and loss mixes imply different monthly shares](class-premium-patterns.md) - a two-class example with partial earning (#1394)
+* [Empty years and labels that appear only in aggregate losses survive an Arrow round trip](event-set-ipc.md) - Year offsets and shared dictionary indices keep losses aligned with their aggregate amounts (#1389).
 * [Calendar months and matching simulation paths](book-deflator-alignment.md) - discounting a later inception across a progress boundary (#1396)

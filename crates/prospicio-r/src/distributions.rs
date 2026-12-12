@@ -657,7 +657,13 @@ pub(crate) fn components_from_keys(
 /// A component key from an R list or vector, one entry per dimension.
 pub(crate) fn key_from_list(key: List) -> Result<ComponentKey> {
     key.values()
-        .map(|v| key_column(&v).map(|mut c| c.remove(0)))
+        .map(|v| {
+            let mut values = key_column(&v)?;
+            if values.len() != 1 {
+                return Err(Error::Other("each key needs one value".into()));
+            }
+            Ok(values.remove(0))
+        })
         .collect()
 }
 
@@ -672,7 +678,7 @@ pub(crate) fn key_column(col: &Robj) -> Result<Vec<KeyValue>> {
         return d
             .iter()
             .map(|&v| {
-                if v.fract() == 0.0 && v.abs() < 9.0e15 {
+                if v.fract() == 0.0 && v.abs() < EXACT_INT_LIMIT as f64 {
                     Ok(KeyValue::Int(v as i64))
                 } else {
                     Err(Error::Other(format!("key value {v} is not a whole number")))
@@ -686,6 +692,30 @@ pub(crate) fn key_column(col: &Robj) -> Result<Vec<KeyValue>> {
 }
 
 /// The joint result every model returns.
+// Every integer strictly inside these bounds has a unique R double.
+const EXACT_INT_LIMIT: i64 = 1 << 53;
+
+fn decimal_keys(pd: &PdInner, d: usize) -> bool {
+    pd.components()
+        .iter()
+        .all(|k| matches!(k[d], KeyValue::Int(_)))
+        && pd.components().iter().any(|k| {
+            matches!(k[d], KeyValue::Int(i)
+            if i <= -EXACT_INT_LIMIT || i >= EXACT_INT_LIMIT)
+        })
+}
+
+// Only convert decimal labels in columns which this reader itself
+// exposes as decimal strings. Text keys, including "01", stay text.
+fn restore_integer(key: &mut KeyValue) {
+    if let KeyValue::Text(s) = key
+        && let Ok(i) = s.parse::<i64>()
+        && i.to_string() == *s
+    {
+        *key = KeyValue::Int(i);
+    }
+}
+
 #[extendr]
 pub(crate) struct PredictiveDistribution {
     pub(crate) inner: PdInner,
@@ -693,6 +723,17 @@ pub(crate) struct PredictiveDistribution {
 
 #[extendr]
 impl PredictiveDistribution {
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    fn write_ipc(&self, path: &str) -> Result<()> {
+        let file = std::fs::File::create(path).map_err(|e| Error::Other(e.to_string()))?;
+        self.inner
+            .write_ipc(std::io::BufWriter::new(file))
+            .map_err(|e| Error::Other(e.to_string()))
+    }
+
     /// `keys` is a list of columns, one per dimension, each with one entry per
     /// component; `draws` is an `n_sims × n_components` matrix in R's
     /// column-major order.
@@ -737,7 +778,7 @@ impl PredictiveDistribution {
         let columns: Vec<Robj> = (0..dims.len())
             .map(|d| {
                 let all_int = comps.iter().all(|k| matches!(k[d], KeyValue::Int(_)));
-                if all_int {
+                if all_int && !decimal_keys(&self.inner, d) {
                     comps
                         .iter()
                         .map(|k| match k[d] {
@@ -777,7 +818,12 @@ impl PredictiveDistribution {
     /// dimension), or NULL. An origin period is named by its label
     /// (`"2021"`, `2021`, `"2021Q3"`).
     fn marginal(&self, key: List) -> Result<Robj> {
-        let key = key_from_list(key)?;
+        let mut key = key_from_list(key)?;
+        for (d, v) in key.iter_mut().take(self.inner.dims().len()).enumerate() {
+            if matches!(v, KeyValue::Text(_)) && decimal_keys(&self.inner, d) {
+                restore_integer(v);
+            }
+        }
         Ok(match self.inner.marginal(&key) {
             Some(inner) => Sampled { inner }.into(),
             None => ().into(),
@@ -791,7 +837,12 @@ impl PredictiveDistribution {
     }
 
     fn select(&self, dim: &str, keys: Robj) -> Result<Self> {
-        let keys = key_column(&keys)?;
+        let mut keys = key_column(&keys)?;
+        if let Some(d) = self.inner.dims().iter().position(|name| name == dim)
+            && decimal_keys(&self.inner, d)
+        {
+            keys.iter_mut().for_each(restore_integer);
+        }
         let inner = self.inner.select(dim, &keys).map_err(to_r)?;
         Ok(Self { inner })
     }
@@ -902,6 +953,49 @@ fn register_build_rust() -> Result<()> {
         prospicio_prob::provenance::set_build(id).map_err(to_r)?;
     }
     Ok(())
+}
+
+/// Both formats carry their type in the schema. Wrap the original Rust
+/// object so no keys, f64s or provenance pass through R's constructors.
+#[extendr]
+fn read_json_rust(text: &str) -> Result<Robj> {
+    // Choose by the decoded top-level field, including escaped strings.
+    // Drop the generic value before loading the complete typed object.
+    let format = serde_json::from_str::<serde_json::Value>(text)
+        .map_err(|e| Error::Other(format!("invalid JSON: {e}")))?
+        .get("format")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    match format.as_deref() {
+        Some("risk_rs.event_set") => {
+            let inner = prospicio_aggregate::EventSet::from_json(text).map_err(to_r)?;
+            Ok(crate::aggregate::EventSet { inner }.into())
+        }
+        Some("risk_rs.predictive_distribution") => {
+            let inner = PdInner::from_json(text).map_err(to_r)?;
+            Ok(PredictiveDistribution { inner }.into())
+        }
+        _ => Err(Error::Other("unknown saved run JSON format".into())),
+    }
+}
+
+#[extendr]
+fn read_ipc_rust(path: &str) -> Result<Robj> {
+    use prospicio_prob::ipc::{FORMAT, ipc_file_format};
+    let mut file = std::fs::File::open(path).map_err(|e| Error::Other(e.to_string()))?;
+    let tag = ipc_file_format(&mut file).map_err(|e| Error::Other(e.to_string()))?;
+    match tag.as_deref() {
+        Some(FORMAT) => {
+            let inner = PdInner::read_ipc(file).map_err(|e| Error::Other(e.to_string()))?;
+            Ok(PredictiveDistribution { inner }.into())
+        }
+        Some("event_set") => {
+            let inner = prospicio_aggregate::EventSet::read_ipc(file)
+                .map_err(|e| Error::Other(e.to_string()))?;
+            Ok(crate::aggregate::EventSet { inner }.into())
+        }
+        _ => Err(Error::Other("unknown Arrow IPC format".into())),
+    }
 }
 
 /// A provenance record from a document written by
@@ -1126,5 +1220,7 @@ extendr_module! {
     fn dist_to_json_rust;
     fn dist_from_json_rust;
     fn provenance_from_json_rust;
+    fn read_json_rust;
+    fn read_ipc_rust;
     fn register_build_rust;
 }

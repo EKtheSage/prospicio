@@ -810,10 +810,11 @@ impl From<EventSet> for PyEventSet {
 
 #[pymethods]
 impl PyEventSet {
-    /// The years as a JSON document: losses, and their sums insured,
-    /// times, labels and aggregate parts when present, with the seed and
-    /// provenance, numbers bit for bit (#978). ``from_json`` reads it back;
-    /// ``pickle`` uses the same document.
+    /// Save the simulated years and their provenance as JSON (#978).
+    /// The document keeps the individual losses, sums insured, times,
+    /// labels, occurrence ids and aggregate amounts when present.
+    /// ``from_json`` reads the numbers back bit for bit. ``pickle`` uses
+    /// the same document.
     ///
     /// Returns
     /// -------
@@ -849,6 +850,54 @@ impl PyEventSet {
     #[staticmethod]
     fn from_json(text: &str) -> PyResult<Self> {
         EventSet::from_json(text).map(Self::from).map_err(to_py)
+    }
+
+    /// Write the simulated years, loss details and run record to an Arrow IPC file.
+    /// A file at the same path is replaced.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Destination for the file, readable by Rust, Python and R.
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be written.
+    fn write_ipc(&self, py: Python<'_>, path: std::path::PathBuf) -> PyResult<()> {
+        py.detach(|| {
+            let file = std::fs::File::create(path)?;
+            self.inner
+                .write_ipc(std::io::BufWriter::new(file))
+                .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))
+        })
+    }
+
+    /// Read an EventSet saved by ``write_ipc`` in Rust, Python or R.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Path to the Arrow IPC file.
+    ///
+    /// Returns
+    /// -------
+    /// EventSet
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be opened.
+    /// ValueError
+    ///     If the file is malformed or has another format or version.
+    #[staticmethod]
+    fn read_ipc(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
+        py.detach(|| {
+            let file = std::fs::File::open(path)?;
+            let inner = EventSet::read_ipc(file)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+            Ok(Self { inner })
+        })
     }
 
     fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
