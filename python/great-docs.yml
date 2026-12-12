@@ -375,6 +375,7 @@ reference:
       - pricing.monthly_patterns_to_json
       - pricing.monthly_patterns_from_json
       - pricing.paid_patterns_by_class
+      - pricing.premium_patterns_by_class
       - pricing.price_over_payout
       - pricing.PayoutPrice
   - title: Experience rating
