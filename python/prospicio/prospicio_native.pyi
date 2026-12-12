@@ -7515,6 +7515,17 @@ class Cashflows:
         """
         Each simulation's net present value at an annual rate.
         """
+    def npv_deflated(self, /, deflators: Any) -> list[float]:
+        """
+        Value each simulation on the matching monthly path. Accepts
+        monthly ESG scenarios, a keyed distribution or a monthly matrix
+        beginning with month zero, as in ``pricing.npv_deflated``.
+        """
+    def npv_with(self, /, discount: Any) -> list[float]:
+        """
+        Value each simulation on a shared curve. ``discount(t)`` returns
+        the discount factor for a time in years, starting at zero.
+        """
     @property
     def opening(self, /) -> list[float]:
         """
@@ -12812,7 +12823,7 @@ class DealBook:
         patterns, and the investors' flows when every deal has them; book
         month ``m`` falls in ``start_year + m // 12``.
         """
-    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False) -> BookCashflows:
+    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False, discount: Any |None = None, deflators: Any |None = None) -> BookCashflows:
         """
         The investors' flows on the book's calendar, each deal's moved to
         its inception and summed in each simulation, with the book's IRR,
@@ -12823,6 +12834,10 @@ class DealBook:
         ``root_above`` true in ``irr``, and ``extend=True`` (or a larger
         ``upper``) finds it, so leaving those simulations out does not bias
         the IRR statistics downwards.
+        
+        For a curve, pass ``discount(t)`` with ``t`` in years. For a monthly
+        path per simulation, pass ``deflators`` as in ``pricing.npv_deflated``.
+        Both start at book month zero. Use only one discounting method.
         """
     def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
         """
@@ -45685,6 +45700,25 @@ class Triangle:
         >>> list(v.index), list(v.columns), float(v.loc["2021", 12])
         (['2020', '2021'], [12, 24], 110.0)
         """
+    def with_linear_column(self, /, name: str, terms: Any) -> Triangle:
+        """
+        Append a linear combination of measure columns.
+        
+        A missing input makes the result missing at that cell, even if
+        that input has a zero coefficient. The original triangle is unchanged.
+        
+        Parameters
+        ----------
+        name : str
+            New measure name.
+        terms : dict or sequence of pairs
+            Column names and finite coefficients in summation order,
+            for example ``{"paid": 1, "case": 1}`` for incurred.
+        
+        Returns
+        -------
+        Triangle
+        """
 
 @final
 class Truncated:
@@ -52178,6 +52212,36 @@ def npv(flows: Sequence[Sequence[float]], times: Sequence[float], rate: float, *
     >>> from prospicio.pricing import npv
     >>> [abs(round(v, 12)) for v in npv([[-100.0, 121.0]], [0.0, 2.0], 0.1)]
     [0.0]
+    """
+
+def npv_deflated(flows: Sequence[Sequence[float]], deflators: Any) -> list[float]:
+    """
+    Net present value of monthly flows using one path per simulation.
+    
+    Supply monthly ESG ``Scenarios``, a ``PredictiveDistribution`` with
+    integer ``step`` or ``month`` keys, or a matrix of monthly discount factors.
+    Match rows by simulation order. Both series start at month zero.
+    Paths may extend past the last month of ``flows``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_deflated
+    >>> npv_deflated([[-10, 12], [-10, 12]], [[1, 0.75], [1, 1.0]])
+    [-1.0, 2.0]
+    """
+
+def npv_with(flows: Sequence[Sequence[float]], discount: Any) -> list[float]:
+    """
+    Net present value of each row of monthly flows on a shared curve.
+    
+    ``flows`` starts at month zero. ``discount(t)`` returns a positive
+    discount factor at time ``t`` in years. It runs once per column.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_with
+    >>> npv_with([[-10, 12]], lambda years: 1 - 3 * years)
+    [-1.0]
     """
 
 def occurrence_cession_statistics(frequency: Any, severity: Grid, layers: Sequence[tuple[float, float, float]]) -> CessionStatistics:

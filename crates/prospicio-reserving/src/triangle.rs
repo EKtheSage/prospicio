@@ -840,6 +840,47 @@ impl Triangle {
         Ok(self.take(&index_pos, &column_pos))
     }
 
+    /// Return a copy with `name` appended as the sum of each named
+    /// measure times its coefficient, in the supplied order.
+    ///
+    /// Every term must be observed at a cell for the result to be
+    /// observed there, even a term with coefficient zero. An observed
+    /// zero remains a value. Inputs keep their cumulative or incremental
+    /// basis. Terms must be nonempty and coefficients and results finite.
+    pub fn with_linear_column(&self, name: &str, terms: &[(&str, f64)]) -> Result<Self> {
+        if terms.is_empty() {
+            return Err(Error::EmptySelection);
+        }
+        if self.keys.iter().any(|k| k == name) {
+            return Err(Error::KeyClash(name.to_string()));
+        }
+        let terms = terms
+            .iter()
+            .map(|&(column, weight)| {
+                if !weight.is_finite() {
+                    return Err(Error::InvalidSetting {
+                        name: "coefficient",
+                        value: weight,
+                        expected: "a finite number",
+                    });
+                }
+                Ok((self.column_position(column)?, weight))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.append_measure(name, |i, o, d| {
+            let value = terms.iter().try_fold(0.0, |sum, &(c, w)| {
+                self.get(i, c, o, d).map(|x| sum + w * x)
+            });
+            if value.is_some_and(|x| !x.is_finite()) {
+                return Err(Error::NonFinite {
+                    column: name.to_string(),
+                    row: (i * self.shape[2] + o) * self.shape[3] + d,
+                });
+            }
+            Ok(value)
+        })
+    }
+
     /// A copy with one more measure column `name`: the cells of column
     /// `source`, each multiplied by the factor of its origin (`factors`, one
     /// per origin of the triangle, the same in every index position). The
@@ -852,17 +893,27 @@ impl Triangle {
         factors: &[f64],
     ) -> Result<Self> {
         let src = self.column_position(source)?;
+        if factors.len() != self.shape[2] {
+            return Err(Error::LengthMismatch {
+                column: name.to_string(),
+                expected: self.shape[2],
+                found: factors.len(),
+            });
+        }
+        self.append_measure(name, |i, o, d| {
+            Ok(self.get(i, src, o, d).map(|x| x * factors[o]))
+        })
+    }
+
+    fn append_measure(
+        &self,
+        name: &str,
+        cell: impl Fn(usize, usize, usize) -> Result<Option<f64>>,
+    ) -> Result<Self> {
         if self.columns.iter().any(|c| c == name) {
             return Err(Error::DuplicateColumn(name.to_string()));
         }
         let [ni, nc, no, nd] = self.shape;
-        if factors.len() != no {
-            return Err(Error::LengthMismatch {
-                column: name.to_string(),
-                expected: no,
-                found: factors.len(),
-            });
-        }
         let block = no * nd;
         let mut values = Vec::with_capacity(ni * (nc + 1) * block);
         let mut mask = Vec::with_capacity(values.capacity());
@@ -870,11 +921,12 @@ impl Triangle {
             let at = self.offset(i, 0, 0, 0);
             values.extend_from_slice(&self.values[at..at + nc * block]);
             mask.extend_from_slice(&self.mask[at..at + nc * block]);
-            let at = self.offset(i, src, 0, 0);
-            for (o, factor) in factors.iter().enumerate() {
-                let row = at + o * nd;
-                values.extend(self.values[row..row + nd].iter().map(|v| v * factor));
-                mask.extend_from_slice(&self.mask[row..row + nd]);
+            for o in 0..no {
+                for d in 0..nd {
+                    let value = cell(i, o, d)?;
+                    values.push(value.unwrap_or_default());
+                    mask.push(value.is_some());
+                }
             }
         }
         let mut columns = self.columns.clone();

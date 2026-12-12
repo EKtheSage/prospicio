@@ -742,6 +742,34 @@ max_age <- function(x, age) {
   new_triangle(x, reserving_result(x@ptr$max_age(as.integer(age))))
 }
 
+#' Append a linear combination of triangle measures
+#'
+#' The new column is observed only where every term is observed, even
+#' a term with a zero coefficient. The triangle keeps its original basis.
+#'
+#' @param x A [triangle].
+#' @param name A new measure name.
+#' @param terms A named numeric vector of finite coefficients. The names
+#'   identify measure columns, in summation order.
+#' @return A [triangle] with the new measure appended.
+#' @export
+#' @examples
+#' d <- data.frame(year = 2020, age = 12, paid = 10, case = 5)
+#' x <- triangle(d, "year", "age", c("paid", "case"))
+#' with_linear_column(x, "incurred", c(paid = 1, case = 1))@values
+with_linear_column <- function(x, name, terms) {
+  check_triangle(x)
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+    stop("give one new column name", call. = FALSE)
+  }
+  if (!is.numeric(terms) || !length(terms) || is.null(names(terms)) ||
+      anyNA(names(terms)) || any(!nzchar(names(terms)))) {
+    stop("terms must be a named numeric vector", call. = FALSE)
+  }
+  ptr <- x@ptr$with_linear_column(name, names(terms), as.double(terms))
+  new_triangle(x, reserving_result(ptr))
+}
+
 #' Cut a loss triangle at a valuation month
 #'
 #' Keep observations through the given month, across all segments and

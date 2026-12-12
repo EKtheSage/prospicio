@@ -101,7 +101,9 @@ book_cashflows(
   points = 400L,
   bisections = 8L,
   newton_steps = 3L,
-  extend = FALSE
+  extend = FALSE,
+  discount = NULL,
+  deflators = NULL
 )
 
 book_calendar(book, start_year)
@@ -184,6 +186,10 @@ either sign for a percentile's cell or a deal's.}
 search, as \code{\link[=irr]{irr()}}: from -95\% to 100\% a year by default, a simulation
 whose return is above the range flagged by \code{root_above} and found with
 \code{extend = TRUE} (or a larger \code{upper}).}
+
+\item{discount, deflators}{Optional curve or monthly paths as in \code{\link[=npv_with]{npv_with()}}
+and \code{\link[=npv_deflated]{npv_deflated()}}. Both start at book month zero. Use one at a
+time and leave \code{rate} at zero when supplying either.}
 
 \item{start_year}{The calendar year of book month 0.}
 }

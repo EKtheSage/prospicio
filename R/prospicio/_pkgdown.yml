@@ -293,6 +293,8 @@ reference:
       - cashflow_patterns_to_json
       - price_over_payout
       - npv
+      - npv_with
+      - npv_deflated
       - cashflow_terms
       - cashflow_terms_to_json
       - cashflow_requirement
@@ -496,6 +498,7 @@ reference:
       - grain
       - max_age
       - as_at
+      - with_linear_column
       - chain_ladder_fit
       - mack_fit
       - odp_glm_fit

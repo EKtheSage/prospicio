@@ -79,6 +79,9 @@
 #' @param tail `"upper"`, or `"lower"` to read low values as the risk, as
 #'   for a margin.
 #' @param rate The annual rate the NPV discounts at, to month 0.
+#' @param discount,deflators Optional curve or monthly paths as in [npv_with()]
+#'   and [npv_deflated()]. Both start at book month zero. Use one at a
+#'   time and leave `rate` at zero when supplying either.
 #' @param lower,upper,points,bisections,newton_steps,extend The IRR's
 #'   search, as [irr()]: from -95% to 100% a year by default, a simulation
 #'   whose return is above the range flagged by `root_above` and found with
@@ -364,11 +367,17 @@ book_adequacy <- function(book, assets, cost_of_capital = NULL, distortion = NUL
 #' @rdname deal_run
 #' @export
 book_cashflows <- function(book, rate = 0, lower = -0.95, upper = 1, points = 400L,
-                           bisections = 8L, newton_steps = 3L, extend = FALSE) {
+                           bisections = 8L, newton_steps = 3L, extend = FALSE,
+                           discount = NULL, deflators = NULL) {
   check_book(book)
+  if (sum(rate != 0, !is.null(discount), !is.null(deflators)) > 1) {
+    stop("choose one of rate, discount or deflators", call. = FALSE)
+  }
   r <- rust_result(book$ptr$cashflows(as.double(rate), as.double(lower), as.double(upper),
                                       as.double(points), as.double(bisections),
                                       as.double(newton_steps), isTRUE(extend)))
+  if (!is.null(discount)) r$npv <- npv_with(r$flows, discount)
+  if (!is.null(deflators)) r$npv <- npv_deflated(r$flows, deflators)
   irr_frame <- function(x) {
     data.frame(rate = x$rate, found = x$found, npv = x$npv, sign_changes = x$sign_changes,
                root_above = x$root_above, root_below = x$root_below)
