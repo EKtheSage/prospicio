@@ -1304,7 +1304,7 @@ class Backtest:
     @property
     def warnings(self, /) -> list[tuple[str, str, str]]:
         """
-        Every failed diagnostic threshold as ``(model, diagonal,
+        Every failed fit or diagnostic threshold as ``(model, diagonal,
         message)``, in model then diagonal order; empty when every fit
         passed.
         """
@@ -49442,8 +49442,9 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
     threshold is **still scored**: a study over many triangles wants every
     split and a list of the doubtful ones, not an abort at the first. The
     failed thresholds are in ``Backtest.warnings`` and
-    ``Backtest.diagnostics()``; a model that cannot be fitted at all raises
-    ``ValueError``.
+    ``Backtest.diagnostics()``. A failed fit leaves NaN scores on that
+    diagonal and a message in ``Backtest.warnings``. If all fits fail,
+    the backtest raises ``ValueError``.
     
     Meyers' own statistic, the percentile of the outcome in the predictive
     distribution of the ultimate, comes from a fit on the whole upper
@@ -49493,8 +49494,8 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
         given without ``premium``; if a ``CompartmentalCandidate`` was built
         on another triangle or paid column than ``triangle`` and ``column``;
         if the triangle has several segments or
-        lacks the column; if a diagonal cannot be held out; or if a model
-        cannot be fitted.
+        lacks the column; if a diagonal cannot be held out; or if every
+        fit fails.
     TypeError
         If a model is not a ``BayesOdp``, a ``Meyers``, a
         ``GlmCandidate`` or a ``CompartmentalCandidate``.
