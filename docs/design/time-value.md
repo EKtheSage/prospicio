@@ -111,9 +111,9 @@ they are built.
 `prospicio_pricing::book` (#490), several deals on one shared simulation:
 
 - `DealRun`: one deal's premium, loss and deductions in each simulation
-  (`new` and `deduction`, `from_tower` or `from_columns` over
-  `Tower::deal_columns`, the amounts behind `deal_ratios`, with the
-  year's reinstatement premium in the premium by default, decision 31),
+  (`new` and `deduction` for manual inputs, `from_tower` for a written
+  layer including reinstatement premium by default, `from_outwards`
+  for the buyer, or `from_columns` for raw amounts, decisions 31 and 41),
   its inception
   in months from 1 January of the book's first year, its
   `MonthlyPatterns` (`patterns` returns a `Result` and checks them as
@@ -712,8 +712,8 @@ frame).
       `cashflow_terms_from_json()`.
 
 41. **The investor after outwards cover** (#1384). Decision 31 prices
-    a written layer. For the buyer, give `DealRun::from_columns` the
-    result of `Tower::investor_columns`. Its premium already includes the
+    a written layer. For the buyer, `DealRun::from_outwards` calls
+    `Tower::investor_columns`. Its premium already includes the
     cost of reinstating cover, so the extra `reinstatement_premium` field
     is zero. In simulation `j`, let `P` be that net premium, `L` the
     retained loss and `D` the sum of signed deductions. The book's margin
@@ -731,6 +731,16 @@ frame).
     `run_deal_observed` uses the same progress and cancellation boundaries
     as `run_observed`, including the final partial block. Python checks
     interrupts there and R calls the configured progress handler.
+
+    Both sides keep the tower result's provenance (#1395). In version
+    1 of each saved run or book, the optional `tower_provenance` field
+    holds a versioned provenance document. Its absence leaves the source
+    unknown, as in older runs and deals constructed from raw columns.
+    Book amounts and calendar results list the contributing streams in
+    deal order. A repeated deal input repeats its streams. A manual deal
+    among tower runs has an entry without a random number key, so the
+    book cannot claim a full replay. Books of manual deals retain the
+    original document format and have no recorded streams.
 
     Python uses `DealRun.from_outwards`, `run.cashflow_rates()` and
     `terms.run_deal(run)`. R uses `deal_run_from_outwards()`,

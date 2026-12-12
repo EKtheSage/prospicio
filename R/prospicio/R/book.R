@@ -20,6 +20,10 @@
 #'
 #' `deal_book()` holds several deals: simulation `j` of every deal is the
 #' same year, so the book adds them without reordering.
+#' Deals from either side of a tower retain their simulation streams.
+#' Use [provenance()] on the book amounts or calendar result to see
+#' the inputs in deal order. A manual deal in a mixed book has no
+#' recorded random number seed.
 #'
 #' `book_amounts()` gives every item of every deal and of the book in each
 #' simulation; `book_summary()` their means and ratios to the mean premium,

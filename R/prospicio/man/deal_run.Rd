@@ -231,6 +231,10 @@ must be positive. \code{\link[=cashflow_run_deal]{cashflow_run_deal()}} uses the
 \details{
 \code{deal_book()} holds several deals: simulation \code{j} of every deal is the
 same year, so the book adds them without reordering.
+Deals from either side of a tower retain their simulation streams.
+Use \code{\link[=provenance]{provenance()}} on the book amounts or calendar result to see
+the inputs in deal order. A manual deal in a mixed book has no
+recorded random number seed.
 
 \code{book_amounts()} gives every item of every deal and of the book in each
 simulation; \code{book_summary()} their means and ratios to the mean premium,
