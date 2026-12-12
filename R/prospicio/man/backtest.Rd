@@ -110,9 +110,10 @@ A Bayesian fit whose MCMC diagnostics fail (R-hat above 1.01, bulk or
 tail ESS below 100 per chain, a divergent transition) is still scored,
 unlike \code{\link[=bayes_odp]{bayes_odp()}}, which warns: a study over many triangles wants
 every split and a list of the doubtful ones. \code{diagnostics} has one row
-per model and split, and \code{warnings} lists every message. A model that
-fails to fit is an error naming it. No R warning is raised for a failed
-diagnostic; read \code{warnings}.
+per model and split, and \code{warnings} lists every message. A failed fit
+leaves NaN scores and a message for its model and split. If all fits
+fail, the backtest raises an error. Read \code{warnings} for failed fits and
+diagnostics, as neither emits an R warning.
 
 A \code{\link[=compartmental_candidate]{compartmental_candidate()}} is scored on the paid increments here, and
 on the held-out outstanding by \code{\link[=compartmental_outstanding_backtest]{compartmental_outstanding_backtest()}},

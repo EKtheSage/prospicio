@@ -174,5 +174,8 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - [mack-reference-weights] The R averages reference now checks all 165 Mack standard errors. Projected cells keep unit weights and a lone link uses its retained origin's volume (decision 13). The parity check requires infinite endpoints to match exactly.
 - #1391 Rust and Python triangles and R's `as_at()` retain observations through a valuation month, with the original segments, measures, grains and basis.
 - #1397 Rust, Python and R triangles append linear combinations such as incurred from paid and case. The result uses the intersection of the observation masks.
+- #1398 Rust reads a triangle from typed table cells or a seekable workbook stream with the existing layout, duplicate and validation rules (decision 6 of `docs/design/triangle.md`).
+- #1392 Rust diagonal backtests accept all five point methods in `OneYearMethod` with historical exposure. Failed forecasts leave explicit gaps and messages without discarding successful fits.
+- #1393 ODP and Mack bootstrap paths now give annual and cumulative claims development results per origin over successive years in Rust, Python and R (decision 8).
 - #1400 Every published Rust crate exposes its compiled version. Deterministic fits report engine versions through `ReserveFit::versions()`, with the same report available from Rust, Python and R.
 - [munich-conditional-moments] #1275 All 90 future cells of the Lloyd's example and both totals checked against conditional means and variance bounds. Fixing the last sigmas and ratio dispersions together matches the oldest open origin to rounding but leaves the Table 9 total discrepancy open.

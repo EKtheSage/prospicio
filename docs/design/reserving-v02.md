@@ -518,6 +518,28 @@ Per simulation, on its own `StreamRng` stream:
    which equals the opening reserve less the year's simulated payment and
    the closing reserve.
 
+#### Several successive years (#1393)
+
+`OdpBootstrap::multi_year` and `MackBootstrap::multi_year` follow a single
+segment for a positive number of twelve-month periods. Each simulation
+resamples the opening triangle once, draws its tail once, and simulates
+claims in calendar order. ODP carries the expected cumulative amount from
+its pseudo triangle separately from the simulated cumulative amount.
+Mack uses the previous simulated cumulative amount in the next step.
+Each tail payment closes its origin once. The first year uses exactly the
+one-year simulation's draw order, and extending the horizon preserves the
+earlier results.
+
+The booking method sees only the original triangle and simulated cells
+available at that year end. The exposure history stays fixed. The method
+refits its development assumptions at each date. A completed tail stays
+closed on later refits. With ultimate `U(t)` the release during year `t`
+is `U(t-1) - U(t)` and the cumulative release is `U(0) - U(t)`. Thus the
+draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
+year (from one) and origin. A failed simulation fails the result, and an
+observer can cancel between blocks of paths. Python exposes `multi_year`
+on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
+
 #### The coming year
 
 The coming year is the twelve months after the segment's valuation `V`,

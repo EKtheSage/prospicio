@@ -747,40 +747,46 @@ impl NextYear for MackBootstrapSegment {
     /// pseudo factors all year (selected by the tail, with one); then, for
     /// each origin whose tail step is in the year, Mack's step to ultimate
     /// from its value at the last age, as the lifetime view takes it.
-    fn year_cells(
+    fn draw_path(
         &self,
         draw: &MackDraw,
         _segment: &Segment,
-        year: &[YearCells],
+        years: &[&[YearCells]],
         picks: Option<&[usize]>,
         rng: &mut StreamRng,
-    ) -> Result<NextCells> {
+    ) -> Result<Vec<NextCells>> {
         let cl = &self.mack.chain_ladder;
         let dev = &cl.development;
         let (factors, tail) = draw.factors_and_tail(dev, rng, picks)?;
 
         // Every origin's cells, then the tail steps in origin order: without
         // a tail the draws are as they were before tails.
-        let mut next = NextCells::default();
-        let mut at_last_age = Vec::new();
-        for y in year {
-            let mut c = cl.latest[y.origin];
-            for d in y.latest..y.last {
-                c = draw.next(dev, &factors, d, c, rng);
-                if d + 1 >= y.first {
-                    next.cells.push((y.origin, d + 1, c));
+        let mut values = cl.latest.clone();
+        let mut path = Vec::with_capacity(years.len());
+        for &year in years {
+            let mut next = NextCells::default();
+            let mut at_last_age = Vec::new();
+            for y in year {
+                let mut c = values[y.origin];
+                for d in y.latest..y.last {
+                    c = draw.next(dev, &factors, d, c, rng);
+                    if d + 1 >= y.first {
+                        next.cells.push((y.origin, d + 1, c));
+                    }
+                }
+                values[y.origin] = c;
+                if y.tail {
+                    at_last_age.push((y.origin, c));
                 }
             }
-            if y.tail {
-                at_last_age.push((y.origin, c));
+            if let Some(tail) = tail {
+                for (o, c) in at_last_age {
+                    next.closed.push((o, draw.tail_step(dev, tail, c, rng)));
+                }
             }
+            path.push(next);
         }
-        if let Some(tail) = tail {
-            for (o, c) in at_last_age {
-                next.closed.push((o, draw.tail_step(dev, tail, c, rng)));
-            }
-        }
-        Ok(next)
+        Ok(path)
     }
 }
 
@@ -1234,6 +1240,42 @@ impl MackBootstrap {
             method,
             |s| boot.one_year_model(s, level_free),
             observer,
+            |hasher| boot.provenance(column, method, hasher),
+        )
+    }
+
+    /// Simulate the annual and cumulative claims development result by
+    /// origin for `years` successive twelve-month periods. The first year
+    /// exactly reproduces [`Self::one_year`] for the same inputs. See
+    /// [`crate::MultiYearFit`] for the sign, alignment and exposure rules.
+    pub fn multi_year(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+    ) -> Result<crate::MultiYearFit> {
+        self.multi_year_observed(triangle, column, method, years, None)
+    }
+
+    /// As [`Self::multi_year`], with progress and cancellation between
+    /// blocks of 256 complete simulation paths.
+    pub fn multi_year_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<crate::MultiYearFit> {
+        let (boot, level_free) = self.for_method(method)?;
+        boot.sims().multi_year(
+            triangle,
+            column,
+            method,
+            years,
+            observer,
+            |s| boot.one_year_model(s, level_free),
             |hasher| boot.provenance(column, method, hasher),
         )
     }

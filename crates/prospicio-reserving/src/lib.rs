@@ -157,7 +157,7 @@ pub use industry_prior::{IndustryPrior, IndustryPriorSettings, PatternPrior, Pri
 pub use inflation::{CalendarIndex, FutureCell, FutureCells, Indexation, Reinflated};
 pub use inflation_draws::IndexPaths;
 #[cfg(feature = "io")]
-pub use io::FileLayout;
+pub use io::{Cell, FileLayout};
 pub use latest_diagonal::{
     DiagonalAge, LatestDiagonal, LatestDiagonals, LongDiagonal, PastPatternEnd, SegmentMap,
 };
@@ -173,7 +173,9 @@ pub use odp_glm::{
     SumPredictionError,
 };
 pub use one_year::ClaimsDevelopmentResult;
-pub use one_year_bootstrap::{OneYearFit, OneYearFits, OneYearMethod, OneYearSegment};
+pub use one_year_bootstrap::{
+    MultiYearFit, OneYearFit, OneYearFits, OneYearMethod, OneYearSegment,
+};
 pub use paid_incurred::{
     PaidIncurredChain, PicConvention, PicFit, PicPriors, VarianceExtrapolation,
 };

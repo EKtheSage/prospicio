@@ -1304,7 +1304,7 @@ class Backtest:
     @property
     def warnings(self, /) -> list[tuple[str, str, str]]:
         """
-        Every failed diagnostic threshold as ``(model, diagonal,
+        Every failed fit or diagnostic threshold as ``(model, diagonal,
         message)``, in model then diagonal order; empty when every fit
         passed.
         """
@@ -28793,6 +28793,19 @@ class MackBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
+        """
     @property
     def n_periods(self, /) -> int |None:
         """
@@ -31410,6 +31423,39 @@ class Mixture:
         """
 
 @final
+class MultiYearFit:
+    """
+    Successive year ends on a single segment. Both distributions use
+    one-based year, then origin. A release has a positive sign. Each
+    simulation reuses the same bootstrap factors throughout its path.
+    """
+    @property
+    def cdr(self, /) -> PredictiveDistribution:
+        """
+        Previous ultimate less the newly estimated ultimate in each year.
+        """
+    @property
+    def cumulative_cdr(self, /) -> PredictiveDistribution:
+        """
+        Opening ultimate less the estimate at the end of each year.
+        """
+    @property
+    def opening_reserve(self, /) -> list[float]:
+        """
+        Opening ultimate less the latest cumulative amount.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        Opening ultimate by origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin labels, oldest first, repeated in this order within each year.
+        """
+
+@final
 class MultivariateLognormal:
     """
     The multivariate lognormal: ``exp(Y)`` for ``Y`` multivariate normal.
@@ -33115,6 +33161,19 @@ class OdpBootstrap:
         """
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
+        """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
         """
     @property
     def n_periods(self, /) -> int |None:
@@ -49520,8 +49579,9 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
     threshold is **still scored**: a study over many triangles wants every
     split and a list of the doubtful ones, not an abort at the first. The
     failed thresholds are in ``Backtest.warnings`` and
-    ``Backtest.diagnostics()``; a model that cannot be fitted at all raises
-    ``ValueError``.
+    ``Backtest.diagnostics()``. A failed fit leaves NaN scores on that
+    diagonal and a message in ``Backtest.warnings``. If all fits fail,
+    the backtest raises ``ValueError``.
     
     Meyers' own statistic, the percentile of the outcome in the predictive
     distribution of the ultimate, comes from a fit on the whole upper
@@ -49571,8 +49631,8 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
         given without ``premium``; if a ``CompartmentalCandidate`` was built
         on another triangle or paid column than ``triangle`` and ``column``;
         if the triangle has several segments or
-        lacks the column; if a diagonal cannot be held out; or if a model
-        cannot be fitted.
+        lacks the column; if a diagonal cannot be held out; or if every
+        fit fails.
     TypeError
         If a model is not a ``BayesOdp``, a ``Meyers``, a
         ``GlmCandidate`` or a ``CompartmentalCandidate``.

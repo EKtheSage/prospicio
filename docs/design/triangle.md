@@ -692,6 +692,15 @@ root sandbox crate is deleted.
      `validation/data/clrd_comauto_353.csv`, in R from
      `validation/data/schedule_p_comauto_sample.csv`, groups 353 and 8672
      in the CAS layout written by `validation/scripts/schedule_p_sample.py`).
+   - **In memory (#1398).** Rust accepts a header and rows of `Cell`
+     through `Triangle::from_table`. A cell is empty, numeric, text or a
+     date resolved to a month. Headers and text get the CSV trimming
+     rules. Errors number data rows from one. Python and R already take
+     typed columns, so the `Cell` enum is specific to Rust.
+     `Triangle::from_excel(reader, sheet, layout)` rewinds a seekable
+     stream and buffers it once for format detection. It uses the file
+     reader's sheet selection, range checks and cell locations. These
+     methods share the existing `io` feature.
 7. **An intake report** (#1386, decided 2026-12-11; items marked *open*
    wait for the user). `Triangle::validate(&self) -> Vec<Finding>` lists
    what an intake check finds in a built triangle;
