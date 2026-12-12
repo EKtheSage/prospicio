@@ -493,6 +493,7 @@ reference:
       - grain
       - max_age
       - as_at
+      - with_linear_column
       - chain_ladder_fit
       - mack_fit
       - odp_glm_fit

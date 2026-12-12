@@ -429,6 +429,28 @@ impl Triangle {
             .into())
     }
 
+    /// Append a linear combination of the named measures.
+    fn with_linear_column(
+        &self,
+        name: &str,
+        columns: Vec<String>,
+        weights: &[f64],
+    ) -> Result<Self> {
+        if columns.len() != weights.len() {
+            return Err(Error::Other("give one coefficient per column".into()));
+        }
+        let terms: Vec<_> = columns
+            .iter()
+            .zip(weights)
+            .map(|(k, &w)| (k.as_str(), w))
+            .collect();
+        Ok(self
+            .inner
+            .with_linear_column(name, &terms)
+            .map_err(to_r)?
+            .into())
+    }
+
     /// Observations through the given valuation month.
     fn as_at(&self, year: i32, month: i32) -> Result<Self> {
         let cutoff = months(&[year], &[month], "valuation")?[0];

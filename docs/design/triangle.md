@@ -85,6 +85,7 @@ pub struct Triangle {
 | `group_by(keys)` | sum segments over the other keys; `group_by([])` is the total |
 | `max_age(age)` | the development ages up to `age` months (#667) |
 | `as_at(valuation)` | all cells observed through a calendar month (#1391) |
+| `with_linear_column(name, terms)` | append a sum of measures with finite coefficients, observed only where every term is observed, including terms with a zero coefficient (#1397) |
 | `from_long` / `to_long` | long ↔ wide: rows of (key columns by name, origin, development or valuation, value columns) |
 | `view(keys, column)` / `summary()` | one segment × measure as a grid; one row per segment × measure |
 
