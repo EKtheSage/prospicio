@@ -27,11 +27,13 @@ aggregate_elt_values <- function(rate, mean, sd_independent, sd_correlated, expo
 
 aggregate_layer_statistics_rust <- function(annual, share, limit, attachment) rust_native_result(.Call(wrap__aggregate_layer_statistics_rust, annual, share, limit, attachment))
 
+aggregate_unit_elt_simulate <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed) rust_native_result(.Call(wrap__aggregate_unit_elt_simulate, event, unit, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed))
+
 aggregate_unit_elt_to_json <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_unit_elt_to_json, event, unit, rate, mean, sd_independent, sd_correlated, exposure))
 
 aggregate_ylt_from_json <- function(text) rust_native_result(.Call(wrap__aggregate_ylt_from_json, text))
 
-aggregate_ylt_to_json <- function(years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative) rust_native_result(.Call(wrap__aggregate_ylt_to_json, years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative))
+aggregate_ylt_to_json <- function(years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative, occurrence_ids) rust_native_result(.Call(wrap__aggregate_ylt_to_json, years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative, occurrence_ids))
 
 ale_categorical_distance_rust <- function(codes, level, k) .Call(wrap__ale_categorical_distance_rust, codes, level, k)
 
@@ -107,7 +109,9 @@ case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_o
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
 
-cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights))
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights, incremental) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights, incremental))
+
+cashflow_premium_patterns_by_class <- function(names, premiums, written_names, written, earned_names, earned, paid, incremental) rust_native_result(.Call(wrap__cashflow_premium_patterns_by_class, names, premiums, written_names, written, earned_names, earned, paid, incremental))
 
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 
@@ -477,6 +481,8 @@ pearson_dispersion_rust <- function(family_name, theta, power, y, mu, w) rust_na
 
 pearson_terms_rust <- function(family_name, theta, power, y, mu, w) rust_native_result(.Call(wrap__pearson_terms_rust, family_name, theta, power, y, mu, w))
 
+per_risk_inuring_events_rust <- function(layer, events, event_limit) rust_native_result(.Call(wrap__per_risk_inuring_events_rust, layer, events, event_limit))
+
 per_risk_inuring_rust <- function(layer, years, event_limit, times, seed) rust_native_result(.Call(wrap__per_risk_inuring_rust, layer, years, event_limit, times, seed))
 
 period_dates <- function(kind, start, end, term) rust_native_result(.Call(wrap__period_dates, kind, start, end, term))
@@ -551,6 +557,10 @@ pricing_monthly_patterns_to_json <- function(written, earned, paid) rust_native_
 
 pricing_npv <- function(flows, times, rate, unit) rust_native_result(.Call(wrap__pricing_npv, flows, times, rate, unit))
 
+pricing_npv_deflated <- function(flows, months, deflators) rust_native_result(.Call(wrap__pricing_npv_deflated, flows, months, deflators))
+
+pricing_npv_with <- function(flows, factors) rust_native_result(.Call(wrap__pricing_npv_with, flows, factors))
+
 pricing_pareto_extrapolation <- function(from, to, alpha, truncation_at) rust_native_result(.Call(wrap__pricing_pareto_extrapolation, from, to, alpha, truncation_at))
 
 pricing_pattern_at <- function(ages, factors, x) rust_native_result(.Call(wrap__pricing_pattern_at, ages, factors, x))
@@ -614,6 +624,10 @@ rate_level_rust <- function(effective, values, applies_to, levels, kind, start, 
 ratio_column_rust <- function(triangle, numerator, denominator, name) rust_native_result(.Call(wrap__ratio_column_rust, triangle, numerator, denominator, name))
 
 ratio_development_rust <- function(triangle, numerator, denominator, ultimate_claims, average, sigma, excl, tail, ldf, selected, additive, additive_ages, additive_values, additive_tail) rust_native_result(.Call(wrap__ratio_development_rust, triangle, numerator, denominator, ultimate_claims, average, sigma, excl, tail, ldf, selected, additive, additive_ages, additive_values, additive_tail))
+
+read_ipc_rust <- function(path) rust_native_result(.Call(wrap__read_ipc_rust, path))
+
+read_json_rust <- function(text) rust_native_result(.Call(wrap__read_json_rust, text))
 
 read_stan_csv_rust <- function(paths) rust_native_result(.Call(wrap__read_stan_csv_rust, paths))
 
@@ -1425,6 +1439,10 @@ Book$summary <- function() rust_native_result(.Call(wrap__Book__summary, self))
 
 BookDeal <- new.env(parent = emptyenv())
 
+BookDeal$cashflow_rates <- function() rust_native_result(.Call(wrap__BookDeal__cashflow_rates, self))
+
+BookDeal$from_outwards <- function(name, tower, result, gross_premium, inception) rust_native_result(.Call(wrap__BookDeal__from_outwards, name, tower, result, gross_premium, inception))
+
 BookDeal$from_tower <- function(name, tower, result, layer, inception, reinstatement_premium) rust_native_result(.Call(wrap__BookDeal__from_tower, name, tower, result, layer, inception, reinstatement_premium))
 
 BookDeal$inception <- function() .Call(wrap__BookDeal__inception, self)
@@ -1580,6 +1598,8 @@ Cashflow$new <- function(premium, commutation_month, written, earned, paid, base
 Cashflow$premium <- function() .Call(wrap__Cashflow__premium, self)
 
 Cashflow$run <- function(u, commission, requirement, paid, n_patterns, index) rust_native_result(.Call(wrap__Cashflow__run, self, u, commission, requirement, paid, n_patterns, index))
+
+Cashflow$run_deal <- function(deal) rust_native_result(.Call(wrap__Cashflow__run_deal, self, deal))
 
 Cashflow$to_json <- function() .Call(wrap__Cashflow__to_json, self)
 
@@ -2685,15 +2705,17 @@ EventSet$events <- function(sim) rust_native_result(.Call(wrap__EventSet__events
 
 EventSet$filter <- function(label, values) rust_native_result(.Call(wrap__EventSet__filter, self, label, values))
 
-EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values))
+EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values, occurrence_ids))
 
 EventSet$from_years <- function(years, sums_insured, seed, times) rust_native_result(.Call(wrap__EventSet__from_years, years, sums_insured, seed, times))
 
-EventSet$from_ylt <- function(years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative) rust_native_result(.Call(wrap__EventSet__from_ylt, years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative))
+EventSet$from_ylt <- function(years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_ylt, years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative, occurrence_ids))
 
 EventSet$grouped <- function(window_hours, labels, by) rust_native_result(.Call(wrap__EventSet__grouped, self, window_hours, labels, by))
 
 EventSet$has_aggregate_part <- function() .Call(wrap__EventSet__has_aggregate_part, self)
+
+EventSet$has_occurrence_ids <- function() .Call(wrap__EventSet__has_occurrence_ids, self)
 
 EventSet$has_sums_insured <- function() .Call(wrap__EventSet__has_sums_insured, self)
 
@@ -2715,6 +2737,12 @@ EventSet$merge <- function(other) rust_native_result(.Call(wrap__EventSet__merge
 
 EventSet$n_sims <- function() .Call(wrap__EventSet__n_sims, self)
 
+EventSet$occurrence_counts <- function() .Call(wrap__EventSet__occurrence_counts, self)
+
+EventSet$occurrence_ids <- function(sim) rust_native_result(.Call(wrap__EventSet__occurrence_ids, self, sim))
+
+EventSet$occurrence_losses <- function(sim) rust_native_result(.Call(wrap__EventSet__occurrence_losses, self, sim))
+
 EventSet$permute <- function(index) rust_native_result(.Call(wrap__EventSet__permute, self, index))
 
 EventSet$seed <- function() .Call(wrap__EventSet__seed, self)
@@ -2729,15 +2757,23 @@ EventSet$term_years <- function(n_years) rust_native_result(.Call(wrap__EventSet
 
 EventSet$times <- function(sim) rust_native_result(.Call(wrap__EventSet__times, self, sim))
 
+EventSet$to_json <- function() .Call(wrap__EventSet__to_json, self)
+
 EventSet$totals <- function() rust_native_result(.Call(wrap__EventSet__totals, self))
 
 EventSet$with_aggregate_part <- function(part) rust_native_result(.Call(wrap__EventSet__with_aggregate_part, self, part))
 
 EventSet$with_labels <- function(dims, values) rust_native_result(.Call(wrap__EventSet__with_labels, self, dims, values))
 
+EventSet$with_occurrence_ids <- function(ids) rust_native_result(.Call(wrap__EventSet__with_occurrence_ids, self, ids))
+
 EventSet$with_seasonal_times <- function(weights) rust_native_result(.Call(wrap__EventSet__with_seasonal_times, self, weights))
 
 EventSet$with_uniform_times <- function() .Call(wrap__EventSet__with_uniform_times, self)
+
+EventSet$without_occurrence_ids <- function() .Call(wrap__EventSet__without_occurrence_ids, self)
+
+EventSet$write_ipc <- function(path) rust_native_result(.Call(wrap__EventSet__write_ipc, self, path))
 
 #' @export
 `$.EventSet` <- function (self, name) { func <- EventSet[[name]]; environment(func) <- environment(); func }
@@ -4657,6 +4693,8 @@ PredictiveDistribution$scale_to_totals <- function(totals) rust_native_result(.C
 
 PredictiveDistribution$select <- function(dim, keys) rust_native_result(.Call(wrap__PredictiveDistribution__select, self, dim, keys))
 
+PredictiveDistribution$to_json <- function() .Call(wrap__PredictiveDistribution__to_json, self)
+
 PredictiveDistribution$total <- function() .Call(wrap__PredictiveDistribution__total, self)
 
 PredictiveDistribution$tvar <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__tvar, self, p))
@@ -4668,6 +4706,8 @@ PredictiveDistribution$var <- function(p) rust_native_result(.Call(wrap__Predict
 PredictiveDistribution$var_excess <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__var_excess, self, p))
 
 PredictiveDistribution$variance <- function() .Call(wrap__PredictiveDistribution__variance, self)
+
+PredictiveDistribution$write_ipc <- function(path) rust_native_result(.Call(wrap__PredictiveDistribution__write_ipc, self, path))
 
 #' @export
 `$.PredictiveDistribution` <- function (self, name) { func <- PredictiveDistribution[[name]]; environment(func) <- environment(); func }

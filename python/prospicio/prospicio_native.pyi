@@ -7360,6 +7360,14 @@ class CashflowTerms:
         >>> cf.flows[1] == terms.run([0.8]).flows[0]
         True
         """
+    def run_deal(self, /, deal: DealRun) -> Cashflows:
+        """
+        Run a ``DealRun`` with each simulation's own premium in place of
+        the terms' premium, including for collateral. ``deal.cashflow_rates()``
+        supplies the loss ratio and total deduction rate. As in ``run``, set
+        ``deduct_commission=True`` to apply it to collections. This credits
+        commissions received by ``DealRun.from_outwards``.
+        """
     def run_with_requirement(self, /, u: Sequence[float], requirement: Sequence[Sequence[float]], commission: Sequence[float] |None = None) -> Cashflows:
         """
         ``run`` with each simulation's requirement given month by month,
@@ -7506,6 +7514,17 @@ class Cashflows:
     def npv(self, /, rate: float) -> list[float]:
         """
         Each simulation's net present value at an annual rate.
+        """
+    def npv_deflated(self, /, deflators: Any) -> list[float]:
+        """
+        Value each simulation on the matching monthly path. Accepts
+        monthly ESG scenarios, a keyed distribution or a monthly matrix
+        beginning with month zero, as in ``pricing.npv_deflated``.
+        """
+    def npv_with(self, /, discount: Any) -> list[float]:
+        """
+        Value each simulation on a shared curve. ``discount(t)`` returns
+        the discount factor for a time in years, starting at zero.
         """
     @property
     def opening(self, /) -> list[float]:
@@ -12733,7 +12752,7 @@ class DealBook:
         patterns, and the investors' flows when every deal has them; book
         month ``m`` falls in ``start_year + m // 12``.
         """
-    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False) -> BookCashflows:
+    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False, discount: Any |None = None, deflators: Any |None = None) -> BookCashflows:
         """
         The investors' flows on the book's calendar, each deal's moved to
         its inception and summed in each simulation, with the book's IRR,
@@ -12744,6 +12763,10 @@ class DealBook:
         ``root_above`` true in ``irr``, and ``extend=True`` (or a larger
         ``upper``) finds it, so leaving those simulations out does not bias
         the IRR statistics downwards.
+        
+        For a curve, pass ``discount(t)`` with ``t`` in years. For a monthly
+        path per simulation, pass ``deflators`` as in ``pricing.npv_deflated``.
+        Both start at book month zero. Use only one discounting method.
         """
     def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
         """
@@ -12872,12 +12895,41 @@ class DealRun:
     def __new__(cls, /, name: str, premium: Sequence[float], loss: Sequence[float], *, deductions: dict |None = None, inception: int = 0) -> DealRun: ...
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
+    def cashflow_rates(self, /) -> tuple[list[float], list[float]]:
+        """
+        Each simulation's loss ratio and total deduction rate as two lists,
+        both over its own premium. ``CashflowTerms.run_deal`` uses both.
+        Raises ``ValueError`` for a non-positive premium or a non-finite rate.
+        """
     @staticmethod
     def from_json(text: str) -> DealRun:
         """
         Reads a document written by ``to_json``; raises ``ValueError`` for
         malformed JSON, another format, a newer format version or a
         run the constructor would refuse.
+        """
+    @staticmethod
+    def from_outwards(name: str, tower: Tower, result: PredictiveDistribution, gross_premium: float, *, inception: int = 0) -> DealRun:
+        """
+        The investor's run after buying the whole outwards ``tower``. Give
+        its complete one-year ``result`` and the premium before reinsurance.
+        Each simulation keeps the gross premium less the placed deposits
+        (or swing premiums) and paid reinstatements, and the retained loss.
+        Ceding and profit commissions and no-claims bonuses received are
+        negative deductions. Brokerage and other reinsurer expenses stay out.
+        In the second year below a loss of 30 costs 1 to reinstate half the limit.
+        >>> from prospicio.pricing import DealRun, CashflowTerms, CollateralRequirement
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> qs = Layer.quota_share("QS", 0.5).with_deposit_premium(100).with_ceding_commission(0.2)
+        >>> cat = Layer("cat", 10, 10, premium=2, reinstatement_rates=[1.0])
+        >>> tower = Tower.inuring([[qs], [cat]])
+        >>> run = DealRun.from_outwards("fund", tower, tower.apply_annual([0, 30, 60]), 100)
+        >>> run.premium, run.loss
+        ([48.0, 47.0, 46.0], [0.0, 10.0, 20.0])
+        >>> terms = CashflowTerms(100, 1, [1.0], [1.0], [1.0], CollateralRequirement({"outstanding": 1}),
+        ...                       deduct_commission=True)
+        >>> [round(row[0], 9) for row in terms.run_deal(run).flows]
+        [58.0, 47.0, 36.0]
         """
     @staticmethod
     def from_tower(name: str, tower: Tower, result: PredictiveDistribution, layer: str, *, inception: int = 0, reinstatement_premium: bool = True) -> DealRun:
@@ -16410,7 +16462,7 @@ class EventSet:
             If the text is not such a document, or is from a newer version.
         """
     @staticmethod
-    def from_long(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], n_years: int, seed: int = 0, labels: dict |None = None) -> EventSet:
+    def from_long(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], n_years: int, seed: int = 0, labels: dict |None = None, occurrence_ids: Sequence[int |None] |None = None) -> EventSet:
         """
         Years of losses in long form, as a year loss table lists them: one
         row per loss with its year, an index from 0 to ``n_years - 1``.
@@ -16428,6 +16480,9 @@ class EventSet:
         labels : dict of str to list of str, optional
             Each row's labels, a list per label dimension (``{"peril":
             [...], "class": [...]}``), as ``with_labels`` takes them.
+        occurrence_ids : list of int or None, optional
+            Each row's occurrence id, ``None`` for a row that is an
+            occurrence of its own, as ``with_occurrence_ids`` takes them.
         
         Returns
         -------
@@ -16442,6 +16497,8 @@ class EventSet:
         >>> e = EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, labels={"peril": ["wind", "quake", "wind"]})
         >>> e.labels(0)
         {'peril': ['quake']}
+        >>> EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, occurrence_ids=[3, None, 3]).occurrence_losses(2)
+        [12.0]
         """
     @staticmethod
     def from_years(years: Sequence[Incomplete |Sequence[float]], sums_insured: Sequence[Incomplete |Sequence[float]] |None = None, seed: int = 0, times: Sequence[Incomplete |Sequence[float]] |None = None) -> EventSet:
@@ -16476,7 +16533,7 @@ class EventSet:
         ([2, 0, 1], [50.0])
         """
     @staticmethod
-    def from_ylt(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, n_sims: int |None = None, expand: str = "tile", seed: int = 0, unique_by: Sequence[str] |None = None, expected: dict |None = None, source_hash: str |None = None, losses_negative: bool = False) -> EventSet:
+    def from_ylt(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, n_sims: int |None = None, expand: str = "tile", seed: int = 0, unique_by: Sequence[str] |None = None, expected: dict |None = None, source_hash: str |None = None, losses_negative: bool = False, occurrence_ids: Sequence[int |None] |None = None) -> EventSet:
         """
         Years of losses from a year loss table's columns, checked and
         expanded to a run's simulations.
@@ -16527,6 +16584,12 @@ class EventSet:
         losses_negative : bool, default False
             The losses are stored as negative numbers, money going out: each
             must be at most 0 and is read with its sign flipped.
+        occurrence_ids : list of int or None, optional
+            Each row's occurrence id (below 2**53), ``None`` for a row that is
+            an occurrence of its own: rows of one year with the same id are
+            one occurrence, a vendor's event across classes, whose total an
+            occurrence layer reads. Without them each row is its own
+            occurrence.
         
         Returns
         -------
@@ -16593,6 +16656,11 @@ class EventSet:
     def has_labels(self, /) -> bool:
         """
         Whether the losses carry labels.
+        """
+    @property
+    def has_occurrence_ids(self, /) -> bool:
+        """
+        Whether the losses carry occurrence ids.
         """
     @property
     def has_sums_insured(self, /) -> bool:
@@ -16677,6 +16745,41 @@ class EventSet:
         """
         Number of simulated years.
         """
+    def occurrence_counts(self, /) -> list[int]:
+        """
+        The number of occurrences in each year: ``counts()`` without ids,
+        fewer where losses share an id.
+        
+        Returns
+        -------
+        list of int
+        """
+    def occurrence_ids(self, /, sim: int) -> list[int |None] |None:
+        """
+        Year ``sim``'s occurrence ids, one per loss (``None`` for a loss
+        that is its own occurrence), or ``None`` without ids.
+        
+        Parameters
+        ----------
+        sim : int
+        
+        Returns
+        -------
+        list of int or None, or None
+        """
+    def occurrence_losses(self, /, sim: int) -> list[float]:
+        """
+        Year ``sim``'s occurrence totals, in the order of each occurrence's
+        first loss; the year's losses without ids.
+        
+        Parameters
+        ----------
+        sim : int
+        
+        Returns
+        -------
+        list of float
+        """
     def permute(self, /, index: Sequence[int]) -> EventSet:
         """
         The years in another order: year ``i`` of the result is year
@@ -16706,6 +16809,27 @@ class EventSet:
         >>> e = EventSet.from_years([[], [50.0], [5.0, 60.0]])
         >>> [e.permute([2, 0, 1]).events(i) for i in range(3)]
         [[5.0, 60.0], [], [50.0]]
+        """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> EventSet:
+        """
+        Read an EventSet saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        EventSet
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
         """
     @property
     def seed(self, /) -> int:
@@ -16762,10 +16886,11 @@ class EventSet:
         """
     def to_json(self, /) -> str:
         """
-        The years as a JSON document: losses, and their sums insured,
-        times, labels and aggregate parts when present, with the seed and
-        provenance, numbers bit for bit (#978). ``from_json`` reads it back;
-        ``pickle`` uses the same document.
+        Save the simulated years and their provenance as JSON (#978).
+        The document keeps the individual losses, sums insured, times,
+        labels, occurrence ids and aggregate amounts when present.
+        ``from_json`` reads the numbers back bit for bit. ``pickle`` uses
+        the same document.
         
         Returns
         -------
@@ -16887,6 +17012,35 @@ class EventSet:
         >>> e.label_dims, e.label_combinations
         (['peril'], [['flood'], ['wind']])
         """
+    def with_occurrence_ids(self, /, ids: Sequence[int |None]) -> EventSet:
+        """
+        The same events with occurrence ids (#1383): losses of one year with
+        the same id are one occurrence, a storm across two classes say.
+        
+        Each layer of ``Tower.apply`` on the loss basis then reads the
+        occurrence's total and splits its cession back to the losses pro
+        rata to their parts, so ceded and net by label still add up to the
+        totals; a surplus reads each risk. Ids are local to a year. Without
+        a shared id every result is as without ids, bit for bit. Replaces
+        any ids the set had.
+        
+        Parameters
+        ----------
+        ids : list of int or None
+            One per loss, years in order as ``events`` lists them, each below
+            2**53; ``None`` for a loss that is an occurrence of its own.
+        
+        Returns
+        -------
+        EventSet
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import EventSet
+        >>> e = EventSet.from_years([[60.0, 40.0, 20.0]]).with_occurrence_ids([7, 7, None])
+        >>> e.occurrence_losses(0), e.occurrence_counts()
+        ([100.0, 20.0], [2])
+        """
     def with_seasonal_times(self, /, weights: Sequence[float]) -> EventSet:
         """
         The same events at times drawn from a seasonal density.
@@ -16934,6 +17088,30 @@ class EventSet:
         >>> t = e.times(0)
         >>> t == sorted(t) and e.has_times
         True
+        """
+    def without_occurrence_ids(self, /) -> EventSet:
+        """
+        The same events without occurrence ids: each loss an occurrence of
+        its own.
+        
+        Returns
+        -------
+        EventSet
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the simulated years, loss details and run record to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final
@@ -37689,6 +37867,27 @@ class PredictiveDistribution:
         ValueError
             If ``p`` is outside ``[0, 1]``.
         """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> PredictiveDistribution:
+        """
+        Read a PredictiveDistribution saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
+        """
     def reorder_groups(self, /, dim: str, correlation: Sequence[Sequence[float]], seed: int, kind: str = "pearson", return_index: bool = False) -> Any:
         """
         Sets the dependence between the groups of dimension ``dim`` by
@@ -37983,6 +38182,21 @@ class PredictiveDistribution:
         Returns
         -------
         float
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the joint draws, typed component keys and provenance to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final
@@ -46535,6 +46749,37 @@ class UnitEventLossTables:
         """
         The number of events with rows on two or more units.
         """
+    def simulate(self, /, n_years: int, seed: int = 0) -> tuple[EventSet, list[list[int]]]:
+        """
+        Simulated years of occurrences split by unit (#1383).
+        
+        Draws exactly what ``rolled().simulate(n_years, seed)`` draws and
+        splits each occurrence's loss among its event's units pro rata to
+        their means: one loss per unit, labelled ``{"unit": tag}``, the
+        units of one draw sharing an occurrence id. A cat layer on the
+        result reads each occurrence whole and splits its recovery by unit.
+        
+        Parameters
+        ----------
+        n_years : int
+        seed : int, default 0
+        
+        Returns
+        -------
+        tuple of (EventSet, list of list of int)
+            The events, and each year's drawn events as indices into these
+            tables' own ``events`` (not into the returned EventSet).
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import UnitEventLossTables
+        >>> t = UnitEventLossTables(["1", "1"], ["A", "B"], [2.0, 2.0], [300.0, 100.0],
+        ...                         [0.0, 0.0], [0.0, 0.0], [1000.0, 1000.0])
+        >>> e, rows = t.simulate(100, seed=3)
+        >>> y = next(i for i in range(100) if e.events(i))
+        >>> e.events(y)[:2], e.occurrence_losses(y)[0]
+        ([300.0, 100.0], 400.0)
+        """
     def to_json(self, /) -> str:
         """
         The tables as a JSON document, ``risk_rs.unit_event_loss_tables``
@@ -51580,6 +51825,36 @@ def npv(flows: Sequence[Sequence[float]], times: Sequence[float], rate: float, *
     [0.0]
     """
 
+def npv_deflated(flows: Sequence[Sequence[float]], deflators: Any) -> list[float]:
+    """
+    Net present value of monthly flows using one path per simulation.
+    
+    Supply monthly ESG ``Scenarios``, a ``PredictiveDistribution`` with
+    integer ``step`` or ``month`` keys, or a matrix of monthly discount factors.
+    Match rows by simulation order. Both series start at month zero.
+    Paths may extend past the last month of ``flows``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_deflated
+    >>> npv_deflated([[-10, 12], [-10, 12]], [[1, 0.75], [1, 1.0]])
+    [-1.0, 2.0]
+    """
+
+def npv_with(flows: Sequence[Sequence[float]], discount: Any) -> list[float]:
+    """
+    Net present value of each row of monthly flows on a shared curve.
+    
+    ``flows`` starts at month zero. ``discount(t)`` returns a positive
+    discount factor at time ``t`` in years. It runs once per column.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_with
+    >>> npv_with([[-10, 12]], lambda years: 1 - 3 * years)
+    [-1.0]
+    """
+
 def occurrence_cession_statistics(frequency: Any, severity: Grid, layers: Sequence[tuple[float, float, float]]) -> CessionStatistics:
     """
     The statistics of the total cession of several per-occurrence layers
@@ -51760,7 +52035,7 @@ def occurrence_source(frequency: Any, severity: Grid, occurrence: Tower, points:
     0.8
     """
 
-def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class") -> list[list[float]]:
+def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class", incremental: bool = False) -> list[list[float]]:
     """
     The paid pattern of each simulation when each class of business pays
     its losses by its own pattern (#1344): the average of the class
@@ -51795,6 +52070,9 @@ def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallb
         premiums, say. Finite, not negative and not all zero.
     dim : str, default "class"
         The dimension of ``losses`` that holds the class.
+    incremental : bool, default False
+        If true, supply per-class monthly increments. The resulting
+        cumulative patterns must be non-decreasing and end at the same share.
     
     Returns
     -------
@@ -51958,6 +52236,45 @@ def per_risk_inuring(layer: Layer, years: Sequence[Sequence[Sequence[float]]], e
     ([10.0], [25.0])
     >>> Tower([Layer("Cat", 20.0, 10.0)]).ceded(r["net"].events(0))
     [15.0]
+    """
+
+def per_risk_inuring_events(layer: Layer, events: EventSet, event_limit: float |None = None) -> dict:
+    """
+    ``per_risk_inuring`` on an event set whose losses are risks' losses and
+    whose occurrence ids (``EventSet.with_occurrence_ids``) group the risks
+    hit by one event (#1383); a risk without an id is an event of its own.
+    
+    Each risk's recovery is ``layer``'s occurrence terms on its loss; an
+    event's recoveries are summed and capped at ``event_limit``; the
+    layer's annual terms then use up the events' capped recoveries in order,
+    at its share. Each event's cession is split back to its risks pro rata
+    to their recoveries. The net keeps each risk's labels and id, so a cat
+    tower on it reads each event net across classes and splits its result
+    by class.
+    
+    Parameters
+    ----------
+    layer : Layer
+    events : EventSet
+        Without an aggregate part.
+    event_limit : float, optional
+        The most the layer recovers from one event, at 100%.
+    
+    Returns
+    -------
+    dict
+        ``ceded`` (each year's cession), ``ceded_events`` (each risk's
+        cession, risks ceding nothing left out) and ``net`` (each risk's
+        net loss), the last two ``EventSet``.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import EventSet
+    >>> from prospicio.reinsurance import Layer, per_risk_inuring_events
+    >>> e = EventSet.from_years([[12.0, 8.0, 15.0]]).with_occurrence_ids([1, 1, 1])
+    >>> r = per_risk_inuring_events(Layer("PR", 5.0, 5.0), e, event_limit=10.0)
+    >>> r["ceded"], r["net"].occurrence_losses(0)
+    ([10.0], [25.0])
     """
 
 def permutation(n: int, seed: int, stream: int = 0) -> list[int]:
@@ -52213,6 +52530,37 @@ def premium_based_expenses(ratios: Sequence[float], fixed_shares: Sequence[float
     >>> fixed, variable = premium_based_expenses([0.06, 0.10], [0.5, 0.0])
     >>> round(fixed, 6), round(variable, 6)
     (0.03, 0.13)
+    """
+
+def premium_patterns_by_class(premiums: dict, written: dict, earned: dict, paid: Sequence[float], *, incremental: bool = False) -> tuple[list[float], list[float], list[float]]:
+    """
+    Weight class written and earned patterns by premium.
+    
+    Parameters
+    ----------
+    premiums : dict
+        Non-negative premium per class with a positive total.
+    written, earned : dict
+        Monthly shares keyed by the same classes as ``premiums``, in any order.
+        Each schedule has the length of ``paid``. Partial earning is allowed.
+    paid : list of float
+        The deal's cumulative paid pattern, passed through unchanged.
+    incremental : bool, default False
+        If true, add each class's monthly written and earned increments
+        before weighting. Otherwise supply cumulative shares.
+    
+    Returns
+    -------
+    tuple of three lists
+        Cumulative written, earned and paid shares for ``CashflowTerms``.
+        For paid patterns weighted by simulated losses, use ``paid_patterns_by_class``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import premium_patterns_by_class
+    >>> premium_patterns_by_class({"a": 3, "b": 1}, {"a": [1, 1], "b": [0, 1]},
+    ...                           {"b": [0, 0.5], "a": [0.5, 1]}, [0, 1])
+    ([0.75, 1.0], [0.375, 0.875], [0.0, 1.0])
     """
 
 def price(losses: Any, assets: Distortion, *, cost_of_capital: float |None = None, distortion: Distortion |None = None) -> Price:
@@ -54190,9 +54538,9 @@ def ylt_from_json(text: str) -> dict:
     A year loss table from a document written by ``ylt_to_json``, as a dict
     of the arguments of ``EventSet.from_ylt`` that describe it: ``years``,
     ``losses``, ``slots``, ``times``, ``labels`` (a dict of dimension to
-    values, in the saved order), ``n_years`` and ``source_hash``, each
-    ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
-    n_sims=...)`` expands it.
+    values, in the saved order), ``n_years`` and ``source_hash``. The
+    ``occurrence_ids`` key is included only if the document carries the
+    column. ``EventSet.from_ylt(**ylt_from_json(text), n_sims=...)`` expands it.
     
     Parameters
     ----------
@@ -54236,7 +54584,7 @@ def ylt_hash(data: bytes) -> str:
     True
     """
 
-def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, source_hash: str |None = None, losses_negative: bool = False) -> str:
+def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, source_hash: str |None = None, losses_negative: bool = False, occurrence_ids: Sequence[int |None] |None = None) -> str:
     """
     A year loss table as a JSON document, ``risk_rs.year_loss_table``
     version 1: each row's year and loss, the number of years, and the
@@ -54262,6 +54610,9 @@ def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[f
     losses_negative : bool, default False
         The losses are stored as negative numbers and are saved with their
         sign flipped.
+    occurrence_ids : list of int or None, optional
+        Each row's occurrence id, ``None`` for a row that is its own
+        occurrence; the document is then version 2 (#1383).
     
     Returns
     -------
