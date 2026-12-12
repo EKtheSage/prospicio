@@ -173,7 +173,9 @@ pub use odp_glm::{
     SumPredictionError,
 };
 pub use one_year::ClaimsDevelopmentResult;
-pub use one_year_bootstrap::{OneYearFit, OneYearFits, OneYearMethod, OneYearSegment};
+pub use one_year_bootstrap::{
+    MultiYearFit, OneYearFit, OneYearFits, OneYearMethod, OneYearSegment,
+};
 pub use paid_incurred::{
     PaidIncurredChain, PicConvention, PicFit, PicPriors, VarianceExtrapolation,
 };

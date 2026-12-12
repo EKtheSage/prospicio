@@ -5831,7 +5831,10 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
 #'   [mack_bootstrap()]; an error with an estimated tail or without
 #'   `bootstrap_tail`.
 #' @param ptr A `OneYearFit` pointer; used internally.
-#' @returns A `one_year_fit` object.
+#' @param years With a positive number of years, simulate successive
+#'   twelve-month periods for one segment. See [multi_year_fit].
+#'   The default `NULL` keeps the one-year view over all segments.
+#' @returns A `one_year_fit` object, or a `multi_year_fit` when `years` is given.
 #' @seealso [claims_development_result()] for Merz and Wuthrich's formulas,
 #'   [odp_bootstrap()] and [mack_bootstrap()] for the lifetime view.
 #' @export
@@ -5914,7 +5917,8 @@ odp_one_year <- function(triangle, column = NULL,
                          n_sims = 10000, seed = 0, process = c("gamma", "none"),
                          dependence = c("independent", "synchronized", "rank_correlation"),
                          spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
-                         bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0) {
+                         bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
+                          years = NULL) {
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
@@ -5930,9 +5934,10 @@ odp_one_year <- function(triangle, column = NULL,
     tail_ptr(tail), isTRUE(bootstrap_tail),
     optional_number(tail_std_err, "tail_std_err"), single_number(n_sims, "n_sims"),
     single_number(seed, "seed"), process, dependence, spearman_arg(spearman),
-    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf)
+    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf),
+    optional_number(years, "years")
   ))
-  one_year_fit(ptr = ptr)
+  if (is.null(years)) one_year_fit(ptr = ptr) else multi_year_fit(ptr = ptr)
 }
 
 #' @rdname one_year_fit
@@ -5951,7 +5956,8 @@ mack_one_year <- function(triangle, column = NULL,
                           dependence = c("independent", "synchronized", "rank_correlation"),
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                           bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
-                          mack_n_periods = NULL, mack_drop_high = 0, mack_drop_low = 0) {
+                          mack_n_periods = NULL, mack_drop_high = 0, mack_drop_low = 0,
+                          years = NULL) {
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
@@ -5972,9 +5978,55 @@ mack_one_year <- function(triangle, column = NULL,
     optional_number(tail_sigma, "tail_sigma"), optional_number(tail_std_err, "tail_std_err"),
     single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
     model$average, model$sigma, model$excl, isTRUE(centre_residuals), dependence, spearman_arg(spearman),
-    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf)
+    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf),
+    optional_number(years, "years")
   ))
-  one_year_fit(ptr = ptr)
+  if (is.null(years)) one_year_fit(ptr = ptr) else multi_year_fit(ptr = ptr)
+}
+
+#' Annual and cumulative claims development results
+#'
+#' Simulate a single segment through `years` successive twelve-month periods.
+#' Each simulation uses one set of bootstrap factors. At each year end the
+#' method is refitted to the original and simulated observations to date.
+#' Exposure is held fixed. The first year matches [odp_one_year()] or
+#' [mack_one_year()] with the same settings.
+#'
+#' @param triangle,column As in [odp_one_year()].
+#' @param years A positive whole number of twelve-month periods.
+#' @param ... Further arguments to [odp_one_year()] or [mack_one_year()],
+#'   including the reserving method, exposure column and simulation settings.
+#' @returns A `multi_year_fit`. Its `cdr` and `cumulative_cdr` distributions
+#'   have dimensions year (from one) and origin. A release is positive.
+#'   `cdr` is the decrease in ultimate since the previous valuation.
+#'   `cumulative_cdr` is the decrease since opening. `opening_ultimate` and
+#'   `opening_reserve` are named by `origins`.
+#' @export
+multi_year_fit <- S7::new_class(
+  "multi_year_fit", package = "prospicio",
+  properties = list(origins = S7::class_character, opening_ultimate = S7::class_double,
+                    opening_reserve = S7::class_double, cdr = predictive_distribution,
+                    cumulative_cdr = predictive_distribution),
+  constructor = function(ptr) {
+    origins <- ptr$origins()
+    S7::new_object(S7::S7_object(), origins = origins,
+                   opening_ultimate = stats::setNames(ptr$opening_ultimate(), origins),
+                   opening_reserve = stats::setNames(ptr$opening_reserve(), origins),
+                   cdr = predictive_distribution(ptr = ptr$cdr()),
+                   cumulative_cdr = predictive_distribution(ptr = ptr$cumulative_cdr()))
+  }
+)
+
+#' @rdname multi_year_fit
+#' @export
+odp_multi_year <- function(triangle, column = NULL, years, ...) {
+  odp_one_year(triangle, column, ..., years = single_number(years, "years"))
+}
+
+#' @rdname multi_year_fit
+#' @export
+mack_multi_year <- function(triangle, column = NULL, years, ...) {
+  mack_one_year(triangle, column, ..., years = single_number(years, "years"))
 }
 
 # The bootstrap tail's settings apply only with `bootstrap_tail = TRUE`;

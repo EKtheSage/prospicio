@@ -263,10 +263,10 @@ mod prospicio_native {
         PyExpectedLoss, PyExpectedLossFit, PyGlmCandidate, PyHierarchicalBf, PyHierarchicalBfFit,
         PyHierarchicalBfOneYearFit, PyHierarchicalBfProgram, PyIndustryPrior, PyLatestDiagonal,
         PyLayerSharePrior, PyMack, PyMackBootstrap, PyMackBootstrapFit, PyMackFit, PyMeyers,
-        PyMeyersFit, PyMeyersFits, PyMunichBootstrap, PyMunichBootstrapFit, PyMunichChainLadder,
-        PyMunichFit, PyNewYear, PyOdpBootstrap, PyOdpBootstrapFit, PyOneYearFit,
-        PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates, PyTailBondy,
-        PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
+        PyMeyersFit, PyMeyersFits, PyMultiYearFit, PyMunichBootstrap, PyMunichBootstrapFit,
+        PyMunichChainLadder, PyMunichFit, PyNewYear, PyOdpBootstrap, PyOdpBootstrapFit,
+        PyOneYearFit, PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates,
+        PyTailBondy, PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
         PyUnderwritingBasis, calendar_year_effect, development_correlation, diagonal_backtest,
     };
     #[pymodule_export]
