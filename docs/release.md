@@ -5,6 +5,10 @@ crates to crates.io and the JavaScript package `prospicio` to npm from one
 version tag. `.github/workflows/release.yml`
 does the work; this note is the checklist around it.
 
+> **0.7.1 release hold (2026-12-12).** Wait for the Azure DevOps
+> integration before tagging or publishing 0.7.1. Pull requests and
+> non-publishing checks can proceed while the release is on hold.
+
 ## What is published
 
 | Registry | Name | Built from |
@@ -342,8 +346,12 @@ implementation and validation are on main (#1282, #1284, #1286, #1288,
   paired simulation held the final-period ratio dispersions (`rho`) at
   their original fitted values. Total paid prediction error fell by 0.83
   (paired Monte Carlo SE 0.05), and total incurred rose by 1.57 (SE 0.09).
-  Neither total reached the paper's figure. The authors' bootstrap settings
-  remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
+  A further check combined both terminal assumptions and integrated
+  the process error with conditional variance bounds. The estimated
+  lower endpoints for the two total standard deviations were 2,192.75
+  and 2,282.12. CI checks the public bootstrap against those calculations
+  at its defaults for every projected cell and both totals. The paper's
+  settings remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
   and #1287, #1293 and #1297.
 - **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source
   package, the platform checks and the faster R example. All three
@@ -377,6 +385,12 @@ back. 0.6.0 was published on 2026-12-05.
 Status on 2026-12-11: every item is merged, the last ones in #1375 to
 #1382, and the release PR sets 0.7.0. #1333 (stale statements in the
 design notes) stays in milestone 0.7.1.
+
+**0.7.1** is on hold pending Azure DevOps integration. The [CRAN
+rehearsal](https://github.com/EKtheSage/prospicio/actions/runs/48957503661)
+on `6d0e3a10` checked the same 0.7.0 development tarball on Linux, Windows
+and macOS without errors or warnings (#1276). The maintainer still needs
+the checks and the tarball from the eventual release tag for submission.
 
 ## Each release
 

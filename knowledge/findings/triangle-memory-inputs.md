@@ -5,6 +5,7 @@ description: Typed rows and a workbook stream retain the values and observation 
 tags: [reserving, data, spreadsheet]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T08:23:00Z }
+verified: { by: process:ci, at: 2026-12-12T09:18:00Z }
 sources:
   - id: workbook
     resource: ../validation/data/raa.xlsx

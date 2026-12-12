@@ -457,6 +457,7 @@ reference:
     desc: Loss triangles, the chain ladder with tail factors, Mack's model with its one-year view and its assumption tests, the Munich chain ladder, the expected-loss methods, the ODP bootstrap and Clark's growth curves.
     contents:
       - reserving.Triangle
+      - reserving.versions
       - reserving.schedule_p
       - reserving.ChainLadder
       - reserving.ChainLadderFit
