@@ -4,7 +4,7 @@
 use prospicio_core::{Error, Result};
 
 use crate::monte_carlo::EventSet;
-use crate::reinsurance::Layer;
+use crate::reinsurance::{Basis, Layer};
 
 /// A layer's attachment and exhaustion over simulated years, from
 /// [`Layer::trial_statistics`], each probability with its binomial
@@ -84,9 +84,16 @@ impl Layer {
         let (mut attached, mut occ_full, mut annual_full) = (0usize, 0usize, 0usize);
         let (mut count_sum, mut count_sq) = (0.0, 0.0);
         let (mut ceded_sum, mut ceded_attached) = (0.0, 0.0);
+        // A layer on the loss basis reads each occurrence's total (#1383),
+        // a surplus each risk's loss.
+        let per_occurrence = self.basis == Basis::Loss;
         for i in 0..n {
-            let losses = events.events(i);
-            let si = events.sums_insured(i);
+            let occurrences = events.occurrence_losses(i);
+            let (losses, si) = if per_occurrence {
+                (occurrences.as_ref(), None)
+            } else {
+                (events.events(i), events.sums_insured(i))
+            };
             let mut recovery = 0.0;
             if sees_part && let Some(part) = events.aggregate_part(i) {
                 recovery += part

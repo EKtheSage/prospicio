@@ -23,7 +23,7 @@
 //!
 //! - `io` reads loss triangles from CSV and Excel files (`reserving::io`
 //!   and `reserving::FileLayout`, on the pure-Rust `csv` and `calamine`);
-//! - `arrow` reads and writes `PredictiveDistribution` as Arrow IPC files.
+//! - `arrow` reads and writes `PredictiveDistribution` and `EventSet` as Arrow IPC files.
 //!
 //! `full` turns on every feature.
 

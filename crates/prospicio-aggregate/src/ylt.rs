@@ -7,7 +7,10 @@
 //! breaking ties, and each row is one
 //! loss of the [`EventSet`]: rows that share a slot (one event hitting
 //! several classes) stay separate losses, so an occurrence layer sees each
-//! of them, not their sum.
+//! of them, not their sum, unless the rows carry occurrence ids
+//! ([`YearLossTable::with_occurrence_ids`], #1383): rows of a year with one
+//! id are then one occurrence, whose total an occurrence layer reads and
+//! whose recovery it splits back to the rows pro rata.
 
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_prob::provenance::InputHasher;
@@ -66,6 +69,8 @@ pub struct YearLossTable {
     labels: Vec<(String, Vec<String>)>,
     n_years: usize,
     source_hash: Option<String>,
+    /// Each row's occurrence id, when given (#1383).
+    occurrence_ids: Option<Vec<Option<u64>>>,
 }
 
 impl YearLossTable {
@@ -115,6 +120,7 @@ impl YearLossTable {
             labels: Vec::new(),
             n_years,
             source_hash: None,
+            occurrence_ids: None,
         })
     }
 
@@ -207,6 +213,52 @@ impl YearLossTable {
         }
         self.labels = labels;
         Ok(self)
+    }
+
+    /// Each row's occurrence id (#1383), `None` for a row that is an
+    /// occurrence of its own: rows of one year with the same id are one
+    /// occurrence, a vendor's event that hit several classes say, whose
+    /// total an occurrence layer reads ([`EventSet::with_occurrence_ids`]).
+    /// Without ids each row is its own occurrence, as before; the event
+    /// slots can serve as ids. Fails for a number of ids other than the
+    /// number of rows, and for an id at or above 2^53.
+    ///
+    /// ```
+    /// use prospicio_aggregate::ylt::{Expansion, YearLossTable};
+    ///
+    /// let ylt = YearLossTable::new(&[1, 1, 1], &[60.0, 5.0, 40.0])
+    ///     .unwrap()
+    ///     .with_occurrence_ids(vec![Some(8), None, Some(8)])
+    ///     .unwrap();
+    /// let events = ylt.events(None, Expansion::Tile).unwrap();
+    /// assert_eq!(events.occurrence_losses(0).as_ref(), [100.0, 5.0]);
+    /// ```
+    pub fn with_occurrence_ids(mut self, ids: Vec<Option<u64>>) -> Result<Self> {
+        if ids.len() != self.losses.len() {
+            return Err(Error::Data(format!(
+                "{} occurrence ids for {} rows",
+                ids.len(),
+                self.losses.len()
+            )));
+        }
+        if let Some(k) = ids
+            .iter()
+            .position(|id| id.is_some_and(|i| i >= crate::monte_carlo::OCCURRENCE_ID_BOUND))
+        {
+            return Err(Error::Data(format!(
+                "row {}: the occurrence id {} is not below 2^53, so it would not stay exact in \
+                 R and JavaScript numbers and in JSON",
+                k + 1,
+                ids[k].expect("an id")
+            )));
+        }
+        self.occurrence_ids = Some(ids);
+        Ok(self)
+    }
+
+    /// Each row's occurrence id, if given.
+    pub fn occurrence_ids(&self) -> Option<&[Option<u64>]> {
+        self.occurrence_ids.as_deref()
     }
 
     /// The table's number of years, at least its largest year.
@@ -377,7 +429,8 @@ impl YearLossTable {
     }
 
     /// The table's years as `n_sims` simulated years of events, by
-    /// `expansion`, each row a loss with its labels and time, in order of
+    /// `expansion`, each row a loss with its labels, time and occurrence
+    /// id, in order of
     /// time (when given) and then slot within its year, the table's order
     /// breaking ties. The events' seed is the
     /// resampling seed (0 when tiled), their samplers unrecorded and their
@@ -429,6 +482,14 @@ impl YearLossTable {
                 })
                 .collect();
             events = events.with_labels(labels)?;
+        }
+        if let Some(ids) = &self.occurrence_ids {
+            // Ids are local to a year, so a year drawn twice is fine.
+            let per_loss = sims
+                .iter()
+                .flat_map(|&y| rows[y].iter().map(|&k| ids[k]))
+                .collect();
+            events = events.with_occurrence_ids(per_loss)?;
         }
         Ok(events.with_input_hash(self.source_hash.clone()))
     }

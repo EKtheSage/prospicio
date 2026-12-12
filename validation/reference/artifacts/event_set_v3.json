@@ -1,0 +1,61 @@
+{
+  "aggregate": {
+    "amounts": [
+      2.5,
+      4.0
+    ],
+    "of_column": [
+      1
+    ]
+  },
+  "format": "risk_rs.event_set",
+  "format_version": 3,
+  "input_hash": "blake3:ef",
+  "labels": {
+    "combinations": [
+      [
+        "marine"
+      ],
+      [
+        "property"
+      ]
+    ],
+    "dims": [
+      "class"
+    ],
+    "of_loss": [
+      1,
+      0,
+      1,
+      0
+    ]
+  },
+  "losses": [
+    60.0,
+    40.0,
+    0.30000000000000004,
+    7.0
+  ],
+  "occurrence_ids": [
+    17,
+    17,
+    null,
+    17
+  ],
+  "offsets": [
+    0,
+    3,
+    4
+  ],
+  "samplers": null,
+  "seed": "9007199254740993",
+  "stream_scheme": null,
+  "sums_insured": null,
+  "times": [
+    0.25,
+    0.25,
+    0.5,
+    0.3333333333333333
+  ],
+  "versions": null
+}

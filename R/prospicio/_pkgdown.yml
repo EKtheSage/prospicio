@@ -123,6 +123,7 @@ reference:
       - draw_matrix
       - provenance
       - provenance_to_json
+      - write_ipc
       - multivariate_normal
       - predictive_from_gaussian
   - title: Aggregate loss
@@ -167,6 +168,7 @@ reference:
       - with_uniform_times
       - with_seasonal_times
       - with_labels
+      - with_occurrence_ids
       - event_set
       - events
       - event_counts
@@ -202,6 +204,7 @@ reference:
       - with_interlocking
       - with_scope
       - per_risk_inuring
+      - per_risk_inuring_events
       - with_franchise
       - ceded_events
       - deal_ratios
@@ -290,6 +293,8 @@ reference:
       - cashflow_patterns_to_json
       - price_over_payout
       - npv
+      - npv_with
+      - npv_deflated
       - cashflow_terms
       - cashflow_terms_to_json
       - cashflow_requirement
@@ -298,6 +303,7 @@ reference:
       - condition_on_paid
       - deal_ave
       - paid_patterns_by_class
+      - premium_patterns_by_class
       - deal_run
       - book_marginal_price
       - book_adequacy

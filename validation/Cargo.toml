@@ -88,8 +88,8 @@ unit-tests = "c"
 #   bayes job:    --no-default-features --features slow-bayes  (no Burn, Arrow or calamine)
 #   fremtpl2 job: --no-default-features --features nn          (no nuts-rs, no Arrow)
 default = ["arrow", "bayes", "io", "nn"]
-# PredictiveDistribution's Arrow IPC reader (predictive.rs).
-arrow = ["prospicio-prob/arrow"]
+# Arrow files for predictive distributions and event sets.
+arrow = ["prospicio-prob/arrow", "prospicio-aggregate/arrow"]
 # The Bayesian reserving models (nuts-rs).
 bayes = ["dep:prospicio-bayes", "prospicio-reserving/bayes"]
 # The triangle readers' tests (reserving_io.rs), and with feature unification

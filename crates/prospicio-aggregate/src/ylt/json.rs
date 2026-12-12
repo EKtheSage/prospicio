@@ -14,6 +14,13 @@
 //! flipped, as a table built by `new` from those losses, so its document
 //! needs no flag for it.
 //!
+//! Version 2 (#1383) added `"occurrence_ids"`, one per row: a whole number
+//! below 2^53 or `null` for a row that is an occurrence of its own. The
+//! writer stamps the oldest version that reads the document, so a table
+//! without ids is written as version 1, byte for byte as before, and
+//! version 2 only with ids; its reader requires the key, which version 1
+//! may not hold.
+//!
 //! ```json
 //! {"format": "risk_rs.year_loss_table", "format_version": 1,
 //!  "years": [2, 1, 2], "losses": [5.0, 1.0, 7.0], "n_years": 3,
@@ -31,10 +38,11 @@ use super::YearLossTable;
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.year_loss_table";
 /// The format version this build writes and the newest it reads.
-const FORMAT_VERSION: u64 = 1;
+const FORMAT_VERSION: u64 = 2;
 
 impl YearLossTable {
-    /// The table as a JSON document, `risk_rs.year_loss_table` version 1;
+    /// The table as a JSON document, `risk_rs.year_loss_table` version 1,
+    /// or 2 when the rows carry occurrence ids;
     /// [`from_json`](Self::from_json) reads it back to an equal table,
     /// every number bit for bit.
     ///
@@ -54,7 +62,13 @@ impl YearLossTable {
         let floats = |xs: &[f64]| Value::Array(xs.iter().map(|&x| num(x)).collect());
         let mut doc = Map::new();
         doc.insert("format".into(), json!(FORMAT));
-        doc.insert("format_version".into(), json!(FORMAT_VERSION));
+        // The oldest version that reads the document: 2 only with ids.
+        let version = if self.occurrence_ids.is_some() {
+            FORMAT_VERSION
+        } else {
+            1
+        };
+        doc.insert("format_version".into(), json!(version));
         doc.insert("years".into(), json!(self.years()));
         doc.insert("losses".into(), floats(&self.losses));
         doc.insert("n_years".into(), json!(self.n_years));
@@ -75,14 +89,17 @@ impl YearLossTable {
         if let Some(hash) = &self.source_hash {
             doc.insert("source_hash".into(), json!(hash));
         }
+        if let Some(ids) = &self.occurrence_ids {
+            doc.insert("occurrence_ids".into(), json!(ids));
+        }
         serde_json::to_string(&Value::Object(doc)).expect("a JSON value serializes")
     }
 
     /// Reads a document written by [`to_json`](Self::to_json), rebuilding
     /// the table through [`new`](Self::new) and the `with_*` builders.
     /// Fails on malformed JSON, another format, a `format_version` other
-    /// than 1, a missing or mistyped key, or a table that the constructor
-    /// or a builder refuses (with its message).
+    /// than 1 or 2, a missing or mistyped key, or a table that the
+    /// constructor or a builder refuses (with its message).
     pub fn from_json(text: &str) -> Result<Self> {
         let doc: Value = serde_json::from_str(text)
             .map_err(|e| Error::Data(format!("not a JSON document: {e}")))?;
@@ -95,7 +112,7 @@ impl YearLossTable {
                 )));
             }
         }
-        json::format_version(top, FORMAT_VERSION)?;
+        let version = json::format_version(top, FORMAT_VERSION)?;
         let required = |name: &str| {
             top.get(name)
                 .ok_or_else(|| Error::Data(format!("{name} is missing")))
@@ -154,6 +171,34 @@ impl YearLossTable {
                 .as_str()
                 .ok_or_else(|| Error::Data("source_hash must be a string".into()))?;
             ylt = ylt.with_source_hash(hash);
+        }
+        // Version 2 (#1383) holds the ids, and is written only with them.
+        match (version >= 2, optional("occurrence_ids")) {
+            (false, None) => {}
+            (false, Some(_)) => {
+                return Err(Error::Data(
+                    "occurrence_ids is not part of format_version 1; it came in 2".into(),
+                ));
+            }
+            (true, None) => return Err(Error::Data("occurrence_ids is missing".into())),
+            (true, Some(v)) => {
+                let ids = v
+                    .as_array()
+                    .ok_or_else(|| Error::Data("occurrence_ids must be a list".into()))?
+                    .iter()
+                    .enumerate()
+                    .map(|(k, x)| match x {
+                        Value::Null => Ok(None),
+                        _ => x.as_u64().map(Some).ok_or_else(|| {
+                            Error::Data(format!(
+                                "occurrence_ids holds {x} at row {}, not a whole number or null",
+                                k + 1
+                            ))
+                        }),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                ylt = ylt.with_occurrence_ids(ids)?;
+            }
         }
         Ok(ylt)
     }

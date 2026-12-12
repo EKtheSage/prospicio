@@ -112,7 +112,13 @@ Bindings: Python `prospicio.aggregate.EventLossTable`,
     wants one occurrence per event groups the rows first. The duplicate
     check is by year, slot and the labels the user names (`unique_by`,
     peril in the issue), every label by default, since which labels split
-    an event is the vendor's convention.
+    an event is the vendor's convention. Since #1383 the rows may carry
+    occurrence ids (`YearLossTable::with_occurrence_ids`, `read_ylt`'s
+    `occurrence` column): rows of a year with one id are then one
+    occurrence, whose total an occurrence layer reads and whose recovery
+    it splits back to the rows by class, without grouping. The ids are
+    opt-in, so the default stays as above (`aggregate.md`, "One occurrence
+    across classes (#1383)").
 11. **Tiling needs a whole multiple; resampling draws per simulation.**
     `Tile` gives simulation `i` year `i mod n_years` and refuses a count
     that is not a multiple of the table's years, which would weight the
@@ -242,6 +248,15 @@ the rolled one conditioned on the unit; (c) *rates that disagree within an
 event are an error*, never averaged; (d) *simulated years carry no unit
 split*: the rolled table simulates as any `EventLossTable`, and splitting
 each simulated event loss among units needs the joint model of (a).
+Amended by #1383 (open for the user): `UnitEventLossTables::simulate`
+draws what the rolled table draws and splits each draw among its event's
+units pro rata to their means, one loss per unit labelled `unit`, the
+units of one draw sharing an occurrence id. It is the one split that keeps
+each occurrence's total the rolled draw (to rounding: the parts are
+`x * (m / total)`, so their sum can differ in the last bits) under the roll-up rule of
+(a); a unit's part follows the rolled event's distribution scaled by its
+mean share, not its own table (so it departs from (b) for simulation), and
+the copula split stays pending with (a).
 
 ### An event loss table on a grid (#781)
 
@@ -295,7 +310,10 @@ at format version 1, read by the shared version check, so that version 0
 and newer versions are refused. Python `EventLossTable.to_json` and
 `from_json`, the same on `UnitEventLossTables`, and `ylt_to_json` and
 `ylt_from_json`; R `elt_to_json()`, `elt_from_json()`, `ylt_to_json()`
-and `ylt_from_json()`.
+and `ylt_from_json()`. A year loss table with occurrence ids (#1383) is
+written at version 2, with `"occurrence_ids"` (a number below 2^53 or
+`null` per row); without ids it is written at version 1 as before, and a
+version 1 document holding the key is refused.
 
 Decisions:
 

@@ -238,6 +238,69 @@ impl EventSet {
         Ok(Self { inner })
     }
 
+    /// The event set with occurrence ids (`EventSet::with_occurrence_ids`,
+    /// #1383): one per loss, in the order of `losses` (year by year, each
+    /// year's losses in order), `null` or `undefined` for a loss that is an
+    /// occurrence of its own. Losses of one year with the same id are one
+    /// occurrence, a storm that hit two classes, say: a layer on the loss
+    /// basis reads the occurrence's total and splits its recovery back to
+    /// the losses pro rata. The ids are local to a year. Replaces any ids
+    /// the set had and keeps its labels.
+    ///
+    /// `ids` is an array or a `Float64Array`. An id is read as a random
+    /// number seed is (decision 7 of `wasm.md`): a number primitive that is
+    /// a whole number from 0 to `Number.MAX_SAFE_INTEGER` (2^53 - 1), a
+    /// fraction, a negative number, `NaN` or an infinity throwing an
+    /// `Error`, and anything else (text, a boolean, a `BigInt`, an object)
+    /// a `TypeError`, each naming its index. A number of ids other than the
+    /// number of losses is the core's error.
+    #[wasm_bindgen(js_name = withOccurrenceIds)]
+    pub fn with_occurrence_ids(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "(number | null | undefined)[] | Float64Array")]
+        ids: JsValue,
+    ) -> Result<EventSet, JsValue> {
+        let ids = occurrence_ids_of(&ids)?;
+        let inner = self.inner.clone().with_occurrence_ids(ids).map_err(err)?;
+        Ok(Self { inner })
+    }
+
+    /// Whether the losses carry occurrence ids.
+    #[wasm_bindgen(getter, js_name = hasOccurrenceIds)]
+    pub fn has_occurrence_ids(&self) -> bool {
+        self.inner.has_occurrence_ids()
+    }
+
+    /// Year `year`'s occurrence ids (from 0), one per loss, `null` for a
+    /// loss that is an occurrence of its own; `undefined` when the losses
+    /// carry no ids. Each id is a number, never a `BigInt`.
+    #[wasm_bindgen(
+        js_name = occurrenceIds,
+        unchecked_return_type = "(number | null)[] | undefined"
+    )]
+    pub fn occurrence_ids(&self, year: usize) -> Result<JsValue, JsError> {
+        self.check_year(year)?;
+        Ok(match self.inner.occurrence_ids(year) {
+            None => JsValue::UNDEFINED,
+            Some(ids) => ids
+                .into_iter()
+                .map(|id| id.map_or(JsValue::NULL, |i| JsValue::from_f64(i as f64)))
+                .collect::<Array>()
+                .into(),
+        })
+    }
+
+    /// The number of occurrences in each year: `counts()` without ids,
+    /// fewer where losses share an id.
+    #[wasm_bindgen(js_name = occurrenceCounts)]
+    pub fn occurrence_counts(&self) -> Vec<u32> {
+        self.inner
+            .occurrence_counts()
+            .iter()
+            .map(|&c| c as u32)
+            .collect()
+    }
+
     /// The number of simulated years.
     #[wasm_bindgen(getter, js_name = nSims)]
     pub fn n_sims(&self) -> usize {
@@ -251,12 +314,7 @@ impl EventSet {
 
     /// The losses of year `year` (from 0).
     pub fn events(&self, year: usize) -> Result<Float64Array, JsError> {
-        let n = self.inner.n_sims();
-        if year >= n {
-            return Err(JsError::new(&format!(
-                "year {year} is past the last: the set has {n} years, numbered from 0"
-            )));
-        }
+        self.check_year(year)?;
         Ok(Float64Array::from(self.inner.events(year)))
     }
 
@@ -264,6 +322,58 @@ impl EventSet {
     pub fn totals(&self) -> Result<Predictive, JsError> {
         self.inner.totals().map(Into::into).map_err(err)
     }
+}
+
+impl EventSet {
+    /// An error unless `year` (from 0) is one of the set's years: the core
+    /// indexes by year and would panic past the last.
+    fn check_year(&self, year: usize) -> Result<(), JsError> {
+        let n = self.inner.n_sims();
+        if year >= n {
+            return Err(JsError::new(&format!(
+                "year {year} is past the last: the set has {n} years, numbered from 0"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Occurrence ids given as a `Float64Array` or a plain array, read before
+/// any conversion: `null` and `undefined` are a loss of its own, a number
+/// primitive must be a safe integer from 0 ([`whole`], an `Error`
+/// otherwise), and anything else, or a value that is neither kind of
+/// array, throws a `TypeError`. Each error names the index.
+fn occurrence_ids_of(value: &JsValue) -> Result<Vec<Option<u64>>, JsValue> {
+    let id = |i: usize, v: &JsValue| -> Result<Option<u64>, JsValue> {
+        if v.is_null() || v.is_undefined() {
+            return Ok(None);
+        }
+        let name = format!("ids[{i}]");
+        let x = v.as_f64().ok_or_else(|| {
+            JsValue::from(js_sys::TypeError::new(&format!(
+                "{name} must be a number, a whole number from 0 to Number.MAX_SAFE_INTEGER \
+                 (2^53 - 1), or null, got {}",
+                kind_of(v)
+            )))
+        })?;
+        Ok(Some(whole(x, &name)?))
+    };
+    if let Some(typed) = value.dyn_ref::<Float64Array>() {
+        return typed
+            .to_vec()
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| Ok(Some(whole(x, &format!("ids[{i}]"))?)))
+            .collect();
+    }
+    let Some(array) = value.dyn_ref::<Array>() else {
+        return Err(js_sys::TypeError::new(&format!(
+            "ids must be an array of whole numbers or null, or a Float64Array, got {}",
+            kind_of(value)
+        ))
+        .into());
+    };
+    array.iter().enumerate().map(|(i, v)| id(i, &v)).collect()
 }
 
 /// `Number.MAX_SAFE_INTEGER`, 2^53 - 1: the largest whole number that a

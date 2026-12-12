@@ -141,7 +141,8 @@ The fast path is a closed set of Rust-native objects; user-defined Python/R call
 ### Python (primary)
 
 - PyO3 + maturin; wheels for Linux, macOS and Windows from day one.
-- Values go in and out as Python lists of floats, copied; Polars/pandas are accepted at the edge. Zero-copy exchange through Arrow and NumPy buffers is planned (#978) and not built: Arrow exists only as a Rust API, the optional `arrow` feature of `prospicio-prob`.
+- Python accepts lists and NumPy arrays. `EventSet.to_numpy()` exposes read-only views of the losses and offsets (#978).
+- Rust, Python and R read and write Arrow IPC files and JSON documents for `PredictiveDistribution` and `EventSet` (#1389). The bindings enable the Rust `arrow` feature. It stays off by default in the Rust libraries and WASM builds.
 - Release the GIL inside every Rust call; parallel work never calls back into Python.
 - Custom distributions or losses defined in Python run single-threaded and are flagged as such in diagnostics.
 - Objects pickle (for multiprocessing and caching) and follow sklearn estimator conventions where they fit (`fit`, `predict`; no binding has `get_params` yet).

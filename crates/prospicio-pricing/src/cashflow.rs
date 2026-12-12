@@ -41,7 +41,9 @@
 
 use prospicio_core::{Error, Result};
 
+use crate::book::DealRun;
 use crate::payout::{Interpolation, PaymentPattern};
+use prospicio_prob::PredictiveDistribution;
 use prospicio_prob::statistics::QuantileMethod;
 
 use crate::returns::{Irr, IrrOptions, TieredFee, TimeUnit, irr_rows, moic, npv_rows};
@@ -999,13 +1001,49 @@ impl CashflowTerms {
     /// (`prospicio_reserving::UltimateDraws`) and a tower's terms on the
     /// same draws keep that order.
     pub fn run(&self, u: &[f64], commission: &[f64]) -> Result<Cashflows> {
+        self.run_at(u, commission, |_| self.premium)
+    }
+
+    /// Runs the deal at each simulation's own premium, in place of the
+    /// terms' fixed premium, for every account including collateral.
+    /// [`DealRun::cashflow_rates`] supplies the loss ratio and the total
+    /// deduction rate. As in [`run`](Self::run), set
+    /// [`PremiumFlow::deduct_commission`] to include deductions in premium
+    /// collections. A negative deduction then increases collections.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{Layer, Tower};
+    /// use prospicio_pricing::book::DealRun;
+    /// use prospicio_pricing::cashflow::{CashflowTerms, MonthlyPatterns, Requirement};
+    ///
+    /// let layer = Layer::xol("cat", 10.0, 10.0).unwrap()
+    ///     .paid_reinstatements(2.0, vec![1.0]).unwrap();
+    /// let tower = Tower::new(vec![layer]).unwrap();
+    /// let years = tower.apply_annual(&[0.0, 15.0]).unwrap();
+    /// let run = DealRun::from_columns("fund", tower.investor_columns(&years, 20.0).unwrap()).unwrap();
+    /// let patterns = MonthlyPatterns::new(vec![1.0], vec![1.0], vec![1.0]).unwrap();
+    /// let terms = CashflowTerms::new(20.0, 1, patterns, Requirement::new(vec![])).unwrap();
+    /// // Net premiums 18 and 17, retained losses 0 and 10.
+    /// assert_eq!(terms.run_deal(&run).unwrap().flows(), [18.0, 7.0]);
+    /// ```
+    pub fn run_deal(&self, deal: &DealRun) -> Result<Cashflows> {
+        let (u, commission) = deal.cashflow_rates()?;
+        self.run_at(&u, &commission, |j| deal.premium()[j])
+    }
+
+    fn run_at(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        premium: impl Fn(usize) -> f64,
+    ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
         let t_n = self.commutation_month;
         let mut out = Cashflows::empty(t_n, u.len());
         let req = |_: usize, m: &Month| self.requirement.at(m);
-        for (&u, &c) in u.iter().zip(commission) {
-            let path = PaidPath::new(u, self.premium, &self.patterns.paid);
+        for (j, (&u, &c)) in u.iter().zip(commission).enumerate() {
+            let path = PaidPath::new(u, premium(j), &self.patterns.paid);
             out.push(self.simulate(&path, c, &req, None, None));
         }
         Ok(out)
@@ -1100,10 +1138,10 @@ impl CashflowTerms {
     fn month(&self, t: usize, path: &PaidPath) -> Month {
         let p = &self.patterns;
         Month {
-            premium: self.premium,
+            premium: path.premium,
             u: path.u,
-            written: self.premium * p.written[t],
-            earned: self.premium * p.earned[t],
+            written: path.premium * p.written[t],
+            earned: path.premium * p.earned[t],
             paid: path.cum(t),
         }
     }
@@ -1120,7 +1158,7 @@ impl CashflowTerms {
     ) -> Sim {
         let t_n = self.commutation_month;
         let v = start.map_or(0, |s| s.month);
-        let pr = self.premium;
+        let pr = path.premium;
         let pat = &self.patterns;
         let last = pat.len() - 1;
         let at = |v: &[f64], t: isize| if t < 0 { 0.0 } else { v[t as usize] };
@@ -1513,6 +1551,19 @@ impl Cashflows {
     /// read as twelfths of a year.
     pub fn npv(&self, rate: f64) -> Result<Vec<f64>> {
         npv_rows(&self.flows, &self.years(), rate)
+    }
+
+    /// Value all simulations on a single curve. The function returns
+    /// the discount factor at a time in years and runs once per month.
+    pub fn npv_with(&self, discount: &dyn Fn(f64) -> f64) -> Result<Vec<f64>> {
+        let factors: Vec<_> = self.years().into_iter().map(discount).collect();
+        crate::returns::npv_rows_with(&self.flows, &factors)
+    }
+
+    /// Value each simulation on its own monthly discount path, including
+    /// month zero. See [`crate::returns::npv_rows_deflated`] for alignment.
+    pub fn npv_deflated(&self, deflators: &PredictiveDistribution) -> Result<Vec<f64>> {
+        crate::returns::npv_rows_deflated(&self.flows, self.months, deflators)
     }
 
     /// Each simulation's internal rate of return, the months read as

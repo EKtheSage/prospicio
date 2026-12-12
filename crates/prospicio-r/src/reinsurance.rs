@@ -1127,6 +1127,27 @@ fn per_risk_inuring_rust(
     ))
 }
 
+/// A per-risk layer with an event limit on an event set of risks' losses
+/// grouped into events by occurrence id (#1383): `list(ceded,
+/// ceded_events, net)`; `event_limit` NaN for none.
+#[extendr]
+fn per_risk_inuring_events_rust(layer: Robj, events: Robj, event_limit: f64) -> Result<List> {
+    let layer = <&XolLayer>::try_from(&layer)
+        .map_err(|_| Error::Other("layer must be an xol_layer".into()))?;
+    let events = <&EventSet>::try_from(&events)
+        .map_err(|_| Error::Other("events must be an event_set".into()))?;
+    let limit = (!event_limit.is_nan()).then_some(event_limit);
+    let r = prospicio_aggregate::per_risk_inuring_events(&layer.inner, limit, &events.inner)
+        .map_err(to_r)?;
+    Ok(list!(
+        ceded = r.ceded,
+        ceded_events = EventSet {
+            inner: r.ceded_events
+        },
+        net = EventSet { inner: r.net }
+    ))
+}
+
 /// The Solvency II probability of default by credit quality step
 /// (Art 199(2)); `step` a whole number 0 to 6.
 #[extendr]
@@ -1792,6 +1813,7 @@ impl ReinsurerStructuralPanel {
 extendr_module! {
     mod reinsurance;
     fn per_risk_inuring_rust;
+    fn per_risk_inuring_events_rust;
     fn occurrence_cession_statistics_rust;
     fn aggregate_layer_statistics_rust;
     fn retro_premium_rust;

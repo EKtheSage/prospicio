@@ -912,7 +912,12 @@ event_sums_insured <- function(x, sim) rust_result(x@ptr$sums_insured(as.double(
 
 #' Simulated years of losses (class)
 #'
-#' Created by [simulate_events()].
+#' Created by [simulate_events()] or loaded from [read_ipc()] or [from_json()].
+#'
+#' The random number seed in `x@seed` is numeric below 2^53. From 2^53
+#' onwards it is a decimal string, so R can distinguish adjacent values
+#' imported from Rust or Python. R simulation functions accept only the
+#' numeric range. After [merge_event_sets()], `x@seed` is the first key.
 #'
 #' @param ptr Internal.
 #' @returns An `event_set` object with read-only properties `n_sims`, `seed`,
@@ -930,7 +935,9 @@ event_set <- S7::new_class(
   properties = list(
     ptr = S7::new_S3_class("EventSet"),
     n_sims = S7::new_property(S7::class_double, getter = function(self) self@ptr$n_sims()),
-    seed = S7::new_property(S7::class_double, getter = function(self) self@ptr$seed()),
+    seed = S7::new_property(
+      S7::new_union(S7::class_double, S7::class_character), getter = function(self) self@ptr$seed()
+    ),
     has_times = S7::new_property(S7::class_logical, getter = function(self) self@ptr$has_times()),
     input_hash = S7::new_property(S7::class_any, getter = function(self) self@ptr$input_hash()),
     label_dims = S7::new_property(S7::class_character, getter = function(self) self@ptr$label_dims()),
@@ -980,7 +987,9 @@ S7::method(total, event_set) <- function(dist, ...) {
   predictive_distribution(ptr = rust_result(dist@ptr$totals(), S7::S7_generic_call()))
 }
 S7::method(print, event_set) <- function(x, ...) {
-  cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), format(x@seed)))
+  key <- x@seed
+  if (is.double(key)) key <- sprintf("%.0f", key)
+  cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), key))
   invisible(x)
 }
 
@@ -1201,6 +1210,9 @@ S7::method(print, timeline) <- function(x, ...) {
 #' @param labels `NULL`, or each row's labels as [with_labels()] takes them:
 #'   a named list or data frame with a vector per label dimension, a value
 #'   per row (`list(peril = ..., class = ...)`).
+#' @param occurrence_ids `NULL`, or each row's occurrence id as
+#'   [with_occurrence_ids()] takes them (`NA` for a row that is an
+#'   occurrence of its own).
 #' @returns An [event_set].
 #' @export
 #' @examples
@@ -1209,11 +1221,95 @@ S7::method(print, timeline) <- function(x, ...) {
 #' ev <- event_set_from_long(c(3, 1, 3), c(5, 1, 7), 4,
 #'                           labels = list(peril = c("wind", "quake", "wind")))
 #' event_labels(ev, 1)
-event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL) {
+#' occurrence_losses(event_set_from_long(c(3, 1, 3), c(5, 1, 7), 4,
+#'                                       occurrence_ids = c(2, NA, 2)), 3)
+event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL,
+                                occurrence_ids = NULL) {
   l <- label_columns(labels)
   event_set(ptr = rust_result(EventSet$from_long(as.double(years), as.double(losses),
                                                  as.double(n_years), as.double(seed),
-                                                 l$dims, l$values)))
+                                                 l$dims, l$values,
+                                                 occurrence_numbers(occurrence_ids))))
+}
+
+# Factors carry the vendor's ids in their labels. For text, check the
+# decimal places before a double can round a fractional id to a whole one.
+occurrence_numbers <- function(x, column = "occurrence_ids") {
+  if (is.null(x)) return(NULL)
+  if (is.factor(x)) x <- as.character(x)
+  if (!is.character(x)) return(as.double(x))
+  x <- trimws(x)
+  x[x == ""] <- NA_character_
+  n <- suppressWarnings(as.double(x))
+  ok <- is.finite(n) & n == floor(n)
+  decimal <- which(ok & !grepl("^[+-]?[0-9]+$", x))
+  if (length(decimal)) {
+    v <- x[decimal]
+    mantissa <- sub("[eE].*$", "", v)
+    exponent <- suppressWarnings(as.numeric(sub("^[^eE]*[eE]?", "", v)))
+    exponent[!grepl("[eE]", v)] <- 0
+    places <- nchar(sub("^[^.]*[.]?", "", mantissa))
+    digits <- gsub("[.+-]", "", mantissa)
+    zeros <- nchar(digits) - nchar(sub("0+$", "", digits))
+    ok[decimal] <- grepl("^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$", v) &
+      (zeros == nchar(digits) | places - exponent <= zeros)
+  }
+  bad <- which(!is.na(x) & !ok)
+  if (length(bad)) {
+    stop(sprintf("row %d: %s '%s' is not a whole number", bad[1], column, x[bad[1]]),
+         call. = FALSE)
+  }
+  n
+}
+
+#' Occurrence ids: one event across several classes
+#'
+#' Losses of one simulated year with the same occurrence id are one
+#' occurrence (#1383), a storm that hit property and marine say. Each layer
+#' of [apply_tower()] on the loss basis then reads the occurrence's total
+#' and splits its cession back to the losses pro rata to their parts, so
+#' ceded and net by label still add up to the totals; a surplus reads each
+#' risk. Ids are local to a year. A year in which no two losses share an id
+#' gives the result without ids, bit for bit. [merge_event_sets()] joins
+#' equal ids of the two sets within a year; [contract_years()] renumbers
+#' them; [hours_clause()] drops them.
+#'
+#' @param x An [event_set].
+#' @param ids One id per loss, years in order as [events()] lists them, each
+#'   a whole number below 2^53, or `NA` for a loss that is an occurrence of
+#'   its own; `NULL` to drop the ids.
+#' @param sim Year number, from 1 to `x@n_sims`.
+#' @returns `with_occurrence_ids()`: an [event_set]. `occurrence_ids()`:
+#'   year `sim`'s ids, `NULL` without ids. `occurrence_counts()`: each
+#'   year's number of occurrences. `occurrence_losses()`: year `sim`'s
+#'   occurrence totals, in the order of each occurrence's first loss.
+#' @export
+#' @examples
+#' ev <- with_occurrence_ids(events_from_years(list(c(60, 40, 20))), c(7, 7, NA))
+#' occurrence_losses(ev, 1)
+#' occurrence_counts(ev)
+#' occurrence_ids(ev, 1)
+with_occurrence_ids <- function(x, ids) {
+  if (is.null(ids)) return(event_set(ptr = x@ptr$without_occurrence_ids()))
+  event_set(ptr = rust_result(x@ptr$with_occurrence_ids(occurrence_numbers(ids))))
+}
+
+#' @rdname with_occurrence_ids
+#' @export
+occurrence_ids <- function(x, sim) {
+  rust_result(x@ptr$occurrence_ids(as.double(sim)))
+}
+
+#' @rdname with_occurrence_ids
+#' @export
+occurrence_counts <- function(x) {
+  x@ptr$occurrence_counts()
+}
+
+#' @rdname with_occurrence_ids
+#' @export
+occurrence_losses <- function(x, sim) {
+  rust_result(x@ptr$occurrence_losses(as.double(sim)))
 }
 
 #' Read a year loss table
@@ -1229,7 +1325,8 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL)
 #' year, then time of loss when given, then slot, the file's order breaking
 #' ties. Each row is one loss: rows sharing a slot, one
 #' event hitting several classes, stay separate losses, so an occurrence
-#' layer sees each of them. `read_ylt()` hashes the file's bytes into the
+#' layer sees each of them, unless occurrence ids make them one occurrence.
+#' `read_ylt()` hashes the file's bytes into the
 #' events' `input_hash`, which results keep in their [provenance()].
 #'
 #' @param path The file.
@@ -1269,6 +1366,14 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL)
 #' @param losses_negative The losses are stored as negative numbers, money
 #'   going out, as some vendor and cedent files do: each must be at most 0 and
 #'   is read with its sign flipped. Without it a negative loss is an error.
+#' @param occurrence The column of each row's occurrence id (#1383), `NULL`
+#'   for none: rows of one year with the same id are one occurrence, whose
+#'   total an occurrence layer reads and whose recovery it splits back to the
+#'   rows ([with_occurrence_ids()]). Whole numbers below 2^53, read as given
+#'   so that two files keyed by one vendor catalogue agree; an empty cell is
+#'   an occurrence of its own. The slot column may serve.
+#' @param occurrence_ids `NULL`, or each row's occurrence id, `NA` for a row
+#'   that is an occurrence of its own.
 #' @returns An [event_set].
 #' @export
 #' @examples
@@ -1285,7 +1390,7 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL)
 read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = NULL,
                      day = NULL, hour = NULL, labels = NULL, n_years = NULL, n_sims = NULL,
                      expand = "tile", seed = 0, unique_by = NULL, expected = NULL,
-                     format = NULL, losses_negative = FALSE) {
+                     format = NULL, losses_negative = FALSE, occurrence = NULL) {
   path <- normalizePath(path, mustWork = TRUE)
   if (is.null(format)) {
     format <- if (grepl("\\.(parquet|pq)$", tolower(path))) "parquet" else "csv"
@@ -1294,7 +1399,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     stop("give the time column, or the day and hour columns, not both", call. = FALSE)
   }
   if (!is.null(hour) && is.null(day)) stop("an hour column needs a day column", call. = FALSE)
-  columns <- c(year, loss, slot, time, day, hour, labels)
+  columns <- unique(c(year, loss, slot, time, day, hour, labels, occurrence))
   df <- switch(format,
     csv = utils::read.csv(path, colClasses = "character", check.names = FALSE,
                           fileEncoding = "UTF-8-BOM"),
@@ -1316,6 +1421,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     num <- function(v) suppressWarnings(as.numeric(v))
     day_hour_times(num(df[[day]]), if (is.null(hour)) NULL else num(df[[hour]]))
   }
+  ids <- if (!is.null(occurrence)) occurrence_numbers(df[[occurrence]], occurrence)
   event_set_from_ylt(
     as.numeric(df[[year]]), as.numeric(df[[loss]]),
     slots = if (is.null(slot)) NULL else as.numeric(df[[slot]]),
@@ -1323,7 +1429,8 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     labels = if (length(labels)) lapply(df[labels], as.character) else NULL,
     n_years = n_years, n_sims = n_sims, expand = expand, seed = seed,
     unique_by = unique_by, expected = expected,
-    source_hash = rust_result(ylt_file_hash_rust(path)), losses_negative = losses_negative
+    source_hash = rust_result(ylt_file_hash_rust(path)), losses_negative = losses_negative,
+    occurrence_ids = ids
   )
 }
 
@@ -1332,7 +1439,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
 event_set_from_ylt <- function(years, losses, slots = NULL, labels = NULL, n_years = NULL,
                                n_sims = NULL, expand = "tile", seed = 0, unique_by = NULL,
                                expected = NULL, source_hash = NULL, times = NULL,
-                               losses_negative = FALSE) {
+                               losses_negative = FALSE, occurrence_ids = NULL) {
   l <- label_columns(labels)
   e <- label_columns(expected)
   null_or <- function(x) if (is.null(x)) NULL else as.double(x)
@@ -1341,7 +1448,7 @@ event_set_from_ylt <- function(years, losses, slots = NULL, labels = NULL, n_yea
     if (is.null(slots)) NULL else as.double(slots), null_or(times),
     l$dims, l$values, null_or(n_years), null_or(n_sims), expand, as.double(seed),
     if (is.null(unique_by)) NULL else as.character(unique_by),
-    e$dims, e$values, source_hash, isTRUE(losses_negative)
+    e$dims, e$values, source_hash, isTRUE(losses_negative), occurrence_numbers(occurrence_ids)
   )))
 }
 
@@ -1466,7 +1573,8 @@ label_columns <- function(labels) {
 #'
 #' @param rate,mean,sd_independent,sd_correlated,exposure The table's
 #'   columns, one value per event.
-#' @param elt An `event_loss_table`.
+#' @param elt An `event_loss_table`; for `simulate_elt()` also the result of
+#'   [unit_event_loss_tables()].
 #' @param event,unit Each row's event identifier and unit tag.
 #' @param x Losses.
 #' @param p Annual probabilities.
@@ -1477,7 +1585,11 @@ label_columns <- function(labels) {
 #'   `expected_annual_loss`. `elt_oep()`: a data frame with `x`,
 #'   `exceedance_frequency` and `oep`. `elt_occurrence_pml()`: the losses.
 #'   `simulate_elt()`: a list with `events`, an [event_set], and `ids`, a list
-#'   per year of each loss's event row.
+#'   per year of each loss's event row. On [unit_event_loss_tables()] it draws
+#'   what the rolled table draws and splits each draw among its event's units
+#'   pro rata to their means (#1383): a loss per unit, labelled `unit`, the
+#'   units of one draw sharing an occurrence id ([with_occurrence_ids()]),
+#'   and `ids` each draw's event, an index into `elt$events`.
 #' @export
 #' @examples
 #' elt <- event_loss_table(rate = c(0.01, 0.05), mean = c(800, 200),
@@ -1547,15 +1659,16 @@ elt_severity_moments <- function(elt) {
 #' @param elt An [event_loss_table()] or the result of
 #'   [unit_event_loss_tables()].
 #' @param text A document written by `elt_to_json()` or `ylt_to_json()`.
-#' @param years,losses,slots,times,labels,n_years,source_hash,losses_negative
+#' @param years,losses,slots,times,labels,n_years,source_hash,losses_negative,occurrence_ids
 #'   As for [event_set_from_ylt()]; a table stored with negative losses is
-#'   saved with their sign flipped.
+#'   saved with their sign flipped, and one with occurrence ids is a
+#'   version 2 document (#1383).
 #' @returns `elt_to_json()` and `ylt_to_json()`: a single string.
 #'   `elt_from_json()`: an `event_loss_table`, or for a document of several
 #'   units the list [unit_event_loss_tables()] returns. `ylt_from_json()`: a
 #'   list with `years`, `losses`, `slots`, `times`, `labels` (a named list of
-#'   the values of each dimension, in the saved order), `n_years` and
-#'   `source_hash`.
+#'   the values of each dimension, in the saved order), `n_years`,
+#'   and `source_hash`. Only tables with occurrence ids include `occurrence_ids`.
 #' @seealso [read_ylt()] to read a year loss table's file.
 #' @export
 #' @examples
@@ -1599,12 +1712,13 @@ elt_from_json <- function(text) {
 #' @rdname elt_to_json
 #' @export
 ylt_to_json <- function(years, losses, slots = NULL, times = NULL, labels = NULL,
-                        n_years = NULL, source_hash = NULL, losses_negative = FALSE) {
+                        n_years = NULL, source_hash = NULL, losses_negative = FALSE,
+                        occurrence_ids = NULL) {
   l <- label_columns(labels)
   null_or <- function(x) if (is.null(x)) NULL else as.double(x)
   rust_result(aggregate_ylt_to_json(
     as.double(years), as.double(losses), null_or(slots), null_or(times), l$dims, l$values,
-    null_or(n_years), source_hash, isTRUE(losses_negative)
+    null_or(n_years), source_hash, isTRUE(losses_negative), occurrence_numbers(occurrence_ids)
   ))
 }
 
@@ -1613,8 +1727,10 @@ ylt_to_json <- function(years, losses, slots = NULL, times = NULL, labels = NULL
 ylt_from_json <- function(text) {
   r <- rust_result(aggregate_ylt_from_json(as.character(text)))
   labels <- if (length(r$label_dims)) stats::setNames(r$label_values, r$label_dims)
-  list(years = r$years, losses = r$losses, slots = r$slots, times = r$times,
-       labels = labels, n_years = r$n_years, source_hash = r$source_hash)
+  out <- list(years = r$years, losses = r$losses, slots = r$slots, times = r$times,
+              labels = labels, n_years = r$n_years, source_hash = r$source_hash)
+  if (!is.null(r$occurrence_ids)) out$occurrence_ids <- r$occurrence_ids
+  out
 }
 
 # The means-alone rule in Excel's spelling (#956).
@@ -1697,6 +1813,13 @@ elt_occurrence_pml <- function(elt, p) {
 #' @rdname event_loss_table
 #' @export
 simulate_elt <- function(elt, n_years, seed = 0) {
+  if (inherits(elt, "unit_event_loss_tables")) {
+    # The rolled table's draws split by unit (#1383).
+    r <- rust_result(do.call(aggregate_unit_elt_simulate,
+                             c(elt$columns, list(n_years = as.double(n_years),
+                                                 seed = as.double(seed)))))
+    return(list(events = event_set(ptr = r$events), ids = r$ids))
+  }
   r <- rust_result(do.call(aggregate_elt_simulate,
                            c(elt$columns, list(n_years = as.double(n_years),
                                                seed = as.double(seed)))))

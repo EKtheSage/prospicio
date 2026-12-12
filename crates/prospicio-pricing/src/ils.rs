@@ -309,7 +309,9 @@ impl CatBond {
     }
 
     /// The bond on an event set's years, for a trigger that reads one value
-    /// an event (indemnity or a modelled loss).
+    /// an event (indemnity or a modelled loss). With occurrence ids
+    /// ([`EventSet::with_occurrence_ids`], #1383) an event is an
+    /// occurrence, its losses added.
     pub fn apply_events(&self, events: &EventSet) -> Result<CatBondLosses> {
         if self.trigger.components() != 1 {
             return Err(Error::Data(
@@ -318,7 +320,7 @@ impl CatBond {
             ));
         }
         let annual = (0..events.n_sims())
-            .map(|i| self.annual_loss(events.events(i)))
+            .map(|i| self.annual_loss(&events.occurrence_losses(i)))
             .collect();
         self.losses(annual)
     }
