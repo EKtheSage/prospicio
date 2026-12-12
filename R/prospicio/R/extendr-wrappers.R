@@ -109,7 +109,9 @@ case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_o
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
 
-cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights))
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights, incremental) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights, incremental))
+
+cashflow_premium_patterns_by_class <- function(names, premiums, written_names, written, earned_names, earned, paid, incremental) rust_native_result(.Call(wrap__cashflow_premium_patterns_by_class, names, premiums, written_names, written, earned_names, earned, paid, incremental))
 
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 
@@ -555,6 +557,10 @@ pricing_monthly_patterns_to_json <- function(written, earned, paid) rust_native_
 
 pricing_npv <- function(flows, times, rate, unit) rust_native_result(.Call(wrap__pricing_npv, flows, times, rate, unit))
 
+pricing_npv_deflated <- function(flows, months, deflators) rust_native_result(.Call(wrap__pricing_npv_deflated, flows, months, deflators))
+
+pricing_npv_with <- function(flows, factors) rust_native_result(.Call(wrap__pricing_npv_with, flows, factors))
+
 pricing_pareto_extrapolation <- function(from, to, alpha, truncation_at) rust_native_result(.Call(wrap__pricing_pareto_extrapolation, from, to, alpha, truncation_at))
 
 pricing_pattern_at <- function(ages, factors, x) rust_native_result(.Call(wrap__pricing_pattern_at, ages, factors, x))
@@ -638,6 +644,8 @@ reliability_rust <- function(y, pred, weights, bins) rust_native_result(.Call(wr
 reorder_groups_by_copula_rust <- function(pd, dim, copula, seed) rust_native_result(.Call(wrap__reorder_groups_by_copula_rust, pd, dim, copula, seed))
 
 reorder_groups_rust <- function(pd, dim, correlation, seed, kind) rust_native_result(.Call(wrap__reorder_groups_rust, pd, dim, correlation, seed, kind))
+
+reserving_versions_rust <- function() .Call(wrap__reserving_versions_rust)
 
 retro_balance_rust <- function(aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum) rust_native_result(.Call(wrap__retro_balance_rust, aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum))
 
@@ -1433,6 +1441,10 @@ Book$summary <- function() rust_native_result(.Call(wrap__Book__summary, self))
 
 BookDeal <- new.env(parent = emptyenv())
 
+BookDeal$cashflow_rates <- function() rust_native_result(.Call(wrap__BookDeal__cashflow_rates, self))
+
+BookDeal$from_outwards <- function(name, tower, result, gross_premium, inception) rust_native_result(.Call(wrap__BookDeal__from_outwards, name, tower, result, gross_premium, inception))
+
 BookDeal$from_tower <- function(name, tower, result, layer, inception, reinstatement_premium) rust_native_result(.Call(wrap__BookDeal__from_tower, name, tower, result, layer, inception, reinstatement_premium))
 
 BookDeal$inception <- function() .Call(wrap__BookDeal__inception, self)
@@ -1588,6 +1600,8 @@ Cashflow$new <- function(premium, commutation_month, written, earned, paid, base
 Cashflow$premium <- function() .Call(wrap__Cashflow__premium, self)
 
 Cashflow$run <- function(u, commission, requirement, paid, n_patterns, index) rust_native_result(.Call(wrap__Cashflow__run, self, u, commission, requirement, paid, n_patterns, index))
+
+Cashflow$run_deal <- function(deal) rust_native_result(.Call(wrap__Cashflow__run_deal, self, deal))
 
 Cashflow$to_json <- function() .Call(wrap__Cashflow__to_json, self)
 
@@ -5351,6 +5365,8 @@ TowerModel$severity <- function() .Call(wrap__TowerModel__severity, self)
 
 Triangle <- new.env(parent = emptyenv())
 
+Triangle$as_at <- function(year, month) rust_native_result(.Call(wrap__Triangle__as_at, self, year, month))
+
 Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))
@@ -5488,6 +5504,8 @@ Triangle$valuation <- function() .Call(wrap__Triangle__valuation, self)
 Triangle$values <- function() .Call(wrap__Triangle__values, self)
 
 Triangle$view <- function(keys, values, column) rust_native_result(.Call(wrap__Triangle__view, self, keys, values, column))
+
+Triangle$with_linear_column <- function(name, columns, weights) rust_native_result(.Call(wrap__Triangle__with_linear_column, self, name, columns, weights))
 
 #' @export
 `$.Triangle` <- function (self, name) { func <- Triangle[[name]]; environment(func) <- environment(); func }

@@ -292,6 +292,8 @@ reference:
       - cashflow_patterns_to_json
       - price_over_payout
       - npv
+      - npv_with
+      - npv_deflated
       - cashflow_terms
       - cashflow_terms_to_json
       - cashflow_requirement
@@ -300,6 +302,7 @@ reference:
       - condition_on_paid
       - deal_ave
       - paid_patterns_by_class
+      - premium_patterns_by_class
       - deal_run
       - book_marginal_price
       - book_adequacy
@@ -480,6 +483,7 @@ reference:
   - title: Reserving
     contents:
       - triangle
+      - reserving_versions
       - read_triangle
       - schedule_p_triangle
       - validate_triangle
@@ -492,6 +496,8 @@ reference:
       - kept_links
       - grain
       - max_age
+      - as_at
+      - with_linear_column
       - chain_ladder_fit
       - mack_fit
       - odp_glm_fit

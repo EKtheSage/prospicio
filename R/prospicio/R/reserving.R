@@ -32,6 +32,21 @@ year_month <- function(x, arg, month) {
 # First day of each (year, month).
 month_start <- function(year, month) as.Date(sprintf("%04d-%02d-01", year, month))
 
+#' Compiled engine versions for reserving results
+#'
+#' Record these versions when fitting a deterministic reserving model.
+#' The values describe the running engine. Save them with the result to
+#' preserve the original versions across upgrades.
+#'
+#' @return A character vector named by Rust crate.
+#' @export
+#' @examples
+#' reserving_versions()[["prospicio-reserving"]]
+reserving_versions <- function() {
+  parts <- reserving_versions_rust()
+  stats::setNames(parts$versions, parts$names)
+}
+
 #' Loss triangle
 #'
 #' A loss triangle with four axes, in chainladder-python's order: index
@@ -725,6 +740,55 @@ max_age <- function(x, age) {
     stop("`age` must be one whole number of months, 0 or more", call. = FALSE)
   }
   new_triangle(x, reserving_result(x@ptr$max_age(as.integer(age))))
+}
+
+#' Append a linear combination of triangle measures
+#'
+#' The new column is observed only where every term is observed, even
+#' a term with a zero coefficient. The triangle keeps its original basis.
+#'
+#' @param x A [triangle].
+#' @param name A new measure name.
+#' @param terms A named numeric vector of finite coefficients. The names
+#'   identify measure columns, in summation order.
+#' @return A [triangle] with the new measure appended.
+#' @export
+#' @examples
+#' d <- data.frame(year = 2020, age = 12, paid = 10, case = 5)
+#' x <- triangle(d, "year", "age", c("paid", "case"))
+#' with_linear_column(x, "incurred", c(paid = 1, case = 1))@values
+with_linear_column <- function(x, name, terms) {
+  check_triangle(x)
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+    stop("give one new column name", call. = FALSE)
+  }
+  if (!is.numeric(terms) || !length(terms) || is.null(names(terms)) ||
+      anyNA(names(terms)) || any(!nzchar(names(terms)))) {
+    stop("terms must be a named numeric vector", call. = FALSE)
+  }
+  ptr <- x@ptr$with_linear_column(name, names(terms), as.double(terms))
+  new_triangle(x, reserving_result(ptr))
+}
+
+#' Cut a loss triangle at a valuation month
+#'
+#' Keep observations through the given month, across all segments and
+#' measures. Origins and ages without observations are dropped. Incremental
+#' values remain incremental. A cutoff before all observations is an error.
+#'
+#' @param x A [triangle].
+#' @param valuation One Date or POSIXct value, or a year for December.
+#'   The day within a month is ignored.
+#' @returns A [triangle] valued at its latest retained observation.
+#' @export
+#' @examples
+#' d <- data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12), paid = c(10, 15, 20))
+#' as_at(triangle(d, "year", "age", "paid"), as.Date("2020-12-31"))@development
+as_at <- function(x, valuation) {
+  check_triangle(x)
+  if (length(valuation) != 1L) stop("give one valuation month", call. = FALSE)
+  v <- year_month(valuation, "valuation", 12L)
+  new_triangle(x, reserving_result(x@ptr$as_at(v$year, v$month)))
 }
 
 # The single column to fit, by default the triangle's only one.

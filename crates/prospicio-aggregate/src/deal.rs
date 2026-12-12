@@ -1070,22 +1070,191 @@ impl Tower {
             deductions,
         })
     }
+
+    /// The investor's amounts after buying every layer of this outwards
+    /// tower, in the simulation order of [`apply`](Self::apply). Give the
+    /// gross premium before reinsurance and the complete result for one
+    /// year. Sum over any event labels, keeping each annual term once.
+    ///
+    /// [`DealColumns::premium`] is already net of each placed deposit (or
+    /// the year's swing premium) and each paid reinstatement. There is no
+    /// further reinstatement premium to add in `DealRun::from_columns`.
+    /// The loss is the tower's retained loss. Ceding and profit commissions
+    /// and no-claims bonuses received are negative deductions, including
+    /// commissions on a [`DealScale`]. Brokerage and other expenses of the
+    /// reinsurer stay with it, as in the cedant's P&L ledger.
+    ///
+    /// Fails for a non-positive or non-finite gross premium, missing or
+    /// unexpected tower components, mismatched recorded terms, or more
+    /// than one contract year. Net amounts may be zero or negative. A
+    /// collateral run needs a positive net premium in every simulation.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{EventSet, Layer, Tower};
+    ///
+    /// let qs = Layer::quota_share("QS", 0.5).unwrap().deposit_premium(100.0).unwrap()
+    ///     .ceding_commission(0.2).unwrap();
+    /// let cat = Layer::xol("cat", 10.0, 10.0).unwrap()
+    ///     .paid_reinstatements(2.0, vec![1.0]).unwrap();
+    /// let tower = Tower::inuring(vec![vec![qs], vec![cat]]).unwrap();
+    /// let events = EventSet::from_years(vec![vec![], vec![30.0], vec![60.0]], 0).unwrap();
+    /// let a = tower.investor_columns(&tower.apply(&events).unwrap(), 100.0).unwrap();
+    /// // Deposits of 50 and 2, then reinstatements of 0, 1 and 2.
+    /// assert_eq!(a.premium, [48.0, 47.0, 46.0]);
+    /// assert_eq!(a.loss, [0.0, 10.0, 20.0]);
+    /// assert_eq!(a.deductions[0].values, [-10.0; 3]);
+    /// ```
+    pub fn investor_columns(
+        &self,
+        result: &PredictiveDistribution,
+        gross_premium: f64,
+    ) -> Result<DealColumns> {
+        if !gross_premium.is_finite() || gross_premium <= 0.0 {
+            return Err(Error::InvalidParameter {
+                name: "gross_premium",
+                value: gross_premium,
+                reason: "must be finite and positive",
+            });
+        }
+        let dims = result.dims();
+        if dims.len() < 2 || dims[0] != "kind" || dims[1] != "layer" {
+            return Err(Error::Data(
+                "investor columns need a tower result with dimensions kind and layer first".into(),
+            ));
+        }
+        let recorded = &result.provenance().parameters;
+        // Aggregating a term can drop the year dimension while leaving
+        // several years' losses to be paired with just one year's deposit.
+        let multiple_years = match dims.iter().position(|d| d == "year") {
+            Some(y) => result
+                .components()
+                .iter()
+                .any(|k| k[y] != result.components()[0][y]),
+            None => recorded.iter().any(|(k, v)| k == "term_years" && v != "1"),
+        };
+        if multiple_years {
+            return Err(Error::Data(
+                "investor columns take one year at a time, select a year before aggregating".into(),
+            ));
+        }
+        let totals;
+        let pd = if dims.len() == 2 {
+            result
+        } else {
+            totals = result.aggregate(&["kind", "layer"])?;
+            &totals
+        };
+        // A sub-tower would charge only some deposits against the full
+        // tower's net loss. Check the whole set, independent of column order.
+        let expected = crate::reinsurance::Columns::new(self).keys(self);
+        for key in &expected {
+            if pd.component_index(key).is_none() {
+                return Err(Error::Data(format!(
+                    "the result has no ({}, {}) component for this tower",
+                    key[0], key[1]
+                )));
+            }
+        }
+        if pd.n_components() != expected.len() {
+            return Err(Error::Data(
+                "the result has extra components that do not belong to this tower".into(),
+            ));
+        }
+        // Fixed premiums live on the tower. When the result records its
+        // terms, catch even a different deposit under the same layer name.
+        let terms = self.terms_provenance(prospicio_prob::Provenance::new(""));
+        for param in recorded {
+            let name = &param.0;
+            if (name.starts_with("layer:") || name.starts_with("deal:"))
+                && !terms.parameters.contains(param)
+            {
+                return Err(Error::Data(format!(
+                    "the result records different terms for {name}"
+                )));
+            }
+        }
+
+        let indices = |kind: &str| {
+            pd.components()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, key)| {
+                    matches!(&key[0], KeyValue::Text(k) if k == kind).then_some(i)
+                })
+                .collect::<Vec<_>>()
+        };
+        let net = indices("net")[0];
+        let mut variable = indices("swing_premium");
+        variable.extend(indices("reinstatement_premium"));
+        let fixed: f64 = self
+            .layers
+            .iter()
+            .filter(|l| l.swing.is_none())
+            .map(|l| l.premium)
+            .sum();
+        let n = pd.n_sims();
+        let mut credits = Vec::new();
+        let mut deductions = Vec::new();
+        for kind in ["ceding_commission", "profit_commission", "no_claims_bonus"] {
+            let parts = indices(kind);
+            if !parts.is_empty() {
+                credits.push(parts);
+                deductions.push(DealColumn {
+                    name: kind.into(),
+                    outside_nmbf: false,
+                    values: Vec::with_capacity(n),
+                });
+            }
+        }
+        let mut premium = Vec::with_capacity(n);
+        let mut loss = Vec::with_capacity(n);
+        for j in 0..n {
+            let row = pd.row(j).expect("a simulation within range");
+            let sum = |parts: &[usize]| parts.iter().map(|&i| row[i]).sum::<f64>();
+            let p = gross_premium - fixed - sum(&variable);
+            if !p.is_finite() {
+                return Err(Error::Data(format!(
+                    "non-finite net premium in simulation {j}"
+                )));
+            }
+            premium.push(p);
+            loss.push(row[net]);
+            for (line, parts) in deductions.iter_mut().zip(&credits) {
+                let amount = -sum(parts);
+                if !amount.is_finite() {
+                    return Err(Error::Data(format!(
+                        "non-finite {} in simulation {j}",
+                        line.name
+                    )));
+                }
+                line.values.push(amount);
+            }
+        }
+        Ok(DealColumns {
+            premium,
+            loss,
+            reinstatement_premium: vec![0.0; n],
+            deductions,
+        })
+    }
 }
 
-/// A layer's or deal's amounts simulation by simulation, from
-/// [`Tower::deal_columns`].
+/// Amounts by simulation from [`Tower::deal_columns`] (a written cover)
+/// or [`Tower::investor_columns`] (the position after buying cover).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DealColumns {
     /// The year's premium for the placed share, the fixed premium or the
-    /// swing-rated one, without the reinstatement premium.
+    /// swing-rated one, without the reinstatement premium. For an investor,
+    /// the premium net of all outwards premiums, including reinstatements.
     pub premium: Vec<f64>,
-    /// The ceded loss.
+    /// The ceded loss of a written cover or the investor's retained loss.
     pub loss: Vec<f64>,
     /// The year's reinstatement premium, summed over the sections with
-    /// paid reinstatements (zero where none has them).
+    /// paid reinstatements. Zero for an investor, whose premium is net.
     pub reinstatement_premium: Vec<f64>,
     /// The commissions, brokerage and deductions, in the order of
-    /// [`Tower::deal_ratios`].
+    /// [`Tower::deal_ratios`]. For an investor, commissions received are
+    /// negative deductions.
     pub deductions: Vec<DealColumn>,
 }
 

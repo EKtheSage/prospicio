@@ -156,10 +156,10 @@ pub struct Triangle {
     keys: Vec<String>,
     index: Vec<Label>,
     columns: Vec<String>,
-    /// Start month of each origin period, contiguous at `origin_grain`.
+    /// Start month of each origin period. A valuation cut can omit empty periods.
     origins: Vec<Month>,
     origin_grain: Grain,
-    /// Ages in months, contiguous at `development_grain`.
+    /// Ages in months. A valuation cut can omit empty ages.
     development: Vec<Lag>,
     development_grain: Grain,
     valuation: Month,
@@ -840,6 +840,47 @@ impl Triangle {
         Ok(self.take(&index_pos, &column_pos))
     }
 
+    /// Return a copy with `name` appended as the sum of each named
+    /// measure times its coefficient, in the supplied order.
+    ///
+    /// Every term must be observed at a cell for the result to be
+    /// observed there, even a term with coefficient zero. An observed
+    /// zero remains a value. Inputs keep their cumulative or incremental
+    /// basis. Terms must be nonempty and coefficients and results finite.
+    pub fn with_linear_column(&self, name: &str, terms: &[(&str, f64)]) -> Result<Self> {
+        if terms.is_empty() {
+            return Err(Error::EmptySelection);
+        }
+        if self.keys.iter().any(|k| k == name) {
+            return Err(Error::KeyClash(name.to_string()));
+        }
+        let terms = terms
+            .iter()
+            .map(|&(column, weight)| {
+                if !weight.is_finite() {
+                    return Err(Error::InvalidSetting {
+                        name: "coefficient",
+                        value: weight,
+                        expected: "a finite number",
+                    });
+                }
+                Ok((self.column_position(column)?, weight))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.append_measure(name, |i, o, d| {
+            let value = terms.iter().try_fold(0.0, |sum, &(c, w)| {
+                self.get(i, c, o, d).map(|x| sum + w * x)
+            });
+            if value.is_some_and(|x| !x.is_finite()) {
+                return Err(Error::NonFinite {
+                    column: name.to_string(),
+                    row: (i * self.shape[2] + o) * self.shape[3] + d,
+                });
+            }
+            Ok(value)
+        })
+    }
+
     /// A copy with one more measure column `name`: the cells of column
     /// `source`, each multiplied by the factor of its origin (`factors`, one
     /// per origin of the triangle, the same in every index position). The
@@ -852,17 +893,27 @@ impl Triangle {
         factors: &[f64],
     ) -> Result<Self> {
         let src = self.column_position(source)?;
+        if factors.len() != self.shape[2] {
+            return Err(Error::LengthMismatch {
+                column: name.to_string(),
+                expected: self.shape[2],
+                found: factors.len(),
+            });
+        }
+        self.append_measure(name, |i, o, d| {
+            Ok(self.get(i, src, o, d).map(|x| x * factors[o]))
+        })
+    }
+
+    fn append_measure(
+        &self,
+        name: &str,
+        cell: impl Fn(usize, usize, usize) -> Result<Option<f64>>,
+    ) -> Result<Self> {
         if self.columns.iter().any(|c| c == name) {
             return Err(Error::DuplicateColumn(name.to_string()));
         }
         let [ni, nc, no, nd] = self.shape;
-        if factors.len() != no {
-            return Err(Error::LengthMismatch {
-                column: name.to_string(),
-                expected: no,
-                found: factors.len(),
-            });
-        }
         let block = no * nd;
         let mut values = Vec::with_capacity(ni * (nc + 1) * block);
         let mut mask = Vec::with_capacity(values.capacity());
@@ -870,11 +921,12 @@ impl Triangle {
             let at = self.offset(i, 0, 0, 0);
             values.extend_from_slice(&self.values[at..at + nc * block]);
             mask.extend_from_slice(&self.mask[at..at + nc * block]);
-            let at = self.offset(i, src, 0, 0);
-            for (o, factor) in factors.iter().enumerate() {
-                let row = at + o * nd;
-                values.extend(self.values[row..row + nd].iter().map(|v| v * factor));
-                mask.extend_from_slice(&self.mask[row..row + nd]);
+            for o in 0..no {
+                for d in 0..nd {
+                    let value = cell(i, o, d)?;
+                    values.push(value.unwrap_or_default());
+                    mask.push(value.is_some());
+                }
             }
         }
         let mut columns = self.columns.clone();
@@ -1157,6 +1209,73 @@ impl Triangle {
             .max()
             .ok_or(Error::Empty)?;
         Ok(out)
+    }
+
+    /// Keep observations through `valuation` across every segment and
+    /// measure. Drop origins and ages with no retained observation. The
+    /// result is valued at the latest retained month, which can precede
+    /// the cutoff. Returns [`Error::Empty`] before the first observation.
+    ///
+    /// Incremental inputs stay incremental, including observed zeroes.
+    /// The cut neither fills gaps nor converts the amounts to cumulative.
+    pub fn as_at(&self, valuation: Month) -> Result<Self> {
+        let [ni, nc, no, nd] = self.shape;
+        let mut origins = vec![false; no];
+        let mut ages = vec![false; nd];
+        let mut latest = None;
+        for (pos, &seen) in self.mask.iter().enumerate() {
+            if seen {
+                let o = pos / nd % no;
+                let d = pos % nd;
+                let month = self.valuation_of(o, d);
+                if month <= valuation {
+                    origins[o] = true;
+                    ages[d] = true;
+                    latest = latest.max(Some(month));
+                }
+            }
+        }
+        let latest = latest.ok_or(Error::Empty)?;
+        let kept = |flags: Vec<bool>| {
+            flags
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, keep)| keep.then_some(i))
+                .collect::<Vec<_>>()
+        };
+        let rows = kept(origins);
+        let cols = kept(ages);
+        let shape = [ni, nc, rows.len(), cols.len()];
+        let size = shape.iter().product();
+        let mut values = Vec::with_capacity(size);
+        let mut mask = Vec::with_capacity(size);
+        for i in 0..ni {
+            for c in 0..nc {
+                for &o in &rows {
+                    for &d in &cols {
+                        let pos = self.offset(i, c, o, d);
+                        let seen = self.mask[pos] && self.valuation_of(o, d) <= valuation;
+                        mask.push(seen);
+                        // Discard future amounts from the backing array too.
+                        values.push(if seen { self.values[pos] } else { 0.0 });
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            values,
+            mask,
+            shape,
+            keys: self.keys.clone(),
+            index: self.index.clone(),
+            columns: self.columns.clone(),
+            origins: rows.iter().map(|&o| self.origins[o]).collect(),
+            origin_grain: self.origin_grain,
+            development: cols.iter().map(|&d| self.development[d]).collect(),
+            development_grain: self.development_grain,
+            valuation: latest,
+            cumulative: self.cumulative,
+        })
     }
 
     /// Position of the key column named `name`.
