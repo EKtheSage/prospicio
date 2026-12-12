@@ -5543,24 +5543,22 @@ R's `MCLpaid` and `MCLincurred` (`validation/data/mcl.csv`).
     out under Mack, item 5). Quarg and Mack's printed tables could not be
     compared: the paper is not in `knowledge/references/`. R's `MCLpaid`
     and `MCLincurred` are its data, and R's output stands in for it.
-11. **No prediction error** (open decision). Neither library gives the
-    Munich chain ladder a standard error; Liu and Verrall (2010) bootstrap
-    it. `MunichFit` carries each column's Mack standard errors (`paid`,
-    `incurred`), which are the separate chain ladders', not the Munich
-    projection's. A bootstrap is a later PR if wanted. Settled by decision
-    39 (#1275): `MunichBootstrap`, Liu and Verrall's bootstrap, gives the
-    Munich projection a predictive distribution; `MunichFit` and its Mack
-    fits are unchanged.
+11. **Munich prediction error** (settled by decision 39, #1275).
+    `MunichFit` carries the separate paid and incurred Mack standard
+    errors. For a predictive distribution of the Munich projection, use
+    `MunichBootstrap`, which implements Liu and Verrall's bootstrap.
 12. **Bindings.** Python: `MunichChainLadder(sigma_interpolation_paid=
     "log-linear", sigma_interpolation_incurred="log-linear",
-    tail_paid=None, tail_incurred=None).fit(tri, "paid", "incurred")`
+    tail_paid=None, tail_incurred=None, *, terminal_sigmas=None).fit(tri,
+    "paid", "incurred")`
     returning `MunichFit` (per-origin lists, the per-age lists and lambdas
     of a single segment, `mack_paid` and `mack_incurred` as `MackFit`,
     `to_frame()`, `development_frame()`, `totals_frame()`,
     `segment(**keys)`). R: `munich_chain_ladder(triangle, paid = "paid",
     incurred = "incurred", sigma_interpolation_paid = "log-linear",
     sigma_interpolation_incurred = "log-linear", tail_paid = 1,
-    tail_incurred = 1)` returning a `munich_fit` with the same properties,
+    tail_incurred = 1, terminal_sigmas = NULL)` returning a `munich_fit`
+    with the same properties,
     `as.data.frame()`, `print`, `totals_frame()`, `development_frame()`
     and `segment()`.
 
@@ -6976,7 +6974,7 @@ incurred residuals of one draw come from the same cell.
     residuals, and a one-year view.
 11. **Bindings.** Python: `MunichBootstrap(n_sims=10_000, seed=0,
     process="normal", sigma_interpolation_paid="log-linear",
-    sigma_interpolation_incurred="log-linear", cell_levels=None,
+    sigma_interpolation_incurred="log-linear", cell_levels=None, *,
     terminal_sigmas=None).fit(tri, "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
     (`MunichFit`), `origins`, `development`, `reserves_paid`,
     `reserves_incurred`, `correlation`, the residual grids,
@@ -6985,7 +6983,8 @@ incurred residuals of one draw come from the same cell.
     `munich_bootstrap(triangle, paid = "paid", incurred = "incurred",
     n_sims = 10000, seed = 0, process = "normal", sigma_interpolation_paid
     = "log-linear", sigma_interpolation_incurred = "log-linear",
-    cell_levels = c(0.05, 0.5, 0.95))` returning a `munich_bootstrap_fit`
+    cell_levels = c(0.05, 0.5, 0.95), terminal_sigmas = NULL)` returning
+    a `munich_bootstrap_fit`
     with the same properties (residuals as origin x development matrices,
     `resampled` a function of the picks), `as.data.frame()`, `print`,
     `totals_frame()` and `completed(fit, triangle, column = NULL, levels =
