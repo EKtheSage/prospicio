@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::monte_carlo::OccurrenceView;
+use prospicio_core::{RunObserver, observe::run_blocks};
 
 /// Which entries of a year each [scoped](Layer::scope) layer sees: each
 /// entry's label combination and, for each layer, whether each
@@ -98,24 +99,36 @@ pub(crate) fn fill_rows<S: Default>(
     width: usize,
     fill: impl Fn(&mut S, &mut Vec<f64>, usize) + Sync,
 ) -> Vec<f64> {
+    fill_rows_observed(n_rows, width, None, fill).expect("unobserved rows cannot be cancelled")
+}
+
+fn fill_rows_observed<S: Default>(
+    n_rows: usize,
+    width: usize,
+    observer: Option<&dyn RunObserver>,
+    fill: impl Fn(&mut S, &mut Vec<f64>, usize) + Sync,
+) -> Result<Vec<f64>> {
     use rayon::prelude::*;
     let mut draws = vec![0.0; n_rows * width];
     if width == 0 {
-        return draws;
+        return Ok(draws);
     }
-    draws
-        .par_chunks_mut(width)
-        .enumerate()
-        .with_min_len(MIN_ROWS_PER_TASK)
-        .for_each_init(
-            || (S::default(), Vec::with_capacity(width)),
-            |(state, row), (i, out)| {
-                row.clear();
-                fill(state, row, i);
-                out.copy_from_slice(row);
-            },
-        );
-    draws
+    run_blocks(n_rows, 4096, observer, |range| {
+        draws[range.start * width..range.end * width]
+            .par_chunks_mut(width)
+            .enumerate()
+            .with_min_len(MIN_ROWS_PER_TASK)
+            .for_each_init(
+                || (S::default(), Vec::with_capacity(width)),
+                |(state, row), (i, out)| {
+                    row.clear();
+                    fill(state, row, range.start + i);
+                    out.copy_from_slice(row);
+                },
+            );
+        Ok(())
+    })?;
+    Ok(draws)
 }
 
 /// A reinsurance programme: layers in inuring stages.
@@ -780,6 +793,16 @@ impl Tower {
     /// assert_eq!(by_kind.n_components(), 3); // gross, ceded, net
     /// ```
     pub fn apply(&self, events: &EventSet) -> Result<PredictiveDistribution> {
+        self.apply_observed(events, None)
+    }
+
+    /// [`Self::apply`] reporting progress before the first simulated year
+    /// and after each block of up to 4,096 years, with or without labels.
+    pub fn apply_observed(
+        &self,
+        events: &EventSet,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<PredictiveDistribution> {
         if self.needs_sums_insured() && !events.has_sums_insured() {
             return Err(Error::Data(
                 "a surplus treaty needs each event's sum insured: use \
@@ -800,7 +823,7 @@ impl Tower {
         // from elsewhere).
         let provenance = events.provenance("reinsurance_tower");
         if events.has_labels() {
-            return self.apply_labeled(events, provenance);
+            return self.apply_labeled(events, provenance, observer);
         }
         self.refuse_scope("unlabelled events")?;
         self.apply_years(
@@ -815,6 +838,7 @@ impl Tower {
                 )
             },
             provenance,
+            observer,
         )
     }
 
@@ -897,13 +921,19 @@ impl Tower {
             totals.len(),
             |i| (&[][..], std::slice::from_ref(&totals[i]), None, None, None),
             provenance,
+            None,
         )
     }
 
     /// [`apply`](Self::apply) on labelled events: gross, each layer's
     /// ceded loss and net by label combination, the other components with
     /// `""` labels.
-    fn apply_labeled(&self, events: &EventSet, base: Provenance) -> Result<PredictiveDistribution> {
+    fn apply_labeled(
+        &self,
+        events: &EventSet,
+        base: Provenance,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<PredictiveDistribution> {
         let labels = events.label_set().expect("the events carry labels");
         let masks = self.scope_masks(events)?;
         let n_labels = labels.combinations.len();
@@ -930,9 +960,10 @@ impl Tower {
         }
         let n_sims = events.n_sims();
         let agg_of = events.aggregate_part_indices().unwrap_or(&[]);
-        let draws = fill_rows(
+        let draws = fill_rows_observed(
             n_sims,
             components.len(),
+            observer,
             |r: &mut LabeledScratch, row, i| {
                 let LabeledScratch {
                     year: w,
@@ -984,7 +1015,7 @@ impl Tower {
                 self.reset_carries(carried);
                 self.push_terms(&columns, row, &w.ceded, &w.keys, 0, carried);
             },
-        );
+        )?;
         let mut dims = vec!["kind".to_string(), "layer".to_string()];
         dims.extend(labels.dims.iter().cloned());
         PredictiveDistribution::from_draws(dims, components, draws, self.terms_provenance(base))
@@ -1179,6 +1210,7 @@ impl Tower {
             losses.len(),
             |i| (&[][..], std::slice::from_ref(&losses[i]), None, None, None),
             provenance,
+            None,
         )
     }
 
@@ -1206,11 +1238,13 @@ impl Tower {
             Option<OccurrenceView<'a>>,
         ) + Sync,
         base: Provenance,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<PredictiveDistribution> {
         let columns = Columns::new(self);
-        let draws = fill_rows(
+        let draws = fill_rows_observed(
             n_sims,
             columns.len(self),
+            observer,
             |(w, carried): &mut (YearScratch, Vec<Carried>), row, i| {
                 let (aggregate, losses, si, times, occ) = year(i);
                 // A single year starts with nothing carried.
@@ -1219,7 +1253,7 @@ impl Tower {
                     &columns, row, w, aggregate, losses, si, times, None, None, occ, 0, carried,
                 );
             },
-        );
+        )?;
         let components = columns.keys(self);
         PredictiveDistribution::from_draws(
             vec!["kind".into(), "layer".into()],
