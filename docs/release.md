@@ -421,7 +421,7 @@ the checks and the tarball from the eventual release tag for submission.
    conclusion even when the workflow succeeds. Reconcile every reported
    Rust API break with the release's **Breaking changes** entries. Review
    numerical behavior and binding requirements separately. Check the
-   `cran` job and its three logs before tagging. Registry publication can
+   `cran` job and its four logs before tagging. Registry publication can
    proceed independently of either job.
 
    Licences, RustSec advisories and crate sources are checked on every
@@ -486,14 +486,15 @@ checks the file (#1276):
   `prospicio_<version>.tar.gz` with
   `python3 validation/scripts/cran_tarball.py build <new dir>`, builds it a
   second time to show that the vendored crates come out byte for byte the
-  same, and runs `R CMD check --as-cran --no-manual` on it on Linux (in a
-  network namespace with no network), Windows and macOS, each in a
-  directory outside the checkout with an empty `CARGO_HOME`. A WARNING or
-  an ERROR fails the job. The weekly release report includes the CRAN result.
-  The NOTEs are in each check's `00check.log`.
+  same, and runs `R CMD check --as-cran --no-manual` on that one tarball
+  with released R on Linux, Windows and macOS and with R-devel on Linux.
+  Both Linux checks run in a network namespace without network access.
+  Each check has its own directory outside the checkout with an empty
+  `CARGO_HOME`. A WARNING or an ERROR fails the job. The weekly release
+  report includes the CRAN result. Each `00check.log` lists its NOTEs.
 - Its artifacts are the tarball with `inst/AUTHORS` (`cran-tarball`) and
-  each platform's check logs and example timings (`cran-check-<os>`), kept
-  30 days.
+  the check logs and example timings for released R (`cran-check-<os>`)
+  and R-devel (`cran-check-ubuntu-latest-devel`), kept 30 days.
 
 What the tarball holds, beyond `R/prospicio`:
 
@@ -542,21 +543,23 @@ What the tarball holds, beyond `R/prospicio`:
 To submit a release:
 
 1. After the tag's run of the Release workflow, download the
-   `cran-tarball` artifact and read the three `cran-check-*` logs. Each
+   `cran-tarball` artifact and read the four `cran-check-*` logs. Each
    should end `Status: OK` or with NOTEs only.
 2. Optionally run the same checks on CRAN's own builders: upload the
    tarball to win-builder (https://win-builder.r-project.org/upload.aspx,
    R-devel) and the macOS builder (https://mac.r-project.org/macbuilder/).
    Both e-mail the maintainer.
 3. Submit the tarball at https://cran.r-project.org/submit.html, with a
-   comment that names the NOTEs and why they stay. For a first submission:
-   "New submission"; the installed size (Burn and the other crates make
-   the compiled library large); and the source tarball's size, if it is
-   over CRAN's 10 MB guideline. This package bundles its pinned Rust
-   dependencies so Cargo can install it offline. A check that cannot reach a time server
-   (CI's Linux check runs with no network) also NOTEs "unable to verify
-   current time" under "future file timestamps"; that NOTE is the check
-   machine's, not the package's.
+   comment that explains each NOTE. Identify the first submission as
+   "New submission". Burn and the other crates account for the installed
+   library's size. If the source tarball exceeds CRAN's 10 MB guideline,
+   request a size exception.
+   Give the exact sizes from the build log for the source tarball and
+   `vendor.tar.xz` and explain that the bundled Rust dependencies let
+   Cargo install the package offline. The [CRAN Repository Policy](https://cran.r-project.org/web/packages/policies.html)
+   describes the size exception and the R-devel check. Offline Linux
+   runs can report "unable to verify current time" under "future file
+   timestamps" because the check cannot reach the time server.
    `knowledge/environment/cran-tarball.md` has the latest results.
 4. Confirm the e-mail CRAN sends the maintainer, and answer the reviewers'
    comments in a new version if they ask for changes.
