@@ -8170,7 +8170,7 @@ class ChainLadder:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> ChainLadderFit:
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> ChainLadderFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -8180,6 +8180,11 @@ class ChainLadder:
         triangle : Triangle
             Cumulative or incremental, with any number of segments.
         column : str
+        by_age : dict, optional
+            Starting months mapped to estimators, e.g. ``{12: {"average": "simple",
+            "n_periods": 5}}``. Each entry defaults to volume weighting over
+            all periods with ``drop_high`` and ``drop_low`` both zero.
+            Unlisted ages keep the model settings.
         
         Returns
         -------
@@ -8250,7 +8255,7 @@ class ChainLadder:
         >>> ChainLadder().fit_diagonal(d, development=own).ultimate
         [150.0, 300.0]
         """
-    def kept_links(self, /, triangle: Triangle, column: str) -> list[list[bool]]:
+    def kept_links(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> list[list[bool]]:
         """
         Which link ratios of one measure column the factors average, by
         origin then link (link ``k`` runs from age ``k`` to the next):
@@ -8277,6 +8282,8 @@ class ChainLadder:
         >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
         >>> ChainLadder().kept_links(tri, "paid")
         [[True], [False]]
+        
+        ``by_age`` accepts the same estimators as ``fit``.
         """
     @property
     def ldf(self, /) -> dict |None:
@@ -28355,7 +28362,7 @@ class Mack:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> MackFit:
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> MackFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -28364,6 +28371,9 @@ class Mack:
         ----------
         triangle : Triangle
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         
         Returns
         -------
@@ -28611,7 +28621,7 @@ class MackBootstrap:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> MackBootstrapFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> MackBootstrapFit:
         """
         The lifetime view: bootstraps one measure column in every segment of
         a cumulative triangle, each with its own Mack model and residuals,
@@ -28637,6 +28647,9 @@ class MackBootstrap:
             grain, every origin observed from the first age to its latest
             with no negative value.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -29167,6 +29180,12 @@ class MackFit:
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @property
+    def alpha_by_age(self, /) -> list[float]:
+        """
+        Selected age-to-age factors, as ``ChainLadderFit.ldf``.
+        Mack's regression exponent at each link, in development order.
+        """
+    @property
     def blended_ldf(self, /) -> list[float]:
         """
         The factors before the tail, as ``ChainLadderFit.blended_ldf``.
@@ -29434,10 +29453,7 @@ class MackFit:
         Latest observed cumulative value per origin.
         """
     @property
-    def ldf(self, /) -> list[float]:
-        """
-        Selected age-to-age factors, as ``ChainLadderFit.ldf``.
-        """
+    def ldf(self, /) -> list[float]: ...
     @property
     def ldf_weight(self, /) -> list[float]:
         """
@@ -33007,7 +33023,7 @@ class OdpBootstrap:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> OdpBootstrapFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> OdpBootstrapFit:
         """
         Bootstraps one measure column in every segment of a cumulative
         triangle, each with its own residuals and scale, into one joint
@@ -33020,6 +33036,9 @@ class OdpBootstrap:
         triangle : Triangle
             Cumulative, with any number of segments.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The

@@ -31,7 +31,8 @@ mack_bootstrap(
   drop_low = 0,
   cells = FALSE,
   cell_levels = c(0.05, 0.5, 0.95),
-  exclude = NULL
+  exclude = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -106,6 +107,12 @@ without them, and it is an error when no segment has a future cell.}
 \item{cell_levels}{The percentile levels at which the fit keeps each
 projected cell summarised for \code{\link[=completed]{completed()}}, as in \code{\link[=odp_bootstrap]{odp_bootstrap()}};
 \code{c(0.05, 0.5, 0.95)} by default, none with \code{numeric(0)}.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 A \code{mack_bootstrap_fit} object.
