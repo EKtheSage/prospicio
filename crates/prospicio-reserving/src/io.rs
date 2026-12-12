@@ -48,7 +48,7 @@
 //! ```
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use prospicio_core::{Grain, Lag, Month, Period};
@@ -175,16 +175,22 @@ impl FileLayout {
 
 /// One cell of a file, before it is read as an origin, age, key or value.
 #[derive(Debug, Clone, PartialEq)]
-enum Cell {
+pub enum Cell {
+    /// A blank cell. A blank measure is missing.
     Empty,
+    /// A numeric cell, such as an age or a paid amount.
     Number(f64),
+    /// Text read by the same rules as a trimmed CSV field.
     Text(String),
+    /// An origin or valuation date at month resolution.
     Date(Month),
 }
 
 /// Where a table came from, to name a cell in an error.
 #[derive(Debug, Clone)]
 enum Source {
+    /// A supplied table with one-based data row numbers.
+    Table,
     /// A CSV file: rows carry their line numbers.
     Csv,
     /// An Excel sheet whose range starts at this 0-based (row, column).
@@ -205,6 +211,7 @@ impl Table {
         let line = self.rows[row].0;
         let name = &self.header[col];
         match &self.source {
+            Source::Table => format!("row {line}, column \"{name}\""),
             Source::Csv => format!("line {line}, column \"{name}\""),
             Source::Excel { sheet, first_col } => format!(
                 "cell {}{line} (column \"{name}\") of sheet \"{sheet}\"",
@@ -372,10 +379,19 @@ fn check_used_range<RS: std::io::Read + std::io::Seek>(
 }
 
 fn excel_table(path: &Path, sheet: Option<&str>) -> Result<Table> {
-    use calamine::{Data, Reader, open_workbook_auto};
+    let shown = path.display().to_string();
+    let book =
+        calamine::open_workbook_auto(path).map_err(|e| Error::File(format!("{shown}: {e}")))?;
+    sheet_table(book, sheet, &shown)
+}
 
-    let shown = path.display();
-    let mut book = open_workbook_auto(path).map_err(|e| Error::File(format!("{shown}: {e}")))?;
+fn sheet_table<R: Read + Seek>(
+    mut book: calamine::Sheets<R>,
+    sheet: Option<&str>,
+    shown: &str,
+) -> Result<Table> {
+    use calamine::{Data, Reader};
+
     let names = book.sheet_names();
     let sheet = match sheet {
         Some(s) if names.iter().any(|n| n == s) => s.to_string(),
@@ -394,7 +410,7 @@ fn excel_table(path: &Path, sheet: Option<&str>) -> Result<Table> {
             .cloned()
             .ok_or_else(|| Error::File(format!("{shown} has no sheets")))?,
     };
-    check_used_range(&mut book, &sheet, &shown.to_string())?;
+    check_used_range(&mut book, &sheet, shown)?;
     let range = book
         .worksheet_range(&sheet)
         .map_err(|e| Error::File(format!("{shown}, sheet \"{sheet}\": {e}")))?;
@@ -656,6 +672,7 @@ fn build(table: &Table, layout: &FileLayout) -> Result<Triangle> {
             return Err(Error::File(format!(
                 "{} has {found} cells, the header {n_cols}",
                 match &table.source {
+                    Source::Table => format!("row {}", table.rows[r].0),
                     Source::Csv => format!("line {}", table.rows[r].0),
                     Source::Excel { sheet, .. } =>
                         format!("row {} of sheet \"{sheet}\"", table.rows[r].0),
@@ -868,6 +885,65 @@ fn build(table: &Table, layout: &FileLayout) -> Result<Triangle> {
 }
 
 impl Triangle {
+    /// Read a table with the same headers, blank rows, typed dates and
+    /// layout rules as the file readers. Error locations count data rows
+    /// from one. Use [`Cell::Empty`] for a missing numeric value.
+    ///
+    /// ```
+    /// use prospicio_reserving::{Cell, FileLayout, Triangle};
+    ///
+    /// let rows = vec![vec![Cell::Number(2020.0), Cell::Number(12.0), Cell::Number(125.0)]];
+    /// let layout = FileLayout::long("year", "age", ["paid"]);
+    /// let tri = Triangle::from_table(&["year", "age", "paid"], &rows, &layout)?;
+    /// assert_eq!(tri.get(0, 0, 0, 0), Some(125.0));
+    /// # Ok::<(), prospicio_reserving::Error>(())
+    /// ```
+    pub fn from_table(
+        header: &[impl AsRef<str>],
+        rows: &[Vec<Cell>],
+        layout: &FileLayout,
+    ) -> Result<Self> {
+        let field = |cell: &Cell| match cell {
+            Cell::Text(text) if text.trim().is_empty() => Cell::Empty,
+            Cell::Text(text) => Cell::Text(text.trim().to_owned()),
+            other => other.clone(),
+        };
+        let table = Table {
+            source: Source::Table,
+            header: header
+                .iter()
+                .map(|h| h.as_ref().trim().to_owned())
+                .collect(),
+            rows: rows
+                .iter()
+                .enumerate()
+                .map(|(r, row)| (r as u64 + 1, row.iter().map(field).collect()))
+                .collect(),
+        };
+        build(&table, layout)
+    }
+
+    /// Read an Excel or OpenDocument workbook from a seekable stream.
+    /// The stream is rewound and buffered once for format detection.
+    /// Pass `None` for the first sheet. The range checks and layout rules
+    /// are those of [`Self::read_excel`].
+    pub fn from_excel(
+        mut reader: impl Read + Seek,
+        sheet: Option<&str>,
+        layout: &FileLayout,
+    ) -> Result<Self> {
+        // Calamine clones its input to try each format. A cursor over a
+        // borrowed slice is cheap to clone, even for a large workbook.
+        let mut bytes = Vec::new();
+        reader
+            .rewind()
+            .and_then(|()| reader.read_to_end(&mut bytes))
+            .map_err(|e| Error::File(format!("workbook: {e}")))?;
+        let book = calamine::open_workbook_auto_from_rs(Cursor::new(bytes.as_slice()))
+            .map_err(|e| Error::File(format!("workbook: {e}")))?;
+        build(&sheet_table(book, sheet, "workbook")?, layout)
+    }
+
     /// Reads a triangle from CSV text: a header row, then one row per cell
     /// (long layout) or per origin (wide layout). Fields are trimmed. See
     /// the [module documentation](crate::io) for how cells are written.
