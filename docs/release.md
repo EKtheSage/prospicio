@@ -471,6 +471,9 @@ checks the file (#1276):
   `tests/` directory. The staging script rewrites the standard lookup
   there. A standalone comment citing a Rust reference test leaves the
   R test eligible for the tarball.
+- `cargo xtask generated --check` checks the installed help pages with
+  `tools::checkDocFiles()`, including the arguments of S7 constructors.
+  An undocumented argument triggers a warning under `R CMD check`.
 - The `cran` job (`.github/workflows/cran.yml`) also runs on pull
   requests that change R packaging, a workspace or crate manifest, or
   `Cargo.lock`. It builds

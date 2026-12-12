@@ -181,3 +181,4 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - #1399 Fit a separate average, window and drops at each starting month in the chain ladder, Mack and their ultimate bootstraps. Rust, Python and R keep parameter error and use the same link mask (decision 13).
 - #1400 Every published Rust crate exposes its compiled version. Deterministic fits report engine versions through `ReserveFit::versions()`, with the same report available from Rust, Python and R.
 - [munich-conditional-moments] #1275 All 90 future cells of the Lloyd's example and both totals checked against conditional means and variance bounds. Fixing the last sigmas and ratio dispersions together matches the oldest open origin to rounding but leaves the Table 9 total discrepancy open.
+- [multi-year-help] Document the internal constructor pointer of `multi_year_fit`. The installed R help checks now catch a missing argument description before the CRAN run (#1393, #1276).

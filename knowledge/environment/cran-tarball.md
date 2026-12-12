@@ -153,6 +153,13 @@ packaging function to a temporary copy of the suite in CI and in
 Rust test under `validation/tests/` no longer excludes the R test.
 Executable lines that use `validation()` still exclude it.[^staging]
 
+An exported S7 constructor can pass `tools::undoc()` and `tools::codoc()`
+while an argument in its usage section lacks a description. With
+`multi_year_fit(ptr)` in the help page, `tools::checkDocFiles()`
+identified the missing `ptr` argument on the installed package just as
+[the Linux CRAN check](https://github.com/EKtheSage/prospicio/actions/runs/48993880649/job/150695885229)
+did. The generated-file check now runs it.
+
 On `4c16bac8` the filter had excluded 14 tests on comments alone.
 All 14 passed from a temporary directory outside the checkout.
 The Bayesian logistic credibility test took 6.69 seconds in an
