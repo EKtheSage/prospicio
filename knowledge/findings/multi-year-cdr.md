@@ -16,6 +16,9 @@ sources:
   - id: closing
     resource: ../python/tests/test_reserving_annual_estimators.py
     title: Recover the simulated diagonals and recalculate each closing estimate
+  - id: annual-r
+    resource: ../R/prospicio/tests/test-reserving-annual-estimators.R
+    title: Mixed averages and named exclusions in R
 ---
 
 For the Taylor-Ashe triangle, the standard deviations across 5,000
@@ -40,3 +43,13 @@ amount then equals the booked ultimate. Reconstructing both new diagonals
 gives the same closing estimates as the mixed booking with a three-period
 simple average and one high ratio dropped at 24 months, regression at
 36 months and volume weighting elsewhere.[^closing]
+
+In a local Windows comparison on 2026-12-12, Python (MSVC) and R
+(GNU) used the GenIns selection from the R test[^annual-r], 10,000
+simulations with `seed = 1399` and three years. The calls listed the
+age settings in opposite orders. For each of Mack and ODP the
+opening estimates and provenance agreed exactly. With `process = "none"`
+all 1,200,000 annual and cumulative values agreed exactly. With gamma
+draws, 28 values differed, by at most 5.59e-9. This check compares two
+builds. It gives no guarantee of identical floating-point results
+between platforms.
