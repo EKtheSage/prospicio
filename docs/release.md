@@ -342,8 +342,12 @@ implementation and validation are on main (#1282, #1284, #1286, #1288,
   paired simulation held the final-period ratio dispersions (`rho`) at
   their original fitted values. Total paid prediction error fell by 0.83
   (paired Monte Carlo SE 0.05), and total incurred rose by 1.57 (SE 0.09).
-  Neither total reached the paper's figure. The authors' bootstrap settings
-  remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
+  A further check combined both terminal assumptions and integrated
+  the process error with conditional variance bounds. The estimated
+  lower endpoints for the two total standard deviations were 2,192.75
+  and 2,282.12. CI checks the public bootstrap against those calculations
+  at its defaults for every projected cell and both totals. The paper's
+  settings remain unknown. See decision 39 in [the reserving design](design/reserving-v02.md)
   and #1287, #1293 and #1297.
 - **CRAN submission (#1276).** PRs #1285, #1290 and #1294 cover the source
   package, the platform checks and the faster R example. All three
