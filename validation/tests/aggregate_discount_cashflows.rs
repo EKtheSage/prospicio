@@ -142,3 +142,47 @@ fn invalid_factors_and_incomplete_paths_fail_before_mispricing() {
     assert!(npv_rows_with(&[1.], &[]).is_err());
     assert!(npv_rows_deflated(&[1.], 0, &monthly("step", &[0], vec![1.])).is_err());
 }
+
+#[test]
+fn book_paths_discount_the_investors_net_premium_on_the_class_schedule() {
+    use prospicio_aggregate::{Layer, Tower};
+
+    let layer = Layer::xol("cat", 10., 10.)
+        .unwrap()
+        .paid_reinstatements(2., vec![1.])
+        .unwrap();
+    let tower = Tower::new(vec![layer]).unwrap();
+    let result = tower.apply_annual(&[0., 15.]).unwrap();
+    let deal =
+        DealRun::from_columns("fund", tower.investor_columns(&result, 20.).unwrap()).unwrap();
+    // Gross 20 less deposit 2, with a half reinstatement costing 1 in the second simulation.
+    assert_eq!(deal.premium(), &[18., 17.]);
+    let schedules: &[(&str, &[f64])] = &[("late", &[0., 1.]), ("early", &[1., 0.])];
+    let patterns = MonthlyPatterns::from_classes(
+        &[("early", 15.), ("late", 5.)],
+        schedules,
+        schedules,
+        vec![0., 1.],
+        true,
+    )
+    .unwrap();
+    let mut terms = CashflowTerms::new(
+        20.,
+        2,
+        patterns,
+        Requirement::new(vec![Term::new(Base::Written, 1.5)]),
+    )
+    .unwrap();
+    terms.commutation_requirement = Requirement::new(vec![]);
+    let flows = terms.run_deal(&deal).unwrap();
+    // Three quarters collected immediately. At 150% collateral the investor
+    // adds 3/8 of net premium. At release, the second simulation also pays 10.
+    assert_eq!(flows.flows(), &[-6.75, 24.75, -6.375, 13.375]);
+    let run = deal.cashflows(&terms, &flows).unwrap().inception(1);
+    let paths = monthly("month", &[2, 0, 1], vec![0.75, 1., 0.875, 0.5, 1., 0.75]);
+    let book = DealBook::new(vec![run]).unwrap();
+    let discounted = book
+        .cashflows_deflated(&paths, &IrrOptions::default())
+        .unwrap();
+    assert_eq!(discounted.npv, [12.65625, 1.90625]);
+}

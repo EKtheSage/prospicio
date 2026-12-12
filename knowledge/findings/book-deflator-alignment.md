@@ -25,3 +25,11 @@ shift therefore matters even when the deal is alone in the book.
 For paths whose month-one factor is 0.75 and whose month-two factor is
 `0.5 + j / 512`, simulation 256 has value 4.5. Reusing the first path
 after the first block of 256 simulations would give -1.5 (#1396).
+
+The same timing applies when a paid reinstatement changes the premium.
+With 75% written in the first month and collateral of 150% of written
+premium, an investor contributes 3/8 of net premium at inception.
+Net premiums of 18 and 17 with retained losses of 0 and 10 produce
+flows of (-6.75, 24.75) and (-6.375, 13.375). At an inception offset
+of one month, factors (0.875, 0.75) and (0.75, 0.5) in book months
+one and two give present values of 12.65625 and 1.90625[^test].
