@@ -18,6 +18,11 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      # A feature change can alter the offline dependency graph
+      # without changing the R package's files or even Cargo.lock.
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/*/Cargo.toml"
       - "R/prospicio/src/**"
       - "R/prospicio/tools/**"
       - "R/prospicio/configure"

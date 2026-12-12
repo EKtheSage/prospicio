@@ -6069,6 +6069,7 @@ mack_one_year <- function(triangle, column = NULL,
 #' Exposure is held fixed. The first year matches [odp_one_year()] or
 #' [mack_one_year()] with the same settings.
 #'
+#' @param ptr A `MultiYearFit` pointer used internally by the constructor.
 #' @param triangle,column As in [odp_one_year()].
 #' @param years A positive whole number of twelve-month periods.
 #' @param ... Further arguments to [odp_one_year()] or [mack_one_year()],

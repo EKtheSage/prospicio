@@ -13,6 +13,8 @@ odp_multi_year(triangle, column = NULL, years, ...)
 mack_multi_year(triangle, column = NULL, years, ...)
 }
 \arguments{
+\item{ptr}{A \code{MultiYearFit} pointer used internally by the constructor.}
+
 \item{triangle, column}{As in \code{\link[=odp_one_year]{odp_one_year()}}.}
 
 \item{years}{A positive whole number of twelve-month periods.}
