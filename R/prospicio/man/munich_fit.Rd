@@ -14,7 +14,8 @@ munich_chain_ladder(
   sigma_interpolation_paid = "log-linear",
   sigma_interpolation_incurred = "log-linear",
   tail_paid = 1,
-  tail_incurred = 1
+  tail_incurred = 1,
+  terminal_sigmas = NULL
 )
 }
 \arguments{
@@ -30,6 +31,12 @@ or \code{"mack"} (R's \code{est.sigmaP} and \code{est.sigmaI}).}
 
 \item{tail_paid, tail_incurred}{Each column's tail, as \code{\link[=mack]{mack()}}'s \code{tail}
 (R's \code{tailP} and \code{tailI}); none by default.}
+
+\item{terminal_sigmas}{Optional pair of finite non-negative sigmas for
+the last link, paid then incurred. Supply them only with one observed
+ratio at that link and no tail. For example, \code{c(0.1, 0.1)} reproduces
+the rounded Lloyd's Munich point estimates of Liu and Verrall (2010),
+Table 8. By default each column uses its chosen interpolation.}
 }
 \value{
 A \code{munich_fit} object.

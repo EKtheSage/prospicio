@@ -11779,6 +11779,33 @@ class CompletedTriangle:
         Development ages in months, youngest first: the fit's ages and,
         with ``has_tail_age``, one more for the tail.
         """
+    def diagonal_outcome(self, /, closing: CompletedTriangle) -> DiagonalOutcome:
+        """
+        The outcome of the diagonals observed between this completed
+        triangle (the opening fit's) and ``closing``, the completed triangle
+        of a fit of the same measure on the triangle valued later
+        (``docs/design/reserving-v02.md``, decision 41): per origin the
+        expected and actual increments, actual less expected, the opening
+        and closing ultimates and the claims development result.
+        
+        Parameters
+        ----------
+        closing : CompletedTriangle
+            The closing fit's completed triangle. Origins are matched by
+            period and cells by age.
+        
+        Returns
+        -------
+        DiagonalOutcome
+        
+        Raises
+        ------
+        ValueError
+            The two columns differ, an opening origin is missing from the
+            closing triangle or observed there at an earlier age or at none,
+            the closing triangle is not valued after the opening one, or a closing age
+            falls between two ages of the opening triangle.
+        """
     @property
     def has_tail_age(self, /) -> bool:
         """
@@ -14025,6 +14052,143 @@ class DevelopmentPatterns:
         """
         The label of each segment, a tuple of strings (empty for a fit of
         one segment).
+        """
+
+@final
+class DiagonalOutcome:
+    """
+    What a reserving roll-forward reports per origin when new diagonals
+    come in, from the opening fit's completed triangle and the closing
+    (refitted) one: the increment the opening fit expected, the increment
+    that came, actual less expected, the opening and closing ultimates and
+    the claims development result (``docs/design/reserving-v02.md``,
+    decision 41). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
+    
+    Signs: ``actual_less_expected = actual - expected``, positive when more
+    came than expected (adverse); ``cdr = opening_ultimate -
+    closing_ultimate``, negative when the ultimate rose (adverse). The rows
+    are the opening triangle's origins; an origin the closing triangle adds
+    is left out. Past the opening triangle's oldest age the opening
+    ultimate is expected (0 without a tail, the whole tail with one). An
+    origin the closing triangle observes at no later age has no actual:
+    ``actual`` and ``actual_less_expected`` are ``nan`` there and the totals
+    of actual and expected leave it out.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import ChainLadder, Triangle
+    >>> before = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+    >>> after = Triangle.from_long(
+    ...     [2020, 2020, 2021, 2021, 2022], [12, 24, 12, 24, 12],
+    ...     {"paid": [100.0, 150.0, 200.0, 280.0, 300.0]})
+    >>> opening = ChainLadder().fit(before, "paid").completed(before, "paid")
+    >>> closing = ChainLadder().fit(after, "paid").completed(after, "paid")
+    >>> out = opening.diagonal_outcome(closing)
+    >>> out.expected[1], out.actual[1], out.actual_less_expected[1], out.cdr[1]
+    (100.0, 80.0, -20.0, 20.0)
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def actual(self, /) -> list[float]:
+        """
+        The closing latest value less the opening one; ``nan`` with no
+        actual.
+        """
+    @property
+    def actual_less_expected(self, /) -> list[float]:
+        """
+        ``actual - expected``; ``nan`` with no actual.
+        """
+    @property
+    def cdr(self, /) -> list[float]:
+        """
+        The claims development result per origin, ``opening_ultimate -
+        closing_ultimate``.
+        """
+    @property
+    def closing_age(self, /) -> list[int]:
+        """
+        The age in months the increment runs to: the origin's latest age in
+        the closing triangle, or with no actual the age it reaches at the
+        closing valuation.
+        """
+    @property
+    def closing_ultimate(self, /) -> list[float]:
+        """
+        The closing fit's ultimate per origin.
+        """
+    @property
+    def column(self, /) -> str:
+        """
+        The measure column.
+        """
+    @property
+    def expected(self, /) -> list[float]:
+        """
+        The increment the opening fit expected from ``opening_age`` to
+        ``closing_age``.
+        """
+    @property
+    def opening_age(self, /) -> list[int]:
+        """
+        Each origin's latest age in months at the opening valuation, 0 for
+        an origin with no observed cell.
+        """
+    @property
+    def opening_latest(self, /) -> list[float]:
+        """
+        Each origin's latest value at the opening valuation.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        The opening fit's ultimate per origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        The opening triangle's origin periods, oldest first.
+        """
+    def to_frame(self, /) -> Any:
+        """
+        One row per origin: ``origin``, ``opening_age``, ``closing_age``,
+        ``opening_latest``, ``expected``, ``actual``,
+        ``actual_less_expected``, ``opening_ultimate``, ``closing_ultimate``
+        and ``cdr``. Needs pandas.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    @property
+    def total_actual(self, /) -> float:
+        """
+        The sum of ``actual`` over the origins with an actual.
+        """
+    @property
+    def total_actual_less_expected(self, /) -> float:
+        """
+        ``total_actual - total_expected``.
+        """
+    @property
+    def total_cdr(self, /) -> float:
+        """
+        The sum of the claims development results.
+        """
+    @property
+    def total_closing_ultimate(self, /) -> float:
+        """
+        The sum of the closing ultimates.
+        """
+    @property
+    def total_expected(self, /) -> float:
+        """
+        The sum of ``expected`` over the origins with an actual.
+        """
+    @property
+    def total_opening_ultimate(self, /) -> float:
+        """
+        The sum of the opening ultimates.
         """
 
 @final
@@ -28572,6 +28736,19 @@ class MackBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
+        """
     @property
     def n_periods(self, /) -> int |None:
         """
@@ -31189,6 +31366,39 @@ class Mixture:
         """
 
 @final
+class MultiYearFit:
+    """
+    Successive year ends on a single segment. Both distributions use
+    one-based year, then origin. A release has a positive sign. Each
+    simulation reuses the same bootstrap factors throughout its path.
+    """
+    @property
+    def cdr(self, /) -> PredictiveDistribution:
+        """
+        Previous ultimate less the newly estimated ultimate in each year.
+        """
+    @property
+    def cumulative_cdr(self, /) -> PredictiveDistribution:
+        """
+        Opening ultimate less the estimate at the end of each year.
+        """
+    @property
+    def opening_reserve(self, /) -> list[float]:
+        """
+        Opening ultimate less the latest cumulative amount.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        Opening ultimate by origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin labels, oldest first, repeated in this order within each year.
+        """
+
+@final
 class MultivariateLognormal:
     """
     The multivariate lognormal: ``exp(Y)`` for ``Y`` multivariate normal.
@@ -31447,6 +31657,9 @@ class MunichBootstrap:
         The percentile levels, each in ``[0, 1]``, at which each projected
         cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
         none with an empty list.
+    terminal_sigmas : tuple of float, optional
+        Final paid and incurred sigmas as in ``MunichChainLadder``.
+        The supplied values apply to the fit and every resample.
     
     Raises
     ------
@@ -31471,7 +31684,7 @@ class MunichBootstrap:
     >>> fit.completed(tri).std_dev[3][3] > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None) -> MunichBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def cell_levels(self, /) -> list[float]:
@@ -31517,6 +31730,11 @@ class MunichBootstrap:
     def seed(self, /) -> int:
         """
         Seed of the simulation streams.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -31705,6 +31923,11 @@ class MunichChainLadder:
         default.
     tail_incurred : float or tail estimator, optional
         The incurred tail (R's ``tailI``).
+    terminal_sigmas : tuple of float, optional
+        Fixed paid and incurred sigmas, in that order, for the final
+        development link. Requires one observed ratio there and no tails.
+        For example, ``(0.1, 0.1)`` reproduces the rounded Lloyd's
+        Munich point estimates of Liu and Verrall (2010), Table 8.
     
     Examples
     --------
@@ -31721,7 +31944,7 @@ class MunichChainLadder:
     >>> fit.ultimate_paid[0]
     170.0
     """
-    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None) -> MunichChainLadder: ...
+    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichChainLadder: ...
     def __repr__(self, /) -> str: ...
     def fit(self, /, triangle: Triangle, paid: str, incurred: str) -> MunichFit:
         """
@@ -31768,6 +31991,11 @@ class MunichChainLadder:
         """
         The paid tail: a constant factor as a number, otherwise its
         estimator.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -32888,6 +33116,19 @@ class OdpBootstrap:
         """
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
+        """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
         """
     @property
     def n_periods(self, /) -> int |None:
@@ -44670,6 +44911,22 @@ class Triangle:
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     def _repr_html_(self, /) -> str: ...
+    def as_at(self, /, valuation: Any) -> Triangle:
+        """
+        Keep observations through the month of a date, across every
+        segment and column. Drop empty origins and ages and keep incremental
+        inputs incremental. A cutoff before all observations raises an error.
+        
+        Parameters
+        ----------
+        valuation : datetime.date
+            Inclusive valuation month. The day within the month is ignored.
+        
+        Returns
+        -------
+        Triangle
+            Valued at the latest retained observation.
+        """
     @property
     def columns(self, /) -> list[str]:
         """
@@ -44732,6 +44989,40 @@ class Triangle:
         >>> tri = Triangle.from_frame(df, "year", "age", "paid", keys="lob")
         >>> tri.keys, tri.index, tri.shape
         (['lob'], ['Auto', 'Home'], (2, 1, 2, 2))
+        """
+    @staticmethod
+    def from_frame_report(data: Any, origin: str, development: str, columns: Any, keys: Any |None = None, origin_grain: str = "Y", development_grain: str = "Y", cumulative: bool = True, development_is_valuation: bool = False) -> tuple[Triangle, Any]:
+        """
+        Builds a triangle from a data frame in long format as
+        ``from_frame`` does, and lists what an intake check finds in it, as
+        ``from_long_report`` does.
+        
+        Parameters
+        ----------
+        data, origin, development, columns, keys, origin_grain, development_grain, cumulative, development_is_valuation
+            As for ``from_frame``.
+        
+        Returns
+        -------
+        tuple of (Triangle, DataFrame or dict)
+        
+        Raises
+        ------
+        ValueError
+            As for ``from_long_report``.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> df = {
+        ...     "lob": ["Auto", "Auto", "Auto", "Home"],
+        ...     "year": [2020, 2020, 2021, 2020],
+        ...     "age": [12, 24, 12, 12],
+        ...     "paid": [100.0, 90.0, 110.0, 50.0],
+        ... }
+        >>> tri, findings = Triangle.from_frame_report(df, "year", "age", "paid", keys="lob")
+        >>> list(findings["lob"]), list(findings["kind"])
+        (['Auto', 'Home'], ['negative_increment', 'empty_origin'])
         """
     @staticmethod
     def from_json(text: str) -> Triangle:
@@ -44826,6 +45117,46 @@ class Triangle:
         ... )
         >>> tri.origins, tri.development
         (['2021Q1', '2021Q2'], [3, 6])
+        """
+    @staticmethod
+    def from_long_report(origin: Any, development: Any, values: Any, keys: Any |None = None, origin_grain: str = "Y", development_grain: str = "Y", cumulative: bool = True, development_is_valuation: bool = False) -> tuple[Triangle, Any]:
+        """
+        Builds a triangle from the columns of a long table as ``from_long``
+        does, and lists what an intake check finds in it: the findings of
+        ``validate`` and the cells into which several rows with a value were
+        summed (kind ``"duplicate_rows"``, a note, with the number of rows
+        in its message). A late valuation is found from the rows, so in
+        incremental input too.
+        
+        Parameters
+        ----------
+        origin, development, values, keys, origin_grain, development_grain, cumulative, development_is_valuation
+            As for ``from_long``.
+        
+        Returns
+        -------
+        tuple of (Triangle, DataFrame or dict)
+            The triangle ``from_long`` builds, and the findings as
+            ``validate`` gives them.
+        
+        Raises
+        ------
+        ValueError
+            As for ``from_long``, or if a key is named as a column of the
+            findings.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> tri, findings = Triangle.from_long_report(
+        ...     origin=[2020, 2020, 2020, 2021],
+        ...     development=[12, 24, 24, 12],
+        ...     values={"paid": [100.0, 60.0, 90.0, 110.0]},
+        ... )
+        >>> tri.values[0][0][0]
+        [100.0, 150.0]
+        >>> list(findings["kind"]), list(findings["age"])
+        (['duplicate_rows'], [24])
         """
     def grain(self, /, origin_grain: str, development_grain: str |None = None) -> Triangle:
         """
@@ -45276,6 +45607,60 @@ class Triangle:
         2020  1,000  1,500
         2021  1,100
         """
+    def validate(self, /, paid: str |None = None, incurred: str |None = None) -> Any:
+        """
+        What an intake check finds in the triangle, one row per finding,
+        sorted by segment, column, origin and age; no rows for a clean
+        triangle.
+        
+        Kinds (``kind``), each a ``"warning"`` (``severity``):
+        ``"negative_increment"`` (a cumulative value below the one before it
+        in its row, or a negative incremental value), ``"interior_missing"``
+        (a cell not observed between observed cells of its row),
+        ``"empty_origin"`` (an origin with no value in the segment and
+        column), ``"paid_above_incurred"`` (cumulative paid above
+        cumulative incurred in a cell) and ``"valuation_after_diagonal"``
+        (a cell valued after the latest diagonal of its segment and column,
+        the latest valuation at which two origins or more are observed). Summed rows (``"duplicate_rows"``, a
+        ``"note"``) are found only by ``from_long_report`` and
+        ``from_frame_report``.
+        
+        Parameters
+        ----------
+        paid, incurred : str, optional
+            The columns compared for paid above incurred; give both or
+            neither. By default the columns named ``paid`` and ``incurred``
+            (in any case), when the triangle has both.
+        
+        Returns
+        -------
+        DataFrame or dict
+            One column per key, then ``column`` (the paid column for paid
+            above incurred), ``origin`` (a period label, or ``None``),
+            ``age`` (in months, or ``None``), ``severity``, ``kind`` and
+            ``message``. A DataFrame when pandas is installed, its ``age``
+            a nullable ``Int64`` column (a missing age is ``<NA>``); a dict
+            of lists otherwise.
+        
+        Raises
+        ------
+        ValueError
+            If only one of ``paid`` and ``incurred`` is given, either is not
+            a column or both name one column, or a key is named as a column
+            of the findings.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> tri = Triangle.from_long(
+        ...     origin=[2020, 2020, 2021],
+        ...     development=[12, 24, 12],
+        ...     values={"paid": [100.0, 90.0, 110.0], "incurred": [150.0, 160.0, 100.0]},
+        ... )
+        >>> f = tri.validate()
+        >>> list(f["kind"]), list(f["origin"])
+        (['negative_increment', 'paid_above_incurred'], ['2020', '2021'])
+        """
     @property
     def valuation(self, /) -> date:
         """
@@ -45329,6 +45714,25 @@ class Triangle:
         >>> v = tri.view(lob="Auto")
         >>> list(v.index), list(v.columns), float(v.loc["2021", 12])
         (['2020', '2021'], [12, 24], 110.0)
+        """
+    def with_linear_column(self, /, name: str, terms: Any) -> Triangle:
+        """
+        Append a linear combination of measure columns.
+        
+        A missing input makes the result missing at that cell, even if
+        that input has a zero coefficient. The original triangle is unchanged.
+        
+        Parameters
+        ----------
+        name : str
+            New measure name.
+        terms : dict or sequence of pairs
+            Column names and finite coefficients in summation order,
+            for example ``{"paid": 1, "case": 1}`` for incurred.
+        
+        Returns
+        -------
+        Triangle
         """
 
 @final
@@ -53004,6 +53408,17 @@ def reliability(y: Sequence[float], pred: Sequence[float], weights: Sequence[flo
         ``count`` per band.
     """
 
+def reserving_versions() -> dict[str, str]:
+    """
+    Crate versions to record alongside a deterministic reserving fit.
+    
+    Returns
+    -------
+    dict of str to str
+        Versions of the running engine, keyed by Rust crate name. Store
+        the dictionary at fit time to preserve it across upgrades.
+    """
+
 def risk_ratios(dist: Any, *, threshold: float = 0.0, sortino: str = "downside_deviation", omega: str = "partial_moments", tvar_levels: Sequence[float] |None = None, tvar: str = "exact") -> dict:
     """
     Risk ratios of a per-simulation result such as a margin, where large is
@@ -54413,6 +54828,34 @@ def weighted_quantile(y: Sequence[float], weights: Sequence[float], alpha: float
     >>> from prospicio.models import weighted_quantile
     >>> weighted_quantile([3.0, 1.0, 2.0], [1.0, 1.0, 2.0], 0.5)
     2.0
+    """
+
+def weighted_rmse(y: Sequence[float], pred: Sequence[float], weights: Sequence[float]) -> float:
+    """
+    Root mean squared error weighted by absolute amounts.
+    
+    A recovery counts by its size. Zero weights contribute nothing. All
+    three inputs must be finite and the same length, with at least one
+    nonzero weight.
+    
+    Parameters
+    ----------
+    y : list of float
+        Actual values.
+    pred : list of float
+        Predictions in row order.
+    weights : list of float
+        Signed amounts, for example actual increments.
+    
+    Returns
+    -------
+    float
+    
+    Examples
+    --------
+    >>> from prospicio.models import weighted_rmse
+    >>> weighted_rmse([1.0, -1.0], [0.0, 0.0], [0.0, -2.0])
+    1.0
     """
 
 def wiener_hopf(severity: Grid, wait: Any, rho: float |None = None, *, loss_ratio: float |None = None, points: int |None = None) -> RenewalRuin:
