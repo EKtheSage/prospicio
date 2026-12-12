@@ -518,6 +518,28 @@ Per simulation, on its own `StreamRng` stream:
    which equals the opening reserve less the year's simulated payment and
    the closing reserve.
 
+#### Several successive years (#1393)
+
+`OdpBootstrap::multi_year` and `MackBootstrap::multi_year` follow a single
+segment for a positive number of twelve-month periods. Each simulation
+resamples the opening triangle once, draws its tail once, and simulates
+claims in calendar order. ODP carries the expected cumulative amount from
+its pseudo triangle separately from the simulated cumulative amount.
+Mack uses the previous simulated cumulative amount in the next step.
+Each tail payment closes its origin once. The first year uses exactly the
+one-year simulation's draw order, and extending the horizon preserves the
+earlier results.
+
+The booking method sees only the original triangle and simulated cells
+available at that year end. The exposure history stays fixed. The method
+refits its development assumptions at each date. A completed tail stays
+closed on later refits. With ultimate `U(t)` the release during year `t`
+is `U(t-1) - U(t)` and the cumulative release is `U(0) - U(t)`. Thus the
+draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
+year (from one) and origin. A failed simulation fails the result, and an
+observer can cancel between blocks of paths. Python exposes `multi_year`
+on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
+
 #### The coming year
 
 The coming year is the twelve months after the segment's valuation `V`,
@@ -2457,6 +2479,46 @@ it:
    R's `mack_one_year()` takes `mack_n_periods`, `mack_drop_high` and
    `mack_drop_low` beside `mack_average`. Python's `OdpBootstrap` takes
    none of them (it has no average).
+
+#### An estimator for each starting age (#1399)
+
+Implemented in Rust, Python and R on 2026-12-12. For example, fit
+`ChainLadder(average="simple")` with
+`by_age={12: {"average": "volume", "n_periods": 5}}`, or call
+`chain_ladder(tri, average = "simple", by_age = list("12" = list(n_periods = 5)))`
+in R. The 12-to-24 factor uses the latest five origin periods. Later
+links use the simple average over all eligible origins.
+
+* In Rust the `fit_by_age` methods take a slice of starting months and
+  `AgeEstimator` values. Existing model literals and single-setting calls
+  remain valid. Each override specifies a whole estimator, with defaults
+  of volume, all periods and zero drops. An unlisted age follows the
+  model. A repeated or unrecognised starting age is an error. Named
+  exclusions still apply before the age's window and drops. The link
+  mask and the fit use the same rules.
+* These are estimates with parameter error. The selected-pattern weights
+  still apply after estimation. Mack carries each exponent through the
+  conditional variance, its recursion and the completed cells. When
+  exponents differ the common `alpha` is NaN and `alpha_by_age` records
+  the exponents in link order on the Mack fit, including in its saved
+  document. A mixed Mack fit, its segmented fit and any enclosing
+  Mack bootstrap use format version 2. Version 1 readers reject these
+  documents before using the missing common exponent in the variance
+  recursion. A common exponent still writes version 1.
+* The analytical claims development result checks the filters applied
+  at each age. A global window or drop does not count if every age has
+  an override. Named exclusions still count.
+* Interpolation compares sigmas measured with the same exponent. Use
+  each other age's retained pairs, measured again at the exponent of
+  the age to fill. The tail uses the final link's scale. A standalone
+  tail fit lacks the retained pairs and cannot recover a mixed tail
+  sigma. Fit the chain ladder or Mack with its tail in that case.
+* For the ultimate bootstrap, one estimator governs the original fit
+  and every pseudo factor, with the original link mask held fixed. ODP
+  keeps its incremental Pearson residual and process model. Mack uses
+  the age's exponent both to standardise the residual and to apply it.
+  The geometric average remains a point estimator only. One-year and
+  multi-year methods retain their existing single estimator.
 
 ### 14. The bootstraps and the one-year views under the exclusions
 
@@ -7041,7 +7103,10 @@ year would read as January, decision 19 item 10). R: `exclude =
 data.frame(kind, origin, age, valuation)` on `chain_ladder()`, `mack()`,
 `mack_bootstrap()` and `odp_bootstrap()`, unused columns `NA`, the origin a
 year or a Date and the valuation a Date, and `kept_links(triangle, ...)`, a
-logical matrix of origins by links.
+logical matrix of origins by links. Both bindings resolve the selected
+pattern on the triangle's origin grain before validating the mask, as the
+fit does. An age with every link excluded is valid when the resolved
+pattern supplies its entire factor (#1387, #1410).
 
 ### 41. The outcome of a new diagonal: actual less expected and the claims development result
 

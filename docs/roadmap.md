@@ -86,7 +86,8 @@ what it is aiming for by v1.0.
     Third raw moments on `Severity` and `Counting`; `aggregate`'s named
     fixed, Bernoulli and geometric counts.
   - `PredictiveDistribution`: join, reorder, blend, select (one part of a
-    result, such as a tower's cession, before joining it), Arrow IPC; provenance
+    result, such as a tower's cession, before joining it), Arrow IPC and
+    JSON in Rust, Python and R (#1389). Provenance
     records the stream scheme and, apart from it, the sampler versions
     (`docs/design/rng.md`).
   - Risk measures and distortions, copulas (Gaussian, t, Archimedean,
@@ -137,7 +138,9 @@ what it is aiming for by v1.0.
   - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
     audited afterwards as its `sharpen` does),
     Monte Carlo event sets (with sums insured and times), the collective
-    model.
+    model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
+    and R with occurrence ids, labels, aggregate amounts and provenance
+    (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
   - Inuring towers, applied to events, to aggregates, or exactly on the
@@ -290,6 +293,9 @@ what it is aiming for by v1.0.
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,
     reconciled with Mack and Merz–Wüthrich (#159, #160, #163).
+  - Annual and cumulative claims development results over several years
+    on a single segment, with successive refits on the same ODP or Mack
+    bootstrap path (#1393, Rust, Python and R).
   - Tails in both bootstraps, lifetime and one-year view: an estimated
     tail refitted on each simulation's pseudo factors, a constant one drawn
     from the lognormal with its standard error, and process error past the
@@ -815,7 +821,9 @@ what it is aiming for by v1.0.
 ### `prospicio-python`, `prospicio-r`, `python/`, `R/` (each lane its own module)
 
 - **Now:** every crate's API in both languages; docs generated from the
-  doc comments (great-docs, pkgdown).
+  doc comments (great-docs, pkgdown). Both bindings read and write Arrow
+  IPC files and JSON documents for event sets and predictive distributions
+  (#1389).
 - **Next:**
   1. (Done, #576: the JavaScript package over the WASM scope, its own
      section below.)

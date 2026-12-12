@@ -233,5 +233,9 @@
 * [Block boundaries preserve the random stream of every simulation](observed-simulation.md) - absolute indices and stable sums across progress reports (#1385)
 * [Premium restatements and point forecasts](backtest-historical-premium.md) - historical exposure in calendar-diagonal backtests (#1392)
 * [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)
+* [Successive annual claims development results](multi-year-cdr.md) - Mack calendar-year errors and first-year parity on joint bootstrap paths (#1393)
+* [Selected factors and the link mask](selected-link-mask.md) - an excluded annual link covered by a monthly pattern (#1387)
+* [Mack variance scales by age](mack-variance-scales.md) - how a change of average affects interpolation and the tail (#1399)
 * [Premium and loss mixes imply different monthly shares](class-premium-patterns.md) - a two-class example with partial earning (#1394)
+* [Empty years and labels that appear only in aggregate losses survive an Arrow round trip](event-set-ipc.md) - Year offsets and shared dictionary indices keep losses aligned with their aggregate amounts (#1389).
 * [Calendar months and matching simulation paths](book-deflator-alignment.md) - discounting a later inception across a progress boundary (#1396)

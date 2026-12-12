@@ -126,7 +126,9 @@ pub use clark::{ClarkCapeCod, ClarkFit, ClarkLdf, GrowthCurve};
 pub use completed::{CellSpread, CellStatus, CellSummary, CompletedTriangle, DiagonalOutcome};
 pub use curve::{DevelopmentCurve, DevelopmentCurveFit};
 pub use dependence::SegmentDependence;
-pub use development::{Average, Development, DevelopmentFit, LinkExclusion, SigmaInterpolation};
+pub use development::{
+    AgeEstimator, Average, Development, DevelopmentFit, LinkExclusion, SigmaInterpolation,
+};
 pub use diagnostics::Diagnostics;
 pub use discount::{
     Capital, CapitalCharge, DiscountCurve, Discountable, DiscountedReserves, Discounting,
@@ -173,7 +175,9 @@ pub use odp_glm::{
     SumPredictionError,
 };
 pub use one_year::ClaimsDevelopmentResult;
-pub use one_year_bootstrap::{OneYearFit, OneYearFits, OneYearMethod, OneYearSegment};
+pub use one_year_bootstrap::{
+    MultiYearFit, OneYearFit, OneYearFits, OneYearMethod, OneYearSegment,
+};
 pub use paid_incurred::{
     PaidIncurredChain, PicConvention, PicFit, PicPriors, VarianceExtrapolation,
 };

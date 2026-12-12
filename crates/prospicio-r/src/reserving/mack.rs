@@ -17,6 +17,10 @@ impl MackFit {
         }
     }
 
+    fn alpha_by_age(&self) -> Vec<f64> {
+        self.inner.fits[0].alpha_by_age()
+    }
+
     fn process_risk(&self) -> Vec<f64> {
         by_origin(&self.inner, |f| f.process_risk.clone())
     }

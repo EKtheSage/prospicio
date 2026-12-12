@@ -257,3 +257,48 @@ impl PyOneYearFit {
         )
     }
 }
+
+/// Successive year ends on a single segment. Both distributions use
+/// one-based year, then origin. A release has a positive sign. Each
+/// simulation reuses the same bootstrap factors throughout its path.
+#[pyclass(name = "MultiYearFit", module = "prospicio.reserving", frozen)]
+pub(crate) struct PyMultiYearFit {
+    pub(crate) inner: prospicio_reserving::MultiYearFit,
+}
+
+#[pymethods]
+impl PyMultiYearFit {
+    /// Origin labels, oldest first, repeated in this order within each year.
+    #[getter]
+    fn origins(&self) -> Vec<String> {
+        self.inner.origins.iter().map(ToString::to_string).collect()
+    }
+
+    /// Opening ultimate by origin.
+    #[getter]
+    fn opening_ultimate(&self) -> Vec<f64> {
+        self.inner.opening_ultimate.clone()
+    }
+
+    /// Opening ultimate less the latest cumulative amount.
+    #[getter]
+    fn opening_reserve(&self) -> Vec<f64> {
+        self.inner.opening_reserve.clone()
+    }
+
+    /// Previous ultimate less the newly estimated ultimate in each year.
+    #[getter]
+    fn cdr(&self) -> PyPredictiveDistribution {
+        PyPredictiveDistribution {
+            inner: self.inner.cdr.clone(),
+        }
+    }
+
+    /// Opening ultimate less the estimate at the end of each year.
+    #[getter]
+    fn cumulative_cdr(&self) -> PyPredictiveDistribution {
+        PyPredictiveDistribution {
+            inner: self.inner.cumulative_cdr.clone(),
+        }
+    }
+}

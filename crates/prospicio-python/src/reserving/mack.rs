@@ -219,6 +219,9 @@ impl PyMack {
     /// ----------
     /// triangle : Triangle
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     ///
     /// Returns
     /// -------
@@ -231,15 +234,20 @@ impl PyMack {
     ///     ages, a variance parameter can be neither estimated nor
     ///     interpolated, or the tail's sigma or standard error can neither be
     ///     extrapolated nor is given.
+    #[pyo3(signature = (triangle, column, *, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyMackFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let mack = self.resolved(tri.origin_grain())?;
-        let inner = py.detach(|| mack.fit_segments(tri, column)).map_err(err)?;
+        let inner = py
+            .detach(|| mack.fit_segments_by_age(tri, column, &settings))
+            .map_err(err)?;
         Ok(PyMackFit { inner })
     }
 
@@ -441,6 +449,12 @@ impl PyMackFit {
             .development
             .development
             .clone()
+    }
+
+    /// Mack's regression exponent at each link, in development order.
+    #[getter]
+    fn alpha_by_age(&self) -> Vec<f64> {
+        self.inner.fits[0].alpha_by_age()
     }
 
     /// Selected age-to-age factors, as ``ChainLadderFit.ldf``.

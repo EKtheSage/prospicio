@@ -8189,7 +8189,7 @@ class ChainLadder:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> ChainLadderFit:
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> ChainLadderFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -8199,6 +8199,11 @@ class ChainLadder:
         triangle : Triangle
             Cumulative or incremental, with any number of segments.
         column : str
+        by_age : dict, optional
+            Starting months mapped to estimators, e.g. ``{12: {"average": "simple",
+            "n_periods": 5}}``. Each entry defaults to volume weighting over
+            all periods with ``drop_high`` and ``drop_low`` both zero.
+            Unlisted ages keep the model settings.
         
         Returns
         -------
@@ -8269,7 +8274,7 @@ class ChainLadder:
         >>> ChainLadder().fit_diagonal(d, development=own).ultimate
         [150.0, 300.0]
         """
-    def kept_links(self, /, triangle: Triangle, column: str) -> list[list[bool]]:
+    def kept_links(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> list[list[bool]]:
         """
         Which link ratios of one measure column the factors average, by
         origin then link (link ``k`` runs from age ``k`` to the next):
@@ -8277,7 +8282,9 @@ class ChainLadder:
         ``n_periods`` and the drops, ``False`` where it is left out or not
         observed. An exhibit strikes out the observed ones that are
         ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
-        single-segment triangle.
+        single-segment triangle. Selected factors are converted to the
+        triangle's origin grain as in ``fit``. A fully selected age may
+        have no surviving links.
         
         Parameters
         ----------
@@ -8294,6 +8301,8 @@ class ChainLadder:
         >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
         >>> ChainLadder().kept_links(tri, "paid")
         [[True], [False]]
+        
+        ``by_age`` accepts the same estimators as ``fit``.
         """
     @property
     def ldf(self, /) -> dict |None:
@@ -17018,6 +17027,27 @@ class EventSet:
         >>> [e.permute([2, 0, 1]).events(i) for i in range(3)]
         [[5.0, 60.0], [], [50.0]]
         """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> EventSet:
+        """
+        Read an EventSet saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        EventSet
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
+        """
     @property
     def seed(self, /) -> int:
         """
@@ -17073,10 +17103,11 @@ class EventSet:
         """
     def to_json(self, /) -> str:
         """
-        The years as a JSON document: losses, and their sums insured,
-        times, labels and aggregate parts when present, with the seed and
-        provenance, numbers bit for bit (#978). ``from_json`` reads it back;
-        ``pickle`` uses the same document.
+        Save the simulated years and their provenance as JSON (#978).
+        The document keeps the individual losses, sums insured, times,
+        labels, occurrence ids and aggregate amounts when present.
+        ``from_json`` reads the numbers back bit for bit. ``pickle`` uses
+        the same document.
         
         Returns
         -------
@@ -17283,6 +17314,21 @@ class EventSet:
         Returns
         -------
         EventSet
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the simulated years, loss details and run record to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final
@@ -28405,7 +28451,7 @@ class Mack:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> MackFit:
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> MackFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -28414,6 +28460,9 @@ class Mack:
         ----------
         triangle : Triangle
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         
         Returns
         -------
@@ -28661,7 +28710,7 @@ class MackBootstrap:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> MackBootstrapFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> MackBootstrapFit:
         """
         The lifetime view: bootstraps one measure column in every segment of
         a cumulative triangle, each with its own Mack model and residuals,
@@ -28687,6 +28736,9 @@ class MackBootstrap:
             grain, every origin observed from the first age to its latest
             with no negative value.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -28754,6 +28806,19 @@ class MackBootstrap:
         """
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
+        """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
         """
     @property
     def n_periods(self, /) -> int |None:
@@ -29203,6 +29268,11 @@ class MackFit:
     """
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def alpha_by_age(self, /) -> list[float]:
+        """
+        Mack's regression exponent at each link, in development order.
+        """
     @property
     def blended_ldf(self, /) -> list[float]:
         """
@@ -31372,6 +31442,39 @@ class Mixture:
         """
 
 @final
+class MultiYearFit:
+    """
+    Successive year ends on a single segment. Both distributions use
+    one-based year, then origin. A release has a positive sign. Each
+    simulation reuses the same bootstrap factors throughout its path.
+    """
+    @property
+    def cdr(self, /) -> PredictiveDistribution:
+        """
+        Previous ultimate less the newly estimated ultimate in each year.
+        """
+    @property
+    def cumulative_cdr(self, /) -> PredictiveDistribution:
+        """
+        Opening ultimate less the estimate at the end of each year.
+        """
+    @property
+    def opening_reserve(self, /) -> list[float]:
+        """
+        Opening ultimate less the latest cumulative amount.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        Opening ultimate by origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin labels, oldest first, repeated in this order within each year.
+        """
+
+@final
 class MultivariateLognormal:
     """
     The multivariate lognormal: ``exp(Y)`` for ``Y`` multivariate normal.
@@ -33011,7 +33114,7 @@ class OdpBootstrap:
         The link ratios left out by name, as tuples (dates on the first of
         their month); empty without any.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> OdpBootstrapFit:
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> OdpBootstrapFit:
         """
         Bootstraps one measure column in every segment of a cumulative
         triangle, each with its own residuals and scale, into one joint
@@ -33024,6 +33127,9 @@ class OdpBootstrap:
         triangle : Triangle
             Cumulative, with any number of segments.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -33077,6 +33183,19 @@ class OdpBootstrap:
         """
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
+        """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
         """
     @property
     def n_periods(self, /) -> int |None:
@@ -38056,6 +38175,27 @@ class PredictiveDistribution:
         ValueError
             If ``p`` is outside ``[0, 1]``.
         """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> PredictiveDistribution:
+        """
+        Read a PredictiveDistribution saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
+        """
     def reorder_groups(self, /, dim: str, correlation: Sequence[Sequence[float]], seed: int, kind: str = "pearson", return_index: bool = False) -> Any:
         """
         Sets the dependence between the groups of dimension ``dim`` by
@@ -38350,6 +38490,21 @@ class PredictiveDistribution:
         Returns
         -------
         float
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the joint draws, typed component keys and provenance to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final

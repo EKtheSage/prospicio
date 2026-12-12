@@ -332,7 +332,18 @@ impl Tail {
     /// the factors in use; its sigma and standard error are still read off
     /// the triangle's own estimate (`docs/design/reserving-v02.md`,
     /// decision 12).
+    /// With different regression exponents across ages the standalone
+    /// fit lacks the common-scale sigmas, so its tail sigma is NaN.
+    /// Use `ChainLadder::fit_by_age` to fit the tail with the observations.
     pub fn fit(&self, development: &DevelopmentFit) -> Result<TailFit> {
+        self.fit_with_tail_scale(development, None)
+    }
+
+    pub(crate) fn fit_with_tail_scale(
+        &self,
+        development: &DevelopmentFit,
+        tail_scale: Option<&[f64]>,
+    ) -> Result<TailFit> {
         let (attachment, ldf, factor) =
             self.select(&development.blended_ldf(), &development.development)?;
         // No tail carries no risk. A tail below 1 has no position on the
@@ -341,7 +352,16 @@ impl Tail {
         let (sigma, std_err) = if factor == 1.0 {
             (0.0, 0.0)
         } else {
-            tail_statistics(development, if factor > 1.0 { factor } else { 1.001 })
+            let sigma = if development.alpha.is_nan() {
+                tail_scale.unwrap_or_default()
+            } else {
+                &development.sigma
+            };
+            tail_statistics(
+                development,
+                sigma,
+                if factor > 1.0 { factor } else { 1.001 },
+            )
         };
         Ok(TailFit {
             attachment,
@@ -595,7 +615,7 @@ fn log_linear_factor(estimated: &[f64]) -> Result<f64> {
 /// reaches `ln(factor - 1)`, and lines fitted to `ln(sigma)` and
 /// `ln(std_err)` (over the positive ones) are read there. NaN when a line
 /// cannot be fitted.
-fn tail_statistics(development: &DevelopmentFit, factor: f64) -> (f64, f64) {
+fn tail_statistics(development: &DevelopmentFit, sigma: &[f64], factor: f64) -> (f64, f64) {
     let line = |values: &[f64], above: f64, shift: f64| {
         let points: Vec<(f64, f64)> = values
             .iter()
@@ -611,7 +631,7 @@ fn tail_statistics(development: &DevelopmentFit, factor: f64) -> (f64, f64) {
     let position = ((factor - 1.0).ln() - a) / b;
     let at =
         |values: &[f64]| line(values, 0.0, 0.0).map_or(f64::NAN, |(a, b)| (a + b * position).exp());
-    (at(&development.sigma), at(&development.std_err))
+    (at(sigma), at(&development.std_err))
 }
 
 /// Index of the first age at or after `age`, at most the oldest

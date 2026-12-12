@@ -27,7 +27,8 @@ odp_bootstrap(
   drop_low = 0,
   cells = FALSE,
   cell_levels = c(0.05, 0.5, 0.95),
-  exclude = NULL
+  exclude = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -88,7 +89,7 @@ must be positive definite.}
 
 \item{ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting}{A selected development pattern, as in
 \code{\link[=chain_ladder]{chain_ladder()}}. The residuals and the scale come from the triangle's
-own volume-weighted factors; each simulation then uses
+own estimated factors. Each simulation then uses
 \code{w * selected + (1 - w) * pseudo} at the selected ages, so a fully
 selected factor is the same in every simulation (no parameter error)
 and a blended one moves by \code{1 - w} times the pseudo factor's
@@ -104,7 +105,7 @@ error. A supplied pattern lowers the reported uncertainty. With no
 (\code{pattern_tail} of \code{\link[=chain_ladder]{chain_ladder()}}), the same in every simulation
 unless \code{tail_std_err} is given.}
 
-\item{n_periods, drop_high, drop_low, exclude}{Which link ratios the volume-weighted
+\item{n_periods, drop_high, drop_low, exclude}{Which link ratios the fitted
 chain ladder behind \code{\link[=odp_bootstrap]{odp_bootstrap()}} averages, as in \code{\link[=chain_ladder]{chain_ladder()}}
 (the bootstrap has no \code{average}). The fitted values are back-cast with
 the factors under the exclusions; an incremental cell has a residual
@@ -132,6 +133,12 @@ fit keeps each projected cell's simulated cumulative value summarised
 draws unless \code{cells = TRUE}; \code{c(0.05, 0.5, 0.95)} by default, none with
 \code{numeric(0)}. The reserves are the same at any levels. While the fit
 runs it holds the cells' draws to read exact percentiles.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 An \code{odp_bootstrap_fit} object.
@@ -139,7 +146,7 @@ An \code{odp_bootstrap_fit} object.
 \description{
 Over-dispersed Poisson bootstrap of the chain ladder (England and Verrall
 2002), as R ChainLadder's \code{BootChainLadder()}: adjusted Pearson residuals
-of the volume-weighted chain ladder are resampled into pseudo triangles,
+of the fitted chain ladder (volume-weighted by default) are resampled into pseudo triangles,
 each is re-projected, and process error is added to every future
 incremental value. The scale and residuals match \code{BootChainLadder()}
 exactly, and the reserve distribution within Monte Carlo error

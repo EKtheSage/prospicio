@@ -566,7 +566,7 @@ impl Triangle {
             &ldf,
             self.inner.origin_grain(),
         )?
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(ChainLadderFit { inner })
     }
@@ -581,10 +581,16 @@ impl Triangle {
         average: &str,
         sigma_interpolation: &str,
         excl: Robj,
+        ldf: Robj,
     ) -> Result<Robj> {
-        let rows = development(average, sigma_interpolation, &excl, None)?
-            .kept_links(&self.inner, column)
-            .map_err(to_r)?;
+        let rows = development(
+            average,
+            sigma_interpolation,
+            &excl,
+            selected_pattern(&ldf, self.inner.origin_grain())?,
+        )?
+        .kept_links_by_age(&self.inner, column, &age_estimators(&excl)?)
+        .map_err(to_r)?;
         let n_links = rows.first().map_or(0, Vec::len) as i32;
         Ok(list!(kept = rows.concat(), n_links = n_links).into())
     }
@@ -756,7 +762,7 @@ impl Triangle {
             tail_sigma: optional(tail_sigma),
             tail_std_err: optional(tail_std_err),
         }
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(MackFit { inner })
     }
@@ -951,8 +957,9 @@ impl Triangle {
             cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };
+        let settings = age_estimators(&excl)?;
         let inner = crate::progress::with_progress(|obs| {
-            boot.fit_segments_observed(&self.inner, column, cells, obs)
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
                 .map_err(to_r)
         })?;
         Ok(OdpBootstrapFit { inner })
@@ -1905,8 +1912,9 @@ impl Triangle {
                 selected_pattern(&ldf, self.inner.origin_grain())?,
             )?
         };
+        let settings = age_estimators(&excl)?;
         let inner = crate::progress::with_progress(|obs| {
-            boot.fit_segments_observed(&self.inner, column, cells, obs)
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
                 .map_err(to_r)
         })?;
         Ok(MackBootstrapFit { inner })
@@ -1945,7 +1953,8 @@ impl Triangle {
         spearman: Nullable<Vec<f64>>,
         ldf: Robj,
         bootstrap_ldf: bool,
-    ) -> Result<OneYearFit> {
+        years: Nullable<f64>,
+    ) -> Result<Robj> {
         let boot_tail = if bootstrap_tail {
             tail_arg(&tail)?
         } else {
@@ -1968,18 +1977,33 @@ impl Triangle {
             )?,
         )?;
         let dependence = segment_dependence(dependence, spearman)?;
-        let inner = crate::progress::with_progress(|obs| {
-            OdpBootstrap {
-                tail: boot_tail,
-                tail_std_err: optional(tail_std_err),
-                one_year_pattern: one_year_pattern(bootstrap_ldf),
-                ..bootstrap(n_sims, seed, process, dependence)?
+        let boot = OdpBootstrap {
+            tail: boot_tail,
+            tail_std_err: optional(tail_std_err),
+            one_year_pattern: one_year_pattern(bootstrap_ldf),
+            ..bootstrap(n_sims, seed, process, dependence)?
+        };
+        let years = optional(years)
+            .map(|y| {
+                usize::try_from(whole(y, "years")?)
+                    .map_err(|_| Error::Other("years is too large".into()))
+            })
+            .transpose()?;
+        crate::progress::with_progress(|obs| {
+            if let Some(years) = years {
+                let inner = boot
+                    .multi_year_observed(&self.inner, column, &method, years, obs)
+                    .map_err(to_r)?;
+                Ok(MultiYearFit { inner }.into())
+            } else {
+                let inner = boot
+                    .one_year_segments_observed(&self.inner, column, &method, obs)
+                    .map_err(to_r)?;
+                Ok(OneYearFit {
+                    inner: OneYear::Odp(inner),
+                }
+                .into())
             }
-            .one_year_segments_observed(&self.inner, column, &method, obs)
-            .map_err(to_r)
-        })?;
-        Ok(OneYearFit {
-            inner: OneYear::Odp(inner),
         })
     }
 
@@ -2019,7 +2043,8 @@ impl Triangle {
         spearman: Nullable<Vec<f64>>,
         ldf: Robj,
         bootstrap_ldf: bool,
-    ) -> Result<OneYearFit> {
+        years: Nullable<f64>,
+    ) -> Result<Robj> {
         let boot_tail = if bootstrap_tail {
             tail_arg(&tail)?
         } else {
@@ -2041,29 +2066,44 @@ impl Triangle {
                 self.inner.origin_grain(),
             )?,
         )?;
-        let inner = crate::progress::with_progress(|obs| {
-            MackBootstrap {
-                tail: boot_tail,
-                tail_sigma: optional(tail_sigma),
-                tail_std_err: optional(tail_std_err),
-                one_year_pattern: one_year_pattern(bootstrap_ldf),
-                ..mack_bootstrap(
-                    n_sims,
-                    seed,
-                    process,
-                    mack_average,
-                    mack_sigma_interpolation,
-                    &mack_excl,
-                    centre_residuals,
-                    segment_dependence(dependence, spearman)?,
-                    None,
-                )?
+        let boot = MackBootstrap {
+            tail: boot_tail,
+            tail_sigma: optional(tail_sigma),
+            tail_std_err: optional(tail_std_err),
+            one_year_pattern: one_year_pattern(bootstrap_ldf),
+            ..mack_bootstrap(
+                n_sims,
+                seed,
+                process,
+                mack_average,
+                mack_sigma_interpolation,
+                &mack_excl,
+                centre_residuals,
+                segment_dependence(dependence, spearman)?,
+                None,
+            )?
+        };
+        let years = optional(years)
+            .map(|y| {
+                usize::try_from(whole(y, "years")?)
+                    .map_err(|_| Error::Other("years is too large".into()))
+            })
+            .transpose()?;
+        crate::progress::with_progress(|obs| {
+            if let Some(years) = years {
+                let inner = boot
+                    .multi_year_observed(&self.inner, column, &method, years, obs)
+                    .map_err(to_r)?;
+                Ok(MultiYearFit { inner }.into())
+            } else {
+                let inner = boot
+                    .one_year_segments_observed(&self.inner, column, &method, obs)
+                    .map_err(to_r)?;
+                Ok(OneYearFit {
+                    inner: OneYear::Mack(inner),
+                }
+                .into())
             }
-            .one_year_segments_observed(&self.inner, column, &method, obs)
-            .map_err(to_r)
-        })?;
-        Ok(OneYearFit {
-            inner: OneYear::Mack(inner),
         })
     }
 

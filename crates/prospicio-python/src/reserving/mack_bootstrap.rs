@@ -450,6 +450,9 @@ impl PyMackBootstrap {
     ///     grain, every origin observed from the first age to its latest
     ///     with no negative value.
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     /// cells : bool, default False
     ///     Whether to keep each simulation's future incremental values in
     ///     the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -488,19 +491,21 @@ impl PyMackBootstrap {
     /// [('2020',), ('2021',), ('2022',), ('2023',)]
     /// >>> abs(fit.reserves.mean() / fit.chain_ladder.total_reserve - 1) < 0.05
     /// True
-    #[pyo3(signature = (triangle, column, *, cells = false))]
+    #[pyo3(signature = (triangle, column, *, cells = false, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         cells: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyMackBootstrapFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let boot = &self.resolved(tri.origin_grain())?;
         let inner = py.detach(|| {
             crate::progress::check(
-                |obs| boot.fit_segments_observed(tri, column, cells, Some(obs)),
+                |obs| boot.fit_segments_by_age_observed(tri, column, &settings, cells, Some(obs)),
                 err,
             )
         })?;
@@ -574,6 +579,43 @@ impl PyMackBootstrap {
         Ok(PyOneYearFit {
             inner: OneYear::Mack(inner),
         })
+    }
+
+    /// Simulate annual and cumulative claims development results for a single segment.
+    ///
+    /// ``years`` counts successive twelve-month periods, starting after
+    /// the valuation date. Use the same method, exposure column and
+    /// development pattern settings as in ``one_year``. Exposure stays
+    /// fixed. After each year the method is refitted to all cells to date.
+    /// The first year matches ``one_year``, draw for draw.
+    ///
+    /// Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+    /// have dimensions ``["year", "origin"]``.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (triangle, column, method, years, exposure = None, bootstrap_ldf = true))]
+    fn multi_year(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        method: &Bound<'_, PyAny>,
+        years: usize,
+        exposure: Option<String>,
+        bootstrap_ldf: bool,
+    ) -> PyResult<PyMultiYearFit> {
+        let origin = triangle.inner.origin_grain();
+        let method = one_year_method(method, exposure, origin)?;
+        let mut boot = self.resolved(origin)?;
+        boot.one_year_pattern =
+            one_year_pattern(boot.development.pattern.is_some(), bootstrap_ldf)?;
+        let tri = &triangle.inner;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| boot.multi_year_observed(tri, column, &method, years, Some(obs)),
+                err,
+            )
+        })?;
+        Ok(PyMultiYearFit { inner })
     }
 
     fn __repr__(&self) -> String {

@@ -597,6 +597,7 @@ impl MackBootstrapFits {
 
 /// What Mack's bootstrap resamples in each simulation.
 pub(crate) struct MackDraw {
+    alpha: Vec<f64>,
     /// Per factor, the `(C_k, C_k+1, kept)` of every origin observed at both
     /// ages, `kept` as [`Development::kept_mask`] says.
     links: Vec<Vec<(f64, f64, bool)>>,
@@ -660,10 +661,11 @@ impl MackDraw {
         rng: &mut StreamRng,
         picks: Option<&[usize]>,
     ) -> Vec<f64> {
-        let (f, sigma, alpha) = (&dev.ldf, &dev.sigma, dev.alpha);
+        let (f, sigma) = (&dev.ldf, &dev.sigma);
         let mut factors = Vec::with_capacity(self.links.len());
         let mut link = 0;
         for (k, pairs) in self.links.iter().enumerate() {
+            let alpha = self.alpha[k];
             let (mut num, mut den) = (0.0, 0.0);
             for &(c, c1, kept) in pairs {
                 link += 1;
@@ -699,7 +701,7 @@ impl MackDraw {
         c: f64,
         rng: &mut StreamRng,
     ) -> f64 {
-        let variance = dev.sigma[d].powi(2) * power(c.abs(), 2.0 - dev.alpha);
+        let variance = dev.sigma[d].powi(2) * power(c.abs(), 2.0 - self.alpha[d]);
         self.process.draw(factors[d] * c, variance, &self.pool, rng)
     }
 
@@ -735,7 +737,11 @@ impl MackDraw {
         c: f64,
         rng: &mut StreamRng,
     ) -> f64 {
-        let variance = sigma.powi(2) * power(c.abs(), 2.0 - dev.alpha);
+        let variance = sigma.powi(2)
+            * power(
+                c.abs(),
+                2.0 - self.alpha.last().copied().unwrap_or(dev.alpha),
+            );
         self.process.draw(factor * c, variance, &self.pool, rng)
     }
 }
@@ -747,40 +753,46 @@ impl NextYear for MackBootstrapSegment {
     /// pseudo factors all year (selected by the tail, with one); then, for
     /// each origin whose tail step is in the year, Mack's step to ultimate
     /// from its value at the last age, as the lifetime view takes it.
-    fn year_cells(
+    fn draw_path(
         &self,
         draw: &MackDraw,
         _segment: &Segment,
-        year: &[YearCells],
+        years: &[&[YearCells]],
         picks: Option<&[usize]>,
         rng: &mut StreamRng,
-    ) -> Result<NextCells> {
+    ) -> Result<Vec<NextCells>> {
         let cl = &self.mack.chain_ladder;
         let dev = &cl.development;
         let (factors, tail) = draw.factors_and_tail(dev, rng, picks)?;
 
         // Every origin's cells, then the tail steps in origin order: without
         // a tail the draws are as they were before tails.
-        let mut next = NextCells::default();
-        let mut at_last_age = Vec::new();
-        for y in year {
-            let mut c = cl.latest[y.origin];
-            for d in y.latest..y.last {
-                c = draw.next(dev, &factors, d, c, rng);
-                if d + 1 >= y.first {
-                    next.cells.push((y.origin, d + 1, c));
+        let mut values = cl.latest.clone();
+        let mut path = Vec::with_capacity(years.len());
+        for &year in years {
+            let mut next = NextCells::default();
+            let mut at_last_age = Vec::new();
+            for y in year {
+                let mut c = values[y.origin];
+                for d in y.latest..y.last {
+                    c = draw.next(dev, &factors, d, c, rng);
+                    if d + 1 >= y.first {
+                        next.cells.push((y.origin, d + 1, c));
+                    }
+                }
+                values[y.origin] = c;
+                if y.tail {
+                    at_last_age.push((y.origin, c));
                 }
             }
-            if y.tail {
-                at_last_age.push((y.origin, c));
+            if let Some(tail) = tail {
+                for (o, c) in at_last_age {
+                    next.closed.push((o, draw.tail_step(dev, tail, c, rng)));
+                }
             }
+            path.push(next);
         }
-        if let Some(tail) = tail {
-            for (o, c) in at_last_age {
-                next.closed.push((o, draw.tail_step(dev, tail, c, rng)));
-            }
-        }
-        Ok(next)
+        Ok(path)
     }
 }
 
@@ -913,11 +925,35 @@ impl MackBootstrap {
         with_cells: bool,
         observer: Option<&dyn RunObserver>,
     ) -> Result<MackBootstrapFit> {
+        self.fit_by_age_observed(triangle, column, &[], with_cells, observer)
+    }
+
+    /// Lifetime bootstrap with age-specific link estimators in both
+    /// the observed triangle and each resample. Keys are starting ages
+    /// in months. Unlisted ages use the ordinary settings.
+    pub fn fit_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<MackBootstrapFit> {
+        self.fit_by_age_observed(triangle, column, by_age, false, None)
+    }
+
+    /// [`Self::fit_by_age`] with optional cell draws and progress reports.
+    pub fn fit_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        with_cells: bool,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<MackBootstrapFit> {
         self.check()?;
         check_levels(&self.cell_levels)?;
         let summarise = !self.cell_levels.is_empty();
         let segment = triangle.segment(column)?;
-        let (fit, draw) = self.model(&segment)?;
+        let (fit, draw) = self.model_by_age(&segment, by_age)?;
         let mut hasher = InputHasher::new();
         hasher.str(column);
         hash_segment(&mut hasher, &segment, &fit.mack.chain_ladder, &segment.ages);
@@ -952,7 +988,11 @@ impl MackBootstrap {
             components,
             self.n_sims,
             self.seed,
-            self.lifetime_provenance(column, hasher),
+            crate::development::record_estimators(
+                self.lifetime_provenance(column, hasher),
+                by_age,
+                crate::AgeEstimator::of(&self.development),
+            ),
             observer,
             |rng, row| {
                 let (reserves, rest) = row.split_at_mut(offset);
@@ -1030,11 +1070,35 @@ impl MackBootstrap {
         with_cells: bool,
         observer: Option<&dyn RunObserver>,
     ) -> Result<MackBootstrapFits> {
+        self.fit_segments_by_age_observed(triangle, column, &[], with_cells, observer)
+    }
+
+    /// Lifetime bootstrap with age-specific link estimators in both
+    /// the observed triangle and each resample. Keys are starting ages
+    /// in months. Unlisted ages use the ordinary settings.
+    pub fn fit_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<MackBootstrapFits> {
+        self.fit_segments_by_age_observed(triangle, column, by_age, false, None)
+    }
+
+    /// [`Self::fit_segments_by_age`] with optional cell draws and progress reports.
+    pub fn fit_segments_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        with_cells: bool,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<MackBootstrapFits> {
         self.check()?;
         check_levels(&self.cell_levels)?;
         let summarise = !self.cell_levels.is_empty();
         let mut prepared = fit_each(triangle, column, |s| {
-            let (fit, draw) = self.model(s)?;
+            let (fit, draw) = self.model_by_age(s, by_age)?;
             Ok((fit, draw, s.clone()))
         })?;
         let shared = match self.dependence {
@@ -1095,9 +1159,13 @@ impl MackBootstrap {
             components,
             self.n_sims,
             self.seed,
-            self.lifetime_provenance(column, hasher)
-                .param("segments", prepared.len())
-                .param("dependence", format!("{:?}", self.dependence)),
+            crate::development::record_estimators(
+                self.lifetime_provenance(column, hasher),
+                by_age,
+                crate::AgeEstimator::of(&self.development),
+            )
+            .param("segments", prepared.len())
+            .param("dependence", format!("{:?}", self.dependence)),
             observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
@@ -1238,6 +1306,42 @@ impl MackBootstrap {
         )
     }
 
+    /// Simulate the annual and cumulative claims development result by
+    /// origin for `years` successive twelve-month periods. The first year
+    /// exactly reproduces [`Self::one_year`] for the same inputs. See
+    /// [`crate::MultiYearFit`] for the sign, alignment and exposure rules.
+    pub fn multi_year(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+    ) -> Result<crate::MultiYearFit> {
+        self.multi_year_observed(triangle, column, method, years, None)
+    }
+
+    /// As [`Self::multi_year`], with progress and cancellation between
+    /// blocks of 256 complete simulation paths.
+    pub fn multi_year_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<crate::MultiYearFit> {
+        let (boot, level_free) = self.for_method(method)?;
+        boot.sims().multi_year(
+            triangle,
+            column,
+            method,
+            years,
+            observer,
+            |s| boot.one_year_model(s, level_free),
+            |hasher| boot.provenance(column, method, hasher),
+        )
+    }
+
     /// The one-year view of `column` in every segment of a cumulative
     /// triangle, each with its own Mack model and residuals, into one joint
     /// distribution of the claims development result, the segments
@@ -1324,7 +1428,17 @@ impl MackBootstrap {
     /// Mack's model of one segment with the bootstrap's tail, its residuals
     /// and links, and the tail each simulation draws.
     pub(crate) fn model(&self, segment: &Segment) -> Result<(MackBootstrapSegment, MackDraw)> {
-        self.development.reject_geometric("Mack's bootstrap")?;
+        self.model_by_age(segment, &[])
+    }
+
+    fn model_by_age(
+        &self,
+        segment: &Segment,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<(MackBootstrapSegment, MackDraw)> {
+        if by_age.is_empty() {
+            self.development.reject_geometric("Mack's bootstrap")?;
+        }
         if segment.is_latest_diagonal_only() {
             return Err(Error::LatestDiagonalOnly {
                 method: "Mack's bootstrap",
@@ -1354,7 +1468,7 @@ impl MackBootstrap {
             tail_sigma: self.tail_sigma,
             tail_std_err: self.tail_std_err,
         }
-        .fit_segment(segment, &segment.ages)?;
+        .fit_segment_by_age(segment, &segment.ages, by_age)?;
         let cl = &mack.chain_ladder;
         if cl.development.has_missing_factor() {
             return Err(Error::NotSupported {
@@ -1374,12 +1488,14 @@ impl MackBootstrap {
 
         let (no, nd) = (segment.n_origins, segment.n_dev);
         let dev = &cl.development;
-        let (f, sigma, alpha) = (&dev.ldf, &dev.sigma, dev.alpha);
+        let (f, sigma) = (&dev.ldf, &dev.sigma);
         let mut residuals = vec![f64::NAN; no * nd];
         let mut pool = Vec::new();
         let mut links = Vec::with_capacity(nd - 1);
-        let kept = self.development.kept_mask(segment)?;
+        let kept = self.development.kept_mask_by_age(segment, by_age)?;
+        let alphas = mack.alpha_by_age();
         for k in 0..nd - 1 {
+            let alpha = alphas[k];
             let pairs: Vec<(usize, f64, f64, bool)> = (0..no)
                 .filter_map(|o| {
                     Some((
@@ -1411,6 +1527,7 @@ impl MackBootstrap {
         Ok((
             MackBootstrapSegment { mack, residuals },
             MackDraw {
+                alpha: alphas,
                 links,
                 pool: centred(pool, self.centre_residuals),
                 process: self.process,
