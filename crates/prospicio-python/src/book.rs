@@ -106,7 +106,8 @@ impl PyDealRun {
 
     /// A layer's or deal's run from a result of ``tower``: its premium,
     /// ceded loss, commissions, brokerage and deductions, the amounts
-    /// behind ``Tower.deal_ratios``, under the name ``name``.
+    /// behind ``Tower.deal_ratios``, under the name ``name``. The deal keeps the
+    /// simulation streams of the result for book amounts and calendar years.
     ///
     /// Each year's premium is the deposit (or swing-rated) premium plus the
     /// year's reinstatement premium from the tower, pro rata as to amount
@@ -153,6 +154,7 @@ impl PyDealRun {
 
     /// The investor's run after buying the whole outwards ``tower``. Give
     /// its complete one-year ``result`` and the premium before reinsurance.
+    /// The book retains the simulation streams of the tower result.
     /// Each simulation keeps the gross premium less the placed deposits
     /// (or swing premiums) and paid reinstatements, and the retained loss.
     /// Ceding and profit commissions and no-claims bonuses received are
@@ -182,7 +184,7 @@ impl PyDealRun {
     ) -> PyResult<Self> {
         let (tower, pd) = (&tower.inner, &result.inner);
         let inner = py
-            .detach(|| DealRun::from_columns(name, tower.investor_columns(pd, gross_premium)?))
+            .detach(|| DealRun::from_outwards(name, tower, pd, gross_premium))
             .map_err(to_py)?
             .inception(inception);
         Ok(PyDealRun { inner })
