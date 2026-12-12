@@ -7,6 +7,9 @@ status: stable
 generated: { by: codex/local-session, at: 2026-12-12T09:40:00Z }
 verified: { by: process:ci, at: 2026-12-12T18:23:00Z }
 sources:
+  - id: r-path
+    resource: ../R/prospicio/tests/test-reserving-bootstrap-options.R
+    title: Single-segment draw order and named bootstrap options in R
   - id: annual
     resource: ../validation/tests/reserving_multi_year.rs
     title: Mack annual standard errors, ODP and Mack draw order, and an exact Bornhuetter-Ferguson run-off
@@ -62,3 +65,16 @@ all 1,200,000 annual and cumulative values agreed exactly. With gamma
 draws, 28 values differed, by at most 5.59e-9. This check compares two
 builds. It gives no guarantee of identical floating-point results
 between platforms.
+
+In R the one-year rank correlation option permutes draw rows even for
+a one-by-one correlation matrix. A single-segment path would otherwise
+ignore that permutation. The multi-year calls reject rank correlation
+and preserve first-year order under independent and synchronized draws.[^r-path]
+
+R matches partial argument names only before `...`. Adding `exclude`
+beside `exposure` made both `e` and `ex` ambiguous on the one-year calls.
+Similarly, adding `terminal_sigmas` beside `triangle` made `t` ambiguous
+on the Munich bootstrap. The new names follow `...` in those calls,
+so existing abbreviations still resolve to the original arguments.[^r-path]
+
+[^r-path]: R bootstrap option tests.

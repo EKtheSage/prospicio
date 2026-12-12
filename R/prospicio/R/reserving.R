@@ -2034,6 +2034,8 @@ S7::method(print, munich_fit) <- function(x, ...) {
 #' @param sigma_interpolation_paid,sigma_interpolation_incurred As
 #'   [munich_chain_ladder()]: `"log-linear"` (the default) or `"mack"`, used
 #'   for the fit and for each resampled sigma.
+#' @param ... Reserved. Supply `terminal_sigmas` by its full name so that
+#'   `t` still identifies `triangle`.
 #' @param terminal_sigmas Fixed final paid and incurred sigmas as in
 #'   [munich_chain_ladder()]. They apply to the fit and every resample.
 #' @param cell_levels The percentile levels at which each projected cell is
@@ -2111,7 +2113,8 @@ munich_bootstrap <- function(triangle, paid = "paid", incurred = "incurred", n_s
                              sigma_interpolation_paid = "log-linear",
                              sigma_interpolation_incurred = "log-linear",
                              cell_levels = c(0.05, 0.5, 0.95),
-                             terminal_sigmas = NULL) {
+                             ..., terminal_sigmas = NULL) {
+  if (...length()) stop("Unused argument to munich_bootstrap(). Specify terminal_sigmas by name.")
   check_triangle(triangle)
   process <- match.arg(process)
   sigma <- c("log-linear", "mack")
@@ -5888,6 +5891,8 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
 #'   For example, `list("12" = list(average = "simple", n_periods = 5))`
 #'   applies a five-period simple average at 12 months to the simulation
 #'   and every booking. Unlisted ages keep each model's defaults.
+#' @param ... Reserved. Specify `exclude` by its full name to preserve
+#'   abbreviations of `exposure`.
 #' @param exclude Link ratios to omit by name as in [chain_ladder()].
 #'   The booking method and bootstrap share these exclusions.
 #' @param n_periods,drop_high,drop_low Which link ratios the factors of
@@ -5915,7 +5920,8 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
 #'   `bootstrap_tail`.
 #' @param ptr A `OneYearFit` pointer; used internally.
 #' @param years With a positive number of years, simulate successive
-#'   twelve-month periods for one segment. See [multi_year_fit].
+#'   twelve-month periods for one segment. Rank correlation is unavailable
+#'   for a multi-year path. See [multi_year_fit].
 #'   The default `NULL` keeps the one-year view over all segments.
 #' @returns A `one_year_fit` object, or a `multi_year_fit` when `years` is given.
 #' @seealso [claims_development_result()] for Merz and Wuthrich's formulas,
@@ -6001,11 +6007,13 @@ odp_one_year <- function(triangle, column = NULL,
                          dependence = c("independent", "synchronized", "rank_correlation"),
                          spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                          bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
-                         years = NULL, by_age = NULL, exclude = NULL) {
+                         years = NULL, by_age = NULL, ..., exclude = NULL) {
+  if (...length()) stop("Unused argument to odp_one_year(). Specify exclude by name.")
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
+  check_path_dependence(years, dependence)
   check_one_year_settings(method, exposure, c(apriori = !missing(apriori),
                                               n_iters = !missing(n_iters),
                                               trend = !missing(trend), decay = !missing(decay)))
@@ -6041,11 +6049,13 @@ mack_one_year <- function(triangle, column = NULL,
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                           bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
                           mack_n_periods = NULL, mack_drop_high = 0, mack_drop_low = 0,
-                          years = NULL, by_age = NULL, exclude = NULL) {
+                          years = NULL, by_age = NULL, ..., exclude = NULL) {
+  if (...length()) stop("Unused argument to mack_one_year(). Specify exclude by name.")
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
+  check_path_dependence(years, dependence)
   check_one_year_settings(method, exposure, c(apriori = !missing(apriori),
                                               n_iters = !missing(n_iters),
                                               trend = !missing(trend), decay = !missing(decay)))
@@ -6080,7 +6090,9 @@ mack_one_year <- function(triangle, column = NULL,
 #' Each simulation uses one set of bootstrap factors. At each year end the
 #' method is refitted to the original and simulated observations to date.
 #' Exposure is held fixed. The first year matches [odp_one_year()] or
-#' [mack_one_year()] with the same settings.
+#' [mack_one_year()] with the same settings. Use independent or synchronized
+#' draws. Rank correlation reorders simulations across segments and is
+#' unavailable for this single-segment path.
 #'
 #' @param ptr A `MultiYearFit` pointer used internally by the constructor.
 #' @param triangle,column As in [odp_one_year()].
@@ -6128,6 +6140,12 @@ check_bootstrap_tail_settings <- function(bootstrap_tail, settings) {
     if (!is.null(settings[[arg]]) && !isTRUE(bootstrap_tail)) {
       stop(sprintf("%s needs bootstrap_tail = TRUE", arg), call. = FALSE)
     }
+  }
+}
+
+check_path_dependence <- function(years, dependence) {
+  if (!is.null(years) && dependence == "rank_correlation") {
+    stop("Multi-year paths use one segment and do not support rank_correlation")
   }
 }
 

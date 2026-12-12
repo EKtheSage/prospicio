@@ -539,6 +539,8 @@ draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
 year (from one) and origin. A failed simulation fails the result, and an
 observer can cancel between blocks of paths. Python exposes `multi_year`
 on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
+Both require one segment. Rank correlation reorders the one-year
+draws across segments, so R rejects that option for multi-year paths.
 Both languages accept `by_age` for the simulation and the bookings at
 each year end. See decision 13 for the rules and the Rust calls.
 

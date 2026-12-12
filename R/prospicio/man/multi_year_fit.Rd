@@ -35,5 +35,7 @@ Simulate a single segment through \code{years} successive twelve-month periods.
 Each simulation uses one set of bootstrap factors. At each year end the
 method is refitted to the original and simulated observations to date.
 Exposure is held fixed. The first year matches \code{\link[=odp_one_year]{odp_one_year()}} or
-\code{\link[=mack_one_year]{mack_one_year()}} with the same settings.
+\code{\link[=mack_one_year]{mack_one_year()}} with the same settings. Use independent or synchronized
+draws. Rank correlation reorders simulations across segments and is
+unavailable for this single-segment path.
 }

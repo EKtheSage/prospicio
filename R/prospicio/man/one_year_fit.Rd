@@ -39,6 +39,7 @@ odp_one_year(
   drop_low = 0,
   years = NULL,
   by_age = NULL,
+  ...,
   exclude = NULL
 )
 
@@ -80,6 +81,7 @@ mack_one_year(
   mack_drop_low = 0,
   years = NULL,
   by_age = NULL,
+  ...,
   exclude = NULL
 )
 }
@@ -156,13 +158,17 @@ next year's reserving does. The mean of the CDR is therefore not zero
 under exclusions. \code{"geometric"} as \code{mack_average} is rejected.}
 
 \item{years}{With a positive number of years, simulate successive
-twelve-month periods for one segment. See \link{multi_year_fit}.
+twelve-month periods for one segment. Rank correlation is unavailable
+for a multi-year path. See \link{multi_year_fit}.
 The default \code{NULL} keeps the one-year view over all segments.}
 
 \item{by_age}{Estimators named by starting month, as in \code{\link[=chain_ladder]{chain_ladder()}}.
 For example, \code{list("12" = list(average = "simple", n_periods = 5))}
 applies a five-period simple average at 12 months to the simulation
 and every booking. Unlisted ages keep each model's defaults.}
+
+\item{...}{Reserved. Specify \code{exclude} by its full name to preserve
+abbreviations of \code{exposure}.}
 
 \item{exclude}{Link ratios to omit by name as in \code{\link[=chain_ladder]{chain_ladder()}}.
 The booking method and bootstrap share these exclusions.}
