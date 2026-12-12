@@ -450,7 +450,7 @@ mod tests {
             EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":99"))
                 .is_err()
         );
-        // Version 3 needs the ids, and version 2 may not hold them.
+        // Version 3 requires and validates the ids.
         assert!(
             EventSet::from_json(&text.replace("\"format_version\":2", "\"format_version\":3"))
                 .is_err()
@@ -461,10 +461,6 @@ mod tests {
             .unwrap()
             .to_json();
         assert!(with_ids.contains("\"format_version\":3"), "{with_ids}");
-        assert!(
-            EventSet::from_json(&with_ids.replace("\"format_version\":3", "\"format_version\":2"))
-                .is_err()
-        );
         assert!(EventSet::from_json(&with_ids.replace("[1,null,2]", "[1,null]")).is_err());
         assert!(EventSet::from_json(&with_ids.replace("[1,null,2]", "[1,null,2.5]")).is_err());
         assert!(
@@ -473,6 +469,22 @@ mod tests {
         );
         assert!(EventSet::from_json(&text.replace("[0,2,3]", "[0,2,4]")).is_err());
         assert!(EventSet::from_json(&text.replace("\"times\":null", "\"times\":[0.5]")).is_err());
+    }
+
+    #[test]
+    fn earlier_versions_ignore_occurrence_extensions() {
+        let events = EventSet::from_years(vec![vec![1.0, 2.0], vec![3.0]], 1).unwrap();
+        for version in [1, 2] {
+            let mut doc: Value = serde_json::from_str(&events.to_json()).unwrap();
+            doc["format_version"] = json!(version);
+            let plain = EventSet::from_json(&doc.to_string()).unwrap();
+            for ids in [json!([1, 1, null]), json!({"vendor": "custom"})] {
+                doc["occurrence_ids"] = ids;
+                let loaded = EventSet::from_json(&doc.to_string()).unwrap();
+                assert_eq!(loaded, plain);
+                assert!(!loaded.has_occurrence_ids());
+            }
+        }
     }
 
     #[test]
