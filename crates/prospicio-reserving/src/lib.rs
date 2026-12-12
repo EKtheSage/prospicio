@@ -106,6 +106,7 @@ pub use assumptions::{
 };
 pub use backtest::{
     Backtest, CellForecast, GlmCandidate, METRICS, NamedModel, TriangleModel, diagonal_backtest,
+    diagonal_backtest_observed,
 };
 #[cfg(feature = "bayes")]
 pub use bayes::{

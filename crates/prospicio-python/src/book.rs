@@ -668,9 +668,12 @@ impl PyDealBook {
     ) -> PyResult<PyBookCashflows> {
         let options = irr_options(lower, upper, points, bisections, newton_steps, extend);
         let book = &self.inner;
-        let inner = py
-            .detach(|| book.cashflows(rate, &options))
-            .map_err(to_py)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| book.cashflows_observed(rate, &options, Some(obs)),
+                to_py,
+            )
+        })?;
         Ok(PyBookCashflows { inner })
     }
 

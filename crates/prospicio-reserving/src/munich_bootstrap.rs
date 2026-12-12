@@ -70,6 +70,7 @@
 //! Verrall's Lloyd's example both are about 1% above
 //! (`validation/tests/reserving_munich_bootstrap.rs`).
 
+use prospicio_core::RunObserver;
 use std::sync::Mutex;
 
 use prospicio_core::{Lag, Period, StreamRng};
@@ -674,6 +675,17 @@ impl MunichBootstrap {
         paid: &str,
         incurred: &str,
     ) -> Result<MunichBootstrapFit> {
+        self.fit_observed(triangle, paid, incurred, None)
+    }
+
+    /// [`Self::fit`] with progress in blocks of up to 256 joint simulations.
+    pub fn fit_observed(
+        &self,
+        triangle: &Triangle,
+        paid: &str,
+        incurred: &str,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<MunichBootstrapFit> {
         check_levels(&self.cell_levels)?;
         let munich = self.munich.fit(triangle, paid, incurred)?;
         for (mack, name) in [
@@ -730,12 +742,14 @@ impl MunichBootstrap {
         // variance with no pool to standardise.
         let unpooled = Mutex::new([0usize; 2]);
         let (n_pool, n_donors) = (model.pool.len(), model.donors.len());
-        let wide = PredictiveDistribution::simulate(
+        let wide = PredictiveDistribution::simulate_observed(
+            true,
             vec!["output".into()],
             components,
             self.n_sims,
             self.seed,
             provenance,
+            observer,
             |rng, row| {
                 // Every slot draws a donor; with none, nothing varies and
                 // every slot keeps its observed values.

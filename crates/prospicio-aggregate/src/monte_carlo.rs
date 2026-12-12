@@ -1,6 +1,7 @@
 //! Monte Carlo frequency-severity: simulated years of individual losses.
 
 use prospicio_core::{Error, Result, StreamRng};
+use prospicio_core::{RunObserver, observe::run_blocks};
 use prospicio_prob::provenance::{SIM_INDEX_SCHEME, current_samplers};
 use prospicio_prob::{Counting, Distribution, PredictiveDistribution, Provenance};
 use rayon::prelude::*;
@@ -52,6 +53,15 @@ pub(crate) fn flat_years<T: Send>(
     parallel: bool,
     year: impl Fn(u64, &mut Vec<f64>, &mut Vec<f64>) -> Result<T> + Sync,
 ) -> Result<FlatYears<T>> {
+    flat_years_observed(n, parallel, None, year)
+}
+
+fn flat_years_observed<T: Send>(
+    n: usize,
+    parallel: bool,
+    observer: Option<&dyn RunObserver>,
+    year: impl Fn(u64, &mut Vec<f64>, &mut Vec<f64>) -> Result<T> + Sync,
+) -> Result<FlatYears<T>> {
     struct Block<T> {
         lens: Vec<usize>,
         losses: Vec<f64>,
@@ -74,14 +84,26 @@ pub(crate) fn flat_years<T: Send>(
         }
         Ok(b)
     };
-    let firsts: Vec<usize> = (0..n).step_by(MIN_YEARS_PER_TASK).collect();
-    let blocks: Vec<Block<T>> = if parallel {
-        // Collected in order, so the first error in year order wins.
-        let blocks: Vec<Result<Block<T>>> = firsts.into_par_iter().map(block).collect();
-        blocks.into_iter().collect::<Result<_>>()?
-    } else {
-        firsts.into_iter().map(block).collect::<Result<_>>()?
-    };
+    let mut blocks = Vec::with_capacity(n.div_ceil(MIN_YEARS_PER_TASK));
+    // Each progress block contains whole parallel tasks. The absolute
+    // year and the order of the results do not depend on the block size.
+    run_blocks(n, 16 * MIN_YEARS_PER_TASK, observer, |years| {
+        if parallel {
+            let results: Vec<_> = years
+                .into_par_iter()
+                .step_by(MIN_YEARS_PER_TASK)
+                .map(block)
+                .collect();
+            for result in results {
+                blocks.push(result?);
+            }
+        } else {
+            for first in years.step_by(MIN_YEARS_PER_TASK) {
+                blocks.push(block(first)?);
+            }
+        }
+        Ok(())
+    })?;
     let total: usize = blocks.iter().map(|b| b.losses.len()).sum();
     let timed: usize = blocks.iter().map(|b| b.times.len()).sum();
     let mut out = FlatYears {
@@ -349,6 +371,22 @@ where
     N: Counting + Sync + ?Sized,
     X: Distribution + Sync + ?Sized,
 {
+    simulate_events_observed(frequency, severity, n_sims, seed, None)
+}
+
+/// [`simulate_events`] with progress before drawing and after each block
+/// of at most 4,096 years. Cancellation discards the incomplete event set.
+pub fn simulate_events_observed<N, X>(
+    frequency: &N,
+    severity: &X,
+    n_sims: usize,
+    seed: u64,
+    observer: Option<&dyn RunObserver>,
+) -> Result<EventSet>
+where
+    N: Counting + Sync + ?Sized,
+    X: Distribution + Sync + ?Sized,
+{
     if n_sims == 0 {
         return Err(Error::InvalidParameter {
             name: "n_sims",
@@ -358,18 +396,23 @@ where
     }
     // A severity whose callbacks must stay on this thread (an R function)
     // runs the years in order; the draws are the same either way.
-    let years = flat_years(n_sims, severity.is_parallel_safe(), |i, losses, _| {
-        let mut rng = StreamRng::new(seed, i);
-        let count = frequency
-            .quantile(rng.next_open01())
-            .expect("next_open01 is always in (0, 1)");
-        losses.extend((0..count).map(|_| {
-            severity
+    let years = flat_years_observed(
+        n_sims,
+        severity.is_parallel_safe(),
+        observer,
+        |i, losses, _| {
+            let mut rng = StreamRng::new(seed, i);
+            let count = frequency
                 .quantile(rng.next_open01())
-                .expect("next_open01 is always in (0, 1)")
-        }));
-        Ok(())
-    })?;
+                .expect("next_open01 is always in (0, 1)");
+            losses.extend((0..count).map(|_| {
+                severity
+                    .quantile(rng.next_open01())
+                    .expect("next_open01 is always in (0, 1)")
+            }));
+            Ok(())
+        },
+    )?;
     let FlatYears {
         offsets, losses, ..
     } = years;

@@ -40,6 +40,7 @@
 //! trust plus its interest ([`Trace::conservation_error`]).
 
 use prospicio_core::{Error, Result};
+use prospicio_core::{RunObserver, observe::run_blocks};
 
 use crate::payout::{Interpolation, PaymentPattern};
 use prospicio_prob::statistics::QuantileMethod;
@@ -999,15 +1000,28 @@ impl CashflowTerms {
     /// (`prospicio_reserving::UltimateDraws`) and a tower's terms on the
     /// same draws keep that order.
     pub fn run(&self, u: &[f64], commission: &[f64]) -> Result<Cashflows> {
+        self.run_observed(u, commission, None)
+    }
+
+    /// [`Self::run`] reporting completed simulations in blocks of up to 256.
+    pub fn run_observed(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
         let t_n = self.commutation_month;
         let mut out = Cashflows::empty(t_n, u.len());
         let req = |_: usize, m: &Month| self.requirement.at(m);
-        for (&u, &c) in u.iter().zip(commission) {
-            let path = PaidPath::new(u, self.premium, &self.patterns.paid);
-            out.push(self.simulate(&path, c, &req, None, None));
-        }
+        run_blocks(u.len(), 256, observer, |range| {
+            for j in range {
+                let path = PaidPath::new(u[j], self.premium, &self.patterns.paid);
+                out.push(self.simulate(&path, commission[j], &req, None, None));
+            }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -1028,15 +1042,30 @@ impl CashflowTerms {
         commission: &[f64],
         paid: &PatternDraws,
     ) -> Result<Cashflows> {
+        self.run_with_patterns_observed(u, commission, paid, None)
+    }
+
+    /// [`Self::run_with_patterns`] with progress in blocks of up to 256 simulations.
+    pub fn run_with_patterns_observed(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        paid: &PatternDraws,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
         paid.check_against(&self.patterns, u.len())?;
         let mut out = Cashflows::empty(self.commutation_month, u.len());
         let req = |_: usize, m: &Month| self.requirement.at(m);
-        for (j, (&u, &c)) in u.iter().zip(commission).enumerate() {
-            let path = PaidPath::new(u, self.premium, paid.pattern(j));
-            out.push(self.simulate(&path, c, &req, None, None));
-        }
+        run_blocks(u.len(), 256, observer, |range| {
+            for j in range {
+                let (u, c) = (u[j], commission[j]);
+                let path = PaidPath::new(u, self.premium, paid.pattern(j));
+                out.push(self.simulate(&path, c, &req, None, None));
+            }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -1049,6 +1078,17 @@ impl CashflowTerms {
         u: &[f64],
         commission: &[f64],
         requirement: &[f64],
+    ) -> Result<Cashflows> {
+        self.run_with_requirement_observed(u, commission, requirement, None)
+    }
+
+    /// [`Self::run_with_requirement`] with progress in blocks of up to 256 simulations.
+    pub fn run_with_requirement_observed(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        requirement: &[f64],
+        observer: Option<&dyn RunObserver>,
     ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
@@ -1064,12 +1104,16 @@ impl CashflowTerms {
             return Err(Error::Data("the requirement must be finite".into()));
         }
         let mut out = Cashflows::empty(self.commutation_month, u.len());
-        for (j, (&u, &c)) in u.iter().zip(commission).enumerate() {
-            let row = &requirement[j * width..(j + 1) * width];
-            let req = |t: usize, _: &Month| row[t];
-            let path = PaidPath::new(u, self.premium, &self.patterns.paid);
-            out.push(self.simulate(&path, c, &req, None, None));
-        }
+        run_blocks(u.len(), 256, observer, |range| {
+            for j in range {
+                let (u, c) = (u[j], commission[j]);
+                let row = &requirement[j * width..(j + 1) * width];
+                let req = |t: usize, _: &Month| row[t];
+                let path = PaidPath::new(u, self.premium, &self.patterns.paid);
+                out.push(self.simulate(&path, c, &req, None, None));
+            }
+            Ok(())
+        })?;
         Ok(out)
     }
 

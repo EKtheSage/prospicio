@@ -365,15 +365,12 @@ impl PyOdpBootstrap {
     ) -> PyResult<PyOdpBootstrapFit> {
         let tri = &triangle.inner;
         let boot = &self.resolved(tri.origin_grain())?;
-        let inner = py
-            .detach(|| {
-                if cells {
-                    boot.fit_segments_with_cells(tri, column)
-                } else {
-                    boot.fit_segments(tri, column)
-                }
-            })
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| boot.fit_segments_observed(tri, column, cells, Some(obs)),
+                err,
+            )
+        })?;
         Ok(PyOdpBootstrapFit { inner })
     }
 
@@ -489,9 +486,12 @@ impl PyOdpBootstrap {
         let mut boot = self.resolved(origin)?;
         boot.one_year_pattern = one_year_pattern(boot.pattern.is_some(), bootstrap_ldf)?;
         let tri = &triangle.inner;
-        let inner = py
-            .detach(|| boot.one_year_segments(tri, column, &method))
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| boot.one_year_segments_observed(tri, column, &method, Some(obs)),
+                err,
+            )
+        })?;
         Ok(PyOneYearFit {
             inner: OneYear::Odp(inner),
         })

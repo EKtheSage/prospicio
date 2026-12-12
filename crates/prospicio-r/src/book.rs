@@ -341,7 +341,11 @@ impl Book {
             newton_steps: whole(newton_steps, "newton_steps")? as usize,
             extend,
         };
-        let out = self.inner.cashflows(rate, &options).map_err(to_r)?;
+        let out = crate::progress::with_progress(|obs| {
+            self.inner
+                .cashflows_observed(rate, &options, obs)
+                .map_err(to_r)
+        })?;
         let by_deal = List::from_values(out.irr_by_deal.iter().map(|r| irr_list(r)));
         Ok(list!(
             months = out.months as i32,
