@@ -2424,6 +2424,29 @@ impl EventSet {
         &self.sources
     }
 
+    // Correlated years sort on each row's events plus aggregate amount.
+    // The streams behind those amounts now determine the event order,
+    // even after replacing the amounts. Only unkeyed aggregate records
+    // still belong exclusively to the replaceable part.
+    pub(crate) fn with_year_ranks(mut self, shuffle: Option<u64>) -> Self {
+        if self.aggregate_sources > 0 {
+            let first = self.sources.len() - self.aggregate_sources;
+            let part = &mut self.sources[first..];
+            part.sort_by_key(|p| p.seed.is_none());
+            self.aggregate_sources = part.iter().filter(|p| p.seed.is_none()).count();
+        }
+        if let Some(seed) = shuffle {
+            if self.sources.is_empty() {
+                self.sources = self.merge_inputs();
+            }
+            self.sources.insert(
+                self.sources.len() - self.aggregate_sources,
+                Provenance::new("correlated_years").seed(seed, SIM_INDEX_SCHEME),
+            );
+        }
+        self
+    }
+
     pub(crate) fn merge_inputs(&self) -> Vec<Provenance> {
         if !self.sources.is_empty() {
             return self.sources.clone();

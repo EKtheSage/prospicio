@@ -429,7 +429,12 @@ impl EventSet {
         sources
             .iter()
             .zip(&index)
-            .map(|(events, index)| events.permute(index))
+            .enumerate()
+            .map(|(year, (events, index))| {
+                let ordered = events.permute(index)?;
+                // The first group supplies the unshuffled normal scores.
+                Ok(ordered.with_year_ranks((year > 0).then_some(seed)))
+            })
             .collect()
     }
 

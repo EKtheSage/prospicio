@@ -36,4 +36,13 @@ A second year of cover and a separate aggregate loss have the same
 effect on independence. Replacing the aggregate input removes the old
 stream but leaves the event streams in place.[^overlap]
 
+Reordering otherwise independent portfolios using the same random
+number key for a copula and an Iman-Conover shuffle can also share
+draws. The second group and the second simulation both use stream 1.
+For correlated years, sorting by the event and aggregate sum can reverse the order of
+the event rows. Changing the aggregate amounts afterwards leaves that
+ordering in place, so the original stream still matters. A year loss
+table resampled with key 55 uses that key for year selection
+even when the original loss samplers are unknown.[^overlap]
+
 [^overlap]: validation/tests/aggregate_source_streams.rs

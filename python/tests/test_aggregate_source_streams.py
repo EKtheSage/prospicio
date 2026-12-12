@@ -30,3 +30,24 @@ def test_interchange_retains_streams_for_a_shared_occurrence(tmp_path):
             assert copy.to_json() == data.to_json()
             totals = copy.totals() if isinstance(copy, EventSet) else copy
             assert totals.provenance() == original
+
+
+def test_shuffled_portfolios_that_share_only_rank_draws_are_dependent():
+    import pytest
+
+    from prospicio.distributions import PredictiveDistribution
+    from prospicio.risk import ArchimedeanCopula
+
+    def book(a, b):
+        values = [[float(v)] for v in range(1, 33)]
+        return PredictiveDistribution.join(
+            [(label, EventSet.from_years(values, seed=key).totals())
+             for label, key in (("a", a), ("b", b))], "line"
+        )
+
+    shuffled = book(17, 55).reorder_groups("line", [[1.0, 0.4], [0.4, 1.0]], 99)
+    other = book(23, 65).reorder_groups_by_copula("line", ArchimedeanCopula("clayton", 2.0, 2), 99)
+    saved = PredictiveDistribution.from_json(shuffled.to_json())
+    assert [p["seed"] for p in saved.provenance()["sources"]] == [17, 55, 99]
+    with pytest.raises(ValueError, match="reuses seed 99"):
+        PredictiveDistribution.join([("first", saved), ("second", other)], "portfolio")

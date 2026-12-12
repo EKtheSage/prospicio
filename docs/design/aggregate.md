@@ -600,7 +600,11 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   aggregate amounts. Within each group the order is the merge order.
   `aggregate_sources` counts the trailing entries so that replacing
   the aggregate part removes its old streams, including after saving.
-  Without a recorded stream the aggregate part adds no key.
+  Once an aggregate amount determines the event order in correlated
+  years, its stream stays with those events even if the amount changes.
+  The first year's scores are in order. Each later year records the
+  random shuffle in its inputs. Without a recorded stream the aggregate
+  part adds no key.
   A version 1 document reads with both `None`. Version 2 writes the random
   number seed as a string of its decimal digits, and the reader takes
   that string (no sign, no leading zeros) or a JSON number in either

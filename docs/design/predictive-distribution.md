@@ -224,6 +224,12 @@ selection stream separately. When it in turn becomes an input, the
 selection stream precedes the models with positive weight. Duplicate
 inputs stay in the list. `draws_from` copies that history.
 
+A reordering keeps the inputs and adds the stream used for its ranks.
+A copula draws once per simulation. Iman-Conover shuffles group `j > 0`
+with the same stream used by simulation `j` of that key. The two methods
+can therefore overlap even when the underlying losses are independent.
+A single group needs no Iman-Conover shuffle and records no extra stream.
+
 JSON and Arrow store an optional `sources` array of flat provenance
 objects. Older readers ignore the key. Python and R expose the decoded
 records separately from the model parameters. Existing Rust struct

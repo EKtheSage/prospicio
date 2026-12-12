@@ -390,3 +390,140 @@ fn event_ipc_keeps_the_sources_of_shared_occurrences_and_aggregate_amounts() {
         [u64::MAX, 55, 80]
     );
 }
+
+fn many_years(run: u64) -> EventSet {
+    EventSet::from_years((1..=32).map(|i| vec![i as f64]).collect(), run)
+        .unwrap()
+        .drawn_by_this_build()
+}
+
+#[test]
+fn reorderings_preserve_the_input_streams_and_add_the_random_ranks() {
+    use prospicio_prob::copula::{Archimedean, ArchimedeanCopula};
+    let left = many_years(17).totals().unwrap();
+    let right = many_years(55).totals().unwrap();
+    let ranks = many_years(99).totals().unwrap();
+    let portfolio =
+        PredictiveDistribution::join(&[("a", &left), ("b", &right)], "line", Pairing::Independent)
+            .unwrap();
+    let copula = ArchimedeanCopula::new(Archimedean::Clayton, 2.0, 2).unwrap();
+    for run in [
+        portfolio
+            .reorder_groups("line", &[1., 0.4, 0.4, 1.], 99)
+            .unwrap(),
+        portfolio
+            .reorder_groups_by_copula("line", &copula, 99)
+            .unwrap(),
+    ] {
+        let saved = PredictiveDistribution::from_json(&run.to_json()).unwrap();
+        let err = PredictiveDistribution::join(
+            &[("portfolio", &saved), ("other", &ranks)],
+            "outer",
+            Pairing::Independent,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("reuses seed 99"), "{err}");
+        assert_eq!(keys(saved.provenance()), [17, 55, 99]);
+        assert_dependent(&saved, &right);
+        assert!(saved.provenance().replays_same_draws(run.provenance()));
+        let again = run.reorder_groups_by_copula("line", &copula, 101).unwrap();
+        assert_eq!(keys(again.provenance()), [17, 55, 99, 101]);
+        assert!(!run.provenance().replays_same_draws(again.provenance()));
+    }
+    // The first column of the normal scores is always left in order.
+    let single =
+        PredictiveDistribution::join(&[("a", &left)], "line", Pairing::Independent).unwrap();
+    let ordered = single.reorder_groups("line", &[1.], 99).unwrap();
+    assert!(!ordered.provenance().shares_streams(ranks.provenance()));
+}
+
+#[test]
+fn a_correlated_term_remembers_the_shuffles_of_its_later_years() {
+    use prospicio_aggregate::{Layer, Tower, term::YearDraws};
+    use prospicio_prob::portfolio::CorrelationKind;
+    // The amounts reverse the order of the event rows, also in the
+    // unshuffled first year. Replacing them later cannot undo that.
+    let amounts = EventSet::from_years((1..=32).rev().map(|i| vec![10. * i as f64]).collect(), 55)
+        .unwrap()
+        .drawn_by_this_build()
+        .totals()
+        .unwrap();
+    let base = many_years(17).with_aggregate_part(&amounts).unwrap();
+    let term = base
+        .correlated_years(2, &[0.4], CorrelationKind::Pearson, YearDraws::Same, 99)
+        .unwrap();
+    let ranks = many_years(99).totals().unwrap();
+    let tower = Tower::new(vec![Layer::xol("Layer", 5., 1.).unwrap()]).unwrap();
+    assert_dependent(&tower.apply_term(&term).unwrap(), &ranks);
+    let second = EventSet::from_json(&term[1].to_json()).unwrap();
+    assert_dependent(&second.totals().unwrap(), &ranks);
+    let replacement = second
+        .with_aggregate_part(&many_years(72).totals().unwrap())
+        .unwrap();
+    let totals = replacement.totals().unwrap();
+    assert_dependent(&totals, &ranks);
+    assert_dependent(&totals, &many_years(72).totals().unwrap());
+    assert_eq!(term[0].events(0), &[32.]);
+    assert_dependent(&totals, &amounts);
+    let first = term[0]
+        .clone()
+        .with_aggregate_part(&many_years(72).totals().unwrap())
+        .unwrap();
+    let fixed = EventSet::from_json(&first.to_json())
+        .unwrap()
+        .totals()
+        .unwrap();
+    assert_dependent(&fixed, &amounts);
+    assert!(!fixed.provenance().shares_streams(ranks.provenance()));
+}
+
+#[test]
+fn ranked_years_with_deterministic_and_simulated_amounts_can_be_saved() {
+    use prospicio_aggregate::term::YearDraws;
+    use prospicio_prob::portfolio::CorrelationKind;
+    let fixed = PredictiveDistribution::from_draws(
+        vec![],
+        vec![vec![]],
+        vec![5.; 32],
+        Provenance::new("fixed"),
+    )
+    .unwrap();
+    let simulated = many_years(55).totals().unwrap();
+    let part = PredictiveDistribution::join(
+        &[("fixed", &fixed), ("sample", &simulated)],
+        "input",
+        Pairing::Independent,
+    )
+    .unwrap();
+    let base = many_years(17).with_aggregate_part(&part).unwrap();
+    let term = base
+        .correlated_years(2, &[0.4], CorrelationKind::Pearson, YearDraws::Same, 99)
+        .unwrap();
+    for year in term {
+        let restored = EventSet::from_json(&year.to_json()).unwrap();
+        assert_eq!(restored, year);
+        let replaced = restored.with_aggregate_part(&fixed).unwrap();
+        assert_dependent(&replaced.totals().unwrap(), &simulated);
+    }
+}
+
+#[test]
+fn resampling_an_import_records_its_stream_without_claiming_to_draw_the_losses() {
+    use prospicio_aggregate::{YearLossTable, ylt::Expansion};
+    let table = YearLossTable::new(&[1, 2], &[3., 4.]).unwrap();
+    let tiled = table.events(None, Expansion::Tile).unwrap();
+    let sampled = table
+        .events(None, Expansion::Resample { seed: 55 })
+        .unwrap();
+    assert!(tiled.stream_scheme().is_none());
+    let merged = years(17).merge(&sampled).unwrap();
+    let totals = EventSet::from_json(&merged.to_json())
+        .unwrap()
+        .totals()
+        .unwrap();
+    assert_dependent(&totals, &years(55).totals().unwrap());
+    let p = &totals.provenance().source_records()[1];
+    assert_eq!(p.stream_scheme.as_deref(), Some(SIM_INDEX_SCHEME));
+    assert!(p.samplers.is_none());
+    assert!(!p.replays_same_draws(p));
+}

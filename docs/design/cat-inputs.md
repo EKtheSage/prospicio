@@ -138,7 +138,10 @@ Bindings: Python `prospicio.aggregate.EventLossTable`,
     bytes they read (blake3 through `InputHasher`, so it is not a plain
     blake3 of the file), and the events pass it to provenance's
     `input_hash`; merging two sets with hashes hashes the pair in order.
-    The samplers stay unrecorded, as for any years from elsewhere.
+    The loss samplers stay unrecorded, as for any years from elsewhere.
+    Resampling records this build's stream scheme and versions for the
+    choice of year, so a merge can detect another use of those draws.
+    Tiling makes no random choice (#1395).
 13. **A YLT's times order its rows** (#594). With times, rows are ordered
     by year, then time, then slot, the file's order breaking the last
     ties, since an `EventSet`'s losses are chronological within a year.

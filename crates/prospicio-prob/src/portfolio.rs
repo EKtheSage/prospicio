@@ -17,7 +17,7 @@ use prospicio_core::{Error, Result, StreamRng};
 
 use crate::copula::{Copula, target_ranks};
 use crate::predictive::{ComponentKey, KeyValue, PredictiveDistribution};
-use crate::provenance::Provenance;
+use crate::provenance::{Provenance, SIM_INDEX_SCHEME};
 
 /// How the simulations of joined parts relate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,6 +330,10 @@ impl PredictiveDistribution {
             &group_of,
             &ranks,
             format!("{dim}: {correlation:?}, seed {seed}"),
+            // Only columns after the first draw a shuffle. Group j
+            // uses the same RNG stream as simulation j of this key.
+            (groups.len() > 1)
+                .then(|| Provenance::new("iman_conover").seed(seed, SIM_INDEX_SCHEME)),
         )
     }
 
@@ -408,7 +412,12 @@ impl PredictiveDistribution {
                 rank
             })
             .collect();
-        self.reorder_to_ranks(&group_of, &ranks, format!("{dim}: copula, seed {seed}"))
+        self.reorder_to_ranks(
+            &group_of,
+            &ranks,
+            format!("{dim}: copula, seed {seed}"),
+            Some(Provenance::new("copula_ranks").seed(seed, SIM_INDEX_SCHEME)),
+        )
     }
 
     /// Simulation `i` of the result takes, for group `g`, the row of rank
@@ -421,6 +430,7 @@ impl PredictiveDistribution {
         group_of: &[usize],
         ranks: &[Vec<usize>],
         note: String,
+        rank_stream: Option<Provenance>,
     ) -> Result<(Self, Vec<Vec<usize>>)> {
         let (n, m) = (self.n_sims(), self.n_components());
         let totals = self.group_totals(ranks.len(), group_of);
@@ -441,7 +451,16 @@ impl PredictiveDistribution {
                 draws[i * m + j] = self.row(index[gi][i]).expect("in range")[j];
             }
         }
-        let provenance = self.provenance().clone().param("reorder_groups", note);
+        let mut provenance = self.provenance().clone();
+        if let Some(stream) = rank_stream {
+            // Both the original draws and the ordering contribute. Keep
+            // the model parameters and input hash on the result.
+            provenance = provenance.sources(vec![self.provenance().clone(), stream]);
+            provenance.seed = None;
+            provenance.stream_scheme = None;
+            provenance.samplers = None;
+        }
+        let provenance = provenance.param("reorder_groups", note);
         let result = Self::from_draws(
             self.dims().to_vec(),
             self.components().to_vec(),
@@ -652,12 +671,12 @@ mod tests {
         )
         .unwrap();
         let (r, index) = pd
-            .reorder_to_ranks(&[0, 0], &[vec![1, 0]], "ties".into())
+            .reorder_to_ranks(&[0, 0], &[vec![1, 0]], "ties".into(), None)
             .unwrap();
         assert_eq!(index, [[1, 0]]);
         assert_eq!(r.draw_matrix(), [2.0, 3.0, 5.0, 0.0]);
         let (r, index) = pd
-            .reorder_to_ranks(&[0, 0], &[vec![0, 1]], "ties".into())
+            .reorder_to_ranks(&[0, 0], &[vec![0, 1]], "ties".into(), None)
             .unwrap();
         assert_eq!(index, [[0, 1]]);
         assert_eq!(r.draw_matrix(), pd.draw_matrix());
