@@ -8,6 +8,7 @@ from prospicio.aggregate import EventSet
 from prospicio.distributions import PredictiveDistribution
 from prospicio.pricing import DealBook, DealRun
 from prospicio.reinsurance import Layer, Tower
+from prospicio.risk import iman_conover
 
 
 def test_saved_book_keeps_the_tower_streams_on_both_sides(tmp_path):
@@ -29,14 +30,20 @@ def test_saved_book_keeps_the_tower_streams_on_both_sides(tmp_path):
             assert copy.draw_matrix() == table.draw_matrix()
 
 
-def test_reusing_a_rank_key_after_saving_a_book_is_detected():
+@pytest.mark.parametrize("grouped", [False, True], ids=["components", "groups"])
+def test_reusing_a_rank_key_after_saving_a_book_is_detected(grouped):
     def book(a, b):
         values = [[float(v)] for v in range(1, 33)]
         base = PredictiveDistribution.join(
             [("a", EventSet.from_years(values, seed=a).totals()),
              ("b", EventSet.from_years(values, seed=b).totals())], "line"
         )
-        ranked = base.reorder_groups("line", [[1.0, 0.5], [0.5, 1.0]], 99)
+        target = [[1.0, 0.5], [0.5, 1.0]]
+        ranked = (
+            base.reorder_groups("line", target, 99)
+            if grouped
+            else iman_conover(base, target, seed=99)
+        )
         tower = Tower([Layer.stop_loss("annual", 10, 5)])
         result = tower.apply_aggregate(ranked)
         run = DealRun.from_tower("annual", tower, result, "annual")
