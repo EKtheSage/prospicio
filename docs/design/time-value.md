@@ -643,6 +643,16 @@ frame).
       dim="class")` (`patterns` a dict by class) and R
       `paid_patterns_by_class()` (`patterns` a matrix with a row a class
       named by `rownames`, or a named list).
+    - *Premium weighting* (#1394). `MonthlyPatterns::from_classes` averages
+      written and earned schedules with class premiums, matched by label
+      even when each input has a different order. One premium must be
+      positive. A zero premium still requires valid schedules. The deal's
+      cumulative paid pattern stays unchanged. Use the simulation's loss
+      mix above to replace it. The `incremental` option accumulates the
+      written and earned shares within class. For paid shares use
+      `PatternDraws::from_classes_incremental`. Python and R expose the two
+      routes as `premium_patterns_by_class` and `paid_patterns_by_class`,
+      both with cumulative inputs by default.
 40. **The inputs of a deal save as documents** (#1320): a deal's results
     saved (`risk_rs.deal_run`, `risk_rs.deal_book`), and the monthly
     patterns travelled inside the deal run, but the inputs that shape the

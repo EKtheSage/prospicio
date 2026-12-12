@@ -109,7 +109,9 @@ case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_o
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
 
-cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights))
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights, incremental) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights, incremental))
+
+cashflow_premium_patterns_by_class <- function(names, premiums, written_names, written, earned_names, earned, paid, incremental) rust_native_result(.Call(wrap__cashflow_premium_patterns_by_class, names, premiums, written_names, written, earned_names, earned, paid, incremental))
 
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 
@@ -638,6 +640,8 @@ reliability_rust <- function(y, pred, weights, bins) rust_native_result(.Call(wr
 reorder_groups_by_copula_rust <- function(pd, dim, copula, seed) rust_native_result(.Call(wrap__reorder_groups_by_copula_rust, pd, dim, copula, seed))
 
 reorder_groups_rust <- function(pd, dim, correlation, seed, kind) rust_native_result(.Call(wrap__reorder_groups_rust, pd, dim, correlation, seed, kind))
+
+reserving_versions_rust <- function() .Call(wrap__reserving_versions_rust)
 
 retro_balance_rust <- function(aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum) rust_native_result(.Call(wrap__retro_balance_rust, aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum))
 

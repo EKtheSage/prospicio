@@ -119,3 +119,6 @@ pub use stable::{Stable, StableParameterization};
 pub use truncated::Truncated;
 pub use tweedie::Tweedie;
 pub use weibull::Weibull;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -568,6 +568,68 @@ condition_on_paid <- function(u, premium, paid, share_paid,
   r
 }
 
+class_pattern_matrix <- function(patterns) {
+  if (is.list(patterns) && !is.data.frame(patterns)) {
+    if (!all(vapply(patterns, is.numeric, logical(1))) || length(unique(lengths(patterns))) != 1) {
+      stop("patterns must be numeric vectors of one length", call. = FALSE)
+    }
+    patterns <- do.call(rbind, patterns)
+  }
+  if (!is.matrix(patterns) || !is.numeric(patterns)) {
+    stop("patterns must be a numeric matrix with a row a class, or a named list", call. = FALSE)
+  }
+  classes <- rownames(patterns)
+  if (is.null(classes) || anyNA(classes) || !all(nzchar(classes))) {
+    stop("patterns needs the name of each class", call. = FALSE)
+  }
+  patterns
+}
+
+class_patterns_incremental <- function(incremental) {
+  if (!is.logical(incremental) || length(incremental) != 1L || is.na(incremental)) {
+    stop("incremental must be TRUE or FALSE", call. = FALSE)
+  }
+  incremental
+}
+
+#' Written and earned patterns weighted by premium
+#'
+#' Class premiums determine each class's share of the written and earned
+#' amounts. [paid_patterns_by_class()] weights payments by simulated losses.
+#'
+#' @param premiums A named numeric vector of non-negative class premiums
+#'   with a positive total.
+#' @param written,earned Monthly shares for each premium class, as a numeric
+#'   matrix with named rows or a named list of numeric vectors. Class names
+#'   can appear in any order. Each class has as many months as `paid`.
+#'   A class can end before it earns its full premium.
+#' @param paid The cumulative paid pattern of the deal, passed through unchanged.
+#' @param incremental If `TRUE`, add each class's monthly written and earned
+#'   increments before weighting. Otherwise supply cumulative shares.
+#' @returns A list of three cumulative patterns, `written`, `earned` and
+#'   `paid`, for [cashflow_terms()].
+#' @export
+#' @examples
+#' premium_patterns_by_class(
+#'   c(a = 3, b = 1), list(a = c(1, 1), b = c(0, 1)),
+#'   rbind(b = c(0, 0.5), a = c(0.5, 1)), c(0, 1)
+#' )
+premium_patterns_by_class <- function(premiums, written, earned, paid, incremental = FALSE) {
+  if (!is.numeric(premiums) || !is.null(dim(premiums)) || is.null(names(premiums)) ||
+      anyNA(names(premiums)) || !all(nzchar(names(premiums)))) {
+    stop("premiums must be a numeric vector named by class", call. = FALSE)
+  }
+  if (!is.numeric(paid) || !is.null(dim(paid))) {
+    stop("paid must be a numeric vector", call. = FALSE)
+  }
+  written <- class_pattern_matrix(written)
+  earned <- class_pattern_matrix(earned)
+  rust_result(cashflow_premium_patterns_by_class(
+    names(premiums), as.double(premiums), rownames(written), as.double(t(written)),
+    rownames(earned), as.double(t(earned)), as.double(paid), class_patterns_incremental(incremental)
+  ))
+}
+
 #' Paid patterns from patterns by class of business
 #'
 #' The paid pattern of each simulation when each class pays its losses by
@@ -599,6 +661,8 @@ condition_on_paid <- function(u, premium, paid, share_paid,
 #'   for a simulation whose total loss is zero, which has no pattern by the
 #'   formula: the premiums, say. Finite, not negative and not all zero.
 #' @param dim The dimension of `losses` that holds the class.
+#' @param incremental If `TRUE`, supply monthly paid increments by class.
+#'   Their cumulative patterns must be non-decreasing with the same final share.
 #' @returns A matrix with a row a simulation, in the simulations' order, and
 #'   a column a month.
 #' @seealso [cashflow_run()].
@@ -608,26 +672,16 @@ condition_on_paid <- function(u, premium, paid, share_paid,
 #'                                   data.frame(class = c("motor", "liability")))
 #' patterns <- rbind(motor = c(0.5, 1), liability = c(0.2, 1))
 #' paid_patterns_by_class(losses, patterns, fallback_weights = c(3, 1))
-paid_patterns_by_class <- function(losses, patterns, fallback_weights, dim = "class") {
+paid_patterns_by_class <- function(losses, patterns, fallback_weights, dim = "class",
+                                   incremental = FALSE) {
   if (!inherits(losses, "prospicio::predictive_distribution")) {
     stop("losses must be a predictive_distribution", call. = FALSE)
   }
-  if (is.list(patterns) && !is.data.frame(patterns)) {
-    if (!all(vapply(patterns, is.numeric, logical(1))) || length(unique(lengths(patterns))) != 1) {
-      stop("patterns must be numeric vectors of one length", call. = FALSE)
-    }
-    patterns <- do.call(rbind, patterns)
-  }
-  if (!is.matrix(patterns) || !is.numeric(patterns)) {
-    stop("patterns must be a numeric matrix with a row a class, or a named list", call. = FALSE)
-  }
-  classes <- rownames(patterns)
-  if (is.null(classes) || anyNA(classes) || !all(nzchar(classes))) {
-    stop("patterns needs the name of each class", call. = FALSE)
-  }
+  patterns <- class_pattern_matrix(patterns)
   if (!is.numeric(fallback_weights)) stop("fallback_weights must be numeric", call. = FALSE)
   rust_result(cashflow_paid_patterns_by_class(
-    losses@ptr, as.character(dim), classes, as.double(t(patterns)), as.double(fallback_weights)
+    losses@ptr, as.character(dim), rownames(patterns), as.double(t(patterns)),
+    as.double(fallback_weights), class_patterns_incremental(incremental)
   ))
 }
 
