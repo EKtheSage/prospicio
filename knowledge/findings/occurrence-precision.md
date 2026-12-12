@@ -5,6 +5,7 @@ description: Decimal input and cumulative subtraction can change which losses a 
 tags: [aggregate, reinsurance, precision]
 status: stable
 generated: { by: codex/local-session, at: 2026-12-12T07:00:00Z }
+verified: { by: process:ci, at: 2026-12-12T08:19:00Z }
 sources:
   - id: ids
     resource: ../python/tests/test_aggregate_occurrence_input.py
