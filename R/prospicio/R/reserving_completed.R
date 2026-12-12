@@ -478,7 +478,7 @@ S7::method(print, completed_triangle) <- function(x, ...) {
 #' (refitted) one: the increment the opening fit expected, the increment
 #' that came, actual less expected, the opening and closing ultimates and
 #' the claims development result (`docs/design/reserving-v02.md`, decision
-#' 40).
+#' 41).
 #'
 #' Origins are matched by period and cells by age. Each opening origin's
 #' increment runs from its opening latest age to its latest age in the

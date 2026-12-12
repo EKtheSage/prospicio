@@ -208,7 +208,7 @@ impl PyCompletedTriangle {
     /// The outcome of the diagonals observed between this completed
     /// triangle (the opening fit's) and ``closing``, the completed triangle
     /// of a fit of the same measure on the triangle valued later
-    /// (``docs/design/reserving-v02.md``, decision 40): per origin the
+    /// (``docs/design/reserving-v02.md``, decision 41): per origin the
     /// expected and actual increments, actual less expected, the opening
     /// and closing ultimates and the claims development result.
     ///

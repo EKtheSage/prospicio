@@ -1,5 +1,5 @@
 //! The outcome of the diagonals observed since a fit, `DiagonalOutcome`
-//! (`reserving-v02.md` decision 40, #1388).
+//! (`reserving-v02.md` decision 41, #1388).
 
 use super::*;
 use prospicio_reserving::DiagonalOutcome;
@@ -9,7 +9,7 @@ use prospicio_reserving::DiagonalOutcome;
 /// (refitted) one: the increment the opening fit expected, the increment
 /// that came, actual less expected, the opening and closing ultimates and
 /// the claims development result (``docs/design/reserving-v02.md``,
-/// decision 40). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
+/// decision 41). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
 ///
 /// Signs: ``actual_less_expected = actual - expected``, positive when more
 /// came than expected (adverse); ``cdr = opening_ultimate -

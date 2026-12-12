@@ -275,7 +275,7 @@ what it is aiming for by v1.0.
     each segment's completed triangle by label and one long table with the
     key columns, and a fit of a latest diagonal completed on its pattern's
     grid (#1250).
-  - The outcome of a new diagonal (`reserving-v02.md` decision 40, #1388):
+  - The outcome of a new diagonal (`reserving-v02.md` decision 41, #1388):
     from the opening and the refitted completed triangles, per origin the
     expected and actual increments, actual less expected, the opening and
     closing ultimates and the claims development result, in Rust, Python

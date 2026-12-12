@@ -2,7 +2,7 @@ suppressMessages(library(prospicio))
 source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))
 
 # The outcome of a new diagonal (issue #1388, docs/design/reserving-v02.md
-# decision 40): diagonal_outcome() on two completed triangles, the R wrapper
+# decision 41): diagonal_outcome() on two completed triangles, the R wrapper
 # of validation/tests/reserving_diagonal_outcome.rs, on the same hand values.
 
 opening_rows <- data.frame(

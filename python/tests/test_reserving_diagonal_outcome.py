@@ -1,5 +1,5 @@
 """The outcome of a new diagonal (issue #1388, docs/design/reserving-v02.md
-decision 40): ``CompletedTriangle.diagonal_outcome``, the Python wrapper of
+decision 41): ``CompletedTriangle.diagonal_outcome``, the Python wrapper of
 validation/tests/reserving_diagonal_outcome.rs, on the same hand values."""
 
 import math

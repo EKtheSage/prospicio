@@ -11765,7 +11765,7 @@ class CompletedTriangle:
         The outcome of the diagonals observed between this completed
         triangle (the opening fit's) and ``closing``, the completed triangle
         of a fit of the same measure on the triangle valued later
-        (``docs/design/reserving-v02.md``, decision 40): per origin the
+        (``docs/design/reserving-v02.md``, decision 41): per origin the
         expected and actual increments, actual less expected, the opening
         and closing ultimates and the claims development result.
         
@@ -14010,7 +14010,7 @@ class DiagonalOutcome:
     (refitted) one: the increment the opening fit expected, the increment
     that came, actual less expected, the opening and closing ultimates and
     the claims development result (``docs/design/reserving-v02.md``,
-    decision 40). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
+    decision 41). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
     
     Signs: ``actual_less_expected = actual - expected``, positive when more
     came than expected (adverse); ``cdr = opening_ultimate -

@@ -1,5 +1,5 @@
 //! The outcome of a new diagonal (`docs/design/reserving-v02.md`, decision
-//! 40, #1388): expected and actual increments, actual less expected, the
+//! 41, #1388): expected and actual increments, actual less expected, the
 //! opening and closing ultimates and the claims development result, on a
 //! small triangle against values worked by hand.
 //!

@@ -162,7 +162,7 @@ impl CompletedTriangle {
 
     /// The outcome of the diagonals observed between this completed
     /// triangle (the opening fit's) and `closing`, the refitted one
-    /// (`reserving-v02.md` decision 40, #1388).
+    /// (`reserving-v02.md` decision 41, #1388).
     fn diagonal_outcome(&self, closing: &CompletedTriangle) -> Result<DiagonalOutcome> {
         Ok(DiagonalOutcome {
             inner: self.inner.diagonal_outcome(&closing.inner).map_err(to_r)?,
@@ -172,7 +172,7 @@ impl CompletedTriangle {
 
 /// Per origin, the expected and actual increments, actual less expected,
 /// the opening and closing ultimates and the claims development result
-/// between two completed triangles (`reserving-v02.md` decision 40).
+/// between two completed triangles (`reserving-v02.md` decision 41).
 #[extendr]
 pub(crate) struct DiagonalOutcome {
     inner: DiagonalOutcomeInner,

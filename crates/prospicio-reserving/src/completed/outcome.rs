@@ -1,5 +1,5 @@
 //! The outcome of the diagonals observed since a fit (`reserving-v02.md`
-//! decision 40, #1388): per origin, the expected and the actual increment
+//! decision 41, #1388): per origin, the expected and the actual increment
 //! from the opening valuation to the closing one, actual less expected, the
 //! opening and closing ultimates and the claims development result, from
 //! two completed triangles of one measure.
@@ -139,7 +139,7 @@ impl CompletedTriangle {
     /// The outcome of the diagonals observed between this completed
     /// triangle (the opening fit's) and `closing`, the completed triangle
     /// of a fit of the same measure on the triangle valued later
-    /// (`reserving-v02.md` decision 40). Origins are matched by period and
+    /// (`reserving-v02.md` decision 41). Origins are matched by period and
     /// cells by age, so the closing triangle may add an origin and an age.
     ///
     /// For each opening origin the increment runs from its opening latest

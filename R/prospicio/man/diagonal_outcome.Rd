@@ -27,7 +27,7 @@ in, from the opening fit's \code{\link[=completed]{completed()}} triangle and th
 (refitted) one: the increment the opening fit expected, the increment
 that came, actual less expected, the opening and closing ultimates and
 the claims development result (\code{docs/design/reserving-v02.md}, decision
-40).
+41).
 }
 \details{
 Origins are matched by period and cells by age. Each opening origin's

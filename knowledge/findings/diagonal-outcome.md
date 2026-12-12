@@ -9,7 +9,7 @@ verified: { by: process:ci, at: 2026-12-11T00:00:00Z }
 sources:
   - id: design
     resource: ../docs/design/reserving-v02.md
-    title: Decision 40, the outcome of a new diagonal, and decision 38, the completed triangle
+    title: Decision 41, the outcome of a new diagonal, and decision 38, the completed triangle
   - id: test
     resource: ../validation/tests/reserving_diagonal_outcome.rs
     title: Hand values on a 4 x 4 triangle for the chain ladder, a constant tail and the Bornhuetter-Ferguson method
@@ -39,5 +39,5 @@ With the actual measured from the opening triangle's latest value,
 the opening reserve less the actual and the closing reserve, exactly, even
 when the closing triangle restates an earlier cell.
 
-[^design]: `docs/design/reserving-v02.md`, decisions 38 and 40.
+[^design]: `docs/design/reserving-v02.md`, decisions 38 and 41.
 [^test]: `validation/tests/reserving_diagonal_outcome.rs`, `bornhuetter_ferguson_expects_its_reserve_to_emerge_by_the_pattern` and `the_chain_ladder_without_a_tail`.
