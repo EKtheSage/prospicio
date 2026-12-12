@@ -115,8 +115,20 @@ Status: **Core implemented** (draws only) · v0.1 · Depends on: `distributions.
   docs. `validation/scripts/predictive_ipc.py` writes a fixture from that
   spec with pyarrow, which `validation/tests/predictive.rs` must read
   back, and it can check a file Rust wrote. Errors use `ipc::IpcError`
-  rather than `prospicio_core::Error`, which has no I/O variant. arrow 59.x is
-  the newest line that builds on rust-version 1.85.
+  for I/O and format errors.
+- **Saved runs in the bindings (#1389, implemented).** Python's
+  `PredictiveDistribution.write_ipc(path)` and `read_ipc(path)` use the
+  Rust file format above. The JSON methods `to_json()` and
+  `from_json(text)` use the same typed keys and provenance, with the
+  draws stored in simulation order. R's `write_ipc(x, path)`,
+  `read_ipc(path)`, `to_json(x)` and `from_json(text)` also handle
+  `EventSet` (see `aggregate.md`). The readers select the class from
+  the saved format. They wrap the original Rust value directly, keeping
+  period keys, repeated parameters, the complete random number seed,
+  the recorded build and all other provenance. The bindings compile
+  with the Arrow feature and need no Arrow package installed in Python
+  or R. The original pyarrow fixture stays in use alongside the
+  Rust-written `validation/reference/rust_predictive_distribution_v1.arrow`.
 
 ## Goal
 

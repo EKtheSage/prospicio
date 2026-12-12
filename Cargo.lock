@@ -4093,6 +4093,10 @@ dependencies = [
 name = "prospicio-aggregate"
 version = "0.7.0"
 dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-ipc",
+ "arrow-schema",
  "prospicio-core",
  "prospicio-esg",
  "prospicio-math",

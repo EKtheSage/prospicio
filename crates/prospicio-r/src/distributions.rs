@@ -693,6 +693,23 @@ pub(crate) struct PredictiveDistribution {
 
 #[extendr]
 impl PredictiveDistribution {
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    fn from_json(text: &str) -> Result<Self> {
+        Ok(Self {
+            inner: PdInner::from_json(text).map_err(to_r)?,
+        })
+    }
+
+    fn write_ipc(&self, path: &str) -> Result<()> {
+        let file = std::fs::File::create(path).map_err(|e| Error::Other(e.to_string()))?;
+        self.inner
+            .write_ipc(std::io::BufWriter::new(file))
+            .map_err(|e| Error::Other(e.to_string()))
+    }
+
     /// `keys` is a list of columns, one per dimension, each with one entry per
     /// component; `draws` is an `n_sims × n_components` matrix in R's
     /// column-major order.
@@ -901,6 +918,27 @@ fn register_build_rust() -> Result<()> {
         prospicio_prob::provenance::set_build(id).map_err(to_r)?;
     }
     Ok(())
+}
+
+/// Both formats carry their type in the schema. Wrap the original Rust
+/// object so no keys, f64s or provenance pass through R's constructors.
+#[extendr]
+fn read_ipc_rust(path: &str) -> Result<Robj> {
+    use prospicio_prob::ipc::{FORMAT, ipc_file_format};
+    let mut file = std::fs::File::open(path).map_err(|e| Error::Other(e.to_string()))?;
+    let tag = ipc_file_format(&mut file).map_err(|e| Error::Other(e.to_string()))?;
+    match tag.as_deref() {
+        Some(FORMAT) => {
+            let inner = PdInner::read_ipc(file).map_err(|e| Error::Other(e.to_string()))?;
+            Ok(PredictiveDistribution { inner }.into())
+        }
+        Some("event_set") => {
+            let inner = prospicio_aggregate::EventSet::read_ipc(file)
+                .map_err(|e| Error::Other(e.to_string()))?;
+            Ok(crate::aggregate::EventSet { inner }.into())
+        }
+        _ => Err(Error::Other("unknown Arrow IPC format".into())),
+    }
 }
 
 /// A provenance record from a document written by
@@ -1125,5 +1163,6 @@ extendr_module! {
     fn dist_to_json_rust;
     fn dist_from_json_rust;
     fn provenance_from_json_rust;
+    fn read_ipc_rust;
     fn register_build_rust;
 }

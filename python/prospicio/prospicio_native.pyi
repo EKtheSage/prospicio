@@ -17003,6 +17003,27 @@ class EventSet:
         >>> [e.permute([2, 0, 1]).events(i) for i in range(3)]
         [[5.0, 60.0], [], [50.0]]
         """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> EventSet:
+        """
+        Read an EventSet saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        EventSet
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
+        """
     @property
     def seed(self, /) -> int:
         """
@@ -17058,10 +17079,11 @@ class EventSet:
         """
     def to_json(self, /) -> str:
         """
-        The years as a JSON document: losses, and their sums insured,
-        times, labels and aggregate parts when present, with the seed and
-        provenance, numbers bit for bit (#978). ``from_json`` reads it back;
-        ``pickle`` uses the same document.
+        Save the simulated years and their provenance as JSON (#978).
+        The document keeps the individual losses, sums insured, times,
+        labels, occurrence ids and aggregate amounts when present.
+        ``from_json`` reads the numbers back bit for bit. ``pickle`` uses
+        the same document.
         
         Returns
         -------
@@ -17268,6 +17290,21 @@ class EventSet:
         Returns
         -------
         EventSet
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the simulated years, loss details and run record to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final
@@ -38041,6 +38078,27 @@ class PredictiveDistribution:
         ValueError
             If ``p`` is outside ``[0, 1]``.
         """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> PredictiveDistribution:
+        """
+        Read a PredictiveDistribution saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
+        """
     def reorder_groups(self, /, dim: str, correlation: Sequence[Sequence[float]], seed: int, kind: str = "pearson", return_index: bool = False) -> Any:
         """
         Sets the dependence between the groups of dimension ``dim`` by
@@ -38335,6 +38393,21 @@ class PredictiveDistribution:
         Returns
         -------
         float
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the joint draws, typed component keys and provenance to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final

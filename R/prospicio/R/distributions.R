@@ -908,6 +908,81 @@ draw_matrix <- S7::new_generic("draw_matrix", "dist", function(dist, ...) S7::S7
 #' p$versions$name
 provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_dispatch())
 
+#' Save and reopen simulated years or a predictive distribution
+#'
+#' `write_ipc()` saves an Arrow IPC file. `read_ipc()` recognises the
+#' object by its schema and restores its original provenance. Neither
+#' function needs the R package `arrow`. `to_json()` and `from_json()`
+#' exchange the same data as a JSON string. Rust and Python can read
+#' either format.
+#'
+#' A predictive distribution keeps its typed keys and joint draws.
+#' An event set keeps empty years, individual losses, sums insured, times,
+#' labels, occurrence ids and annual aggregate amounts when present.
+#' Both formats preserve all 64 bits of the random number seed, even
+#' when the numeric `event_set` property would round it.
+#'
+#' @param x An [event_set] or [predictive_distribution].
+#' @param path Path to an Arrow IPC file. Writing replaces an existing file.
+#' @param text A single JSON string as returned by `to_json()`.
+#' @returns `write_ipc()` returns the path invisibly. `to_json()` returns
+#'   one string. The readers return the saved [event_set] or
+#'   [predictive_distribution].
+#' @export
+#' @examples
+#' years <- events_from_years(list(c(5, 2), numeric(), 9), seed = 3)
+#' path <- tempfile(fileext = ".arrow")
+#' write_ipc(years, path)
+#' event_counts(read_ipc(path))
+#' unlink(path)
+#' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
+#' identical(provenance(from_json(to_json(pd))), provenance(pd))
+write_ipc <- function(x, path) {
+  ptr <- saved_run_ptr(x)
+  rust_result(ptr$write_ipc(ipc_path(path)))
+  invisible(path)
+}
+
+#' @rdname write_ipc
+#' @export
+read_ipc <- function(path) {
+  ptr <- rust_result(read_ipc_rust(ipc_path(path)))
+  if (inherits(ptr, "EventSet")) event_set(ptr) else predictive_distribution(ptr = ptr)
+}
+
+#' @rdname write_ipc
+#' @export
+to_json <- function(x) {
+  saved_run_ptr(x)$to_json()
+}
+
+#' @rdname write_ipc
+#' @export
+from_json <- function(text) {
+  if (!is.character(text) || length(text) != 1L || is.na(text)) {
+    stop("text must be one JSON string", call. = FALSE)
+  }
+  if (grepl('"format"\\s*:\\s*"risk_rs\\.event_set"', text)) {
+    event_set(ptr = rust_result(EventSet$from_json(text)))
+  } else {
+    predictive_distribution(ptr = rust_result(PredictiveDistribution$from_json(text)))
+  }
+}
+
+saved_run_ptr <- function(x) {
+  if (!S7::S7_inherits(x, predictive_distribution) && !S7::S7_inherits(x, event_set)) {
+    stop("x must be an event_set or predictive_distribution", call. = FALSE)
+  }
+  x@ptr
+}
+
+ipc_path <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) {
+    stop("path must be one file name", call. = FALSE)
+  }
+  path.expand(path)
+}
+
 #' Save and load a provenance record as JSON
 #'
 #' `provenance_to_json()` writes the [provenance()] of a predictive

@@ -92,8 +92,8 @@ old file, are still refused by `join`.[^join]
 
 # Saved files
 
-The Arrow IPC format stays version 1: `samplers` is an optional key of the
-provenance JSON (`[["gamma", "marsaglia-tsang/2026-10"]]` or `null`).
+Predictive distributions still use Arrow IPC version 1. The provenance
+JSON has an optional `samplers` key (`[["gamma", "marsaglia-tsang/2026-10"]]` or `null`).
 Readers look keys up by name and ignore the others, so an older reader
 reads a new file, and a missing key reads as `None`, "not
 recorded".[^ipc] The pyarrow fixture

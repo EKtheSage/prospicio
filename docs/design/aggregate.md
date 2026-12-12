@@ -597,9 +597,33 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   "Random number seeds in documents"). A frozen file of each version is
   read in `validation/tests/artifacts.rs`; the round trips, a seed of
   2^53 + 1 and the refusals are in
-  `validation/tests/aggregate_event_set_v2.rs`. The Python and R event
-  sets do not expose the samplers, so they do not expose the two new
-  fields either; their pickle and `from_json` keep them.
+  `validation/tests/aggregate_event_set_v2.rs`. Version 3 adds occurrence
+  ids when present (#1383). Python's pickle, JSON and Arrow IPC and R's
+  JSON and Arrow IPC retain the record without assigning the reader's
+  library versions to the years.
+- **Arrow IPC event sets (#1389, implemented).** With the optional
+  `arrow` feature, `EventSet::write_ipc` writes one record batch and
+  `EventSet::read_ipc` reads it. The schema metadata names `event_set`
+  in `risk_rs.format`, version `1` in `risk_rs.format_version` and the
+  JSON document's run record in `risk_rs.provenance`. Its random number
+  seed is a decimal string. Only the small record goes in metadata.
+  Each row is a year. The `events` large list of structs shares one
+  vector of 64-bit offsets among the losses, optional times, sums
+  insured, nullable occurrence ids and label columns. Equal adjacent
+  offsets preserve empty years, including the first and last. Each
+  `label.<dimension>` dictionary lists that dimension's values in
+  combination order. Its Int32 keys index whole combinations, so a
+  dimension value can recur, and combinations that occur only in the
+  aggregate part survive. The optional `aggregate` fixed-size list holds
+  a year's amounts in column order, with the combination indices in
+  `risk_rs.of_column` field metadata. The reader checks column types,
+  nulls, offsets, dictionary agreement, occurrence ids and aggregate
+  shape before returning the years. Python exposes `EventSet.write_ipc`
+  and `EventSet.read_ipc` beside `to_json` and `from_json`. R uses
+  `write_ipc(x, path)`, `read_ipc(path)`, `to_json(x)` and `from_json(text)`
+  for event sets and predictive distributions. The two Rust-written
+  files from `validation/tests/aggregate_ipc.rs` are read by
+  `python/tests/test_aggregate_ipc.py` and `R/prospicio/tests/test-aggregate-ipc.R`.
 - **Towers also run exactly on the grid.** `Tower::on_grid(frequency,
   severity, points)` returns `TowerGrids`: gross, each layer's ceded loss
   and, where defined, net, as grids by FFT with no sampling error. A

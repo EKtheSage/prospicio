@@ -61,6 +61,17 @@ fn check_version(doc: &Value) -> std::result::Result<u64, String> {
 }
 
 impl EventSet {
+    /// The same record in a JSON document and in the Arrow schema (#1389).
+    pub(super) fn provenance_json(&self) -> Value {
+        json!({
+            "seed": self.seed.to_string(),
+            "samplers": self.samplers,
+            "stream_scheme": self.stream_scheme,
+            "versions": self.versions,
+            "input_hash": self.input_hash,
+        })
+    }
+
     /// These years as a JSON document; [`from_json`](Self::from_json)
     /// reads them back to an equal event set, every number bit for bit.
     ///
@@ -93,12 +104,10 @@ impl EventSet {
                 "of_column": a.of_column,
                 "amounts": numbers(&a.amounts),
             })),
-            "seed": self.seed.to_string(),
-            "samplers": self.samplers,
-            "stream_scheme": self.stream_scheme,
-            "versions": self.versions,
-            "input_hash": self.input_hash,
         });
+        if let (Value::Object(fields), Value::Object(record)) = (&mut doc, self.provenance_json()) {
+            fields.extend(record);
+        }
         if let Some(o) = &self.occurrences {
             let ids: Vec<Value> = o
                 .ids
@@ -182,37 +191,11 @@ fn read(text: &str) -> Parse<EventSet> {
             let of_column = counts(field_of(v, "of_column")?, "aggregate of_column")?;
             let amounts = floats(field_of(v, "amounts")?, "aggregate amounts")?;
             if of_column.iter().any(|&i| i >= n_combinations)
-                || amounts.len() != n_years * of_column.len()
+                || n_years.checked_mul(of_column.len()) != Some(amounts.len())
             {
                 return Err("the aggregate part does not fit the years and labels".into());
             }
             Ok(AggregatePart { of_column, amounts })
-        })
-        .transpose()?;
-    let samplers = optional("samplers")?
-        .map(|v| pairs(v, "samplers"))
-        .transpose()?;
-    // Absent from version 1, which did not record them.
-    let (stream_scheme, versions) = if version < 2 {
-        (None, None)
-    } else {
-        let stream_scheme = optional("stream_scheme")?
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .ok_or("\"stream_scheme\" is not a string")
-            })
-            .transpose()?;
-        let versions = optional("versions")?
-            .map(|v| pairs(v, "versions"))
-            .transpose()?;
-        (stream_scheme, versions)
-    };
-    let input_hash = optional("input_hash")?
-        .map(|v| {
-            v.as_str()
-                .map(str::to_owned)
-                .ok_or("\"input_hash\" is not a string")
         })
         .transpose()?;
     // Version 3 (#1383) holds the ids, and is written only with them.
@@ -253,19 +236,63 @@ fn read(text: &str) -> Parse<EventSet> {
             Some(Occurrences::new(ids, &offsets))
         }
     };
+    let mut events = from_saved_losses(offsets, losses, &doc, version)?;
+    events.sums_insured = sums_insured;
+    events.times = times;
+    events.labels = labels;
+    events.aggregate = aggregate;
+    events.occurrences = occurrences;
+    Ok(events)
+}
+
+/// Restore the original run's record without substituting this build's
+/// samplers or versions. IPC v1 uses the record from JSON v2 and later.
+pub(super) fn from_saved_losses(
+    offsets: Vec<usize>,
+    losses: Vec<f64>,
+    doc: &Value,
+    version: u64,
+) -> Parse<EventSet> {
+    let optional = |name: &str| field_of(doc, name).map(|v| (!v.is_null()).then_some(v));
+    let samplers = optional("samplers")?
+        .map(|v| pairs(v, "samplers"))
+        .transpose()?;
+    // Absent from version 1, which did not record them.
+    let (stream_scheme, versions) = if version < 2 {
+        (None, None)
+    } else {
+        let stream_scheme = optional("stream_scheme")?
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or("\"stream_scheme\" is not a string")
+            })
+            .transpose()?;
+        let versions = optional("versions")?
+            .map(|v| pairs(v, "versions"))
+            .transpose()?;
+        (stream_scheme, versions)
+    };
+    let input_hash = optional("input_hash")?
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or("\"input_hash\" is not a string")
+        })
+        .transpose()?;
     Ok(EventSet {
         offsets,
         losses,
-        sums_insured,
-        times,
-        labels,
-        aggregate,
-        seed: seed(field("seed")?)?,
+        sums_insured: None,
+        times: None,
+        labels: None,
+        aggregate: None,
+        seed: seed(field_of(doc, "seed")?)?,
         samplers,
         stream_scheme,
         versions,
         input_hash,
-        occurrences,
+        occurrences: None,
     })
 }
 
