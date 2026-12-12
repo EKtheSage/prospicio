@@ -557,6 +557,10 @@ pricing_monthly_patterns_to_json <- function(written, earned, paid) rust_native_
 
 pricing_npv <- function(flows, times, rate, unit) rust_native_result(.Call(wrap__pricing_npv, flows, times, rate, unit))
 
+pricing_npv_deflated <- function(flows, months, deflators) rust_native_result(.Call(wrap__pricing_npv_deflated, flows, months, deflators))
+
+pricing_npv_with <- function(flows, factors) rust_native_result(.Call(wrap__pricing_npv_with, flows, factors))
+
 pricing_pareto_extrapolation <- function(from, to, alpha, truncation_at) rust_native_result(.Call(wrap__pricing_pareto_extrapolation, from, to, alpha, truncation_at))
 
 pricing_pattern_at <- function(ages, factors, x) rust_native_result(.Call(wrap__pricing_pattern_at, ages, factors, x))

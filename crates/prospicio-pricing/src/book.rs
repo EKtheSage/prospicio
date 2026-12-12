@@ -1063,6 +1063,50 @@ impl DealBook {
         self.cashflows_observed(rate, options, None)
     }
 
+    /// As [`Self::cashflows`], with a common discount factor at each
+    /// time in years from book month zero. The curve is sampled once per
+    /// book month, after placing the deals at their inception dates.
+    pub fn cashflows_with(
+        &self,
+        discount: &dyn Fn(f64) -> f64,
+        options: &IrrOptions,
+    ) -> Result<BookCashflows> {
+        let mut factors = vec![];
+        self.cashflows_priced(options, None, |rows, years, start| {
+            if start == 0 {
+                factors = years.iter().copied().map(discount).collect();
+            }
+            crate::returns::npv_rows_with(rows, &factors)
+        })
+    }
+
+    /// As [`Self::cashflows`], with a monthly deflator path per simulation.
+    /// Paths begin at book month zero. See [`crate::returns::npv_rows_deflated`].
+    pub fn cashflows_deflated(
+        &self,
+        deflators: &PredictiveDistribution,
+        options: &IrrOptions,
+    ) -> Result<BookCashflows> {
+        self.cashflows_deflated_observed(deflators, options, None)
+    }
+
+    /// [`Self::cashflows_deflated`] with the same progress reporting as
+    /// [`Self::cashflows_observed`].
+    pub fn cashflows_deflated_observed(
+        &self,
+        deflators: &PredictiveDistribution,
+        options: &IrrOptions,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<BookCashflows> {
+        let mut columns = vec![];
+        self.cashflows_priced(options, observer, |rows, years, start| {
+            if start == 0 {
+                columns = crate::returns::deflator_columns(deflators, years.len(), self.n_sims())?;
+            }
+            crate::returns::deflated_block(rows, &columns, deflators, start)
+        })
+    }
+
     /// [`Self::cashflows`] reporting progress in blocks of up to 256 simulations.
     /// A simulation includes every deal and the portfolio return calculations.
     pub fn cashflows_observed(
@@ -1070,6 +1114,17 @@ impl DealBook {
         rate: f64,
         options: &IrrOptions,
         observer: Option<&dyn RunObserver>,
+    ) -> Result<BookCashflows> {
+        self.cashflows_priced(options, observer, |rows, years, _| {
+            npv_rows(rows, years, rate)
+        })
+    }
+
+    fn cashflows_priced(
+        &self,
+        options: &IrrOptions,
+        observer: Option<&dyn RunObserver>,
+        mut value: impl FnMut(&[f64], &[f64], usize) -> Result<Vec<f64>>,
     ) -> Result<BookCashflows> {
         let flows: Vec<&Flows> = self
             .deals
@@ -1085,10 +1140,14 @@ impl DealBook {
             .deals
             .iter()
             .zip(&flows)
-            .map(|(d, f)| d.inception + f.months)
-            .max()
-            .expect("a book has a deal");
-        let mut total = vec![0.0; n * months];
+            .map(|(d, f)| d.inception.checked_add(f.months))
+            .try_fold(0usize, |width, end| Some(width.max(end?)))
+            .ok_or_else(|| Error::Data("book cash-flow horizon overflows".into()))?;
+        let cells = n
+            .checked_mul(months)
+            .filter(|&len| len <= isize::MAX as usize / size_of::<f64>())
+            .ok_or_else(|| Error::Data("book cash-flow matrix is too large".into()))?;
+        let mut total = vec![0.0; cells];
         let mut mean_by_deal = vec![vec![0.0; months]; flows.len()];
         let mut irr_by_deal: Vec<_> = flows.iter().map(|_| Vec::with_capacity(n)).collect();
         let years_for =
@@ -1113,7 +1172,7 @@ impl DealBook {
             }
             let rows = &total[range.start * months..range.end * months];
             irr.extend(irr_rows(rows, &years, options)?);
-            npv.extend(npv_rows(rows, &years, rate)?);
+            npv.extend(value(rows, &years, range.start)?);
             for j in range {
                 let net: f64 = total[j * months..(j + 1) * months].iter().sum();
                 let funded: f64 = flows.iter().map(|f| f.funded[j]).sum();

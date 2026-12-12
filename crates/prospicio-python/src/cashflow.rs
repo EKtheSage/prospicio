@@ -1439,6 +1439,22 @@ impl PyCashflows {
         self.inner.npv(rate).map_err(to_py)
     }
 
+    /// Value each simulation on a shared curve. ``discount(t)`` returns
+    /// the discount factor for a time in years, starting at zero.
+    fn npv_with(&self, py: Python<'_>, discount: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let factors = crate::payout::curve_factors(discount, self.inner.months())?;
+        py.detach(|| prospicio_pricing::returns::npv_rows_with(self.inner.flows(), &factors))
+            .map_err(to_py)
+    }
+
+    /// Value each simulation on the matching monthly path. Accepts
+    /// monthly ESG scenarios, a keyed distribution or a monthly matrix
+    /// beginning with month zero, as in ``pricing.npv_deflated``.
+    fn npv_deflated(&self, py: Python<'_>, deflators: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let paths = crate::payout::monthly_paths(deflators)?;
+        py.detach(|| self.inner.npv_deflated(&paths)).map_err(to_py)
+    }
+
     /// Each simulation's annual internal rate of return, as ``irr``.
     #[pyo3(signature = (*, lower = None, upper = None, points = 400, bisections = 8, newton_steps = 3, extend = false))]
     #[allow(clippy::too_many_arguments)]

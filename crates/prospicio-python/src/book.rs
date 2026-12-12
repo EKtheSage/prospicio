@@ -697,7 +697,11 @@ impl PyDealBook {
     /// ``root_above`` true in ``irr``, and ``extend=True`` (or a larger
     /// ``upper``) finds it, so leaving those simulations out does not bias
     /// the IRR statistics downwards.
-    #[pyo3(signature = (rate = 0.0, *, lower = None, upper = None, points = 400, bisections = 8, newton_steps = 3, extend = false))]
+    ///
+    /// For a curve, pass ``discount(t)`` with ``t`` in years. For a monthly
+    /// path per simulation, pass ``deflators`` as in ``pricing.npv_deflated``.
+    /// Both start at book month zero. Use only one discounting method.
+    #[pyo3(signature = (rate = 0.0, *, lower = None, upper = None, points = 400, bisections = 8, newton_steps = 3, extend = false, discount = None, deflators = None))]
     #[allow(clippy::too_many_arguments)]
     fn cashflows(
         &self,
@@ -709,15 +713,36 @@ impl PyDealBook {
         bisections: usize,
         newton_steps: usize,
         extend: bool,
+        discount: Option<&Bound<'_, PyAny>>,
+        deflators: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<PyBookCashflows> {
+        if usize::from(rate != 0.)
+            + usize::from(discount.is_some())
+            + usize::from(deflators.is_some())
+            > 1
+        {
+            return Err(PyValueError::new_err(
+                "choose one of rate, discount or deflators",
+            ));
+        }
         let options = irr_options(lower, upper, points, bisections, newton_steps, extend);
         let book = &self.inner;
-        let inner = py.detach(|| {
+        let paths = deflators.map(crate::payout::monthly_paths).transpose()?;
+        let mut inner = py.detach(|| {
             crate::progress::check(
-                |obs| book.cashflows_observed(rate, &options, Some(obs)),
+                |obs| match &paths {
+                    Some(paths) => book.cashflows_deflated_observed(paths, &options, Some(obs)),
+                    None => book.cashflows_observed(rate, &options, Some(obs)),
+                },
                 to_py,
             )
         })?;
+        if let Some(curve) = discount {
+            let factors = crate::payout::curve_factors(curve, inner.months)?;
+            inner.npv = py
+                .detach(|| prospicio_pricing::returns::npv_rows_with(&inner.flows, &factors))
+                .map_err(to_py)?;
+        }
         Ok(PyBookCashflows { inner })
     }
 

@@ -230,3 +230,4 @@
 * [Block boundaries preserve the random stream of every simulation](observed-simulation.md) - absolute indices and stable sums across progress reports (#1385)
 * [Exact occurrence ids and per-risk recoveries](occurrence-precision.md) - fractional inputs and small losses after large events (#1383)
 * [Premium and loss mixes imply different monthly shares](class-premium-patterns.md) - a two-class example with partial earning (#1394)
+* [Calendar months and matching simulation paths](book-deflator-alignment.md) - discounting a later inception across a progress boundary (#1396)
