@@ -92,7 +92,7 @@ impl LinkRatios {
     ) -> Result<Self> {
         let n_links = segment.n_dev.saturating_sub(1);
         let kept = match development {
-            Some(d) if d.has_exclusions() || by_age.iter().any(|(_, e)| e.has_exclusions()) => {
+            Some(d) if d.has_exclusions_by_age(n_links, by_age) => {
                 Some(d.kept_mask_by_age(segment, by_age)?)
             }
             _ => None,

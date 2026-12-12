@@ -529,10 +529,19 @@ impl Development {
     /// Whether any link ratio exclusion (`n_periods`, `drop_high`,
     /// `drop_low`, `exclude`) is set.
     pub(crate) fn has_exclusions(&self) -> bool {
-        self.n_periods.is_some()
-            || self.drop_high != 0
-            || self.drop_low != 0
-            || !self.exclude.is_empty()
+        AgeEstimator::of(self).has_exclusions() || !self.exclude.is_empty()
+    }
+
+    /// After validation each override replaces one distinct link's estimator.
+    /// Named exclusions apply even when no link uses the global estimator.
+    pub(crate) fn has_exclusions_by_age(
+        &self,
+        n_links: usize,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> bool {
+        !self.exclude.is_empty()
+            || (by_age.len() < n_links && AgeEstimator::of(self).has_exclusions())
+            || by_age.iter().any(|(_, e)| e.has_exclusions())
     }
 
     /// The link ratios [`exclude`](Self::exclude) names, indexed by

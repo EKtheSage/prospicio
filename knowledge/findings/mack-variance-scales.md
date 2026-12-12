@@ -29,3 +29,11 @@ pairs, even when those ages use volume or regression for their own fits.
 On RAA changing the first age's exclusions can affect the last sigma
 through the fitted line. The mixed Mack recursion reproduces each first
 projected cell's conditional error after saving and loading the fit.
+
+An older reader would accept the missing common exponent as a NaN
+and lose the scale for the projected cells. Version 2 marks every
+document enclosing a mixed Mack fit, including a segmented bootstrap.
+A common exponent needs no new fields. On RAA, replacing a five-period
+global window by all-period volume estimates at every link produces
+the same saved fit and analytical calendar-year errors as the default
+Mack fit. A named origin exclusion still prevents the closed form.

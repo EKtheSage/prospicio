@@ -228,8 +228,9 @@ impl Mack {
             total_process_risk: total_process_var.sqrt(),
             total_parameter_risk: total_parameter_var.sqrt(),
             total_standard_error: (total_process_var + total_parameter_var).sqrt(),
-            exclusions_set: self.development.has_exclusions()
-                || by_age.iter().any(|(_, e)| e.has_exclusions()),
+            exclusions_set: self
+                .development
+                .has_exclusions_by_age(averages.len(), by_age),
             mixed_alpha,
             links,
             chain_ladder,

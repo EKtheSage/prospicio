@@ -2501,7 +2501,13 @@ links use the simple average over all eligible origins.
   conditional variance, its recursion and the completed cells. When
   exponents differ the common `alpha` is NaN and `alpha_by_age` records
   the exponents in link order on the Mack fit, including in its saved
-  document. A common exponent keeps the previous document format.
+  document. A mixed Mack fit, its segmented fit and any enclosing
+  Mack bootstrap use format version 2. Version 1 readers reject these
+  documents before using the missing common exponent in the variance
+  recursion. A common exponent still writes version 1.
+* The analytical claims development result checks the filters applied
+  at each age. A global window or drop does not count if every age has
+  an override. Named exclusions still count.
 * Interpolation compares sigmas measured with the same exponent. Use
   each other age's retained pairs, measured again at the exponent of
   the age to fill. The tail uses the final link's scale. A standalone

@@ -14,6 +14,10 @@
 //! as its first month (`"YYYY-MM"`) and its grain (`"M"`, `"Q"`, `"S"` or
 //! `"Y"`).
 //!
+//! A Mack fit with more than one variance exponent needs format
+//! version 2, including when saved among segments or in a bootstrap.
+//! Other fits keep version 1.
+//!
 //! ```json
 //! {"format": "risk_rs.chain_ladder_fits", "format_version": 1,
 //!  "keys": ["lob"], "labels": [["Auto"]],
@@ -44,8 +48,30 @@ use crate::triangle::json::{
     number_to_json,
 };
 
-/// The format version this build writes and the newest it reads.
-const FORMAT_VERSION: u64 = 1;
+/// A version 1 Mack reader would ignore the per-age exponents and
+/// compute prediction errors with the common exponent (NaN). Only a
+/// document containing such a fit needs a newer reader. Inspect the
+/// fitted models, never the potentially large arrays of simulations.
+fn fit_version(format: &str, doc: &Value) -> u64 {
+    let mixed = |fit: &Value| fit.get("alpha_by_age").is_some();
+    let has_mixed = match format {
+        "risk_rs.mack_fit" => mixed(doc),
+        "risk_rs.mack_fits" => doc["fits"].as_array().is_some_and(|a| a.iter().any(mixed)),
+        "risk_rs.mack_bootstrap_fit" => mixed(&doc["mack"]),
+        "risk_rs.mack_bootstrap_fits" => doc["segments"]["fits"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|s| mixed(&s["mack"]))),
+        _ => false,
+    };
+    if has_mixed { 2 } else { 1 }
+}
+
+fn write_document(mut doc: Value, format: &str) -> String {
+    let version = fit_version(format, &doc);
+    doc["format"] = json!(format);
+    doc["format_version"] = json!(version);
+    serde_json::to_string(&doc).expect("a JSON value serializes")
+}
 
 type Read<T> = std::result::Result<T, String>;
 
@@ -57,11 +83,7 @@ macro_rules! json_document {
         impl $ty {
             $(#[$doc])*
             pub fn to_json(&self) -> String {
-                let mut doc = $value(self);
-                let obj = doc.as_object_mut().expect("an object");
-                obj.insert("format".into(), json!($format));
-                obj.insert("format_version".into(), json!(FORMAT_VERSION));
-                serde_json::to_string(&doc).expect("a JSON value serializes")
+                write_document($value(self), $format)
             }
 
             /// Reads a document written by [`to_json`](Self::to_json). Fails
@@ -228,11 +250,7 @@ pub(crate) fn segments_to_json<T>(
     format: &str,
     fit: impl Fn(&T) -> Value,
 ) -> String {
-    let mut doc = segments_value(fits, fit);
-    let obj = doc.as_object_mut().expect("an object");
-    obj.insert("format".into(), json!(format));
-    obj.insert("format_version".into(), json!(FORMAT_VERSION));
-    serde_json::to_string(&doc).expect("a JSON value serializes")
+    write_document(segments_value(fits, fit), format)
 }
 
 /// The key names, labels and each segment's fit written by `fit`, the
@@ -256,7 +274,11 @@ pub(crate) fn document(text: &str, format: &str) -> Read<Value> {
     if doc.get("format").and_then(Value::as_str) != Some(format) {
         return Err(format!("format is not {format:?}"));
     }
-    check_version(&doc, FORMAT_VERSION)?;
+    let version = fit_version(format, &doc);
+    check_version(&doc, version)?;
+    if doc["format_version"] != version {
+        return Err("per-age Mack exponents require format version 2".into());
+    }
     Ok(doc)
 }
 

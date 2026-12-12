@@ -297,3 +297,85 @@ fn invalid_or_non_regression_settings_do_not_silently_fall_back() {
             .is_err()
     );
 }
+
+#[test]
+fn only_effective_exclusions_block_the_analytical_result() {
+    let t = triangle("raa");
+    let all: Vec<_> = (1..10).map(|j| (12 * j, AgeEstimator::default())).collect();
+    let mut model = Mack {
+        development: Development {
+            n_periods: Some(5),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let raw = Mack::default().fit(&t, "values").unwrap();
+    let full = model.fit_by_age(&t, "values", &all).unwrap();
+    assert_eq!(
+        full.claims_development_result()
+            .unwrap()
+            .total_by_calendar_year,
+        raw.claims_development_result()
+            .unwrap()
+            .total_by_calendar_year
+    );
+    assert_eq!(full.to_json(), raw.to_json());
+    let partial = model.fit_by_age(&t, "values", &all[1..]).unwrap();
+    assert!(partial.claims_development_result().is_err());
+    model
+        .development
+        .exclude
+        .push(LinkExclusion::Origin(Month::january(1987)));
+    let excluded = model.fit_by_age(&t, "values", &all).unwrap();
+    assert!(excluded.claims_development_result().is_err());
+}
+
+#[test]
+fn legacy_readers_refuse_mixed_mack_documents_even_inside_wrappers() {
+    use prospicio_prob::serial::json::format_version;
+    use prospicio_reserving::{MackBootstrapFit, MackBootstrapFits, SegmentFits};
+    let t = triangle("genins");
+    let model = Mack::default();
+    let boot = MackBootstrap {
+        n_sims: 12,
+        seed: 44,
+        ..Default::default()
+    };
+    let by_age = [(12, estimator(Average::Simple))];
+    let check = |text: String, load: fn(&str) -> String| {
+        let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let fields = doc.as_object().unwrap();
+        assert!(format_version(fields, 1).is_err());
+        assert_eq!(format_version(fields, 2).unwrap(), 2);
+        assert_eq!(load(&text), text);
+        doc["format_version"] = 1.into();
+        doc.to_string()
+    };
+    let one = model.fit_by_age(&t, "values", &by_age).unwrap();
+    let many = model.fit_segments_by_age(&t, "values", &by_age).unwrap();
+    let sim = boot.fit_by_age(&t, "values", &by_age).unwrap();
+    let sims = boot.fit_segments_by_age(&t, "values", &by_age).unwrap();
+    let legacy = check(one.to_json(), |s| MackFit::from_json(s).unwrap().to_json());
+    assert!(MackFit::from_json(&legacy).is_err());
+    let legacy = check(many.to_json(), |s| {
+        SegmentFits::<MackFit>::from_json(s).unwrap().to_json()
+    });
+    assert!(SegmentFits::<MackFit>::from_json(&legacy).is_err());
+    let legacy = check(sim.to_json(), |s| {
+        MackBootstrapFit::from_json(s).unwrap().to_json()
+    });
+    assert!(MackBootstrapFit::from_json(&legacy).is_err());
+    let legacy = check(sims.to_json(), |s| {
+        MackBootstrapFits::from_json(s).unwrap().to_json()
+    });
+    assert!(MackBootstrapFits::from_json(&legacy).is_err());
+    for text in [
+        model.fit(&t, "values").unwrap().to_json(),
+        model.fit_segments(&t, "values").unwrap().to_json(),
+        boot.fit(&t, "values").unwrap().to_json(),
+        boot.fit_segments(&t, "values").unwrap().to_json(),
+    ] {
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(format_version(doc.as_object().unwrap(), 1).unwrap(), 1);
+    }
+}
