@@ -29182,7 +29182,6 @@ class MackFit:
     @property
     def alpha_by_age(self, /) -> list[float]:
         """
-        Selected age-to-age factors, as ``ChainLadderFit.ldf``.
         Mack's regression exponent at each link, in development order.
         """
     @property
@@ -29453,7 +29452,10 @@ class MackFit:
         Latest observed cumulative value per origin.
         """
     @property
-    def ldf(self, /) -> list[float]: ...
+    def ldf(self, /) -> list[float]:
+        """
+        Selected age-to-age factors, as ``ChainLadderFit.ldf``.
+        """
     @property
     def ldf_weight(self, /) -> list[float]:
         """

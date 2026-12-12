@@ -451,13 +451,13 @@ impl PyMackFit {
             .clone()
     }
 
-    /// Selected age-to-age factors, as ``ChainLadderFit.ldf``.
     /// Mack's regression exponent at each link, in development order.
     #[getter]
     fn alpha_by_age(&self) -> Vec<f64> {
         self.inner.fits[0].alpha_by_age()
     }
 
+    /// Selected age-to-age factors, as ``ChainLadderFit.ldf``.
     #[getter]
     fn ldf(&self) -> PyResult<Vec<f64>> {
         Ok(self.one("ldf", "development_frame()")?.ldf().to_vec())
