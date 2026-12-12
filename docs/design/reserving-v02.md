@@ -6933,6 +6933,42 @@ incurred residuals of one draw come from the same cell.
      bound of about 2089.49 whatever the last sigma. Table 9 gives 1963
      for the chain ladder incurred control. This comparison neither
      bounds a finite sample SD nor assumes the paper used this control.
+   - **Dependence of process draws** (#1275, origin 2010).
+     `uv run validation/scripts/reserving_munich_lloyds_dependence.py`
+     keeps the refits, conditional means and marginal process variances
+     of the Munich example. It allows any correlation between the two
+     innovations at each age, even one that depends on the whole history.
+     A change to the dependence of the residuals sampled for the refit is
+     outside this comparison.
+
+     For a refit write `X' = A X + e` as above. Given all previous pairs
+     and the refit, `e` has mean zero and marginal variances `s² |X|`.
+     With `m = E X` and marginal SD upper bounds `u`, set
+     `L = |m|` and `H = sqrt(m² + u²)`. These bound `E|X|`. Starting
+     at the observed pair with `u = 0`, propagate `m' = A m` and
+     `u' = sqrt((|A| u)² + s² H)` by the triangle inequality and
+     orthogonality of the next innovation to the past. Here `|A|`
+     takes absolute values entry by entry.
+
+     For either ultimate, pull its row back through the matrices after
+     the step to get weights `w` on that step's two innovations. The two
+     contributions have root mean squares between `|w| s sqrt(L)` and
+     `|w| s sqrt(H)`. The distance between these two intervals, zero
+     if they overlap, bounds the SD of the sum from below by the reverse
+     triangle inequality. Distinct steps are orthogonal. Add the squared
+     distances over steps, average over refits and add the variance of
+     the conditional mean. No assumption about other origins enters.
+
+     In 40 batches of 10,000 refits, the estimated lower bound for the
+     incurred SD was 1861.10 at the defaults, 1858.88 fixing both final
+     sigmas at 0.1, 1861.57 fixing both final ratio dispersions at their
+     fitted values and 1860.12 fixing both pairs. Monte Carlo SEs were
+     0.96. Table 9 reports 1818. Process dependence alone therefore
+     appears insufficient to explain the incurred difference under these
+     conventions. The corresponding paid bounds (1764.39, 1781.43,
+     1761.98 and 1768.32) do not show that separation from 1762 for
+     every setting. These are estimates for population SDs. The paper
+     gives neither the Lloyd's simulation count nor every refit choice.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
