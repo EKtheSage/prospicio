@@ -19,6 +19,9 @@ sources:
   - id: script
     resource: ../../validation/scripts/cran_tarball.py
     title: The script that builds and checks the tarball
+  - id: rehearsal-dec12
+    resource: https://github.com/EKtheSage/prospicio/actions/runs/48957503661
+    title: Cross-platform CRAN rehearsal on 6d0e3a10 (2026-12-12)
 ---
 
 # What CRAN asks of a package with Rust
@@ -265,3 +268,13 @@ take about 2.1 s there.
 
 The maintainer takes the submission tarball from the release commit's
 run and reports the NOTEs from that run (`docs/release.md`).
+
+## Rehearsal on 2026-12-12
+
+The [workflow run](https://github.com/EKtheSage/prospicio/actions/runs/48957503661)
+on `6d0e3a10` built a 19,436,959-byte `prospicio_0.7.0.tar.gz`. The three
+platforms checked this one source package with zero errors and warnings.
+Each reported the maintainer and package size in the incoming feasibility
+NOTE. Only Linux had another NOTE, for the remote time check. This run
+predates the release tag and cannot establish the size or results of the
+package the maintainer will submit (#1276).
