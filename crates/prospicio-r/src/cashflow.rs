@@ -6,14 +6,29 @@
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_pricing::cashflow::{
-    ActualState, Adjustment, AdjustmentBase, Base, Buffer, CashflowTerms, Conditioning, Dates,
-    FeeBasis, Funding, FundingRule, FundingSource, Interest, InterestBasis, MonthlyPatterns,
+    ActualState, Adjustment, AdjustmentBase, Base, Buffer, CashflowTerms, Cashflows, Conditioning,
+    Dates, FeeBasis, Funding, FundingRule, FundingSource, Interest, InterestBasis, MonthlyPatterns,
     ObligationReference, Operating, PatternDraws, PerformanceFee, PremiumFlow, Requirement, Term,
     Timing, Trace, Valuation, condition_on_paid, deal_ave, option_key,
 };
 use prospicio_pricing::returns::TieredFee;
 
+use crate::book::BookDeal;
 use crate::{row_major, to_r, whole};
+
+fn flow_list(out: &Cashflows) -> List {
+    list!(
+        flows = row_major(out.flows(), out.months()),
+        months = out.months() as i32,
+        funded = out.funded().to_vec(),
+        opening = out.opening().to_vec(),
+        released = out.released().to_vec(),
+        distributed = out.distributed().to_vec(),
+        fee = out.fee().to_vec(),
+        commutation = out.commutation().to_vec(),
+        paid_first = out.paid_first()
+    )
+}
 
 fn bad(what: &str, value: &str, choices: &str) -> Error {
     Error::Other(format!("unknown {what} {value:?}; use {choices}"))
@@ -455,17 +470,16 @@ impl Cashflow {
             }
             .map_err(to_r)
         })?;
-        Ok(list!(
-            flows = row_major(out.flows(), out.months()),
-            months = out.months() as i32,
-            funded = out.funded().to_vec(),
-            opening = out.opening().to_vec(),
-            released = out.released().to_vec(),
-            distributed = out.distributed().to_vec(),
-            fee = out.fee().to_vec(),
-            commutation = out.commutation().to_vec(),
-            paid_first = out.paid_first()
-        ))
+        Ok(flow_list(&out))
+    }
+
+    fn run_deal(&self, deal: Robj) -> Result<List> {
+        let deal = <&BookDeal>::try_from(&deal)
+            .map_err(|_| Error::Other("deal must be a deal_run".into()))?;
+        let out = crate::progress::with_progress(|obs| {
+            self.inner.run_deal_observed(&deal.inner, obs).map_err(to_r)
+        })?;
+        Ok(flow_list(&out))
     }
 
     /// Every account line of one simulation, month by month; `paid` empty

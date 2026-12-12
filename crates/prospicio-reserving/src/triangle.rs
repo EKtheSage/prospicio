@@ -156,10 +156,10 @@ pub struct Triangle {
     keys: Vec<String>,
     index: Vec<Label>,
     columns: Vec<String>,
-    /// Start month of each origin period, contiguous at `origin_grain`.
+    /// Start month of each origin period. A valuation cut can omit empty periods.
     origins: Vec<Month>,
     origin_grain: Grain,
-    /// Ages in months, contiguous at `development_grain`.
+    /// Ages in months. A valuation cut can omit empty ages.
     development: Vec<Lag>,
     development_grain: Grain,
     valuation: Month,
@@ -1157,6 +1157,73 @@ impl Triangle {
             .max()
             .ok_or(Error::Empty)?;
         Ok(out)
+    }
+
+    /// Keep observations through `valuation` across every segment and
+    /// measure. Drop origins and ages with no retained observation. The
+    /// result is valued at the latest retained month, which can precede
+    /// the cutoff. Returns [`Error::Empty`] before the first observation.
+    ///
+    /// Incremental inputs stay incremental, including observed zeroes.
+    /// The cut neither fills gaps nor converts the amounts to cumulative.
+    pub fn as_at(&self, valuation: Month) -> Result<Self> {
+        let [ni, nc, no, nd] = self.shape;
+        let mut origins = vec![false; no];
+        let mut ages = vec![false; nd];
+        let mut latest = None;
+        for (pos, &seen) in self.mask.iter().enumerate() {
+            if seen {
+                let o = pos / nd % no;
+                let d = pos % nd;
+                let month = self.valuation_of(o, d);
+                if month <= valuation {
+                    origins[o] = true;
+                    ages[d] = true;
+                    latest = latest.max(Some(month));
+                }
+            }
+        }
+        let latest = latest.ok_or(Error::Empty)?;
+        let kept = |flags: Vec<bool>| {
+            flags
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, keep)| keep.then_some(i))
+                .collect::<Vec<_>>()
+        };
+        let rows = kept(origins);
+        let cols = kept(ages);
+        let shape = [ni, nc, rows.len(), cols.len()];
+        let size = shape.iter().product();
+        let mut values = Vec::with_capacity(size);
+        let mut mask = Vec::with_capacity(size);
+        for i in 0..ni {
+            for c in 0..nc {
+                for &o in &rows {
+                    for &d in &cols {
+                        let pos = self.offset(i, c, o, d);
+                        let seen = self.mask[pos] && self.valuation_of(o, d) <= valuation;
+                        mask.push(seen);
+                        // Discard future amounts from the backing array too.
+                        values.push(if seen { self.values[pos] } else { 0.0 });
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            values,
+            mask,
+            shape,
+            keys: self.keys.clone(),
+            index: self.index.clone(),
+            columns: self.columns.clone(),
+            origins: rows.iter().map(|&o| self.origins[o]).collect(),
+            origin_grain: self.origin_grain,
+            development: cols.iter().map(|&d| self.development[d]).collect(),
+            development_grain: self.development_grain,
+            valuation: latest,
+            cumulative: self.cumulative,
+        })
     }
 
     /// Position of the key column named `name`.

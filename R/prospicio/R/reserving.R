@@ -742,6 +742,27 @@ max_age <- function(x, age) {
   new_triangle(x, reserving_result(x@ptr$max_age(as.integer(age))))
 }
 
+#' Cut a loss triangle at a valuation month
+#'
+#' Keep observations through the given month, across all segments and
+#' measures. Origins and ages without observations are dropped. Incremental
+#' values remain incremental. A cutoff before all observations is an error.
+#'
+#' @param x A [triangle].
+#' @param valuation One Date or POSIXct value, or a year for December.
+#'   The day within a month is ignored.
+#' @returns A [triangle] valued at its latest retained observation.
+#' @export
+#' @examples
+#' d <- data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12), paid = c(10, 15, 20))
+#' as_at(triangle(d, "year", "age", "paid"), as.Date("2020-12-31"))@development
+as_at <- function(x, valuation) {
+  check_triangle(x)
+  if (length(valuation) != 1L) stop("give one valuation month", call. = FALSE)
+  v <- year_month(valuation, "valuation", 12L)
+  new_triangle(x, reserving_result(x@ptr$as_at(v$year, v$month)))
+}
+
 # The single column to fit, by default the triangle's only one.
 fit_column <- function(triangle, column) {
   check_triangle(triangle)

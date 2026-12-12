@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 
 use prospicio_aggregate::{DefaultFactor, Layer, Panel, Reinsurer, Tower, simulate_events};
+use prospicio_pricing::book::DealRun;
 use prospicio_prob::statistics::{QuantileMethod, TvarMethod, sample_moments};
 use prospicio_prob::{Empirical, KeyValue, PanjerClass, PredictiveDistribution, Provenance};
 
@@ -1044,6 +1045,72 @@ pub fn tower_sim(args: &[Grid]) -> Result<Grid> {
     .map_err(err)?;
     let pd = tower.apply(&events).map_err(err)?;
     format_predictive(&pd, out, "Layer", &probs, q, t)
+}
+
+/// `PRO.CAP.TOWER.INVESTOR(tower_result, layers, gross_premium, [patterns],
+/// [requirement], [commutation_requirement])`. A gross premium gives the
+/// investor's amounts. A cash-flow terms block in its place also gives
+/// the rates and monthly flows, taking its premium as the gross amount.
+pub fn tower_investor(args: &[Grid]) -> Result<Grid> {
+    let tower = parse_tower(&args[1])?;
+    let (gross, terms) = if args[2].as_scalar().is_some() {
+        if args[3..].iter().any(|g| !g.is_blank()) {
+            return Err(
+                "give the cash flow terms block in place of gross_premium for monthly flows".into(),
+            );
+        }
+        (number(&args[2], "gross_premium")?, None)
+    } else {
+        let (terms, _) = crate::cashflow::deal(&args[2], &args[3], &args[4], &args[5])?;
+        (terms.premium, Some(terms))
+    };
+    // Two amounts and, for the cash-flow view, two rates and T months.
+    // Check the exact width including the commission lines before running.
+    let width = 2 + terms.as_ref().map_or(0, |t| 2 + t.commutation_month);
+    let result = parse_tower_result_with_guard(&args[0], YearsSpillGuard::Fixed(width))?;
+    let columns = tower.investor_columns(&result, gross).map_err(err)?;
+    let n = result.n_sims();
+    let width = width + columns.deductions.len();
+    check_years_spill(n, width)?;
+    if width + 1 > 16_384 {
+        return Err("investor flows exceed Excel's 16384 columns".into());
+    }
+    let mut header = vec![
+        Value::from("Year"),
+        Value::from("Premium"),
+        Value::from("Loss"),
+    ];
+    header.extend(
+        columns
+            .deductions
+            .iter()
+            .map(|line| Value::Text(line.name.clone())),
+    );
+    let mut rows = Vec::with_capacity(n + 1);
+    rows.push(header);
+    for j in 0..n {
+        let mut row = Vec::with_capacity(width + 1);
+        row.extend([(j + 1) as f64, columns.premium[j], columns.loss[j]].map(Value::Number));
+        row.extend(
+            columns
+                .deductions
+                .iter()
+                .map(|line| Value::Number(line.values[j])),
+        );
+        rows.push(row);
+    }
+    if let Some(terms) = terms {
+        let deal = DealRun::from_columns("investor", columns).map_err(err)?;
+        let (u, commission) = deal.cashflow_rates().map_err(err)?;
+        let flows = terms.run_deal(&deal).map_err(err)?;
+        rows[0].extend([Value::from("Loss ratio"), Value::from("Commission rate")]);
+        rows[0].extend((0..flows.months()).map(|t| Value::Text(format!("Month {t}"))));
+        for (j, f) in flows.flows().chunks_exact(flows.months()).enumerate() {
+            rows[j + 1].extend([Value::Number(u[j]), Value::Number(commission[j])]);
+            rows[j + 1].extend(f.iter().copied().map(Value::number));
+        }
+    }
+    Ok(Grid::from_rows(rows))
 }
 
 /// Applies a counterparty reinsurer `Panel` to a simulated-year tower result
