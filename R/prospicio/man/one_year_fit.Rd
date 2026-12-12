@@ -37,7 +37,9 @@ odp_one_year(
   n_periods = NULL,
   drop_high = 0,
   drop_low = 0,
-  years = NULL
+  years = NULL,
+  by_age = NULL,
+  exclude = NULL
 )
 
 mack_one_year(
@@ -76,7 +78,9 @@ mack_one_year(
   mack_n_periods = NULL,
   mack_drop_high = 0,
   mack_drop_low = 0,
-  years = NULL
+  years = NULL,
+  by_age = NULL,
+  exclude = NULL
 )
 }
 \arguments{
@@ -154,6 +158,14 @@ under exclusions. \code{"geometric"} as \code{mack_average} is rejected.}
 \item{years}{With a positive number of years, simulate successive
 twelve-month periods for one segment. See \link{multi_year_fit}.
 The default \code{NULL} keeps the one-year view over all segments.}
+
+\item{by_age}{Estimators named by starting month, as in \code{\link[=chain_ladder]{chain_ladder()}}.
+For example, \code{list("12" = list(average = "simple", n_periods = 5))}
+applies a five-period simple average at 12 months to the simulation
+and every booking. Unlisted ages keep each model's defaults.}
+
+\item{exclude}{Link ratios to omit by name as in \code{\link[=chain_ladder]{chain_ladder()}}.
+The booking method and bootstrap share these exclusions.}
 
 \item{tail_sigma}{For \code{mack_one_year()} with \code{bootstrap_tail}, the tail's
 sigma (R's \code{tail.sigma}), or \code{NULL} to extrapolate it, as in

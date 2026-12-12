@@ -295,7 +295,9 @@ what it is aiming for by v1.0.
     reconciled with Mack and Merz–Wüthrich (#159, #160, #163).
   - Annual and cumulative claims development results over several years
     on a single segment, with successive refits on the same ODP or Mack
-    bootstrap path (#1393, Rust, Python and R).
+    bootstrap path. An average, window and high or low exclusions chosen
+    by age apply to the opening and all refits (#1393, #1399, Rust, Python
+    and R).
   - Tails in both bootstraps, lifetime and one-year view: an estimated
     tail refitted on each simulation's pseudo factors, a constant one drawn
     from the lognormal with its standard error, and process error past the

@@ -98,7 +98,7 @@ impl<B: NextYear> Prepared<B> {
     }
 }
 
-impl Sims {
+impl Sims<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn multi_year<B: NextYear>(
         &self,
@@ -139,7 +139,9 @@ impl Sims {
                     .map(move |&o| vec![(t as i64).into(), o.into()])
             })
             .collect();
-        let mut audit = provenance(hasher).param("years", years);
+        let mut audit = self
+            .record(&method, provenance(hasher))
+            .param("years", years);
         audit.model = audit.model.replace("_one_year", "_multi_year");
         let failures = Mutex::new(Failures::default());
         let cumulative_cdr = PredictiveDistribution::simulate_observed(
