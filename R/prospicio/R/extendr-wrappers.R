@@ -1441,6 +1441,10 @@ Book$summary <- function() rust_native_result(.Call(wrap__Book__summary, self))
 
 BookDeal <- new.env(parent = emptyenv())
 
+BookDeal$cashflow_rates <- function() rust_native_result(.Call(wrap__BookDeal__cashflow_rates, self))
+
+BookDeal$from_outwards <- function(name, tower, result, gross_premium, inception) rust_native_result(.Call(wrap__BookDeal__from_outwards, name, tower, result, gross_premium, inception))
+
 BookDeal$from_tower <- function(name, tower, result, layer, inception, reinstatement_premium) rust_native_result(.Call(wrap__BookDeal__from_tower, name, tower, result, layer, inception, reinstatement_premium))
 
 BookDeal$inception <- function() .Call(wrap__BookDeal__inception, self)
@@ -1596,6 +1600,8 @@ Cashflow$new <- function(premium, commutation_month, written, earned, paid, base
 Cashflow$premium <- function() .Call(wrap__Cashflow__premium, self)
 
 Cashflow$run <- function(u, commission, requirement, paid, n_patterns, index) rust_native_result(.Call(wrap__Cashflow__run, self, u, commission, requirement, paid, n_patterns, index))
+
+Cashflow$run_deal <- function(deal) rust_native_result(.Call(wrap__Cashflow__run_deal, self, deal))
 
 Cashflow$to_json <- function() .Call(wrap__Cashflow__to_json, self)
 

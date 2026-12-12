@@ -3,6 +3,8 @@
 \name{deal_run}
 \alias{deal_run}
 \alias{deal_run_from_tower}
+\alias{deal_run_from_outwards}
+\alias{deal_cashflow_rates}
 \alias{deal_book}
 \alias{book_names}
 \alias{book_n_sims}
@@ -45,6 +47,22 @@ deal_run_from_tower(
   patterns = NULL,
   reinstatement_premium = TRUE
 )
+
+deal_run_from_outwards(
+  name,
+  tower,
+  result,
+  gross_premium,
+  inception = 0,
+  cashflows = NULL,
+  terms = NULL,
+  flows = NULL,
+  funded = NULL,
+  opening = NULL,
+  patterns = NULL
+)
+
+deal_cashflow_rates(deal)
 
 deal_book(deals)
 
@@ -131,6 +149,10 @@ reinstatement premium the tower computes for the year, pro rata as to
 amount and, where the layer says so, as to time (\code{TRUE}, the default),
 or is the deposit alone (\code{FALSE}, as \code{\link[=deal_ratios]{deal_ratios()}} reads it).}
 
+\item{gross_premium}{The premium before buying the outwards tower.}
+
+\item{deal}{A \code{deal_run()}.}
+
 \item{deals}{A list of \code{deal_run()}s.}
 
 \item{book}{A \code{deal_book()}.}
@@ -172,7 +194,9 @@ time and leave \code{rate} at zero when supplying either.}
 \item{start_year}{The calendar year of book month 0.}
 }
 \value{
-\code{deal_run()} and \code{deal_run_from_tower()} a \code{deal_run};
+\code{deal_run()}, \code{deal_run_from_tower()} and \code{deal_run_from_outwards()}
+give a \code{deal_run}. \code{deal_cashflow_rates()} gives a list of \code{loss_ratio}
+and \code{commission} vectors.
 \code{deal_book()}, \code{book_select()} and \code{book_shift()} a \code{deal_book};
 \code{book_names()} the deals' names in order, \code{book_n_sims()} the number of
 simulations and \code{book_items()} the items of \code{book_amounts()}
@@ -195,10 +219,19 @@ January of the book's first year; \code{deal_run_from_tower()} takes them
 from a result of a tower, the amounts behind \code{\link[=deal_ratios]{deal_ratios()}}, with each
 year's reinstatement premium added to the deposit (or swing-rated)
 premium unless \code{reinstatement_premium = FALSE}.
-\code{deal_book()} holds several deals: simulation \code{j} of every deal is the
-same year, so the book adds them without reordering.
+\code{deal_run_from_outwards()} instead buys the whole tower. In each
+simulation the investor keeps the gross premium less the placed
+deposits (or swing premiums) and paid reinstatements, and bears the
+retained loss. Ceding and profit commissions and no-claims bonuses
+received are negative deductions. Brokerage and other expenses of
+the reinsurer stay out. \code{deal_cashflow_rates()} gives the loss and
+total deductions divided by each simulation's own premium, which
+must be positive. \code{\link[=cashflow_run_deal]{cashflow_run_deal()}} uses these rates.
 }
 \details{
+\code{deal_book()} holds several deals: simulation \code{j} of every deal is the
+same year, so the book adds them without reordering.
+
 \code{book_amounts()} gives every item of every deal and of the book in each
 simulation; \code{book_summary()} their means and ratios to the mean premium,
 the book's sums over sums. \code{book_distribution()} gives the book's
@@ -220,6 +253,14 @@ a <- deal_run("a", rep(100, 4), c(40, 80, 20, 160),
               flows = matrix(c(-10, 0, 10.1), 4, 3, byrow = TRUE),
               funded = rep(0, 4), opening = rep(10, 4))
 book_cashflows(deal_book(list(a)))$irr
+qs <- with_ceding_commission(with_deposit_premium(quota_share("QS", 0.5), 100), 0.2)
+cat_layer <- xol_layer("cat", 10, 10, premium = 2, reinstatement_rates = 1)
+tw <- inuring_tower(list(list(qs), list(cat_layer)))
+fund <- deal_run_from_outwards("fund", tw, apply_tower(tw, c(0, 30, 60)), 100)
+deal_cashflow_rates(fund)
+terms <- cashflow_terms(100, 1, 1, 1, 1, cashflow_requirement(c(outstanding = 1)),
+                        deduct_commission = TRUE)
+cashflow_run_deal(terms, fund)$flows
 }
 \seealso{
 \code{\link[=deal_ratios]{deal_ratios()}}, \code{\link[=cashflow_terms]{cashflow_terms()}}, \code{\link[=statistics]{statistics()}}.

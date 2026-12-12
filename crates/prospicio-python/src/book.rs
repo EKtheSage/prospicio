@@ -36,7 +36,7 @@ use crate::to_py;
 #[pyclass(name = "DealRun", module = "prospicio.pricing", frozen, from_py_object)]
 #[derive(Clone)]
 pub(crate) struct PyDealRun {
-    inner: DealRun,
+    pub(crate) inner: DealRun,
 }
 
 fn deductions(run: DealRun, given: Option<&Bound<'_, PyDict>>) -> PyResult<DealRun> {
@@ -149,6 +149,50 @@ impl PyDealRun {
         .map_err(to_py)?
         .inception(inception);
         Ok(PyDealRun { inner })
+    }
+
+    /// The investor's run after buying the whole outwards ``tower``. Give
+    /// its complete one-year ``result`` and the premium before reinsurance.
+    /// Each simulation keeps the gross premium less the placed deposits
+    /// (or swing premiums) and paid reinstatements, and the retained loss.
+    /// Ceding and profit commissions and no-claims bonuses received are
+    /// negative deductions. Brokerage and other reinsurer expenses stay out.
+    /// In the second year below a loss of 30 costs 1 to reinstate half the limit.
+    /// >>> from prospicio.pricing import DealRun, CashflowTerms, CollateralRequirement
+    /// >>> from prospicio.reinsurance import Layer, Tower
+    /// >>> qs = Layer.quota_share("QS", 0.5).with_deposit_premium(100).with_ceding_commission(0.2)
+    /// >>> cat = Layer("cat", 10, 10, premium=2, reinstatement_rates=[1.0])
+    /// >>> tower = Tower.inuring([[qs], [cat]])
+    /// >>> run = DealRun.from_outwards("fund", tower, tower.apply_annual([0, 30, 60]), 100)
+    /// >>> run.premium, run.loss
+    /// ([48.0, 47.0, 46.0], [0.0, 10.0, 20.0])
+    /// >>> terms = CashflowTerms(100, 1, [1.0], [1.0], [1.0], CollateralRequirement({"outstanding": 1}),
+    /// ...                       deduct_commission=True)
+    /// >>> [round(row[0], 9) for row in terms.run_deal(run).flows]
+    /// [58.0, 47.0, 36.0]
+    #[staticmethod]
+    #[pyo3(signature = (name, tower, result, gross_premium, *, inception = 0))]
+    fn from_outwards(
+        py: Python<'_>,
+        name: &str,
+        tower: PyRef<'_, PyTower>,
+        result: PyRef<'_, PyPredictiveDistribution>,
+        gross_premium: f64,
+        inception: usize,
+    ) -> PyResult<Self> {
+        let (tower, pd) = (&tower.inner, &result.inner);
+        let inner = py
+            .detach(|| DealRun::from_columns(name, tower.investor_columns(pd, gross_premium)?))
+            .map_err(to_py)?
+            .inception(inception);
+        Ok(PyDealRun { inner })
+    }
+
+    /// Each simulation's loss ratio and total deduction rate as two lists,
+    /// both over its own premium. ``CashflowTerms.run_deal`` uses both.
+    /// Raises ``ValueError`` for a non-positive premium or a non-finite rate.
+    fn cashflow_rates(&self) -> PyResult<(Vec<f64>, Vec<f64>)> {
+        self.inner.cashflow_rates().map_err(to_py)
     }
 
     /// The run incepting at ``month``, counted from 1 January of the
