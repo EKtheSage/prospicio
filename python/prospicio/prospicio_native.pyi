@@ -52234,7 +52234,7 @@ def occurrence_source(frequency: Any, severity: Grid, occurrence: Tower, points:
     0.8
     """
 
-def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class") -> list[list[float]]:
+def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class", incremental: bool = False) -> list[list[float]]:
     """
     The paid pattern of each simulation when each class of business pays
     its losses by its own pattern (#1344): the average of the class
@@ -52269,6 +52269,9 @@ def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallb
         premiums, say. Finite, not negative and not all zero.
     dim : str, default "class"
         The dimension of ``losses`` that holds the class.
+    incremental : bool, default False
+        If true, supply per-class monthly increments. The resulting
+        cumulative patterns must be non-decreasing and end at the same share.
     
     Returns
     -------
@@ -52726,6 +52729,37 @@ def premium_based_expenses(ratios: Sequence[float], fixed_shares: Sequence[float
     >>> fixed, variable = premium_based_expenses([0.06, 0.10], [0.5, 0.0])
     >>> round(fixed, 6), round(variable, 6)
     (0.03, 0.13)
+    """
+
+def premium_patterns_by_class(premiums: dict, written: dict, earned: dict, paid: Sequence[float], *, incremental: bool = False) -> tuple[list[float], list[float], list[float]]:
+    """
+    Weight class written and earned patterns by premium.
+    
+    Parameters
+    ----------
+    premiums : dict
+        Non-negative premium per class with a positive total.
+    written, earned : dict
+        Monthly shares keyed by the same classes as ``premiums``, in any order.
+        Each schedule has the length of ``paid``. Partial earning is allowed.
+    paid : list of float
+        The deal's cumulative paid pattern, passed through unchanged.
+    incremental : bool, default False
+        If true, add each class's monthly written and earned increments
+        before weighting. Otherwise supply cumulative shares.
+    
+    Returns
+    -------
+    tuple of three lists
+        Cumulative written, earned and paid shares for ``CashflowTerms``.
+        For paid patterns weighted by simulated losses, use ``paid_patterns_by_class``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import premium_patterns_by_class
+    >>> premium_patterns_by_class({"a": 3, "b": 1}, {"a": [1, 1], "b": [0, 1]},
+    ...                           {"b": [0, 0.5], "a": [0.5, 1]}, [0, 1])
+    ([0.75, 1.0], [0.375, 0.875], [0.0, 1.0])
     """
 
 def price(losses: Any, assets: Distortion, *, cost_of_capital: float |None = None, distortion: Distortion |None = None) -> Price:
