@@ -5,11 +5,10 @@ crates to crates.io and the JavaScript package `prospicio` to npm from one
 version tag. `.github/workflows/release.yml`
 does the work; this note is the checklist around it.
 
-> **0.7.1 release hold (2026-12-12).** Wait for the Azure DevOps
-> integration before tagging or publishing 0.7.1. Pull requests and
-> non-publishing checks can proceed while the release is on hold.
-> Prepare the patch on `maintenance/0.7` from `v0.7.0`. Keep `main` for
-> the full feature set.
+> **0.7.1 preparation (2026-12-13).** The owner confirmed that Azure
+> DevOps integration is complete. Prepare the patch and run the release
+> rehearsal on `maintenance/0.7`, which starts at `v0.7.0`. The owner
+> tags the verified maintenance commit in a separate step.
 
 ## What is published
 
@@ -396,10 +395,9 @@ design notes) stays in milestone 0.7.1.
 
 ### 0.7.1 maintenance branch
 
-The user chose a compatible subset on 2026-12-12. The release remains
-on hold pending Azure DevOps integration. Base the version PR and the
-non-publishing dry run on `maintenance/0.7`. A tag on `main` would include
-the required `exclude` fields on `Development` and `OdpBootstrap` and two
+The owner chose a compatible subset on 2026-12-12. Base the version PR
+and the non-publishing dry run on `maintenance/0.7`. A tag on `main` would
+include the required `exclude` fields on `Development` and `OdpBootstrap` and two
 new variants of exhaustive error enums (#1410, #1412). Existing Rust
 clients can fail to compile with those changes.
 
@@ -432,11 +430,12 @@ Compare the patch with the actual 0.7.0 tag using
 Check binding signatures, saved documents and reproducible simulation
 outputs separately. A green build of `main` does not cover the subset.
 
-The [CRAN rehearsal on the full feature branch](https://github.com/EKtheSage/prospicio/actions/runs/49017504279)
-on `57703cba` checked one development archive on Linux, Windows, macOS
-and Linux with R-devel without errors or warnings (#1276). Repeat the
-checks for the patch. The maintainer submits the archive from the
-eventual release tag.
+The [maintenance CI run](https://github.com/EKtheSage/prospicio/actions/runs/49074100464)
+and [R package rehearsal](https://github.com/EKtheSage/prospicio/actions/runs/49074108910)
+checked `7bee2b9c` with package version 0.7.0. The R checks passed on
+Linux, Windows, macOS and Linux with R-devel without errors or warnings
+(#1276). Repeat the checks with version 0.7.1. The maintainer submits
+the archive from the eventual release tag.
 
 ## Each release
 

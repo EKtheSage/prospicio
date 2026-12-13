@@ -1,3 +1,0 @@
-* **Update**: [CRAN tarball](/environment/cran-tarball.md) records the size and check results on all three platforms for the 2026-12-12 rehearsal (#1276).
-* **Update**: [CRAN test staging](/environment/cran-tarball.md) checks the package's helper lookup before a release. Standalone comments had excluded 14 runnable tests on `4c16bac8`. Thirteen fit the time budget. The R help check also catches undocumented constructor arguments (#1276, #1393).
-* **Update**: [CRAN tarball](/environment/cran-tarball.md), #1276. Check the same source archive with R-devel and released R, and request a size exception for bundled Rust sources if needed.

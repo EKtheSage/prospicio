@@ -1,5 +1,41 @@
 # Bundle history
 
+## 2026-12-13
+
+* **Creation**: [Python reference links](/environment/python-reference-links.md) explains why the inventory can point to the wrong class and how to check the rendered section names.
+
+## 2026-12-12
+
+* **Creation**: [One occurrence across classes - collapse, run the layer, split pro rata](/findings/occurrence-across-classes.md), from occurrence ids on event sets (#1383, branch t3/occurrence-ids-1383): a one-stage unlabelled tower on a set with ids cedes what it cedes on the rolled-up set bit for bit, the split by class adds up to rounding, and a year without a shared id runs the old path bit for bit; verified by `validation/tests/aggregate_occurrence_ids.rs`.
+* **Creation**: [Exact occurrence ids and per-risk recoveries](/findings/occurrence-precision.md) explains how decimal rounding can join events and cumulative subtraction can overpay a risk.
+* **Creation**: [Premium and loss weights](/findings/class-premium-patterns.md) gives hand values for two classes with opposite loss and premium mixes (#1394).
+* **Creation**: [The investor's premium after buying reinsurance](/findings/investor-outwards-premium.md) shows how a half reinstatement reduces premium from 48 to 47, with a loss ratio of 10/47 and a commission credit of 10 (#1384).
+* **Creation**: [Book discount factors](/findings/book-deflator-alignment.md) shows the effect of an inception offset and the path number on present value (#1396).
+* **Creation**: [Event sets in Arrow IPC](/findings/event-set-ipc.md). The Rust example has aggregate amounts in years without events and a class that occurs only on an aggregate column. Python and R read the same files (#1389).
+* **Update**: [Event sets and Arrow](/findings/event-set-ipc.md) covers reading and printing exact 64-bit random number keys in R. The numeric boundary and a merge are tested (#1389, #1442).
+* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md), #1383. Direct Rust calls bypass the catalogue's argument padding. The worksheet tests compare omitted trailing arguments in the year loss table functions against the catalogue.
+* **Update**: [Occurrence ids and per-risk recoveries](/findings/occurrence-precision.md) records how older document versions handle an extra identifier field on the 0.7 branch.
+* **Update**: [MCL paid and incurred triangles](/datasets/mcl.md), from the triangle intake report (#1386, branch t3/triangle-intake-report-1386): incurred falls five times from one age to the next, paid never falls and is at or below incurred in every cell; the report finds [RAA](/datasets/raa.md)'s one negative increment (1982 at 84 months).
+* **Creation**: [The expected emergence of a completed triangle and the CDR identity](/findings/diagonal-outcome.md), from #1388 (branch t3/diagonal-outcome-1388): one rule gives the chain ladder's and the Bornhuetter-Ferguson method's expected increment, and CDR = opening reserve - actual - closing reserve holds exactly per origin.
+* **Correction**: [Mack errors with weighted links](/references/r-chainladder-mack-se.md) and [RAA one-year results](/references/r-chainladder-cdr.md) reproduce the totals with unit future weights. A lone retained GenIns link needs its own origin's volume in ChainLadder 0.2.21.
+* **Update**: [Liu and Verrall's Lloyd's example](/references/liu-verrall-2010-munich-bootstrap.md) now covers conditional variance bounds, the first incurred innovation, and both terminal assumptions together (#1275).
+* **Creation**: [Identifying a reserving engine across bindings](/findings/reserving-engine-versions.md) compares the compiled versions with stored provenance and package metadata (#1400).
+* **Creation**: [Valuation cutoffs for mixed grains](/findings/triangle-valuation-cut.md) records two observations on the same calendar diagonal (#1391).
+* **Creation**: [Recovering case reserves from incurred and paid](/findings/triangle-linear-masks.md) distinguishes observed zero from missing case (#1397).
+* **Creation**: [Large amounts in weighted root mean squared error](/findings/weighted-rmse.md) gives two cases where rescaling recovers a finite score (#1390).
+* **Creation**: [The RAA workbook as an in-memory triangle](/findings/triangle-memory-inputs.md) compares memory and file input routes (#1398).
+* **Creation**: [Successive annual claims development results](/findings/multi-year-cdr.md) checks annual errors against Mack and a run-off by hand (#1393).
+* **Update**: The [comparison with Liu and Verrall](/references/liu-verrall-2010-munich-bootstrap.md) covers 38 point reserves against R, predictive moments with fixed final sigmas, bounds for both ordinary chain ladder controls and the authors' note on the original spreadsheets (#1275).
+* **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) records how much cancellation between paid and incurred process draws can lower the prediction errors for 2010 under the current refit conventions (#1275).
+* **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) compares the observed and backward-fitted claims in residual scaling, then measures the effect of feeding conditional means into later projections (#1275).
+* **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) tests the effect of a shared final factor draw on the two Table 4 chain ladder controls, with a separate R simulation (#1275).
+* **Update**: [Successive annual claims development results](/findings/multi-year-cdr.md) explains why a single-segment R path cannot ignore rank reordering.
+* **Update**: [ODP annual results](/findings/multi-year-cdr.md) records a gamma shape overflow on finite data at three horizons.
+* **Creation**: [Inference groups in ArviZ](/references/arviz-inference-groups.md) records why a single positional dictionary loses the group structure in 0.23.4 and how the Python comparison handles 1.3.0.
+* **Update**: [CRAN tarball](/environment/cran-tarball.md) records the size and check results on all three platforms for the 2026-12-12 rehearsal (#1276).
+* **Update**: [CRAN test staging](/environment/cran-tarball.md) checks the package's helper lookup before a release. Standalone comments had excluded 14 runnable tests on `4c16bac8`. Thirteen fit the time budget. The R help check also catches undocumented constructor arguments (#1276, #1393).
+* **Update**: [CRAN tarball](/environment/cran-tarball.md), #1276. Check the same source archive with R-devel and released R, and request a size exception for bundled Rust sources if needed.
+
 ## 2026-12-10
 
 * **Creation**: [Which simulations keep their losses when only the frequency changes](/findings/draws-under-a-frequency-change.md), from moving Hawkes event sets' losses to a sub-stream (#1324, branch t3/substream-use-1324): a count from one uniform and a fixed number of uniforms a loss (`simulate_events`, `simulate_events_weighted`, `EventLossTable::simulate`) already keeps loss `j` of a year bit for bit under a change of frequency; `Hawkes::event_set` did not, and now does; verified by `validation/tests/aggregate_hawkes_substreams.rs`.
