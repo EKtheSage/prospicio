@@ -34,7 +34,10 @@ def test_rendered_api_links(tmp_path):
     (reference / "aggregate.EventSet.html").write_text('<section id="from_long"></section>')
     triangle = reference / "reserving.Triangle.html"
     contents = '<section id="from_long">Δ ' + method + " " + qualified + "</section>"
-    triangle.write_bytes(contents.encode())
+    special = '<a href="#__eq__" class="doc-function doc-label doc-label-method">__eq__()</a>'
+    special += '<a href="#C" class="doc-attribute doc-label doc-label-property">C</a>'
+    section = '<section id="eq__"></section><section id="c"></section>'
+    triangle.write_bytes((contents + special + section).encode())
     listing = reference / "index.html"
     listing.write_text(index)
     article = guide / "example.html"
@@ -59,6 +62,8 @@ def test_rendered_api_links(tmp_path):
             + " "
             + auto("reinsurance.Tower.html#apply", "Tower.apply()")
             + "</section>"
+            + special.replace("#__eq__", "#eq__").replace("#C", "#c")
+            + section
         )
         assert article.read_bytes().decode() == (
             auto("../reference/aggregate.EventSet.html", "EventSet")

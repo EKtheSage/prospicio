@@ -32,7 +32,10 @@ from a triangle to an event set. It can even turn the time parameter
 After rendering, `cargo xtask python` keeps a short member name on its
 own page when that section exists. Otherwise it restores plain inline
 code. A qualified member such as `Tower.apply` links to the matching
-section of the named class.[^render]
+section of the named class. Quarto turns the method heading
+`__eq__` into `eq__` and the property heading `C` into `c`.
+The method and property lists use the shorter names only when
+the page has those sections.[^render]
 
 The regression test exercises the generated HTML, including a guide
 on Windows, and checks that running the step twice leaves the same

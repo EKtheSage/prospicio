@@ -13,6 +13,10 @@ LINK = re.compile(
     r'<a href="((?:\.\./reference/|reference/)?([\w.]+)\.html#prospicio\.([\w.]+))" '
     r'class="(gdls-link gdls-code|doc-[\w-]+ doc-label doc-label-[\w-]+)">([\w.]+(?:\(\))?)</a>'
 )
+MEMBER = re.compile(
+    r'<a href="#(\w+)" class="doc-(?:function|attribute) doc-label '
+    r'doc-label-(?:method|property)">\1(?:\(\))?</a>'
+)
 
 
 class Page(HTMLParser):
@@ -35,12 +39,21 @@ class Page(HTMLParser):
                 self.sections.add(anchor)
         if tag == "a":
             line, col = self.getpos()
-            link = LINK.match(self.source, self.starts[line - 1] + col)
+            offset = self.starts[line - 1] + col
+            link = LINK.match(self.source, offset) or MEMBER.match(self.source, offset)
             if link:
                 self.links.append(link)
 
 
 def resolve(link, page, refs):
+    local = refs.get(Path(page).stem) if posixpath.dirname(page) == "reference" else None
+    if link.re is MEMBER:
+        # Quarto lowercases section IDs and drops leading underscores.
+        member = link[1]
+        short = member.lstrip("_").lower()
+        if local and member not in local.ids and short in local.sections:
+            return link[0].replace("#" + member, "#" + short, 1)
+        return link[0]
     href, name, obj, css, label = link.groups()
     target = refs.get(name)
     if not (obj == name or obj.startswith(name + ".")):
@@ -59,7 +72,6 @@ def resolve(link, page, refs):
         member = obj.removeprefix(name + ".")
         text = label.removeprefix("prospicio.").removesuffix("()")
         if text == member and css == "gdls-link gdls-code":
-            local = refs.get(Path(page).stem) if page.startswith("reference/") else None
             if local and member in local.sections:
                 return link[0].replace(href, "#" + member, 1)
             return f"<code>{label}</code>"
