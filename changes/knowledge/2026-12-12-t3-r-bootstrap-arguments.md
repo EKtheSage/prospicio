@@ -1,0 +1,1 @@
+* **Update**: [Successive annual claims development results](/findings/multi-year-cdr.md) explains why R multi-year paths reject rank correlation and how R preserves short argument names for triangle and exposure. The tests also compare first-year draw order under synchronized resampling.

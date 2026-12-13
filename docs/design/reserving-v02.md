@@ -539,6 +539,8 @@ draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
 year (from one) and origin. A failed simulation fails the result, and an
 observer can cancel between blocks of paths. Python exposes `multi_year`
 on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
+Both require one segment. Rank correlation reorders the one-year
+draws across segments, so R rejects that option for multi-year paths.
 Both languages accept `by_age` for the simulation and the bookings at
 each year end. See decision 13 for the rules and the Rust calls.
 
@@ -7073,9 +7075,11 @@ incurred residuals of one draw come from the same cell.
     `munich_bootstrap(triangle, paid = "paid", incurred = "incurred",
     n_sims = 10000, seed = 0, process = "normal", sigma_interpolation_paid
     = "log-linear", sigma_interpolation_incurred = "log-linear",
-    cell_levels = c(0.05, 0.5, 0.95), terminal_sigmas = NULL)` returning
-    a `munich_bootstrap_fit`
-    with the same properties (residuals as origin x development matrices,
+    cell_levels = c(0.05, 0.5, 0.95), ..., terminal_sigmas = NULL)`.
+    Give `terminal_sigmas` by its full name. Placing it after `...`
+    keeps `t` as an abbreviation for `triangle`. The result is a
+    `munich_bootstrap_fit` with the same properties (residuals as
+    origin x development matrices,
     `resampled` a function of the picks), `as.data.frame()`, `print`,
     `totals_frame()` and `completed(fit, triangle, column = NULL, levels =
     NULL, response = "paid")`. Tests: `python/tests/test_reserving_munich_bootstrap.py`
