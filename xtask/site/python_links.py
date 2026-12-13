@@ -10,12 +10,15 @@ import sys
 # Match only the generator's simple inline-code and API index links. Keep
 # authored links, external URLs and all other markup byte for byte.
 LINK = re.compile(
-    r'<a href="((?:\.\./reference/|reference/)?([\w.]+)\.html#prospicio\.([\w.]+))" '
+    r'<a href="((?:\.\./reference/|reference/)?([\w.]+)\.(?:html|qmd)#prospicio\.([\w.]+))" '
     r'class="(gdls-link gdls-code|doc-[\w-]+ doc-label doc-label-[\w-]+)">([\w.]+(?:\(\))?)</a>'
 )
 MEMBER = re.compile(
     r'<a href="#(\w+)" class="doc-(?:function|attribute) doc-label '
     r'doc-label-(?:method|property)">\1(?:\(\))?</a>'
+)
+PRICE_SIDEBAR = re.compile(
+    r'<a href="\.\./reference/pricing\.Price\.qmd" class="sidebar-item-text sidebar-link">'
 )
 
 
@@ -40,13 +43,20 @@ class Page(HTMLParser):
         if tag == "a":
             line, col = self.getpos()
             offset = self.starts[line - 1] + col
-            link = LINK.match(self.source, offset) or MEMBER.match(self.source, offset)
+            link = (
+                LINK.match(self.source, offset)
+                or MEMBER.match(self.source, offset)
+                or PRICE_SIDEBAR.match(self.source, offset)
+            )
             if link:
                 self.links.append(link)
 
 
 def resolve(link, page, refs):
     local = refs.get(Path(page).stem) if posixpath.dirname(page) == "reference" else None
+    split = "pricing.Price-class" in refs and "pricing.Price" not in refs
+    if link.re is PRICE_SIDEBAR:
+        return link[0].replace("pricing.Price.qmd", "pricing.Price-class.html") if split else link[0]
     if link.re is MEMBER:
         # Quarto lowercases section IDs and drops leading underscores.
         member = link[1]
@@ -55,14 +65,14 @@ def resolve(link, page, refs):
             return link[0].replace("#" + member, "#" + short, 1)
         return link[0]
     href, name, obj, css, label = link.groups()
-    target = refs.get(name)
+    stem = "pricing.Price-class" if split and name == "pricing.Price" else name
+    target = refs.get(stem)
     if not (obj == name or obj.startswith(name + ".")):
         return link[0]
     if target is None:
-        # Case-insensitive hosts may have only one of Price and price.
         return f"<code>{label}</code>" if css == "gdls-link gdls-code" else link[0]
     # The inventory uses site-relative paths. A Windows guide can lose its ../.
-    path = posixpath.relpath("reference/" + name + ".html", posixpath.dirname(page))
+    path = posixpath.relpath("reference/" + stem + ".html", posixpath.dirname(page))
     fragment = ""
     if "prospicio." + obj in target.ids:
         fragment = "#prospicio." + obj

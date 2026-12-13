@@ -13,6 +13,9 @@ sources:
   - id: tests
     resource: ../python/tests/test_docs_reference_links.py
     title: test_rendered_api_links
+  - id: pricing
+    resource: ../xtask/site/pricing_pages.py
+    title: Keep the price function and Price class distinct
   - id: config
     resource: ../python/great-docs.yml
     title: Python reference index
@@ -37,6 +40,12 @@ section of the named class. Quarto turns the method heading
 The method and property lists use the shorter names only when
 the page has those sections.[^render]
 
+On a case-insensitive filesystem, writing `pricing.Price.qmd` overwrites
+`pricing.price.qmd`. Before Quarto renders the site, the pricing hook
+uses the same great-docs renderer to write the class to
+`pricing.Price-class.qmd` and restore the function. The normal
+case-sensitive build keeps the original names.[^pricing]
+
 The regression test exercises the generated HTML, including a guide
 on Windows, and checks that running the step twice leaves the same
 output. Authored links keep their original markup.[^tests]
@@ -44,3 +53,4 @@ output. Authored links keep their original markup.[^tests]
 [^render]: xtask/site/python_links.py
 [^tests]: python/tests/test_docs_reference_links.py
 [^config]: python/great-docs.yml
+[^pricing]: xtask/site/pricing_pages.py

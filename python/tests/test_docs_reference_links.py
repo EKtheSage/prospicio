@@ -70,3 +70,50 @@ def test_rendered_api_links(tmp_path):
             + "\r\n<code>apply</code>" + untouched + "<code>premium</code>"
             + auto("../reference/reinsurance.Tower.html#apply", "prospicio.reinsurance.Tower.apply()")
         )
+
+
+def test_price_class_and_function_have_distinct_destinations(tmp_path):
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    (reference / "pricing.Price-class.html").write_text('<section id="premium"></section>')
+    (reference / "pricing.price.html").write_text("<main>price()</main>")
+    listing = reference / "index.html"
+    original = (
+        '<a href="../reference/pricing.Price.qmd" class="sidebar-item-text sidebar-link">'
+        "pricing.Price</a>"
+        '<a href="pricing.Price.qmd#prospicio.pricing.Price" '
+        'class="doc-class doc-label doc-label-class">pricing.Price</a>'
+        '<a href="pricing.price.html#prospicio.pricing.price" '
+        'class="doc-function doc-label doc-label-function">pricing.price()</a>'
+        '<a href="pricing.Price.html#prospicio.pricing.Price.premium" '
+        'class="gdls-link gdls-code">Price.premium</a>'
+    )
+    listing.write_text(original)
+    subprocess.run([sys.executable, str(SCRIPT), str(tmp_path)], check=True)
+    expected = (
+        original.replace("pricing.Price.qmd#prospicio.pricing.Price", "pricing.Price-class.html")
+        .replace("pricing.Price.qmd", "pricing.Price-class.html")
+        .replace("pricing.price.html#prospicio.pricing.price", "pricing.price.html")
+        .replace("pricing.Price.html#prospicio.pricing.Price.premium", "pricing.Price-class.html#premium")
+    )
+    assert listing.read_text() == expected
+
+
+def test_render_price_pages_on_a_case_insensitive_volume(tmp_path):
+    # The regular Python environment need not have the documentation toolchain.
+    import os
+    import pytest
+
+    pytest.importorskip("great_docs")
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    function = reference / "pricing.price.qmd"
+    price = reference / "pricing.Price.qmd"
+    function.write_text("One page overwrote the other")
+    if not price.exists():
+        os.link(function, price)  # Exercise samefile on a case-sensitive host too.
+    subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("pricing_pages.py"))], cwd=tmp_path, check=True
+    )
+    assert "[pricing.price()]" in function.read_text(encoding="utf-8")
+    assert "[pricing.Price]" in (reference / "pricing.Price-class.qmd").read_text(encoding="utf-8")
