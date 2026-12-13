@@ -40,6 +40,10 @@ section of the named class. Quarto turns the method heading
 The method and property lists use the shorter names only when
 the page has those sections.[^render]
 
+The Python project starts in `python/`. A generated Source link needs
+the full repository path `python/prospicio` to reach both the Python
+modules and the native type stub. Set `source.path` in `great-docs.yml`.[^config]
+
 On a case-insensitive filesystem, writing `pricing.Price.qmd` overwrites
 `pricing.price.qmd`. Before Quarto renders the site, the pricing hook
 uses the same great-docs renderer to write the class to
