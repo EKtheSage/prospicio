@@ -183,6 +183,13 @@ fn python(opts: Options) -> Result {
         .args(["run", "great-docs", "build"])
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1"))?;
+    step("python: resolve API links against the rendered sections");
+    run(uv().args([
+        "run",
+        "python",
+        "../xtask/site/python_links.py",
+        "great-docs/_site",
+    ]))?;
     if opts.check {
         unchanged(PYTHON_GENERATED)?;
     }
