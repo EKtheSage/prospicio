@@ -9,6 +9,9 @@ dynamic: false
 # Split pricing.price and pricing.Price when the filesystem folds case.
 pre_render: ../xtask/site/pricing_pages.py
 repo: https://github.com/EKtheSage/prospicio
+source:
+  path: python/prospicio
+  branch: maintenance/0.7
 pypi: false
 changelog:
   enabled: false
