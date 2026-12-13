@@ -5,6 +5,12 @@ crates to crates.io and the JavaScript package `prospicio` to npm from one
 version tag. `.github/workflows/release.yml`
 does the work; this note is the checklist around it.
 
+> **0.7.1 release hold (2026-12-12).** Wait for the Azure DevOps
+> integration before tagging or publishing 0.7.1. Pull requests and
+> non-publishing checks can proceed while the release is on hold.
+> Prepare the patch on `maintenance/0.7` from `v0.7.0`. Keep `main` for
+> the full feature set.
+
 ## What is published
 
 | Registry | Name | Built from |
@@ -378,9 +384,30 @@ Status on 2026-12-11: every item is merged, the last ones in #1375 to
 #1382, and the release PR sets 0.7.0. #1333 (stale statements in the
 design notes) stays in milestone 0.7.1.
 
+### 0.7.1 maintenance branch
+
+The user chose a compatible subset on 2026-12-12. The release remains
+on hold pending Azure DevOps integration. Base the version PR and the
+non-publishing dry run on `maintenance/0.7`. A tag on `main` would include
+the required `exclude` fields on `Development` and `OdpBootstrap` and two
+new variants of exhaustive error enums (#1410, #1412). Existing Rust
+clients can fail to compile with those changes.
+
+Compare the patch with the actual 0.7.0 tag using
+`cargo semver-checks check-release --workspace --baseline-rev v0.7.0 --release-type patch`.
+Check binding signatures, saved documents and reproducible simulation
+outputs separately. A green build of `main` does not cover the subset.
+
+The [CRAN rehearsal on the full feature branch](https://github.com/EKtheSage/prospicio/actions/runs/49017504279)
+on `57703cba` checked one development archive on Linux, Windows, macOS
+and Linux with R-devel without errors or warnings (#1276). Repeat the
+checks for the patch. The maintainer submits the archive from the
+eventual release tag.
+
 ## Each release
 
-1. On `main`, set `workspace.package.version`, the `prospicio-*`
+1. On the release branch (`maintenance/0.7` for 0.7.1, otherwise
+   `main`), set `workspace.package.version`, the `prospicio-*`
    versions in `[workspace.dependencies]` and `Version:` in
    `R/prospicio/DESCRIPTION` to the new version (the release workflow
    fails when `DESCRIPTION` differs), fold the
@@ -390,7 +417,7 @@ design notes) stays in milestone 0.7.1.
    and move `CHANGELOG.md`'s "Unreleased" items into a section for the new
    version (breaking changes first, each item with its PR number), in a PR.
 2. After it merges, run the **Release** workflow by hand (*Actions →
-   Release → Run workflow* on `main`). Without a tag it builds and tests
+   Release → Run workflow* on that same branch). Without a tag it builds and tests
    every wheel, the sdist and the crates, and publishes nothing; it also
    runs so every week on its own (#828), so the last scheduled run shows
    whether the wheels still build on every platform. Its
@@ -401,7 +428,7 @@ design notes) stays in milestone 0.7.1.
    conclusion even when the workflow succeeds. Reconcile every reported
    Rust API break with the release's **Breaking changes** entries. Review
    numerical behavior and binding requirements separately. Check the
-   `cran` job and its three logs before tagging. Registry publication can
+   `cran` job and its four logs before tagging. Registry publication can
    proceed independently of either job.
 
    Licences, RustSec advisories and crate sources are checked on every
@@ -451,19 +478,30 @@ named in `DESCRIPTION`; no workflow uploads it, and nothing here sends
 anything to CRAN or to win-builder. The release workflow prepares and
 checks the file (#1276):
 
-- Its `cran` job (`.github/workflows/cran.yml`, which a pull request that
-  changes the R package's build files also runs) builds
+- Every pull request and `cargo xtask check` stage the R tests on a
+  temporary copy (`python3 validation/scripts/test_cran_staging.py`).
+  Each test in the tarball must find `helper.R` from the package's
+  `tests/` directory. The staging script rewrites the standard lookup
+  there. A standalone comment citing a Rust reference test leaves the
+  R test eligible for the tarball.
+- `cargo xtask generated --check` checks the installed help pages with
+  `tools::checkDocFiles()`, including the arguments of S7 constructors.
+  An undocumented argument triggers a warning under `R CMD check`.
+- The `cran` job (`.github/workflows/cran.yml`) also runs on pull
+  requests that change R packaging, a workspace or crate manifest, or
+  `Cargo.lock`. It builds
   `prospicio_<version>.tar.gz` with
   `python3 validation/scripts/cran_tarball.py build <new dir>`, builds it a
   second time to show that the vendored crates come out byte for byte the
-  same, and runs `R CMD check --as-cran --no-manual` on it on Linux (in a
-  network namespace with no network), Windows and macOS, each in a
-  directory outside the checkout with an empty `CARGO_HOME`. A WARNING or
-  an ERROR fails the job. The weekly release report includes the CRAN result.
-  The NOTEs are in each check's `00check.log`.
+  same, and runs `R CMD check --as-cran --no-manual` on that one tarball
+  with released R on Linux, Windows and macOS and with R-devel on Linux.
+  Both Linux checks run in a network namespace without network access.
+  Each check has its own directory outside the checkout with an empty
+  `CARGO_HOME`. A WARNING or an ERROR fails the job. The weekly release
+  report includes the CRAN result. Each `00check.log` lists its NOTEs.
 - Its artifacts are the tarball with `inst/AUTHORS` (`cran-tarball`) and
-  each platform's check logs and example timings (`cran-check-<os>`), kept
-  30 days.
+  the check logs and example timings for released R (`cran-check-<os>`)
+  and R-devel (`cran-check-ubuntu-latest-devel`), kept 30 days.
 
 What the tarball holds, beyond `R/prospicio`:
 
@@ -512,21 +550,23 @@ What the tarball holds, beyond `R/prospicio`:
 To submit a release:
 
 1. After the tag's run of the Release workflow, download the
-   `cran-tarball` artifact and read the three `cran-check-*` logs. Each
+   `cran-tarball` artifact and read the four `cran-check-*` logs. Each
    should end `Status: OK` or with NOTEs only.
 2. Optionally run the same checks on CRAN's own builders: upload the
    tarball to win-builder (https://win-builder.r-project.org/upload.aspx,
    R-devel) and the macOS builder (https://mac.r-project.org/macbuilder/).
    Both e-mail the maintainer.
 3. Submit the tarball at https://cran.r-project.org/submit.html, with a
-   comment that names the NOTEs and why they stay. For a first submission:
-   "New submission"; the installed size (Burn and the other crates make
-   the compiled library large); and the source tarball's size, if it is
-   over CRAN's 10 MB guideline. This package bundles its pinned Rust
-   dependencies so Cargo can install it offline. A check that cannot reach a time server
-   (CI's Linux check runs with no network) also NOTEs "unable to verify
-   current time" under "future file timestamps"; that NOTE is the check
-   machine's, not the package's.
+   comment that explains each NOTE. Identify the first submission as
+   "New submission". Burn and the other crates account for the installed
+   library's size. If the source tarball exceeds CRAN's 10 MB guideline,
+   request a size exception.
+   Give the exact sizes from the build log for the source tarball and
+   `vendor.tar.xz` and explain that the bundled Rust dependencies let
+   Cargo install the package offline. The [CRAN Repository Policy](https://cran.r-project.org/web/packages/policies.html)
+   describes the size exception and the R-devel check. Offline Linux
+   runs can report "unable to verify current time" under "future file
+   timestamps" because the check cannot reach the time server.
    `knowledge/environment/cran-tarball.md` has the latest results.
 4. Confirm the e-mail CRAN sends the maintainer, and answer the reviewers'
    comments in a new version if they ask for changes.

@@ -144,7 +144,7 @@ The fast path is a closed set of Rust-native objects; user-defined Python/R call
 - Values go in and out as Python lists of floats, copied; Polars/pandas are accepted at the edge. Zero-copy exchange through Arrow and NumPy buffers is planned (#978) and not built: Arrow exists only as a Rust API, the optional `arrow` feature of `prospicio-prob`.
 - Release the GIL inside every Rust call; parallel work never calls back into Python.
 - Custom distributions or losses defined in Python run single-threaded and are flagged as such in diagnostics.
-- Objects pickle (for multiprocessing and caching) and follow sklearn estimator conventions where they fit (`fit`, `predict`, `get_params`).
+- Objects pickle (for multiprocessing and caching) and follow sklearn estimator conventions where they fit (`fit`, `predict`; no binding has `get_params` yet).
 
 ### R (skeleton first, parity later)
 

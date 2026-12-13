@@ -265,6 +265,7 @@ const SCRIPTS: &[Script] = &[
         "check_pr_diff.py",
         &[&["test_check_pr_diff.py"], &["check_pr_diff.py"]],
     ),
+    ("test_cran_staging.py", &[&["test_cran_staging.py"]]),
     ("test_rerun_references.py", &[&["test_rerun_references.py"]]),
     (
         "check_bindings.py",

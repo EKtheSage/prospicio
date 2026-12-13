@@ -215,7 +215,7 @@ calibrate_distortions <- function(x, premium, assets = NULL, extended = FALSE, f
 #'
 #' | `family` | parameter from `G` |
 #' |---|---|
-#' | `"ccoc"` | `r = G / (1 - G)` |
+#' | `"ccoc"` | \code{r = G / (1 - G)} |
 #' | `"ph"` | `rho = (1 - G) / (1 + G)` |
 #' | `"wang"` | `lambda = sqrt(2) qnorm((1 + G) / 2)` |
 #' | `"tsallis"` | `alpha = 1 / G - 1` |

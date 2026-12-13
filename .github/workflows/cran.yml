@@ -4,11 +4,11 @@ name: CRAN tarball
 # (validation/scripts/cran_tarball.py, #1276): the workspace crates the
 # package needs and the third-party crates vendored in
 # src/rust/vendor.tar.xz, so it installs offline. Then checks the tarball
-# with `R CMD check --as-cran` on Linux, Windows and macOS, each in a
-# directory of its own outside the checkout with an empty CARGO_HOME, and
-# on Linux without a network. The tarball and the check logs are this
-# run's artifacts and go nowhere else: the CRAN submission is the
-# maintainer's (docs/release.md, "The CRAN submission").
+# with released R on Linux, Windows and macOS, plus R-devel on Linux.
+# Each `R CMD check --as-cran` uses its own directory outside the checkout
+# with an empty CARGO_HOME. Both Linux jobs run without a network.
+# The run stores the tarball and logs as artifacts. The maintainer
+# handles CRAN submission (docs/release.md, "The CRAN submission").
 #
 # The Release workflow calls it on a tag, by hand and in its weekly dry run;
 # a pull request that changes how the package is built or packaged runs it
@@ -18,6 +18,11 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      # A feature change can alter the offline dependency graph
+      # without changing the R package's files or even Cargo.lock.
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/*/Cargo.toml"
       - "R/prospicio/src/**"
       - "R/prospicio/tools/**"
       - "R/prospicio/configure"
@@ -88,6 +93,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        r: [release]
+        # CRAN asks for a check with current R-devel before submission.
+        # Build only once with released R and check the exact same bytes.
+        include:
+          - os: ubuntu-latest
+            r: devel
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -101,6 +112,7 @@ jobs:
           targets: ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-gnu' || '' }}
       - uses: r-lib/actions/setup-r@v2  # installs Rtools on Windows
         with:
+          r-version: ${{ matrix.r }}
           use-public-rspm: true
       - uses: actions/setup-python@v5
         with:
@@ -147,7 +159,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cran-check-${{ matrix.os }}
+          name: cran-check-${{ matrix.os }}${{ matrix.r == 'devel' && '-devel' || '' }}
           path: |
             ${{ runner.temp }}/check/prospicio.Rcheck/00check.log
             ${{ runner.temp }}/check/prospicio.Rcheck/00install.out
