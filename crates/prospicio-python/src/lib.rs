@@ -185,7 +185,7 @@ mod prospicio_native {
         permutation, pinball_loss, pit, pit_from_draws, pit_histogram, ppc_check,
         pseudo_bma_weights, quantile_residuals, recalibrate, reliability, roc, shap_exact,
         simulate_from_means, stacking_weights, target_encode, time_ordered, time_splits,
-        tweedie_profile, vif, vuong,
+        tweedie_profile, vif, vuong, weighted_rmse,
     };
     #[pymodule_export]
     use super::multivariate::{PyMultivariateLognormal, PyMultivariateNormal};
@@ -260,15 +260,16 @@ mod prospicio_native {
         PyCompartmentalCandidate, PyCompartmentalFit, PyCompartmentalFits,
         PyCompartmentalOneYearFit, PyCompartmentalOneYearFits, PyCompartmentalPriors,
         PyCompletedTriangle, PyDevelopmentCorrelationTest, PyDevelopmentCurve,
-        PyDevelopmentCurveFit, PyDevelopmentExhibit, PyDevelopmentPatterns, PyExpectedLoss,
-        PyExpectedLossFit, PyGlmCandidate, PyHierarchicalBf, PyHierarchicalBfFit,
+        PyDevelopmentCurveFit, PyDevelopmentExhibit, PyDevelopmentPatterns, PyDiagonalOutcome,
+        PyExpectedLoss, PyExpectedLossFit, PyGlmCandidate, PyHierarchicalBf, PyHierarchicalBfFit,
         PyHierarchicalBfOneYearFit, PyHierarchicalBfProgram, PyIndustryPrior, PyLatestDiagonal,
         PyLayerSharePrior, PyMack, PyMackBootstrap, PyMackBootstrapFit, PyMackFit, PyMeyers,
-        PyMeyersFit, PyMeyersFits, PyMunichBootstrap, PyMunichBootstrapFit, PyMunichChainLadder,
-        PyMunichFit, PyNewYear, PyOdpBootstrap, PyOdpBootstrapFit, PyOneYearFit,
-        PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates, PyTailBondy,
-        PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
+        PyMeyersFit, PyMeyersFits, PyMultiYearFit, PyMunichBootstrap, PyMunichBootstrapFit,
+        PyMunichChainLadder, PyMunichFit, PyNewYear, PyOdpBootstrap, PyOdpBootstrapFit,
+        PyOneYearFit, PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates,
+        PyTailBondy, PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
         PyUnderwritingBasis, calendar_year_effect, development_correlation, diagonal_backtest,
+        reserving_versions,
     };
     #[pymodule_export]
     use super::reserving_apc::{PyApcGlm, PyApcGlmFit};

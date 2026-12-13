@@ -1344,7 +1344,10 @@ impl MackBootstrapFits {
 #[cfg(all(test, feature = "bayes"))]
 mod bayes_tests;
 mod diagonal;
+mod outcome;
 mod over_segments;
+
+pub use outcome::DiagonalOutcome;
 #[cfg(test)]
 mod tests;
 

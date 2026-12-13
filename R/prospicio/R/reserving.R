@@ -32,6 +32,21 @@ year_month <- function(x, arg, month) {
 # First day of each (year, month).
 month_start <- function(year, month) as.Date(sprintf("%04d-%02d-01", year, month))
 
+#' Compiled engine versions for reserving results
+#'
+#' Record these versions when fitting a deterministic reserving model.
+#' The values describe the running engine. Save them with the result to
+#' preserve the original versions across upgrades.
+#'
+#' @return A character vector named by Rust crate.
+#' @export
+#' @examples
+#' reserving_versions()[["prospicio-reserving"]]
+reserving_versions <- function() {
+  parts <- reserving_versions_rust()
+  stats::setNames(parts$versions, parts$names)
+}
+
 #' Loss triangle
 #'
 #' A loss triangle with four axes, in chainladder-python's order: index
@@ -143,45 +158,54 @@ triangle <- S7::new_class(
                          cumulative = TRUE, development_is_valuation = FALSE,
                          ptr = NULL) {
     if (!is.null(ptr)) return(S7::new_object(S7::S7_object(), ptr = ptr))
-    if (!is.data.frame(data)) stop("data must be a data.frame", call. = FALSE)
-    keys <- as.character(keys)
-    missing_cols <- setdiff(c(origin, development, columns, keys), names(data))
-    if (length(missing_cols)) {
-      stop("no columns named ", toString(missing_cols), " in data", call. = FALSE)
-    }
-    # as.double() would turn a factor into its level codes and a character
-    # column into NA with only a warning, so insist on numbers.
-    numeric_column <- function(name, what) {
-      x <- data[[name]]
-      if (!is.numeric(x)) {
-        stop(sprintf("%s column %s must be numeric, not %s", what, name, class(x)[1]), call. = FALSE)
-      }
-      as.double(x)
-    }
-    o <- year_month(data[[origin]], "origin", 1L)
-    if (isTRUE(development_is_valuation)) {
-      v <- year_month(data[[development]], "development", 12L)
-      ages <- double()
-    } else {
-      v <- list(year = integer(), month = integer())
-      ages <- numeric_column(development, "development")
-      if (anyNA(ages)) stop("development has missing values", call. = FALSE)
-    }
-    key_values <- lapply(keys, function(k) {
-      v <- as.character(data[[k]])
-      if (anyNA(v)) stop(sprintf("key column %s has missing values", k), call. = FALSE)
-      v
-    })
-    values <- unlist(lapply(columns, numeric_column, what = "value"))
-    ptr <- reserving_result(Triangle$from_long(
-      keys, as.character(unlist(key_values)), o$year, o$month,
-      ages, v$year, v$month, isTRUE(development_is_valuation),
-      as.character(columns), as.double(values),
-      as.character(origin_grain), as.character(development_grain), isTRUE(cumulative)
-    ))
+    args <- triangle_long_args(data, origin, development, columns, keys, origin_grain,
+                               development_grain, cumulative, development_is_valuation)
+    ptr <- reserving_result(do.call(Triangle$from_long, args))
     S7::new_object(S7::S7_object(), ptr = ptr)
   }
 )
+
+# The arguments of the Rust long-table builders (`Triangle$from_long()` and
+# `triangle_report_rust()`), checked, from the arguments of triangle().
+triangle_long_args <- function(data, origin, development, columns, keys, origin_grain,
+                               development_grain, cumulative, development_is_valuation) {
+  if (!is.data.frame(data)) stop("data must be a data.frame", call. = FALSE)
+  keys <- as.character(keys)
+  missing_cols <- setdiff(c(origin, development, columns, keys), names(data))
+  if (length(missing_cols)) {
+    stop("no columns named ", toString(missing_cols), " in data", call. = FALSE)
+  }
+  # as.double() would turn a factor into its level codes and a character
+  # column into NA with only a warning, so insist on numbers.
+  numeric_column <- function(name, what) {
+    x <- data[[name]]
+    if (!is.numeric(x)) {
+      stop(sprintf("%s column %s must be numeric, not %s", what, name, class(x)[1]), call. = FALSE)
+    }
+    as.double(x)
+  }
+  o <- year_month(data[[origin]], "origin", 1L)
+  if (isTRUE(development_is_valuation)) {
+    v <- year_month(data[[development]], "development", 12L)
+    ages <- double()
+  } else {
+    v <- list(year = integer(), month = integer())
+    ages <- numeric_column(development, "development")
+    if (anyNA(ages)) stop("development has missing values", call. = FALSE)
+  }
+  key_values <- lapply(keys, function(k) {
+    v <- as.character(data[[k]])
+    if (anyNA(v)) stop(sprintf("key column %s has missing values", k), call. = FALSE)
+    v
+  })
+  values <- unlist(lapply(columns, numeric_column, what = "value"))
+  list(
+    keys, as.character(unlist(key_values)), o$year, o$month,
+    ages, v$year, v$month, isTRUE(development_is_valuation),
+    as.character(columns), as.double(values),
+    as.character(origin_grain), as.character(development_grain), isTRUE(cumulative)
+  )
+}
 
 # A row-major (index, column, origin, development-like) vector as an R
 # array with the triangle's dimnames; NaN (unobserved) becomes NA.
@@ -716,6 +740,55 @@ max_age <- function(x, age) {
     stop("`age` must be one whole number of months, 0 or more", call. = FALSE)
   }
   new_triangle(x, reserving_result(x@ptr$max_age(as.integer(age))))
+}
+
+#' Append a linear combination of triangle measures
+#'
+#' The new column is observed only where every term is observed, even
+#' a term with a zero coefficient. The triangle keeps its original basis.
+#'
+#' @param x A [triangle].
+#' @param name A new measure name.
+#' @param terms A named numeric vector of finite coefficients. The names
+#'   identify measure columns, in summation order.
+#' @return A [triangle] with the new measure appended.
+#' @export
+#' @examples
+#' d <- data.frame(year = 2020, age = 12, paid = 10, case = 5)
+#' x <- triangle(d, "year", "age", c("paid", "case"))
+#' with_linear_column(x, "incurred", c(paid = 1, case = 1))@values
+with_linear_column <- function(x, name, terms) {
+  check_triangle(x)
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+    stop("give one new column name", call. = FALSE)
+  }
+  if (!is.numeric(terms) || !length(terms) || is.null(names(terms)) ||
+      anyNA(names(terms)) || any(!nzchar(names(terms)))) {
+    stop("terms must be a named numeric vector", call. = FALSE)
+  }
+  ptr <- x@ptr$with_linear_column(name, names(terms), as.double(terms))
+  new_triangle(x, reserving_result(ptr))
+}
+
+#' Cut a loss triangle at a valuation month
+#'
+#' Keep observations through the given month, across all segments and
+#' measures. Origins and ages without observations are dropped. Incremental
+#' values remain incremental. A cutoff before all observations is an error.
+#'
+#' @param x A [triangle].
+#' @param valuation One Date or POSIXct value, or a year for December.
+#'   The day within a month is ignored.
+#' @returns A [triangle] valued at its latest retained observation.
+#' @export
+#' @examples
+#' d <- data.frame(year = c(2020, 2020, 2021), age = c(12, 24, 12), paid = c(10, 15, 20))
+#' as_at(triangle(d, "year", "age", "paid"), as.Date("2020-12-31"))@development
+as_at <- function(x, valuation) {
+  check_triangle(x)
+  if (length(valuation) != 1L) stop("give one valuation month", call. = FALSE)
+  v <- year_month(valuation, "valuation", 12L)
+  new_triangle(x, reserving_result(x@ptr$as_at(v$year, v$month)))
 }
 
 # The single column to fit, by default the triangle's only one.
@@ -1661,6 +1734,11 @@ mack <- function(triangle, column = NULL, average = "volume", sigma_interpolatio
 #'   or `"mack"` (R's `est.sigmaP` and `est.sigmaI`).
 #' @param tail_paid,tail_incurred Each column's tail, as [mack()]'s `tail`
 #'   (R's `tailP` and `tailI`); none by default.
+#' @param terminal_sigmas Optional pair of finite non-negative sigmas for
+#'   the last link, paid then incurred. Supply them only with one observed
+#'   ratio at that link and no tail. For example, `c(0.1, 0.1)` reproduces
+#'   the rounded Lloyd's Munich point estimates of Liu and Verrall (2010),
+#'   Table 8. By default each column uses its chosen interpolation.
 #' @param ptr Internal: the Rust fit.
 #' @returns A `munich_fit` object.
 #' @export
@@ -1739,16 +1817,24 @@ munich_fit <- S7::new_class(
 munich_chain_ladder <- function(triangle, paid = "paid", incurred = "incurred",
                                 sigma_interpolation_paid = "log-linear",
                                 sigma_interpolation_incurred = "log-linear",
-                                tail_paid = 1, tail_incurred = 1) {
+                                tail_paid = 1, tail_incurred = 1, terminal_sigmas = NULL) {
   check_triangle(triangle)
   sigma <- c("log-linear", "mack")
   ptr <- rust_result(triangle@ptr$munich_chain_ladder(
     as.character(paid), as.character(incurred),
     match.arg(option_alias(sigma_interpolation_paid, log_linear_aliases), sigma),
     match.arg(option_alias(sigma_interpolation_incurred, log_linear_aliases), sigma),
-    tail_ptr(tail_paid), tail_ptr(tail_incurred)
+    tail_ptr(tail_paid), tail_ptr(tail_incurred), munich_sigmas_arg(terminal_sigmas)
   ))
   munich_fit(ptr = ptr)
+}
+
+munich_sigmas_arg <- function(x) {
+  if (is.null(x)) return(numeric())
+  if (!is.numeric(x) || length(x) != 2L || !is.null(dim(x))) {
+    stop("terminal_sigmas must be a numeric pair, paid then incurred")
+  }
+  as.numeric(x)
 }
 
 S7::method(as.data.frame, munich_fit) <- function(x, ...) fit_table_frame(x@ptr$long_table())
@@ -1812,6 +1898,10 @@ S7::method(print, munich_fit) <- function(x, ...) {
 #' @param sigma_interpolation_paid,sigma_interpolation_incurred As
 #'   [munich_chain_ladder()]: `"log-linear"` (the default) or `"mack"`, used
 #'   for the fit and for each resampled sigma.
+#' @param ... Reserved. Supply `terminal_sigmas` by its full name so that
+#'   `t` still identifies `triangle`.
+#' @param terminal_sigmas Fixed final paid and incurred sigmas as in
+#'   [munich_chain_ladder()]. They apply to the fit and every resample.
 #' @param cell_levels The percentile levels at which each projected cell is
 #'   summarised for [completed()]; `c(0.05, 0.5, 0.95)` by default, none
 #'   with `numeric(0)`.
@@ -1886,7 +1976,9 @@ munich_bootstrap <- function(triangle, paid = "paid", incurred = "incurred", n_s
                              process = c("normal", "gamma", "lognormal", "residuals", "none"),
                              sigma_interpolation_paid = "log-linear",
                              sigma_interpolation_incurred = "log-linear",
-                             cell_levels = c(0.05, 0.5, 0.95)) {
+                             cell_levels = c(0.05, 0.5, 0.95),
+                             ..., terminal_sigmas = NULL) {
+  if (...length()) stop("Unused argument to munich_bootstrap(). Specify terminal_sigmas by name.")
   check_triangle(triangle)
   process <- match.arg(process)
   sigma <- c("log-linear", "mack")
@@ -1895,7 +1987,7 @@ munich_bootstrap <- function(triangle, paid = "paid", incurred = "incurred", n_s
     single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
     match.arg(option_alias(sigma_interpolation_paid, log_linear_aliases), sigma),
     match.arg(option_alias(sigma_interpolation_incurred, log_linear_aliases), sigma),
-    cell_levels_arg(cell_levels)
+    cell_levels_arg(cell_levels), munich_sigmas_arg(terminal_sigmas)
   ))
   munich_bootstrap_fit(ptr = ptr)
 }
@@ -5671,7 +5763,11 @@ mack_bootstrap <- function(triangle, column = NULL, n_sims = 10000, seed = 0,
 #'   [mack_bootstrap()]; an error with an estimated tail or without
 #'   `bootstrap_tail`.
 #' @param ptr A `OneYearFit` pointer; used internally.
-#' @returns A `one_year_fit` object.
+#' @param years With a positive number of years, simulate successive
+#'   twelve-month periods for one segment. Rank correlation is unavailable
+#'   for a multi-year path. See [multi_year_fit].
+#'   The default `NULL` keeps the one-year view over all segments.
+#' @returns A `one_year_fit` object, or a `multi_year_fit` when `years` is given.
 #' @seealso [claims_development_result()] for Merz and Wuthrich's formulas,
 #'   [odp_bootstrap()] and [mack_bootstrap()] for the lifetime view.
 #' @export
@@ -5754,11 +5850,13 @@ odp_one_year <- function(triangle, column = NULL,
                          n_sims = 10000, seed = 0, process = c("gamma", "none"),
                          dependence = c("independent", "synchronized", "rank_correlation"),
                          spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
-                         bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0) {
+                         bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
+                          years = NULL) {
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
+  check_path_dependence(years, dependence)
   check_one_year_settings(method, exposure, c(apriori = !missing(apriori),
                                               n_iters = !missing(n_iters),
                                               trend = !missing(trend), decay = !missing(decay)))
@@ -5770,9 +5868,10 @@ odp_one_year <- function(triangle, column = NULL,
     tail_ptr(tail), isTRUE(bootstrap_tail),
     optional_number(tail_std_err, "tail_std_err"), single_number(n_sims, "n_sims"),
     single_number(seed, "seed"), process, dependence, spearman_arg(spearman),
-    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf)
+    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf),
+    optional_number(years, "years")
   ))
-  one_year_fit(ptr = ptr)
+  if (is.null(years)) one_year_fit(ptr = ptr) else multi_year_fit(ptr = ptr)
 }
 
 #' @rdname one_year_fit
@@ -5791,11 +5890,13 @@ mack_one_year <- function(triangle, column = NULL,
                           dependence = c("independent", "synchronized", "rank_correlation"),
                           spearman = NULL, ldf = NULL, ldf_kind = NULL, ldf_weight = 1, ldf_origin = NULL, ldf_underwriting = NULL,
                           bootstrap_ldf = TRUE, n_periods = NULL, drop_high = 0, drop_low = 0,
-                          mack_n_periods = NULL, mack_drop_high = 0, mack_drop_low = 0) {
+                          mack_n_periods = NULL, mack_drop_high = 0, mack_drop_low = 0,
+                          years = NULL) {
   column <- fit_column(triangle, column)
   method <- match.arg(method)
   process <- match.arg(process)
   dependence <- match.arg(dependence)
+  check_path_dependence(years, dependence)
   check_one_year_settings(method, exposure, c(apriori = !missing(apriori),
                                               n_iters = !missing(n_iters),
                                               trend = !missing(trend), decay = !missing(decay)))
@@ -5812,9 +5913,58 @@ mack_one_year <- function(triangle, column = NULL,
     optional_number(tail_sigma, "tail_sigma"), optional_number(tail_std_err, "tail_std_err"),
     single_number(n_sims, "n_sims"), single_number(seed, "seed"), process,
     model$average, model$sigma, model$excl, isTRUE(centre_residuals), dependence, spearman_arg(spearman),
-    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf)
+    ldf_pattern(ldf, ldf_kind, ldf_weight, ldf_origin, ldf_underwriting), isTRUE(bootstrap_ldf),
+    optional_number(years, "years")
   ))
-  one_year_fit(ptr = ptr)
+  if (is.null(years)) one_year_fit(ptr = ptr) else multi_year_fit(ptr = ptr)
+}
+
+#' Annual and cumulative claims development results
+#'
+#' Simulate a single segment through `years` successive twelve-month periods.
+#' Each simulation uses one set of bootstrap factors. At each year end the
+#' method is refitted to the original and simulated observations to date.
+#' Exposure is held fixed. The first year matches [odp_one_year()] or
+#' [mack_one_year()] with the same settings. Use independent or synchronized
+#' draws. Rank correlation reorders simulations across segments and is
+#' unavailable for this single-segment path.
+#'
+#' @param ptr A `MultiYearFit` pointer used internally by the constructor.
+#' @param triangle,column As in [odp_one_year()].
+#' @param years A positive whole number of twelve-month periods.
+#' @param ... Further arguments to [odp_one_year()] or [mack_one_year()],
+#'   including the reserving method, exposure column and simulation settings.
+#' @returns A `multi_year_fit`. Its `cdr` and `cumulative_cdr` distributions
+#'   have dimensions year (from one) and origin. A release is positive.
+#'   `cdr` is the decrease in ultimate since the previous valuation.
+#'   `cumulative_cdr` is the decrease since opening. `opening_ultimate` and
+#'   `opening_reserve` are named by `origins`.
+#' @export
+multi_year_fit <- S7::new_class(
+  "multi_year_fit", package = "prospicio",
+  properties = list(origins = S7::class_character, opening_ultimate = S7::class_double,
+                    opening_reserve = S7::class_double, cdr = predictive_distribution,
+                    cumulative_cdr = predictive_distribution),
+  constructor = function(ptr) {
+    origins <- ptr$origins()
+    S7::new_object(S7::S7_object(), origins = origins,
+                   opening_ultimate = stats::setNames(ptr$opening_ultimate(), origins),
+                   opening_reserve = stats::setNames(ptr$opening_reserve(), origins),
+                   cdr = predictive_distribution(ptr = ptr$cdr()),
+                   cumulative_cdr = predictive_distribution(ptr = ptr$cumulative_cdr()))
+  }
+)
+
+#' @rdname multi_year_fit
+#' @export
+odp_multi_year <- function(triangle, column = NULL, years, ...) {
+  odp_one_year(triangle, column, ..., years = single_number(years, "years"))
+}
+
+#' @rdname multi_year_fit
+#' @export
+mack_multi_year <- function(triangle, column = NULL, years, ...) {
+  mack_one_year(triangle, column, ..., years = single_number(years, "years"))
 }
 
 # The bootstrap tail's settings apply only with `bootstrap_tail = TRUE`;
@@ -5824,6 +5974,12 @@ check_bootstrap_tail_settings <- function(bootstrap_tail, settings) {
     if (!is.null(settings[[arg]]) && !isTRUE(bootstrap_tail)) {
       stop(sprintf("%s needs bootstrap_tail = TRUE", arg), call. = FALSE)
     }
+  }
+}
+
+check_path_dependence <- function(years, dependence) {
+  if (!is.null(years) && dependence == "rank_correlation") {
+    stop("Multi-year paths use one segment and do not support rank_correlation")
   }
 }
 

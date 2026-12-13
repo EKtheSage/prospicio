@@ -297,6 +297,7 @@ struct Model {
     q_inverse: Vec<f64>,
     rho: [Vec<f64>; 2],
     sigma_interpolation: [SigmaInterpolation; 2],
+    terminal_sigmas: Option<[f64; 2]>,
     latest_position: Vec<usize>,
     latest: [Vec<f64>; 2],
     /// The slot of each origin's link from each age, row-major over origin
@@ -320,7 +321,13 @@ const PAID: usize = 0;
 const INCURRED: usize = 1;
 
 impl Model {
-    fn new(fit: &MunichFit, munich: &MunichChainLadder, p: &Segment, i: &Segment) -> Self {
+    fn new(
+        fit: &MunichFit,
+        munich: &MunichChainLadder,
+        p: &Segment,
+        i: &Segment,
+        terminal_sigmas: Option<[f64; 2]>,
+    ) -> Self {
         let (cp, ci) = (&fit.paid.chain_ladder, &fit.incurred.chain_ladder);
         let (dp, di) = (&cp.development, &ci.development);
         let n_dev = p.n_dev;
@@ -397,6 +404,7 @@ impl Model {
             q: fit.q.clone(),
             q_inverse: fit.q_inverse.clone(),
             rho: [fit.rho_paid.clone(), fit.rho_incurred.clone()],
+            terminal_sigmas,
             sigma_interpolation: [
                 munich.paid.sigma_interpolation,
                 munich.incurred.sigma_interpolation,
@@ -512,6 +520,10 @@ impl Model {
                 if !v.is_finite() {
                     *v = fit;
                 }
+            }
+            // The last link contributes no residual to the resampling pool.
+            if let Some(last) = self.terminal_sigmas {
+                filled[n_links - 1] = last[c];
             }
             filled
         });
@@ -674,8 +686,33 @@ impl MunichBootstrap {
         paid: &str,
         incurred: &str,
     ) -> Result<MunichBootstrapFit> {
+        self.fit_inner(triangle, paid, incurred, None)
+    }
+
+    /// Use the supplied paid and incurred sigmas for the final link
+    /// of the point fit and every refit. See
+    /// [`MunichChainLadder::fit_with_terminal_sigmas`] for the conditions.
+    pub fn fit_with_terminal_sigmas(
+        &self,
+        triangle: &Triangle,
+        paid: &str,
+        incurred: &str,
+        terminal_sigmas: [f64; 2],
+    ) -> Result<MunichBootstrapFit> {
+        self.fit_inner(triangle, paid, incurred, Some(terminal_sigmas))
+    }
+
+    fn fit_inner(
+        &self,
+        triangle: &Triangle,
+        paid: &str,
+        incurred: &str,
+        terminal_sigmas: Option<[f64; 2]>,
+    ) -> Result<MunichBootstrapFit> {
         check_levels(&self.cell_levels)?;
-        let munich = self.munich.fit(triangle, paid, incurred)?;
+        let munich =
+            self.munich
+                .fit_with_terminal_sigmas(triangle, paid, incurred, terminal_sigmas)?;
         for (mack, name) in [
             (&munich.paid, "tail_paid"),
             (&munich.incurred, "tail_incurred"),
@@ -689,7 +726,7 @@ impl MunichBootstrap {
             }
         }
         let (p, i) = (triangle.segment(paid)?, triangle.segment(incurred)?);
-        let model = Model::new(&munich, &self.munich, &p, &i);
+        let model = Model::new(&munich, &self.munich, &p, &i, terminal_sigmas);
         if model.pool.is_empty() {
             return Err(Error::Bootstrap(
                 "the Munich bootstrap has no residuals to resample: no factor has two link ratios",
@@ -724,7 +761,12 @@ impl MunichBootstrap {
         let width = 2 * n_origins + 2 * n_cells;
         let components: Vec<ComponentKey> =
             (0..width).map(|j| vec![KeyValue::Int(j as i64)]).collect();
-        let provenance = self.provenance(&p, &i, paid, incurred);
+        let mut provenance = self.provenance(&p, &i, paid, incurred);
+        if let Some([paid_sigma, incurred_sigma]) = terminal_sigmas {
+            provenance = provenance
+                .param("terminal_sigma_paid", paid_sigma)
+                .param("terminal_sigma_incurred", incurred_sigma);
+        }
         let failed = Mutex::new(0usize);
         // Per column, the simulations whose residual process met a positive
         // variance with no pool to standardise.
@@ -1198,7 +1240,7 @@ mod tests {
             tri.segment("paid").unwrap(),
             tri.segment("incurred").unwrap(),
         );
-        let model = Model::new(&fit, &munich, &p, &i);
+        let model = Model::new(&fit, &munich, &p, &i, None);
         (fit, model)
     }
 

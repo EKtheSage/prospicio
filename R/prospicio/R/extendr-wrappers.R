@@ -437,7 +437,7 @@ mes_rust <- function(pd, p) rust_native_result(.Call(wrap__mes_rust, pd, p))
 
 monotone_violations_rust <- function(means, direction, tol) rust_native_result(.Call(wrap__monotone_violations_rust, means, direction, tol))
 
-munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels))
+munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels, terminal_sigmas) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels, terminal_sigmas))
 
 murphy_rust <- function(y, pred, family_name, weights, theta, power) rust_native_result(.Call(wrap__murphy_rust, y, pred, family_name, weights, theta, power))
 
@@ -649,6 +649,8 @@ reorder_groups_by_copula_rust <- function(pd, dim, copula, seed) rust_native_res
 
 reorder_groups_rust <- function(pd, dim, correlation, seed, kind) rust_native_result(.Call(wrap__reorder_groups_rust, pd, dim, correlation, seed, kind))
 
+reserving_versions_rust <- function() .Call(wrap__reserving_versions_rust)
+
 retro_balance_rust <- function(aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum) rust_native_result(.Call(wrap__retro_balance_rust, aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum))
 
 retro_premium_rust <- function(losses, basic, lcm, minimum, maximum) rust_native_result(.Call(wrap__retro_premium_rust, losses, basic, lcm, minimum, maximum))
@@ -725,6 +727,10 @@ trend_fit_rust <- function(times, values, kind) rust_native_result(.Call(wrap__t
 
 trended_present_rates_rust <- function(prior_indicated, prior_implemented, trend) .Call(wrap__trended_present_rates_rust, prior_indicated, prior_implemented, trend)
 
+triangle_report_rust <- function(key_names, keys, origin_year, origin_month, ages, valuation_year, valuation_month, development_is_valuation, names, values, origin_grain, development_grain, cumulative) rust_native_result(.Call(wrap__triangle_report_rust, key_names, keys, origin_year, origin_month, ages, valuation_year, valuation_month, development_is_valuation, names, values, origin_grain, development_grain, cumulative))
+
+triangle_validate_rust <- function(triangle, paid, incurred) rust_native_result(.Call(wrap__triangle_validate_rust, triangle, paid, incurred))
+
 tvar_threshold_rust <- function(values, probs, p) rust_native_result(.Call(wrap__tvar_threshold_rust, values, probs, p))
 
 tvar_weighted_rust <- function(values, probs, p) rust_native_result(.Call(wrap__tvar_weighted_rust, values, probs, p))
@@ -748,6 +754,8 @@ vuong_rust <- function(a, b, k_a, k_b) rust_native_result(.Call(wrap__vuong_rust
 weighted_mse_rust <- function(actual, predicted, exposure, scale) rust_native_result(.Call(wrap__weighted_mse_rust, actual, predicted, exposure, scale))
 
 weighted_quantile_rust <- function(y, w, alpha) rust_native_result(.Call(wrap__weighted_quantile_rust, y, w, alpha))
+
+weighted_rmse_rust <- function(y, pred, weights) rust_native_result(.Call(wrap__weighted_rmse_rust, y, pred, weights))
 
 weighted_tail_rust <- function(values, weights, p, batches) rust_native_result(.Call(wrap__weighted_tail_rust, values, weights, p, batches))
 
@@ -2133,6 +2141,8 @@ CompletedTriangle$column <- function() .Call(wrap__CompletedTriangle__column, se
 
 CompletedTriangle$development <- function() .Call(wrap__CompletedTriangle__development, self)
 
+CompletedTriangle$diagonal_outcome <- function(closing) rust_native_result(.Call(wrap__CompletedTriangle__diagonal_outcome, self, closing))
+
 CompletedTriangle$has_tail_age <- function() .Call(wrap__CompletedTriangle__has_tail_age, self)
 
 CompletedTriangle$html <- function(max_rows, max_cols) .Call(wrap__CompletedTriangle__html, self, max_rows, max_cols)
@@ -2402,6 +2412,40 @@ DglmModel$to_json <- function() .Call(wrap__DglmModel__to_json, self)
 
 #' @export
 `[[.DglmModel` <- `$.DglmModel`
+
+DiagonalOutcome <- new.env(parent = emptyenv())
+
+DiagonalOutcome$actual <- function() .Call(wrap__DiagonalOutcome__actual, self)
+
+DiagonalOutcome$actual_less_expected <- function() .Call(wrap__DiagonalOutcome__actual_less_expected, self)
+
+DiagonalOutcome$cdr <- function() .Call(wrap__DiagonalOutcome__cdr, self)
+
+DiagonalOutcome$closing_age <- function() .Call(wrap__DiagonalOutcome__closing_age, self)
+
+DiagonalOutcome$closing_ultimate <- function() .Call(wrap__DiagonalOutcome__closing_ultimate, self)
+
+DiagonalOutcome$column <- function() .Call(wrap__DiagonalOutcome__column, self)
+
+DiagonalOutcome$expected <- function() .Call(wrap__DiagonalOutcome__expected, self)
+
+DiagonalOutcome$long_table <- function() .Call(wrap__DiagonalOutcome__long_table, self)
+
+DiagonalOutcome$opening_age <- function() .Call(wrap__DiagonalOutcome__opening_age, self)
+
+DiagonalOutcome$opening_latest <- function() .Call(wrap__DiagonalOutcome__opening_latest, self)
+
+DiagonalOutcome$opening_ultimate <- function() .Call(wrap__DiagonalOutcome__opening_ultimate, self)
+
+DiagonalOutcome$origins <- function() .Call(wrap__DiagonalOutcome__origins, self)
+
+DiagonalOutcome$totals <- function() .Call(wrap__DiagonalOutcome__totals, self)
+
+#' @export
+`$.DiagonalOutcome` <- function (self, name) { func <- DiagonalOutcome[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.DiagonalOutcome` <- `$.DiagonalOutcome`
 
 DiscountedReserves <- new.env(parent = emptyenv())
 
@@ -3945,6 +3989,24 @@ MixtureDist$weights <- function() .Call(wrap__MixtureDist__weights, self)
 #' @export
 `[[.MixtureDist` <- `$.MixtureDist`
 
+MultiYearFit <- new.env(parent = emptyenv())
+
+MultiYearFit$cdr <- function() .Call(wrap__MultiYearFit__cdr, self)
+
+MultiYearFit$cumulative_cdr <- function() .Call(wrap__MultiYearFit__cumulative_cdr, self)
+
+MultiYearFit$opening_reserve <- function() .Call(wrap__MultiYearFit__opening_reserve, self)
+
+MultiYearFit$opening_ultimate <- function() .Call(wrap__MultiYearFit__opening_ultimate, self)
+
+MultiYearFit$origins <- function() .Call(wrap__MultiYearFit__origins, self)
+
+#' @export
+`$.MultiYearFit` <- function (self, name) { func <- MultiYearFit[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.MultiYearFit` <- `$.MultiYearFit`
+
 MunichBootstrapFit <- new.env(parent = emptyenv())
 
 MunichBootstrapFit$completed <- function(triangle, column, levels, response) rust_native_result(.Call(wrap__MunichBootstrapFit__completed, self, triangle, column, levels, response))
@@ -5335,6 +5397,8 @@ TowerModel$severity <- function() .Call(wrap__TowerModel__severity, self)
 
 Triangle <- new.env(parent = emptyenv())
 
+Triangle$as_at <- function(year, month) rust_native_result(.Call(wrap__Triangle__as_at, self, year, month))
+
 Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))
@@ -5421,7 +5485,7 @@ Triangle$mack <- function(column, average, sigma_interpolation, excl, tail, tail
 
 Triangle$mack_bootstrap <- function(column, n_sims, seed, process, average, sigma_interpolation, excl, centre_residuals, tail, tail_sigma, tail_std_err, dependence, spearman, ldf, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__mack_bootstrap, self, column, n_sims, seed, process, average, sigma_interpolation, excl, centre_residuals, tail, tail_sigma, tail_std_err, dependence, spearman, ldf, cells, cell_levels))
 
-Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf) rust_native_result(.Call(wrap__Triangle__mack_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf))
+Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf, years) rust_native_result(.Call(wrap__Triangle__mack_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf, years))
 
 Triangle$max_age <- function(age) rust_native_result(.Call(wrap__Triangle__max_age, self, age))
 
@@ -5433,11 +5497,11 @@ Triangle$meyers_one_year_segments <- function(column, premium, model, priors, ru
 
 Triangle$meyers_segments <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__meyers_segments, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels))
 
-Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred))
+Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred, terminal_sigmas) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred, terminal_sigmas))
 
 Triangle$odp_bootstrap <- function(column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__odp_bootstrap, self, column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels))
 
-Triangle$odp_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf) rust_native_result(.Call(wrap__Triangle__odp_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf))
+Triangle$odp_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf, years) rust_native_result(.Call(wrap__Triangle__odp_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf, years))
 
 Triangle$origin_grain <- function() .Call(wrap__Triangle__origin_grain, self)
 
@@ -5470,6 +5534,8 @@ Triangle$valuation <- function() .Call(wrap__Triangle__valuation, self)
 Triangle$values <- function() .Call(wrap__Triangle__values, self)
 
 Triangle$view <- function(keys, values, column) rust_native_result(.Call(wrap__Triangle__view, self, keys, values, column))
+
+Triangle$with_linear_column <- function(name, columns, weights) rust_native_result(.Call(wrap__Triangle__with_linear_column, self, name, columns, weights))
 
 #' @export
 `$.Triangle` <- function (self, name) { func <- Triangle[[name]]; environment(func) <- environment(); func }

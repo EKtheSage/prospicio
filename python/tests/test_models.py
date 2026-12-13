@@ -1,3 +1,4 @@
+import inspect
 import math
 import pathlib
 
@@ -279,10 +280,12 @@ def test_draws_from_arviz():
         "log_likelihood": {"y": rng.normal(-1.0, 0.1, size=(4, 200, 5))},
         "sample_stats": {"diverging": np.zeros((4, 200), dtype=bool)},
     }
-    try:
-        idata = az.from_dict(groups)  # arviz 1.x: a DataTree
-    except TypeError:
-        idata = az.from_dict(**groups)  # arviz 0.x: an InferenceData
+    # Both APIs accept a positional dict. ArviZ 0.x reads it as just the
+    # posterior, turning the nested groups into object-valued variables.
+    if "posterior" in inspect.signature(az.from_dict).parameters:
+        idata = az.from_dict(**groups)
+    else:
+        idata = az.from_dict(groups)
     d = draws_from_inference_data(idata)
     assert d.names[:4] == ["mu", "theta[1]", "theta[2]", "theta[3]"]
     assert d.n_chains == 4 and d.draws_per_chain == 200

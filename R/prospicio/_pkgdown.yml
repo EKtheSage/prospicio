@@ -441,6 +441,7 @@ reference:
       - predict_dispersion
       - predict_distribution
       - model_metrics
+      - weighted_rmse
       - conformal_split
       - isotonic_fit
       - model_charts
@@ -484,8 +485,10 @@ reference:
   - title: Reserving
     contents:
       - triangle
+      - reserving_versions
       - read_triangle
       - schedule_p_triangle
+      - validate_triangle
       - subset.triangle
       - aggregate.triangle
       - triangle_views
@@ -494,6 +497,8 @@ reference:
       - link_ratios
       - grain
       - max_age
+      - as_at
+      - with_linear_column
       - chain_ladder_fit
       - mack_fit
       - odp_glm_fit
@@ -530,6 +535,7 @@ reference:
       - expected_loss_fit
       - cape_cod_fit
       - completed
+      - diagonal_outcome
       - latest_valuation
       - with_exposure
       - to_chain_ladder
@@ -557,6 +563,7 @@ reference:
       - compartmental_priors
       - compartmental_prior_predictive
       - one_year_fit
+      - multi_year_fit
       - bayes_one_year_fit
       - bayes_bf_one_year
       - bayes_bf_normalised_one_year

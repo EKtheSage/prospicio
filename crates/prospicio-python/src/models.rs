@@ -2259,6 +2259,35 @@ pub(crate) fn deviance(
     metrics::deviance(f, &y, &mu, weights.as_deref()).map_err(to_py)
 }
 
+/// Root mean squared error weighted by absolute amounts.
+///
+/// A recovery counts by its size. Zero weights contribute nothing. All
+/// three inputs must be finite and the same length, with at least one
+/// nonzero weight.
+///
+/// Parameters
+/// ----------
+/// y : list of float
+///     Actual values.
+/// pred : list of float
+///     Predictions in row order.
+/// weights : list of float
+///     Signed amounts, for example actual increments.
+///
+/// Returns
+/// -------
+/// float
+///
+/// Examples
+/// --------
+/// >>> from prospicio.models import weighted_rmse
+/// >>> weighted_rmse([1.0, -1.0], [0.0, 0.0], [0.0, -2.0])
+/// 1.0
+#[pyfunction]
+pub(crate) fn weighted_rmse(y: Vec<f64>, pred: Vec<f64>, weights: Vec<f64>) -> PyResult<f64> {
+    metrics::weighted_rmse(&y, &pred, &weights).map_err(to_py)
+}
+
 /// The F test of a GLM within a larger one that contains it, as R's
 /// ``anova(small, big, test = "F")``: ``F = (D_small - D_big) / (q phi_big)``
 /// on ``F(q, n - p_big)`` (CAS Monograph 5, section 6.2.1). For a family

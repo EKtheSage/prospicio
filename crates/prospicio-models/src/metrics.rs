@@ -79,6 +79,46 @@ pub fn rmse(y: &[f64], pred: &[f64]) -> Result<f64> {
         .sqrt())
 }
 
+/// Root mean squared error with each row weighted by `abs(weights[i])`.
+///
+/// A recovery (a negative actual increment) counts by its size, just as
+/// a payment does. A zero weight contributes nothing. All inputs, even
+/// zero-weight rows, must be finite and of equal length. At least one
+/// weight must be nonzero.
+///
+/// For positive weights this equals the square root of the Gaussian
+/// [mean deviance](mean_deviance).
+pub fn weighted_rmse(y: &[f64], pred: &[f64], weights: &[f64]) -> Result<f64> {
+    check_pairs(y, pred)?;
+    same_length(y.len(), weights.len(), "weights")?;
+    check_finite(weights, "weights")?;
+    let largest = weights.iter().fold(0.0_f64, |m, w| m.max(w.abs()));
+    positive_total(largest, "absolute weights")?;
+    // Normalize before summing. Even finite weights can overflow in total,
+    // and a finite RMSE can have a mean square too large to represent.
+    let norm = weights
+        .iter()
+        .map(|w| w.abs() / largest)
+        .sum::<f64>()
+        .sqrt();
+    let root = largest.sqrt();
+    let mut score = 0.0_f64;
+    for ((&a, &b), &w) in y.iter().zip(pred).zip(weights) {
+        if w == 0.0 {
+            continue;
+        }
+        let factor = w.abs().sqrt() / root / norm;
+        let error = a - b;
+        let scaled = if error.is_finite() {
+            factor * error
+        } else {
+            factor * a - factor * b
+        };
+        score = score.hypot(scaled);
+    }
+    Ok(score)
+}
+
 /// Mean absolute error. Fails as [`rmse`].
 pub fn mae(y: &[f64], pred: &[f64]) -> Result<f64> {
     check_pairs(y, pred)?;

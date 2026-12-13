@@ -105,7 +105,41 @@ impl OneYearFit {
     }
 }
 
+/// A joint multi-year projection with one component per year and origin.
+#[extendr]
+pub(crate) struct MultiYearFit {
+    pub(crate) inner: prospicio_reserving::MultiYearFit,
+}
+
+#[extendr]
+impl MultiYearFit {
+    fn origins(&self) -> Vec<String> {
+        self.inner.origins.iter().map(ToString::to_string).collect()
+    }
+
+    fn opening_ultimate(&self) -> Vec<f64> {
+        self.inner.opening_ultimate.clone()
+    }
+
+    fn opening_reserve(&self) -> Vec<f64> {
+        self.inner.opening_reserve.clone()
+    }
+
+    fn cdr(&self) -> PredictiveDistribution {
+        PredictiveDistribution {
+            inner: self.inner.cdr.clone(),
+        }
+    }
+
+    fn cumulative_cdr(&self) -> PredictiveDistribution {
+        PredictiveDistribution {
+            inner: self.inner.cumulative_cdr.clone(),
+        }
+    }
+}
+
 extendr_module! {
     mod one_year;
     impl OneYearFit;
+    impl MultiYearFit;
 }

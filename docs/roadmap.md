@@ -260,6 +260,9 @@ what it is aiming for by v1.0.
   - `Triangle`, Chain Ladder, Mack, ODP bootstrap and ODP GLM (its
     analytic prediction error, residuals, custom designs and gamma or
     Tweedie errors, #333), segment fits, the diagonal backtest.
+  - An intake report for a triangle (#1386, `triangle.md` decision 7):
+    every finding listed before a user accepts it, summed duplicate rows
+    included, in Rust, Python and R.
   - v0.2 methods: expected loss, BF, Benktander, Cape Cod, tails, Clark,
     Merz–Wüthrich.
   - The completed triangle of a fit (`reserving-v02.md` decision 38,
@@ -281,10 +284,18 @@ what it is aiming for by v1.0.
     each segment's completed triangle by label and one long table with the
     key columns, and a fit of a latest diagonal completed on its pattern's
     grid (#1250).
+  - The outcome of a new diagonal (`reserving-v02.md` decision 41, #1388):
+    from the opening and the refitted completed triangles, per origin the
+    expected and actual increments, actual less expected, the opening and
+    closing ultimates and the claims development result, in Rust, Python
+    and R.
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,
     reconciled with Mack and Merz–Wüthrich (#159, #160, #163).
+  - Annual and cumulative claims development results over several years
+    on a single segment, with successive refits on the same ODP or Mack
+    bootstrap path (#1393, Rust, Python and R).
   - Tails in both bootstraps, lifetime and one-year view: an estimated
     tail refitted on each simulation's pseudo factors, a constant one drawn
     from the lognormal with its standard error, and process error past the
@@ -615,8 +626,11 @@ what it is aiming for by v1.0.
     ratio residuals together gives the paid and incurred reserves'
     predictive distributions, their correlation and completed triangles
     with each cell's spread; checked against exact moments enumerated on
-    small triangles, a numpy port of the paper and its Table 8 Munich
-    reserves on the Lloyd's data.
+    small triangles, a numpy port of the paper, its Table 8 Munich
+    reserves and conditional variance bounds for all projected Lloyd's
+    cells and both totals. A fixed pair of final link sigmas reproduces
+    the numeric R reference on both examples. Table 9's prediction
+    errors remain unexplained.
   - Friedland's exhibits and a weighted selection of ultimates
     (`reserving-v02.md`, decision 34; branch `claude/friedland-exhibits`,
     issue #557, in Rust, Python and R): `DevelopmentExhibit` (link ratios,
