@@ -542,6 +542,49 @@ fn event_set_v2() -> EventSet {
         .with_input_hash(Some("blake3:cd".into()))
 }
 
+/// An event set of `risk_rs.event_set` version 3 (#1383): two years of
+/// losses labelled by class, with times, an aggregate part, occurrence ids
+/// (one shared by two classes, one `null`) and a random number seed of
+/// 2^53 + 1. Built by hand, so it records no stream scheme or versions.
+fn event_set_v3() -> EventSet {
+    EventSet::from_years(vec![vec![60.0, 40.0, 0.1 + 0.2], vec![7.0]], (1 << 53) + 1)
+        .unwrap()
+        .with_times(vec![0.25, 0.25, 0.5, 1.0 / 3.0])
+        .unwrap()
+        .with_labels(vec![(
+            "class".into(),
+            vec![
+                "property".into(),
+                "marine".into(),
+                "property".into(),
+                "marine".into(),
+            ],
+        )])
+        .unwrap()
+        .with_aggregate_part(
+            &PredictiveDistribution::from_draws(
+                vec!["class".into()],
+                vec![vec!["property".into()]],
+                vec![2.5, 4.0],
+                Provenance::new("attritional"),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .with_occurrence_ids(vec![Some(17), Some(17), None, Some(17)])
+        .unwrap()
+        .with_input_hash(Some("blake3:ef".into()))
+}
+
+/// A year loss table of `risk_rs.year_loss_table` version 2 (#1383): the
+/// version 1 table with occurrence ids, two rows of one year sharing one,
+/// one `null`, one close below 2^53.
+fn year_loss_table_v2() -> YearLossTable {
+    year_loss_table()
+        .with_occurrence_ids(vec![Some(4), None, Some(4), Some((1 << 53) - 1)])
+        .unwrap()
+}
+
 /// An event loss table of `risk_rs.event_loss_table` version 1: rows with
 /// and without secondary uncertainty, the deviations split unevenly.
 fn event_loss_table() -> EventLossTable {
@@ -1015,6 +1058,24 @@ fn the_frozen_event_set_v2_loads_as_it_was_written() {
     same_document(file, &text, &e.to_json());
 }
 
+/// The frozen version 3 event set (#1383) reads with its occurrence ids,
+/// the `null` one kept, and today's writer gives the document back.
+#[test]
+fn the_frozen_event_set_v3_loads_as_it_was_written() {
+    let file = "event_set_v3.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 3, "{file}");
+    let e = EventSet::from_json(&text).unwrap_or_else(|err| panic!("{file}: {err}"));
+    assert_eq!(e, event_set_v3(), "{file}: not the set it was written from");
+    assert_eq!(
+        e.occurrence_ids(0).unwrap(),
+        [Some(17), Some(17), None],
+        "{file}"
+    );
+    assert_eq!(e.occurrence_losses(0).as_ref(), [100.0, 0.1 + 0.2], "{file}");
+    same_document(file, &text, &e.to_json());
+}
+
 #[test]
 fn every_frozen_pricing_input_loads_as_it_was_written() {
     let file = "payment_pattern_v1.json";
@@ -1080,6 +1141,17 @@ fn the_frozen_loss_tables_load_as_they_were_written() {
         "{file}: not the table it was written from"
     );
     same_document(file, &text, &t.to_json());
+
+    let file = "year_loss_table_v2.json";
+    let text = read(file);
+    assert_eq!(version_of(&text), 2, "{file}");
+    let t = YearLossTable::from_json(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(
+        t,
+        year_loss_table_v2(),
+        "{file}: not the table it was written from"
+    );
+    same_document(file, &text, &t.to_json());
 }
 
 #[test]
@@ -1136,6 +1208,8 @@ fn format_version_0_is_refused_by_every_reader() {
     assert!(EventLossTable::from_json(&zero("event_loss_table_v1.json")).is_err());
     assert!(UnitEventLossTables::from_json(&zero("unit_event_loss_tables_v1.json")).is_err());
     assert!(YearLossTable::from_json(&zero("year_loss_table_v1.json")).is_err());
+    assert!(YearLossTable::from_json(&zero("year_loss_table_v2.json")).is_err());
+    assert!(EventSet::from_json(&zero("event_set_v3.json")).is_err());
 
     // The readers with no frozen file (#1331): today's writer's document
     // reads back at its version and is refused at version 0 by the shared
@@ -1226,6 +1300,7 @@ fn write_missing_artifacts() {
     // Today's writer stamps version 2, so `event_set_v1()` can no longer
     // write the version 1 file; it stays to check the frozen one.
     write("event_set_v2.json".into(), event_set_v2().to_json(), 2);
+    write("event_set_v3.json".into(), event_set_v3().to_json(), 3);
     write(
         "payment_pattern_v1.json".into(),
         payment_pattern().to_json(),
@@ -1252,6 +1327,11 @@ fn write_missing_artifacts() {
         "year_loss_table_v1.json".into(),
         year_loss_table().to_json(),
         1,
+    );
+    write(
+        "year_loss_table_v2.json".into(),
+        year_loss_table_v2().to_json(),
+        2,
     );
     for fit in fits() {
         write(

@@ -113,6 +113,7 @@ mod prospicio_native {
     use super::cashflow::{
         PyCashflowTerms, PyCashflows, PyCollateralRequirement, PyForward, PyPremiumAdjustment,
         PyValuation, condition_on_paid, deal_ave, paid_patterns_by_class,
+        premium_patterns_by_class,
     };
     #[pymodule_export]
     use super::casualty::{
@@ -214,7 +215,8 @@ mod prospicio_native {
     #[pymodule_export]
     use super::payout::{
         PyIrrResult, PyPaymentPattern, PyPayoutPrice, irr, leverage, moic, monthly_patterns,
-        monthly_patterns_from_json, monthly_patterns_to_json, npv, price_over_payout, tiered_fee,
+        monthly_patterns_from_json, monthly_patterns_to_json, npv, npv_deflated, npv_with,
+        price_over_payout, tiered_fee,
     };
     #[pymodule_export]
     use super::pnl::{
@@ -242,8 +244,9 @@ mod prospicio_native {
         PyLayerStatistics, PyLossSensitivePremium, PyPanel, PyPayout, PyReinsurer, PySetoff,
         PySolvency2Type1, PyStructuralPanel, PyStructuralReinsurer, PyTower, PyTowerGrids,
         PyTowerPrice, PyViewPrice, aggregate_layer_statistics, occurrence_cession_statistics,
-        occurrence_layer_statistics, per_risk_inuring, solvency2_probability_by_ratio,
-        solvency2_probability_by_step, solvency2_reinsurance_lgd, solvency2_type1,
+        occurrence_layer_statistics, per_risk_inuring, per_risk_inuring_events,
+        solvency2_probability_by_ratio, solvency2_probability_by_step, solvency2_reinsurance_lgd,
+        solvency2_type1,
     };
     #[pymodule_export]
     use super::reserving::NotSupportedError;

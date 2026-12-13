@@ -4,7 +4,14 @@
 \alias{event_set_from_long}
 \title{Year loss table in long form}
 \usage{
-event_set_from_long(years, losses, n_years, seed = 0, labels = NULL)
+event_set_from_long(
+  years,
+  losses,
+  n_years,
+  seed = 0,
+  labels = NULL,
+  occurrence_ids = NULL
+)
 }
 \arguments{
 \item{years}{The year of each loss, from 1.}
@@ -19,6 +26,10 @@ loss.}
 \item{labels}{\code{NULL}, or each row's labels as \code{\link[=with_labels]{with_labels()}} takes them:
 a named list or data frame with a vector per label dimension, a value
 per row (\code{list(peril = ..., class = ...)}).}
+
+\item{occurrence_ids}{\code{NULL}, or each row's occurrence id as
+\code{\link[=with_occurrence_ids]{with_occurrence_ids()}} takes them (\code{NA} for a row that is an
+occurrence of its own).}
 }
 \value{
 An \link{event_set}.
@@ -34,4 +45,6 @@ event_counts(ev)
 ev <- event_set_from_long(c(3, 1, 3), c(5, 1, 7), 4,
                           labels = list(peril = c("wind", "quake", "wind")))
 event_labels(ev, 1)
+occurrence_losses(event_set_from_long(c(3, 1, 3), c(5, 1, 7), 4,
+                                      occurrence_ids = c(2, NA, 2)), 3)
 }

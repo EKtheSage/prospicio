@@ -1721,6 +1721,22 @@ fn pricing_npv(flows: &[f64], times: &[f64], rate: f64, unit: &str) -> Result<Ve
     returns::npv_rows(flows, &times, rate).map_err(to_r)
 }
 
+/// Discount monthly flows with one precomputed factor per column.
+#[extendr]
+fn pricing_npv_with(flows: &[f64], factors: &[f64]) -> Result<Vec<f64>> {
+    returns::npv_rows_with(flows, factors).map_err(to_r)
+}
+
+/// Discount monthly flows with matching paths.
+#[extendr]
+fn pricing_npv_deflated(flows: &[f64], months: i32, deflators: Robj) -> Result<Vec<f64>> {
+    let paths = <&PredictiveDistribution>::try_from(&deflators)
+        .map_err(|_| Error::Other("deflators must be a predictive distribution".into()))?;
+    let months = usize::try_from(months)
+        .map_err(|_| Error::Other("invalid number of cash-flow months".into()))?;
+    returns::npv_rows_deflated(flows, months, &paths.inner).map_err(to_r)
+}
+
 /// The internal rate of return of each row of row-major flows.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
@@ -2278,6 +2294,8 @@ extendr_module! {
     fn pricing_patterns_from_annual;
     fn pricing_price_over_payout;
     fn pricing_npv;
+    fn pricing_npv_with;
+    fn pricing_npv_deflated;
     fn pricing_irr;
     fn pricing_moic;
     fn pricing_leverage;

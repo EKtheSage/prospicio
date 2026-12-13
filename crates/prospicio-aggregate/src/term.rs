@@ -18,7 +18,7 @@ use prospicio_math::roots::{Stop, try_bisect};
 use prospicio_prob::portfolio::CorrelationKind;
 use prospicio_prob::{ComponentKey, KeyValue, PredictiveDistribution, Provenance};
 
-use crate::monte_carlo::EventSet;
+use crate::monte_carlo::{EventSet, OccurrenceView};
 use crate::reinsurance::{Carried, Columns, ScopeView, Tower, YearScratch, fill_rows};
 
 impl Tower {
@@ -93,6 +93,7 @@ impl Tower {
                     t + 1
                 )));
             }
+            self.refuse_occurrence_drops(events)?;
         }
         // Each year's scoped layers over its own label combinations.
         let masks = years
@@ -123,6 +124,7 @@ impl Tower {
                     e.times(j),
                     lf,
                     scope,
+                    e.occurrence_view(j),
                 )
             },
             provenance,
@@ -174,6 +176,7 @@ impl Tower {
                     None,
                     None,
                     None,
+                    None,
                 )
             },
             provenance,
@@ -197,9 +200,9 @@ impl Tower {
             |(w, carried): &mut (YearScratch, Vec<Carried>), row, j| {
                 self.reset_carries(carried);
                 for t in 0..n_years {
-                    let (aggregate, losses, si, times, lf, scope) = year(t, j);
+                    let (aggregate, losses, si, times, lf, scope, occ) = year(t, j);
                     self.push_year(
-                        &columns, row, w, aggregate, losses, si, times, lf, scope, t, carried,
+                        &columns, row, w, aggregate, losses, si, times, lf, scope, occ, t, carried,
                     );
                 }
             },
@@ -227,7 +230,7 @@ impl Tower {
 }
 
 /// One year of one path: the aggregate part, the losses, their sums
-/// insured, times and limit factors.
+/// insured, times and limit factors, the scope and the occurrences.
 type YearInputs<'a> = (
     &'a [f64],
     &'a [f64],
@@ -235,6 +238,7 @@ type YearInputs<'a> = (
     Option<&'a [f64]>,
     Option<&'a [f64]>,
     Option<ScopeView<'a>>,
+    Option<OccurrenceView<'a>>,
 );
 
 impl EventSet {

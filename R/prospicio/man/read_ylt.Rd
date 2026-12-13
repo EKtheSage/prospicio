@@ -21,7 +21,8 @@ read_ylt(
   unique_by = NULL,
   expected = NULL,
   format = NULL,
-  losses_negative = FALSE
+  losses_negative = FALSE,
+  occurrence = NULL
 )
 
 event_set_from_ylt(
@@ -37,7 +38,8 @@ event_set_from_ylt(
   expected = NULL,
   source_hash = NULL,
   times = NULL,
-  losses_negative = FALSE
+  losses_negative = FALSE,
+  occurrence_ids = NULL
 )
 }
 \arguments{
@@ -87,6 +89,13 @@ ends in \code{.parquet} or \code{.pq}, CSV otherwise.}
 going out, as some vendor and cedent files do: each must be at most 0 and
 is read with its sign flipped. Without it a negative loss is an error.}
 
+\item{occurrence}{The column of each row's occurrence id (#1383), \code{NULL}
+for none: rows of one year with the same id are one occurrence, whose
+total an occurrence layer reads and whose recovery it splits back to the
+rows (\code{\link[=with_occurrence_ids]{with_occurrence_ids()}}). Whole numbers below 2^53, read as given
+so that two files keyed by one vendor catalogue agree; an empty cell is
+an occurrence of its own. The slot column may serve.}
+
 \item{years, losses, slots}{Each row's year (from 1), loss and slot
 (\code{NULL} for none).}
 
@@ -94,6 +103,9 @@ is read with its sign flipped. Without it a negative loss is an error.}
 \code{input_hash}.}
 
 \item{times}{\code{NULL}, or each row's time of loss, a fraction of the year.}
+
+\item{occurrence_ids}{\code{NULL}, or each row's occurrence id, \code{NA} for a row
+that is an occurrence of its own.}
 }
 \value{
 An \link{event_set}.
@@ -111,7 +123,8 @@ among the \code{expected} values, times within the year. They are ordered by
 year, then time of loss when given, then slot, the file's order breaking
 ties. Each row is one loss: rows sharing a slot, one
 event hitting several classes, stay separate losses, so an occurrence
-layer sees each of them. \code{read_ylt()} hashes the file's bytes into the
+layer sees each of them, unless occurrence ids make them one occurrence.
+\code{read_ylt()} hashes the file's bytes into the
 events' \code{input_hash}, which results keep in their \code{\link[=provenance]{provenance()}}.
 }
 \examples{

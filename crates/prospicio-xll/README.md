@@ -452,8 +452,8 @@ labelled in `companies`, with their premiums; chain its summary into
 | `PRO.CAP.ELT.STATS(rates, means, [sd_independent], [sd_correlated], exposures)` | Event loss table: event count, expected annual loss, SD, CV |
 | `PRO.CAP.ELT.OEP(rates, means, [sd_independent], [sd_correlated], exposures, [return_periods], [amounts])` | Its OEP curve with secondary uncertainty |
 | `PRO.CAP.ELT.AGG(rates, means, [sd_independent], [sd_correlated], exposures, [limit], [attachment], [probabilities], [bucketing], [step], [points])` | Its annual total on an FFT grid, ground up or to an occurrence layer: moments, VaR, TVaR |
-| `PRO.CAP.YLT.STATS(years, losses, [n_years], [probabilities], [quantile], [times], [hours], [negative])` | Year loss table: average annual loss, SD, VaR, TVaR |
-| `PRO.CAP.YLT.OEP(years, losses, [return_periods], [amounts], [n_years], [quantile], [times], [hours], [negative])` | Its occurrence and aggregate exceedance curves |
+| `PRO.CAP.YLT.STATS(years, losses, [n_years], [probabilities], [quantile], [times], [hours], [negative], [occurrence_ids])` | Year loss table: average annual loss, SD, VaR, TVaR; losses sharing an occurrence id are one occurrence |
+| `PRO.CAP.YLT.OEP(years, losses, [return_periods], [amounts], [n_years], [quantile], [times], [hours], [negative], [occurrence_ids])` | Its occurrence and aggregate exceedance curves |
 
 - `count_mean` is claims a year. `dispersion` is Var N / E N (default 1,
   Poisson). A mixing CV c gives `1 + c² × count_mean`. The grid is sized
@@ -463,8 +463,9 @@ labelled in `companies`, with their premiums; chain its summary into
 
 | Function | Returns |
 |---|---|
-| `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times], [hours], [output], [probabilities], [quantile])` | Reinsurance tower applied to annual gross losses or a YLT: spilled year-by-year table (`"years"`, default) or summary (`"summary"`) |
+| `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times], [hours], [output], [probabilities], [quantile], [occurrence_ids])` | Reinsurance tower applied to annual gross losses or a YLT (its losses grouped into occurrences by id, if given): spilled year-by-year table (`"years"`, default) or summary (`"summary"`) |
 | `PRO.CAP.TOWER.SIM(count_mean, [dispersion], family, p1, p2, [p3], layers, [sims], [seed], [output], [probabilities], [quantile])` | Simulated years from a Panjer count and severity with explicit `seed`, run through a tower (`"summary"` default, or `"years"`; async) |
+| `PRO.CAP.TOWER.INVESTOR(tower_result, layers, gross_premium, [patterns], [requirement], [commutation_requirement])` | Investor premium, retained loss and signed commission deductions by year. A cash flow terms block in place of `gross_premium` adds rates and monthly flows |
 | `PRO.CAP.PANEL.APPLY(tower_result, reinsurers, [lines], [seed], [output], [probabilities], [quantile], [driver], [factor], [factor_param])` | Counterparty reinsurer panel applied to a spilled tower table: gross, ceded, net, credit loss, recovered and net after default (`"summary"` default, or `"years"`) |
 | `PRO.CAP.PANEL.REINSURERS(tower_result, reinsurers, [lines], [seed], [output], [probabilities], [quantile], [driver], [factor], [factor_param])` | Per-reinsurer credit loss, exposure after collateral and default indicator from the same `seed` (`"summary"` default, or `"years"`) |
 
@@ -479,6 +480,18 @@ labelled in `companies`, with their premiums; chain its summary into
   `PRO.CAP.DISTORTION.PRICE`, pass a numeric column slice without the
   header row (such as `Gross` in `B15:B18`). Capped at 100,000 rows and
   2,000,000 cells (including header and `Year` column).
+- **Investor after outwards cover.** Give `PRO.CAP.TOWER.INVESTOR` the
+  complete year table and the same `layers` used to make it. The layer
+  deposits come from `layers`, so a change in price needs the matching
+  year table. `Premium` is gross less deposits or swing premiums and
+  paid reinstatements. `Loss` is retained. Commission credits and
+  no-claims bonuses appear as negative deductions. In the test workbook,
+  `=PRO.CAP.TOWER.INVESTOR(A107:G110,C102:K104,100)` gives premiums of
+  48, 47 and 46 and losses of 0, 10 and 20. For monthly flows, replace
+  `100` with the `PRO.CAP.CASHFLOW` terms block (`premium` set to 100)
+  and supply `patterns` and `requirement`. Set `deduct_commission` to
+  TRUE to collect the credit of 10. The one-month flows are 58, 47 and
+  36. Rates and flows need a positive net premium in every year.
 - **Tables or JSON:** `layers` is a header-row table (`name`, `kind`
   `"xol"`/`"stop_loss"`/`"quota_share"`, `stage`, `limit`, `attachment`,
   `share`, `agg_deductible`, `agg_limit`, `premium`, `reinstatements`,

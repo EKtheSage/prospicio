@@ -117,12 +117,12 @@ fn version_2_checks_the_new_keys() {
 }
 
 #[test]
-fn version_3_is_refused() {
+fn a_newer_version_is_refused() {
     let e = EventSet::from_years(vec![vec![1.0]], 1).unwrap();
-    let err = EventSet::from_json(&with(&e, "format_version", Value::from(3)))
-        .expect_err("version 3 is newer than this build")
+    let err = EventSet::from_json(&with(&e, "format_version", Value::from(99)))
+        .expect_err("version 99 is newer than this build")
         .to_string();
-    assert!(err.contains("format_version 3; this build reads 1 to 2"), "{err}");
+    assert!(err.contains("format_version 99; this build reads 1 to"), "{err}");
 }
 
 #[test]
