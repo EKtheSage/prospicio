@@ -7075,9 +7075,11 @@ incurred residuals of one draw come from the same cell.
     `munich_bootstrap(triangle, paid = "paid", incurred = "incurred",
     n_sims = 10000, seed = 0, process = "normal", sigma_interpolation_paid
     = "log-linear", sigma_interpolation_incurred = "log-linear",
-    cell_levels = c(0.05, 0.5, 0.95), terminal_sigmas = NULL)` returning
-    a `munich_bootstrap_fit`
-    with the same properties (residuals as origin x development matrices,
+    cell_levels = c(0.05, 0.5, 0.95), ..., terminal_sigmas = NULL)`.
+    Give `terminal_sigmas` by its full name. Placing it after `...`
+    keeps `t` as an abbreviation for `triangle`. The result is a
+    `munich_bootstrap_fit` with the same properties (residuals as
+    origin x development matrices,
     `resampled` a function of the picks), `as.data.frame()`, `print`,
     `totals_frame()` and `completed(fit, triangle, column = NULL, levels =
     NULL, response = "paid")`. Tests: `python/tests/test_reserving_munich_bootstrap.py`
