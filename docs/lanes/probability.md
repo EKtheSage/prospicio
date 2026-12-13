@@ -7,7 +7,6 @@
 Finished items are in [done/probability.md](done/probability.md), which agents read when they need the lane's history; it is not imported into every session (#846).
 
 ## Next
-- #1333 `docs/design/predictive-distribution.md` line 186 describes `input_hash` as the code computes it (the other stale statements are in the JavaScript and Models lanes)
 - [kumaraswamy-fits] the Kumaraswamy as a family of the maximum likelihood fits and of `fit_targets`, its upper bound fixed or estimated (`docs/design/distributions.md`)
 - [survival-moment-sharp-fall] the quadrature of the survival function behind `layer_third_moment` and the narrow layers (`severity::survival_moment`) does not resolve a fall within a small part of the range or a fractional power at the top of a bounded support: `1.4 / a` off for a Kumaraswamy or a beta with a large first shape `a`, `1e-5` at the top with a second shape below 1; with it, a closed third layer moment for the Kumaraswamy (`docs/design/distributions.md`)
 - [kappa-fits] the kappa distribution as a family of the fits: an L-moment fit (Hosking's `pelkap`) with its L-moments as a public method, and whether the maximum likelihood fits and `fit_targets` take a family whose location and shapes are real numbers (`docs/design/distributions.md`)

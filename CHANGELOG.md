@@ -7,6 +7,138 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+## 0.7.1 (2026-12-13)
+
+### Aggregate and reinsurance
+
+- Group losses from the same storm across classes with
+  `EventSet::with_occurrence_ids`. A loss-basis tower applies each layer
+  to the occurrence total and splits the recovery pro rata by label.
+  Surplus cover still works per risk. The same grouping applies to
+  `maxima`, `Layer::trial_statistics`, occurrence frontiers,
+  `CatBond::apply_events` and the term, timeline and `ceded_events`
+  calculations. Without shared IDs, results match 0.7.0 bit for bit
+  (#1383, #1406, #1449).
+- Occurrence IDs survive permutation, slicing, filtering and `term_years`.
+  Merging joins the IDs, `contract_years` renumbers them and an hours
+  clause replaces the grouping. `YearLossTable::with_occurrence_ids`
+  accepts the same IDs. With IDs, `risk_rs.event_set` uses version 3
+  and `risk_rs.year_loss_table` uses version 2. Without IDs the writers
+  keep versions 2 and 1. Older documents still load (#1406, #1449).
+- `UnitEventLossTables::simulate` allocates the combined table's draws to
+  units in proportion to their means. `per_risk_inuring_events` applies
+  a per-risk layer with an event limit and keeps labels for the catastrophe
+  cover. Recoveries stay bounded even when losses differ greatly in size
+  (#1383, #1415, #1449).
+- Weight written and earned schedules by class premium with
+  `MonthlyPatterns::from_classes` or `premium_patterns_by_class` in Python
+  and R. Written, earned and paid class schedules also accept monthly
+  increments (#1394, #1420, #1449).
+- Calculate the investor's position after outwards cover in each simulation.
+  `Tower::investor_columns` deducts deposits and paid reinstatements,
+  keeps the retained loss and credits commissions. `CashflowTerms::run_deal`
+  uses each simulation's premium for collateral and monthly flows.
+  Use `DealRun.from_outwards` in Python, `deal_run_from_outwards()` in R
+  or `PRO.CAP.TOWER.INVESTOR` in Excel (#1384, #1424, #1449).
+- Discount deal and portfolio cash flows with a market curve or an
+  individual monthly path for each simulation. Python and R accept
+  monthly ESG scenarios directly (#1396, #1428, #1449).
+
+### Bindings and data exchange
+
+- Rust, Python and R can read and write event sets and predictive
+  distributions as Arrow IPC files. R also reads and writes both as
+  JSON. Event sets retain empty years, losses, labels, occurrence IDs,
+  aggregate amounts and the original run record (#1389, #1431, #1449).
+- R preserves large integer keys in JSON and Arrow IPC. For an imported
+  event set, the random number key `x@seed` is a decimal string from
+  2^53 upwards and remains numeric for smaller values (#1389, #1442, #1449).
+- In Python, use `EventSet.with_occurrence_ids`, `occurrence_ids`,
+  `occurrence_counts` and `occurrence_losses`. Pass `occurrence_ids=` to
+  `EventSet.from_long`, `EventSet.from_ylt` and `ylt_to_json`, or
+  `occurrence=` to `read_ylt`. The result of `ylt_from_json` includes IDs
+  only when present. Python also exposes `UnitEventLossTables.simulate`
+  and `reinsurance.per_risk_inuring_events` (#1383, #1449).
+- In R, use `with_occurrence_ids()`, `occurrence_ids()`, `occurrence_counts()`
+  and `occurrence_losses()`. Pass `occurrence_ids` to `event_set_from_long()`,
+  `event_set_from_ylt()` and `ylt_to_json()`, or `occurrence` to `read_ylt()`.
+  R also supports `simulate_elt()` on unit tables and
+  `per_risk_inuring_events()`. R uses factor labels as IDs. Python and R
+  check decimal IDs before rounding (#1383, #1415, #1449).
+- In JavaScript, `EventSet.withOccurrenceIds(ids)` groups losses by ID
+  within each year. Use whole numbers up to `Number.MAX_SAFE_INTEGER`
+  starting at zero. A `null` or `undefined` entry gives that loss its own
+  occurrence. Inspect the result with `hasOccurrenceIds`,
+  `occurrenceIds(year)` and `occurrenceCounts()` (#1383, #1407, #1449).
+
+### Excel
+
+- `PRO.CAP.YLT.STATS`, `PRO.CAP.YLT.OEP` and `PRO.CAP.TOWER.APPLY` accept
+  an optional final `occurrence_ids` column. Give losses from one occurrence
+  the same whole number below 2^53 in the same year. A blank cell leaves
+  the loss separate. IDs cannot be combined with an hours clause. Excel
+  formulas and direct Rust calls to `ylt_stats`, `ylt_oep` and `tower_apply`
+  with omitted trailing arguments keep their previous results
+  (#1383, #1408, #1443, #1449).
+
+### Reserving
+
+- `Triangle::validate` reports negative increments, interior gaps, empty
+  origins, paid above incurred and cells beyond the latest diagonal. Each
+  finding includes its severity, kind, segment, column, origin and age.
+  `Triangle::from_long_report` also reports the duplicate rows it sums.
+  Python exposes `Triangle.validate`, `Triangle.from_long_report` and
+  `Triangle.from_frame_report`. R provides `validate_triangle()` and
+  `triangle_report()` (#1386, #1409, #1450).
+- `CompletedTriangle::diagonal_outcome` compares the opening and refitted
+  triangles by origin and in total. It reports expected and actual
+  increments, actual less expected, opening and closing ultimates and
+  the claims development result (opening ultimate less closing ultimate).
+  A negative result is adverse. Use
+  `CompletedTriangle.diagonal_outcome(closing)` in Python or
+  `diagonal_outcome(opening, closing)` in R (#1388, #1411, #1450).
+- Cut a triangle at a valuation month with `as_at` in Rust, Python or R.
+  The result keeps cumulative or incremental amounts as supplied and
+  drops empty origins and ages (#1391, #1421, #1450).
+- Add or subtract triangle measures with `with_linear_column` in Rust,
+  Python or R. A missing input leaves the new cell missing (#1397, #1422, #1450).
+- Read a triangle from typed rows or Excel bytes with
+  `Triangle::from_table` and `Triangle::from_excel` in Rust. Both use
+  the same `FileLayout` as the CSV and workbook readers (#1398, #1423, #1450).
+- Simulate annual and cumulative claims development results by origin
+  with the ODP and Mack bootstraps. Each path refits the booking method
+  at successive year ends and reproduces the existing one-year draws
+  for the first year. R accepts independent and synchronized draws for
+  this single-segment path (#1393, #1426, #1448, #1450).
+- An overflowing gamma shape returns a simulation error from the ODP
+  bootstrap at every horizon (#1439, #1450).
+- Supply the final paid and incurred sigmas in the Munich chain ladder
+  and its bootstrap in Rust, Python and R. The fit and each resample
+  use the same pair. Supply `terminal_sigmas` by its full name in R.
+  The default still interpolates (#1275, #1432, #1448, #1450).
+
+### Models and reproducibility
+
+- Score backtests with `weighted_rmse` in Rust, Python and R. Recoveries
+  count by their absolute amount. Zero weights contribute nothing
+  (#1390, #1429, #1450).
+- Each published Rust crate exposes its own `VERSION`, including
+  `prospicio_core::VERSION`. Record the engine versions for deterministic
+  fits with `ReserveFit::versions()` or `prospicio_reserving::versions()` in
+  Rust, `prospicio.reserving.versions()` in Python and
+  `reserving_versions()` in R (#1400, #1414, #1419, #1445, #1450).
+
+### Packaging and guides
+
+- The R source package includes more standalone tests and checks the
+  test helper paths before packaging. The CRAN rehearsal also checks
+  development R on Linux (#1276, #1446).
+- Python reference links now open the matching class or method. A short
+  parameter name without a local section stays as code. The reference
+  shows both `pricing.price()` and `pricing.Price` on case-insensitive
+  filesystems. Source links open the Python modules and type declarations
+  on GitHub (#1383, #1386, #1452).
+
 ## 0.7.0 (2026-12-11)
 
 ### Breaking changes
