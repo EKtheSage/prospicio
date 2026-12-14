@@ -1768,7 +1768,13 @@ single constant would give a different error at every claim count.
 `fft_on` sets the output zero index explicitly. Otherwise the relative
 position of zero follows the input grid. The result clips each side at
 its own endpoint. `lower_tail_mass` records the left tail and `tail_mass`
-the right. Validation and the grid audit use their sum. The usual
+the right. Validation and the grid audit use their sum. To separate
+the tails before clipping, fit the mean plus or minus eight standard
+deviations within the circular buffer. Double again while the outer
+quarters hold more than `1e-12` of probability. Automatic expansion stops
+at `2^21` entries. This controls memory on an undersized grid. A larger
+requested buffer keeps its size. This is a diagnostic, not a bound on
+the error for an unbounded frequency. The usual
 nonnegative path retains its original floating-point operations.
 
 Panjer recursion on an all-negative book uses the magnitudes and reflects

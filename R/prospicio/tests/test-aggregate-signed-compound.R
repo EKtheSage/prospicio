@@ -1,5 +1,5 @@
 library(prospicio)
-source("helper.R")
+source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))
 
 x <- grid_distribution(1, c(0.5, 0, 0, 0.5), zero_index = 2)
 n <- binomial_count(2, 0.5)
