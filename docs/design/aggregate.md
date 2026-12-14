@@ -1773,9 +1773,13 @@ the tails before clipping, fit the mean plus or minus eight standard
 deviations within the circular buffer. Double again while the outer
 quarters hold more than `1e-12` of probability. Automatic expansion stops
 at `2^21` entries. This controls memory on an undersized grid. A larger
-requested buffer keeps its size. This is a diagnostic, not a bound on
-the error for an unbounded frequency. The usual
-nonnegative path retains its original floating-point operations.
+requested buffer keeps its size. When the eight standard deviation
+range still exceeds that buffer, compare the probability outside the
+dominant tail with `1e-14` using the count generating function. If this
+bound holds, clip to the corresponding endpoint and report the deficit.
+Otherwise request more points or a coarser step. Two circular transforms
+can agree while both wrap a distant total all the way back to zero.
+The usual nonnegative path retains its original floating-point operations.
 
 Panjer recursion on an all-negative book uses the magnitudes and reflects
 the resulting probabilities. A severity with both positive and negative

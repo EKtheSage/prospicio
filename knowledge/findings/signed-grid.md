@@ -80,3 +80,12 @@ at remote lattice points can give its computed variance a positive
 value. When the true variance is zero, check concentration at one atom
 to within `1e-12`. A fixed -0.5 split evenly over -1 and 0 preserves
 the mean and fails that check.
+
+A total near `2^21` can wrap all the way to zero on both the full
+transform and its half-length comparison. Let `X` be one claim in grid
+steps, `S` the total, `d` the sign of its mean and `w` the larger of the
+two grid lengths. The probability that `d S` does not exceed the far
+endpoint is at most `e G(E[exp(-d X / w)])`, where `G` is the count
+generating function. On that event, `exp(-d S / w)` is at least `1/e`.
+The tests compare both tails for a Poisson count beyond the midpoint
+and a binomial count concentrated near the full period.
