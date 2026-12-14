@@ -101,6 +101,54 @@ fn form_the_net_before_clipping_each_axis() {
 }
 
 #[test]
+fn project_net_directly_after_a_fractional_deductible_and_share() {
+    let n = Binomial::new(1, 0.5).unwrap();
+    let x = Grid::new(1.0, vec![0., 0., 1.]).unwrap();
+    let t = Tower::new(vec![
+        Layer::stop_loss("annual", 12., 0.5)
+            .unwrap()
+            .share(0.6)
+            .unwrap(),
+    ])
+    .unwrap();
+    let g = t.on_grid(&n, &x, 16).unwrap();
+    let j = t.joint_on_grid(&n, &x, 16).unwrap();
+    // With one claim the retained amount is 2 - 0.6(2 - 0.5) = 1.1.
+    close(j.gross_net.prob(2, 1), 0.45);
+    close(j.gross_net.prob(2, 2), 0.05);
+    let net = g.net.unwrap();
+    same(&net, &j.gross_net.marginal(1).unwrap());
+    same(&net, &j.ceded_net.marginal(1).unwrap());
+    same(&g.total_ceded.unwrap(), &j.ceded_net.marginal(0).unwrap());
+}
+
+#[test]
+fn apply_annual_terms_before_capping_at_the_output_window() {
+    let n = Binomial::new(2, 0.5).unwrap();
+    let x = Grid::new(1.0, vec![0., 0., 0., 0., 1.]).unwrap();
+    let t = Tower::new(vec![Layer::stop_loss("annual", 3., 4.).unwrap()]).unwrap();
+    let j = t.joint_on_grid(&n, &x, 5).unwrap();
+    // Two claims give gross 8, ceded 3 and net 5. Only then do both
+    // gross and net move to 4. One claim does not pierce the deductible.
+    close(j.gross_ceded.prob(4, 3), 0.25);
+    close(j.ceded_net.prob(3, 4), 0.25);
+    close(j.gross_ceded.mean(1), 0.75);
+    close(j.report.tail_mass[1], 0.25);
+}
+
+#[test]
+fn reject_a_negative_net_instead_of_clamping_it_to_zero() {
+    let n = Binomial::new(1, 0.5).unwrap();
+    let t = Tower::new(vec![
+        Layer::quota_share("A", 0.8).unwrap(),
+        Layer::quota_share("B", 0.6).unwrap(),
+    ])
+    .unwrap();
+    let err = t.joint_on_grid(&n, &severity(), 16).unwrap_err();
+    assert!(err.to_string().contains("no greater than gross"));
+}
+
+#[test]
 fn conditional_means_use_strict_amount_thresholds_on_either_axis() {
     let j = JointGrid::new([2.0, 3.0], [2, 3], vec![0.25, 0.25, 0.0, 0.0, 0.125, 0.375]).unwrap();
     close(j.conditional_mean_above(0, 0.0).unwrap(), 5.25);

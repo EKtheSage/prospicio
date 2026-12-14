@@ -2293,12 +2293,12 @@ fn check_occurrence(tower: &Tower) -> Result<()> {
 pub(crate) fn occurrence_pairs(
     severity: &Grid,
     occurrence: &Tower,
-    full_share: bool,
+    joint_losses: bool,
 ) -> Result<JointGrid> {
     check_events(occurrence)?;
     check_occurrence(occurrence)?;
     let mut claims = per_claim(occurrence)?;
-    if full_share {
+    if joint_losses && annual_occurrence(occurrence).is_some() {
         // A single layer's deductible and limit act at full share.
         claims.layers[0].share = 1.0;
     }
@@ -2313,14 +2313,32 @@ pub(crate) fn occurrence_pairs(
                 .sum()
         })
         .collect();
-    let cols = cession
-        .iter()
-        .map(|c| (c / h).floor() as usize + 2)
-        .max()
-        .unwrap_or(1);
+    // The ledger needs only gross and ceded and can carry a negative
+    // retention. A joint loss grid has a net axis starting at zero.
+    let cols = if joint_losses {
+        severity.len()
+    } else {
+        cession
+            .iter()
+            .map(|c| (c / h).floor() as usize + 2)
+            .max()
+            .unwrap_or(1)
+    };
     let mut probs = vec![0.0; severity.len() * cols];
     for (k, (&p, &c)) in severity.probs().iter().zip(&cession).enumerate() {
-        let u = c / h;
+        if p == 0.0 {
+            continue;
+        }
+        let mut u = c / h;
+        if joint_losses {
+            let nearest = u.round();
+            if (u - nearest).abs() <= 1e-9 * nearest.max(1.0) {
+                u = nearest;
+            }
+            if !u.is_finite() || u > k as f64 {
+                return Err(Error::Data("the joint net loss grid requires ceded loss no greater than gross for every claim".into()));
+            }
+        }
         let j = u.floor();
         let w = u - j;
         let j = j as usize;

@@ -31,3 +31,16 @@ For a cover of two excess of two on the same claims, taking an annual
 deductible of one leaves a recovery of three in the two-claim year.
 Placing half gives a cession of 1.5 and retained loss of 6.5. On a unit
 retained axis, splitting that mass between six and seven preserves its mean.
+
+## Annual recoveries and fractional shares
+
+For two losses of four and an annual cover of three excess of four,
+the full recovery is three. A grid ending at four would give zero if
+the gross total were capped before the annual deductible.
+
+For a single loss of two, a deductible of 0.5 and a 60% share,
+the recovery is 1.5 before the share and 0.9 after it. The retained
+amount of 1.1 puts 90% of the conditional probability at one and 10%
+at two on a unit lattice. Splitting the recovery of 1.5 between one
+and two first would put some probability at zero net. Project the
+retained amount from 1.1 directly to avoid that error.
