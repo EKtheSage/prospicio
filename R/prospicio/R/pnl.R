@@ -198,7 +198,7 @@ pnl_source <- function(source) {
   if (S7::S7_inherits(source, grid_distribution)) {
     p <- source@probs
     keep <- p > 0
-    list(values = (seq_along(p) - 1)[keep] * source@step, probs = p[keep])
+    list(values = grid_points(source, p)[keep], probs = p[keep])
   } else {
     list(values = as.double(source[[1]]), probs = as.double(source[[2]]))
   }
