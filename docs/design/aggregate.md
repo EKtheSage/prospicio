@@ -1760,6 +1760,52 @@ Decisions:
   being a function of each occurrence, works everywhere.
 - (e) *JSON format version 9* is stamped only when a layer has one of them.
 
+### Joint gross, ceded and net loss (#1372)
+
+`Tower::joint_on_grid` builds one joint law of a claim and its recovery.
+The per-claim pairs are shared with `pnl::occurrence_source`. Each claim
+uses the occurrence tower's inuring order. When a cession falls between
+points, its probability is split between its two neighbours. One bivariate
+FFT compounds the pairs. The ledger keeps its own rule for filtering
+tiny atoms. The three loss pairs omit FFT residuals with absolute value
+below `1e-15` times the largest cell before projecting. This keeps an
+identically zero recovery or retention at zero. The ordinary bivariate
+FFT keeps its existing probabilities.
+
+The output contains gross with ceded, gross with net, and ceded with net.
+The annual net is formed while both amounts are still available. Each
+amount then moves to the last point if it exceeds the window. Subtracting
+the two already capped amounts would understate net losses in the tail.
+
+A single layer can have annual terms. In that case the second FFT
+coordinate is the recovery at full share. Apply the annual deductible,
+corridor and limit before clipping, then apply the share. The ceded
+step is the severity step times that share. Project the exact net
+separately, since applying the share to an already rounded recovery
+can put net in the wrong bucket. Reject covers that pay more than the
+gross claim because these axes have no negative points.
+
+The diagnostic report is for gross and recovery before annual terms.
+Check both tail and aliasing masses before using the results. With
+insufficient room for the recovery, the one-dimensional grid already
+clips its input to the annual terms. Use a wider grid to compare the
+two methods.
+
+Multiple layers with separate annual limits need more information than
+total recoveries. The same restrictions as for the occurrence ledger
+apply, including event times and sums insured. With three dense matrices
+and padded FFT buffers, memory grows quadratically. This interface
+accepts at most 2,048 points per axis and 2,048 severity points.
+
+Each `JointGrid` supplies marginal distributions, correlation and the
+mean of one amount conditional on the other strictly exceeding a
+threshold. An empty conditioning event is an error. The conditional
+mean also rejects probabilities no larger than machine epsilon times
+the longer axis. Such a denominator can come from roundoff alone.
+In Python, use
+`tower.joint_on_grid(n, x, points).gross_net.conditional_mean_above(0, u)`.
+In R, use `joint_mean_above(tower_joint_on_grid(tower, n, x, points)$gross_net, u)`.
+
 ### A validation verdict on a grid (#778)
 
 `aggregate` 2.1.0 reports on every built aggregate a `Validation` flag set

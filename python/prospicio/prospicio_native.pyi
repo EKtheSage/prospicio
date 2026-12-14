@@ -24213,6 +24213,21 @@ class JointGrid:
     """
     def __new__(cls, /, steps: tuple[float, float], probs: Sequence[Sequence[float]]) -> JointGrid: ...
     def __repr__(self, /) -> str: ...
+    def conditional_mean_above(self, /, axis: int, threshold: float) -> float:
+        """
+        Mean of the other coordinate given that ``axis`` (0 or 1)
+        strictly exceeds ``threshold``. Raises ValueError for an empty event
+        or a probability no larger than machine epsilon times the longer axis.
+        
+        Parameters
+        ----------
+        axis : int
+        threshold : float
+        
+        Returns
+        -------
+        float
+        """
     def correlation(self, /) -> float:
         """
         Pearson's correlation of ``A`` and ``B``; NaN if either is constant.
@@ -24338,6 +24353,35 @@ class JointGrid:
     def variance(self, /, axis: int) -> float:
         """
         The variance of line A (``axis=0``) or B (``axis=1``).
+        """
+
+@final
+class JointLosses:
+    """
+    Three pairs of annual loss amounts from a single compound calculation.
+    Each ``JointGrid`` gives its marginals, correlation and conditional means.
+    """
+    @property
+    def ceded_net(self, /) -> JointGrid:
+        """
+        Ceded and retained loss.
+        """
+    @property
+    def gross_ceded(self, /) -> JointGrid:
+        """
+        Gross and ceded loss.
+        """
+    @property
+    def gross_net(self, /) -> JointGrid:
+        """
+        Gross and retained loss. For example,
+        ``gross_net.conditional_mean_above(0, 100)`` gives mean net loss
+        over years with gross loss strictly above 100.
+        """
+    @property
+    def report(self, /) -> BivariateReport:
+        """
+        FFT diagnostics on gross and recovery before annual terms.
         """
 
 @final
@@ -44348,6 +44392,32 @@ class Tower:
         >>> tower = Tower.inuring([[Layer.quota_share("QS", 0.5)], [Layer("5x5", 5.0, 5.0)]])
         >>> tower.ceded([30.0])
         [15.0, 5.0]
+        """
+    def joint_on_grid(self, /, frequency: Any, severity: Grid, points: int) -> JointLosses:
+        """
+        Joint annual gross, ceded and net amounts, from one bivariate FFT.
+        Each pair has the first named amount in rows. Annual terms are
+        supported on one layer. Memory grows with the square of ``points``.
+        
+        Parameters
+        ----------
+        frequency : Poisson, NegativeBinomial or Binomial
+        severity : Grid
+        points : int
+            Size of each axis, at most 2048.
+        
+        Returns
+        -------
+        JointLosses
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> from prospicio.distributions import Grid, Poisson
+        >>> t = Tower([Layer("occ", 1.0, 1.0)])
+        >>> j = t.joint_on_grid(Poisson(2), Grid(1, [0, 0.5, 0.5]), 64)
+        >>> round(j.gross_net.mean(1), 8)
+        2.0
         """
     @property
     def layer_names(self, /) -> list[str]:

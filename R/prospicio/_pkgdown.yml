@@ -210,6 +210,8 @@ reference:
       - deal_ratios
       - with_deal_scale
       - tower_on_grid
+      - tower_joint_on_grid
+      - joint_mean_above
       - tower_on_annual_grid
       - tower_price
       - occurrence_layer_statistics

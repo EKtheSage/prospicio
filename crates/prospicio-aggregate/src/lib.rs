@@ -34,6 +34,7 @@ pub mod exact;
 pub mod fft;
 pub mod grid_reinsurance;
 pub mod hawkes;
+mod joint_reinsurance;
 pub mod layer_statistics;
 pub mod moments;
 pub mod monte_carlo;
@@ -64,6 +65,7 @@ pub use exact::ExactCompound;
 pub use fft::{fft, fft_with_moments, fft_with_source};
 pub use grid_reinsurance::{AnnualGrids, TowerGrids, TowerPrice, ViewPrice};
 pub use hawkes::{Hawkes, HawkesFit};
+pub use joint_reinsurance::JointLosses;
 pub use layer_statistics::{
     AggregateLayerStatistics, CessionStatistics, LayerStatistics, aggregate_layer_statistics,
     occurrence_cession_statistics, occurrence_layer_statistics,

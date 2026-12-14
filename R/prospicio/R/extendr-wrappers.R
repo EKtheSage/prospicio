@@ -389,6 +389,8 @@ isotonic_rust <- function(x, y, weights, increasing, y_min, y_max) rust_native_r
 
 join_rust <- function(parts, labels, dim, same_simulations) rust_native_result(.Call(wrap__join_rust, parts, labels, dim, same_simulations))
 
+joint_mean_above_rust <- function(probs, rows, cols, steps, axis, threshold) rust_native_result(.Call(wrap__joint_mean_above_rust, probs, rows, cols, steps, axis, threshold))
+
 k_fold_rust <- function(n, k, seed) rust_native_result(.Call(wrap__k_fold_rust, n, k, seed))
 
 kendall_tau_rust <- function(x, y) rust_native_result(.Call(wrap__kendall_tau_rust, x, y))
@@ -4862,6 +4864,8 @@ ReinsuranceTower$from_json_with_panel <- function(text) rust_native_result(.Call
 ReinsuranceTower$interlocking <- function() .Call(wrap__ReinsuranceTower__interlocking, self)
 
 ReinsuranceTower$inuring <- function(stages) rust_native_result(.Call(wrap__ReinsuranceTower__inuring, stages))
+
+ReinsuranceTower$joint_on_grid <- function(frequency, severity, points) rust_native_result(.Call(wrap__ReinsuranceTower__joint_on_grid, self, frequency, severity, points))
 
 ReinsuranceTower$layer_names <- function() .Call(wrap__ReinsuranceTower__layer_names, self)
 

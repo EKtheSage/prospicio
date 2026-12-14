@@ -16,7 +16,8 @@ use pyo3::types::{
 use std::collections::HashMap;
 
 use crate::aggregate::{
-    AnyCount, PyCompoundMoments, PyCompoundReport, PyEventSet, PyExposure, PyTimeline,
+    AnyCount, PyBivariateReport, PyCompoundMoments, PyCompoundReport, PyEventSet, PyExposure,
+    PyJointGrid, PyTimeline,
 };
 use crate::distributions::{PyGrid, PyPredictiveDistribution};
 use crate::risk::PyDistortion;
@@ -2352,6 +2353,44 @@ impl PyTower {
             inner,
             deal_names: self.deal_names(),
         })
+    }
+
+    /// Joint annual gross, ceded and net amounts, from one bivariate FFT.
+    /// Each pair has the first named amount in rows. Annual terms are
+    /// supported on one layer. Memory grows with the square of ``points``.
+    ///
+    /// Parameters
+    /// ----------
+    /// frequency : Poisson, NegativeBinomial or Binomial
+    /// severity : Grid
+    /// points : int
+    ///     Size of each axis, at most 2048.
+    ///
+    /// Returns
+    /// -------
+    /// JointLosses
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Layer, Tower
+    /// >>> from prospicio.distributions import Grid, Poisson
+    /// >>> t = Tower([Layer("occ", 1.0, 1.0)])
+    /// >>> j = t.joint_on_grid(Poisson(2), Grid(1, [0, 0.5, 0.5]), 64)
+    /// >>> round(j.gross_net.mean(1), 8)
+    /// 2.0
+    fn joint_on_grid(
+        &self,
+        py: Python<'_>,
+        frequency: &Bound<'_, PyAny>,
+        severity: PyRef<'_, PyGrid>,
+        points: usize,
+    ) -> PyResult<PyJointLosses> {
+        let n = AnyCount::extract(frequency)?;
+        let (tower, sev) = (&self.inner, severity.inner.clone());
+        let inner = py
+            .detach(|| tower.joint_on_grid(n.as_counting(), &sev, points))
+            .map_err(to_py)?;
+        Ok(PyJointLosses { inner })
     }
 
     /// The tower applied to an annual loss on a grid, each year's total
@@ -5433,5 +5472,49 @@ impl PyStructuralPanel {
             .map(|r| r.name.as_str())
             .collect();
         format!("StructuralPanel({names:?})")
+    }
+}
+
+/// Three pairs of annual loss amounts from a single compound calculation.
+/// Each ``JointGrid`` gives its marginals, correlation and conditional means.
+#[pyclass(name = "JointLosses", module = "prospicio.reinsurance", frozen)]
+pub(crate) struct PyJointLosses {
+    inner: prospicio_aggregate::JointLosses,
+}
+
+#[pymethods]
+impl PyJointLosses {
+    /// Gross and ceded loss.
+    #[getter]
+    fn gross_ceded(&self) -> PyJointGrid {
+        PyJointGrid {
+            inner: self.inner.gross_ceded.clone(),
+        }
+    }
+
+    /// Gross and retained loss. For example,
+    /// ``gross_net.conditional_mean_above(0, 100)`` gives mean net loss
+    /// over years with gross loss strictly above 100.
+    #[getter]
+    fn gross_net(&self) -> PyJointGrid {
+        PyJointGrid {
+            inner: self.inner.gross_net.clone(),
+        }
+    }
+
+    /// Ceded and retained loss.
+    #[getter]
+    fn ceded_net(&self) -> PyJointGrid {
+        PyJointGrid {
+            inner: self.inner.ceded_net.clone(),
+        }
+    }
+
+    /// FFT diagnostics on gross and recovery before annual terms.
+    #[getter]
+    fn report(&self) -> PyBivariateReport {
+        PyBivariateReport {
+            inner: self.inner.report.clone(),
+        }
     }
 }

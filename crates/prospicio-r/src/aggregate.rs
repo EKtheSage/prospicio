@@ -1953,7 +1953,7 @@ fn aggregate_unit_elt_simulate(
 
 /// A joint grid's results for R: the density row by row with its shape and
 /// steps, both marginals and the total as grids, and the moments.
-fn joint_list(
+pub(crate) fn joint_list(
     joint: &prospicio_aggregate::JointGrid,
     report: Option<&prospicio_aggregate::BivariateReport>,
 ) -> Result<List> {
@@ -1983,6 +1983,29 @@ fn joint_list(
         correlation = joint.correlation(),
         report = report
     ))
+}
+
+/// Conditional mean using the density returned by a joint calculation.
+#[extendr]
+fn joint_mean_above_rust(
+    probs: &[f64],
+    rows: f64,
+    cols: f64,
+    steps: &[f64],
+    axis: f64,
+    threshold: f64,
+) -> Result<f64> {
+    let steps: [f64; 2] = steps
+        .try_into()
+        .map_err(|_| Error::Other("joint grid needs two steps".into()))?;
+    let shape = [whole(rows, "rows")? as usize, whole(cols, "cols")? as usize];
+    let joint = prospicio_aggregate::JointGrid::new(steps, shape, probs.to_vec()).map_err(to_r)?;
+    let axis = match whole(axis, "axis")? {
+        1 => 0,
+        2 => 1,
+        _ => return Err(Error::Other("axis must be 1 or 2".into())),
+    };
+    joint.conditional_mean_above(axis, threshold).map_err(to_r)
 }
 
 /// The joint annual loss of two lines by a 2-D FFT; `probs` is the
@@ -2204,6 +2227,7 @@ extendr_module! {
     fn finite_horizon_ruin_rust;
     fn wiener_hopf_rust;
     fn fft_bivariate_rust;
+    fn joint_mean_above_rust;
     fn clash_rust;
     fn clash_aggregate_rust;
     fn compound_moments_rust;

@@ -147,6 +147,8 @@ what it is aiming for by v1.0.
     R displays all digits of an imported 64-bit random number key (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
+  - Joint gross, ceded and net annual losses from one bivariate FFT,
+    with conditional means and correlations (#1372).
   - Inuring towers, applied to events, to aggregates, or exactly on the
     grid.
   - Contract terms on a layer, with `aggregate`'s definitions: premium

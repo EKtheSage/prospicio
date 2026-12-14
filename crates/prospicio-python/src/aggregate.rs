@@ -3589,7 +3589,7 @@ fn elt_grid_report<'py>(
 ///     One row per point of A, one column per point of B, summing to 1.
 #[pyclass(name = "JointGrid", module = "prospicio.aggregate", frozen)]
 pub(crate) struct PyJointGrid {
-    inner: prospicio_aggregate::JointGrid,
+    pub(crate) inner: prospicio_aggregate::JointGrid,
 }
 
 #[pymethods]
@@ -3732,6 +3732,24 @@ impl PyJointGrid {
         Ok(PyGrid {
             inner: self.inner.marginal(axis).map_err(to_py)?,
         })
+    }
+
+    /// Mean of the other coordinate given that ``axis`` (0 or 1)
+    /// strictly exceeds ``threshold``. Raises ValueError for an empty event
+    /// or a probability no larger than machine epsilon times the longer axis.
+    ///
+    /// Parameters
+    /// ----------
+    /// axis : int
+    /// threshold : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn conditional_mean_above(&self, axis: usize, threshold: f64) -> PyResult<f64> {
+        self.inner
+            .conditional_mean_above(axis, threshold)
+            .map_err(to_py)
     }
 
     /// The distribution of the total ``A + B``: exact when the steps are
