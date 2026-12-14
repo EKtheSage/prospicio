@@ -818,6 +818,7 @@ impl Book {
         face: Face,
         points: usize,
     ) -> Result<Ledger> {
+        crate::compound::require_zero_origin(severity)?;
         self.validate()?;
         if !matches!(face, Face::PeelTopDown | Face::PeelBottomUp) {
             return Err(Error::Data(
@@ -2326,6 +2327,7 @@ pub fn occurrence_source<N: Counting + ?Sized>(
     occurrence: &Tower,
     points: [usize; 2],
 ) -> Result<(Source, BivariateReport)> {
+    crate::compound::require_zero_origin(severity)?;
     check_events(occurrence)?;
     check_occurrence(occurrence)?;
     let claims = per_claim(occurrence)?;

@@ -5,7 +5,8 @@ use prospicio_core::{Error, Result};
 use crate::distribution::{Distribution, check_probability};
 use crate::severity::Severity;
 
-/// A distribution on the points `0, h, 2h, …, (n - 1)h`.
+/// A distribution on an evenly spaced lattice containing zero. The default
+/// first point is zero. Use [`Grid::with_zero_index`] for signed outcomes.
 ///
 /// Grids are what FFT and Panjer aggregation work on. They are exact for
 /// sums, layers and stop-loss on the grid, but a grid made from a continuous
@@ -31,6 +32,7 @@ use crate::severity::Severity;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid {
     step: f64,
+    zero_index: usize,
     probs: Vec<f64>,
 }
 
@@ -44,6 +46,8 @@ pub struct DiscretizationReport {
     /// Probability the source puts above the last grid point, `S((n - 1)h)`.
     /// Discretization lumps it onto the last point.
     pub tail_mass: f64,
+    /// Probability strictly below the first grid point, collected there.
+    pub lower_tail_mass: f64,
     /// Mean of the source distribution.
     pub source_mean: f64,
     /// Mean of the grid.
@@ -107,7 +111,143 @@ impl Grid {
                 reason: "must sum to 1",
             });
         }
-        Ok(Self { step, probs })
+        Ok(Self {
+            step,
+            probs,
+            zero_index: 0,
+        })
+    }
+
+    /// Reinterpret the probability vector with `zero_index` points below zero.
+    /// In particular a zero-claim year always has a point on the lattice.
+    pub fn with_zero_index(mut self, zero_index: usize) -> Result<Self> {
+        check_window(self.step, self.len(), zero_index)?;
+        self.zero_index = zero_index;
+        Ok(self)
+    }
+
+    /// Number of lattice points strictly below zero.
+    pub fn zero_index(&self) -> usize {
+        self.zero_index
+    }
+
+    /// First lattice point, `-zero_index * step`.
+    pub fn origin(&self) -> f64 {
+        self.x(0)
+    }
+
+    /// Match the clipped mean on a window with `zero_index` points below zero.
+    /// A zero index of zero keeps the original nonnegative discretization.
+    ///
+    /// ```
+    /// use prospicio_prob::{Distribution, Grid};
+    /// let x = Grid::new(0.5, vec![0.25, 0.0, 0.0, 0.75]).unwrap().with_zero_index(2).unwrap();
+    /// let (result, _) = Grid::local_moment_on(&x, 1.0, 3, 1).unwrap();
+    /// assert_eq!(result.probs(), [0.25, 0.375, 0.375]);
+    /// assert_eq!(result.mean(), x.mean());
+    /// ```
+    pub fn local_moment_on<D: Severity + ?Sized>(
+        source: &D,
+        step: f64,
+        points: usize,
+        zero_index: usize,
+    ) -> Result<(Self, DiscretizationReport)> {
+        if zero_index == 0 {
+            return Self::local_moment(source, step, points);
+        }
+        check_window(step, points, zero_index)?;
+        // Each interval's expected payment divided by its width is the
+        // average survival over it. Differences preserve the clipped mean.
+        let mut probs = Vec::with_capacity(points);
+        let mut prev = 1.0;
+        for j in 0..points - 1 {
+            let left = (j as f64 - zero_index as f64) * step;
+            // Some severities clamp a policy attachment to zero. On
+            // negative intervals use the actual limited mean instead.
+            let next = if left < 0.0 {
+                let right = (j as f64 + 1.0 - zero_index as f64) * step;
+                (source.lev(right) - source.lev(left)) / step
+            } else {
+                source.layer(step, left) / step
+            };
+            if !next.is_finite() {
+                return Err(Error::Data(
+                    "non-finite layer mean on the discretization window".into(),
+                ));
+            }
+            probs.push((prev - next).max(0.0));
+            prev = next;
+        }
+        probs.push(prev.max(0.0));
+        Self::finish_on(source, step, probs, Discretization::LocalMoment, zero_index)
+    }
+
+    /// Round onto a window with `zero_index` points below zero.
+    pub fn rounding_on<D: Distribution + ?Sized>(
+        source: &D,
+        step: f64,
+        points: usize,
+        zero_index: usize,
+    ) -> Result<(Self, DiscretizationReport)> {
+        if zero_index == 0 {
+            return Self::rounding(source, step, points);
+        }
+        check_window(step, points, zero_index)?;
+        let edges: Vec<_> = (0..points - 1)
+            .map(|i| source.cdf((i as f64 - zero_index as f64 + 0.5) * step))
+            .collect();
+        Self::finish_on(
+            source,
+            step,
+            cells(&edges),
+            Discretization::Rounding,
+            zero_index,
+        )
+    }
+
+    /// Move mass to the left grid point, clipping at the two endpoints.
+    pub fn lower_on<D: Distribution + ?Sized>(
+        source: &D,
+        step: f64,
+        points: usize,
+        zero_index: usize,
+    ) -> Result<(Self, DiscretizationReport)> {
+        if zero_index == 0 {
+            return Self::lower(source, step, points);
+        }
+        check_window(step, points, zero_index)?;
+        // An atom exactly on an interior grid point stays there.
+        let edges: Vec<_> = (1..points)
+            .map(|i| source.cdf(((i as f64 - zero_index as f64) * step).next_down()))
+            .collect();
+        Self::finish_on(
+            source,
+            step,
+            cells(&edges),
+            Discretization::Lower,
+            zero_index,
+        )
+    }
+
+    fn finish_on<D: Distribution + ?Sized>(
+        source: &D,
+        step: f64,
+        probs: Vec<f64>,
+        method: Discretization,
+        zero_index: usize,
+    ) -> Result<(Self, DiscretizationReport)> {
+        let points = probs.len();
+        let grid = Self::new(step, probs)?.with_zero_index(zero_index)?;
+        let report = DiscretizationReport {
+            method,
+            step,
+            points,
+            lower_tail_mass: source.cdf(grid.origin().next_down()),
+            tail_mass: source.survival(grid.x(points - 1)),
+            source_mean: source.mean(),
+            grid_mean: grid.mean(),
+        };
+        Ok((grid, report))
     }
 
     /// [`new`](Self::new) with `probs` divided by their sum, for hand-built
@@ -154,7 +294,7 @@ impl Grid {
     /// The grid starts at zero, so a `source` that can be negative is
     /// refused ([`Distribution::require_non_negative`]), here and in
     /// [`Grid::rounding`] and [`Grid::lower`].
-    pub fn local_moment<D: Severity>(
+    pub fn local_moment<D: Severity + ?Sized>(
         source: &D,
         step: f64,
         points: usize,
@@ -241,6 +381,7 @@ impl Grid {
             method,
             step,
             points,
+            lower_tail_mass: 0.0,
             tail_mass: 1.0 - source.cdf((points - 1) as f64 * step),
             source_mean: source.mean(),
             grid_mean: grid.mean(),
@@ -253,7 +394,7 @@ impl Grid {
         self.step
     }
 
-    /// Probabilities at `0, h, 2h, …`.
+    /// Probabilities from [`Self::origin`] in increasing order of amount.
     pub fn probs(&self) -> &[f64] {
         &self.probs
     }
@@ -268,9 +409,9 @@ impl Grid {
         false
     }
 
-    /// Loss at point `j`, `j * h`.
+    /// Amount at point `j`, `(j - zero_index) * step`.
     pub fn x(&self, j: usize) -> f64 {
-        j as f64 * self.step
+        (j as f64 - self.zero_index as f64) * self.step
     }
 
     /// Distortion risk measure of the grid, exact for the grid; see
@@ -342,6 +483,7 @@ impl Grid {
     pub fn remove_fuzz(&self, eps: f64) -> Self {
         Self {
             step: self.step,
+            zero_index: self.zero_index,
             probs: self
                 .probs
                 .iter()
@@ -376,43 +518,78 @@ impl Grid {
     /// assert!((layer.mean() - (0.3 * 0.5 + 0.5 * 1.5)).abs() < 1e-15);
     /// ```
     ///
-    /// Fails if `f` returns a negative or non-finite value at a point with
-    /// mass.
+    /// A non-finite result is an error. A grid starting at zero also rejects
+    /// negative results. A signed input permits negative results.
     pub fn map(&self, mut f: impl FnMut(f64) -> f64) -> Result<(Self, bool)> {
-        let mut probs = vec![0.0; 1];
+        let mut positive = vec![0.0; 1];
+        let mut negative = vec![0.0; 1];
         let mut exact = true;
-        let add = |probs: &mut Vec<f64>, k: usize, p: f64| {
+        let add = |probs: &mut Vec<f64>, k: usize, p: f64| -> Result<()> {
             if probs.len() <= k {
+                probs.try_reserve(k - probs.len() + 1).map_err(|_| {
+                    Error::Data("mapped value is outside the addressable grid".into())
+                })?;
                 probs.resize(k + 1, 0.0);
             }
             probs[k] += p;
+            Ok(())
         };
         for (x, p) in self.points() {
             if p == 0.0 {
                 continue;
             }
             let y = f(x);
-            if !y.is_finite() || y < 0.0 {
+            if !y.is_finite() || (self.zero_index == 0 && y < 0.0) {
                 return Err(Error::InvalidParameter {
                     name: "f",
                     value: y,
-                    reason: "must map every point with mass to a finite, non-negative value",
+                    reason: "must return finite values, non-negative on a grid starting at zero",
                 });
             }
-            let at = y / self.step;
+            let at = y.abs() / self.step;
+            if at >= (isize::MAX as usize / size_of::<f64>()) as f64 {
+                return Err(Error::Data(
+                    "mapped value is outside the addressable grid".into(),
+                ));
+            }
+            let probs = if y < 0.0 {
+                &mut negative
+            } else {
+                &mut positive
+            };
             let nearest = at.round();
             if (at - nearest).abs() <= 1e-9 * nearest.max(1.0) {
-                add(&mut probs, nearest as usize, p);
+                add(probs, nearest as usize, p)?;
             } else {
                 exact = false;
                 let k = at.floor();
                 let upper = at - k;
-                add(&mut probs, k as usize, p * (1.0 - upper));
-                add(&mut probs, k as usize + 1, p * upper);
+                add(probs, k as usize, p * (1.0 - upper))?;
+                add(probs, k as usize + 1, p * upper)?;
             }
         }
-        // The masses only moved, so they still sum to 1 up to rounding.
-        Ok((Self::new(self.step, probs)?, exact))
+        let zero = negative.len() - 1;
+        positive[0] += negative[0];
+        if zero == 0 {
+            return Ok((Self::new(self.step, positive)?, exact));
+        }
+        let probs = negative.into_iter().skip(1).rev().chain(positive).collect();
+        Ok((Self::new(self.step, probs)?.with_zero_index(zero)?, exact))
+    }
+
+    // Compare the coordinates themselves. Dividing a negative boundary
+    // by a decimal step and flooring can put an atom one bucket too low.
+    fn through(&self, x: f64) -> usize {
+        let (mut lo, mut hi) = (0, self.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.x(mid) <= x {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
     }
 
     /// The grid points with their masses, `(x, p)`.
@@ -432,6 +609,22 @@ fn cells(edges: &[f64]) -> Vec<f64> {
     }
     probs.push(1.0 - below);
     probs
+}
+
+fn check_window(step: f64, points: usize, zero_index: usize) -> Result<()> {
+    check_shape(step, points)?;
+    if zero_index >= points {
+        return Err(Error::InvalidParameter {
+            name: "zero_index",
+            value: zero_index as f64,
+            reason: "must be smaller than the number of points",
+        });
+    }
+    let extent = zero_index.max(points - 1 - zero_index) as f64 * step;
+    if !extent.is_finite() {
+        return Err(Error::Data("grid endpoints must be finite".into()));
+    }
+    Ok(())
 }
 
 fn check_shape(step: f64, points: usize) -> Result<()> {
@@ -465,27 +658,21 @@ impl Distribution for Grid {
     }
 
     fn cdf(&self, x: f64) -> f64 {
-        if x < 0.0 {
-            return 0.0;
-        }
-        let last = ((x / self.step).floor() as usize).min(self.len() - 1);
-        self.probs[..=last].iter().sum::<f64>().min(1.0)
+        self.probs[..self.through(x)].iter().sum::<f64>().min(1.0)
     }
 
-    /// Summed from the top, so small tail probabilities keep their
-    /// precision.
+    /// Summed from the top so small tail probabilities retain precision.
     fn survival(&self, x: f64) -> f64 {
-        if x < 0.0 {
+        if x < self.origin() {
             return 1.0;
         }
-        let last = ((x / self.step).floor() as usize).min(self.len() - 1);
-        self.probs[last + 1..].iter().sum::<f64>().min(1.0)
+        self.probs[self.through(x)..].iter().sum::<f64>().min(1.0)
     }
 
     fn quantile(&self, p: f64) -> Result<f64> {
         check_probability(p)?;
         if p == 0.0 {
-            return Ok(0.0);
+            return Ok(self.origin());
         }
         let mut total = 0.0;
         for (j, &q) in self.probs.iter().enumerate() {
@@ -515,7 +702,7 @@ impl Severity for Grid {
         if limit.is_nan() {
             return f64::NAN;
         }
-        if limit <= 0.0 {
+        if limit <= self.origin() {
             return limit;
         }
         self.points().map(|(x, p)| x.min(limit) * p).sum()
@@ -525,7 +712,7 @@ impl Severity for Grid {
         if retention.is_nan() {
             return f64::NAN;
         }
-        if retention <= 0.0 {
+        if retention <= self.origin() {
             return self.mean() - retention;
         }
         self.points()

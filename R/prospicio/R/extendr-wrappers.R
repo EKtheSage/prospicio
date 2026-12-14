@@ -3237,7 +3237,7 @@ Grid <- new.env(parent = emptyenv())
 
 Grid$cdf <- function(x) .Call(wrap__Grid__cdf, self, x)
 
-Grid$discretize <- function(severity, step, points, method) rust_native_result(.Call(wrap__Grid__discretize, severity, step, points, method))
+Grid$discretize <- function(severity, step, points, method, zero_index) rust_native_result(.Call(wrap__Grid__discretize, severity, step, points, method, zero_index))
 
 Grid$layer <- function(limit, attachment) .Call(wrap__Grid__layer, self, limit, attachment)
 
@@ -3247,7 +3247,9 @@ Grid$map <- function(f) rust_native_result(.Call(wrap__Grid__map, self, f))
 
 Grid$mean <- function() .Call(wrap__Grid__mean, self)
 
-Grid$new <- function(step, probs) rust_native_result(.Call(wrap__Grid__new, step, probs))
+Grid$new <- function(step, probs, zero_index) rust_native_result(.Call(wrap__Grid__new, step, probs, zero_index))
+
+Grid$origin <- function() .Call(wrap__Grid__origin, self)
 
 Grid$probs <- function() .Call(wrap__Grid__probs, self)
 
@@ -3260,6 +3262,8 @@ Grid$step <- function() .Call(wrap__Grid__step, self)
 Grid$stop_loss <- function(retention) .Call(wrap__Grid__stop_loss, self, retention)
 
 Grid$variance <- function() .Call(wrap__Grid__variance, self)
+
+Grid$zero_index <- function() .Call(wrap__Grid__zero_index, self)
 
 #' @export
 `$.Grid` <- function (self, name) { func <- Grid[[name]]; environment(func) <- environment(); func }
