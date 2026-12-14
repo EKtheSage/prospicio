@@ -3817,7 +3817,8 @@ impl PyJointGrid {
     }
 
     /// Mean of the other coordinate given that ``axis`` (0 or 1)
-    /// strictly exceeds ``threshold``. Raises ValueError for an empty event.
+    /// strictly exceeds ``threshold``. Raises ValueError for an empty event
+    /// or a probability no larger than machine epsilon times the longer axis.
     ///
     /// Parameters
     /// ----------

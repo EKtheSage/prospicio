@@ -14,3 +14,7 @@ stopifnot(max(abs(j$gross_ceded$marginal_a@probs - one$gross@probs)) < 1e-12,
           joint_mean_above(j$gross_net, 3, axis = 2) > 3,
           max(j$report$aliasing_mass) < 1e-12)
 expect_error_like(joint_mean_above(j$gross_net, 63), "no mass")
+
+bounded <- tower_joint_on_grid(twr, binomial_count(2, 0.5), x, 64)$gross_net
+stopifnot(abs(joint_mean_above(bounded, 3) - 2) < 1e-12)
+expect_error_like(joint_mean_above(bounded, 4), "no mass")

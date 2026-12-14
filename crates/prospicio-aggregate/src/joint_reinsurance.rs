@@ -50,6 +50,8 @@ impl Tower {
     /// equal the severity step. For a layer with annual terms, the ceded
     /// step is that step times its share, as in [`Tower::on_grid`].
     /// Check `report` for insufficient window size and circular wrap.
+    /// Before projecting the three pairs, ignore FFT residuals smaller in
+    /// magnitude than `1e-15` times the largest cell.
     ///
     /// ```
     /// use prospicio_aggregate::{Layer, Tower};
@@ -85,33 +87,34 @@ impl Tower {
         let mut gc = layer.map(|_| blank());
         let (mut gn, mut cn) = (blank(), blank());
 
-        let (unlimited, report) = fft_bivariate_visit(frequency, &pairs, shape, |i, j, p| {
-            let row = i.min(last) * points;
-            if let (Some(layer), Some(gc)) = (layer, &mut gc) {
-                // Apply the annual terms to the untruncated total. Project
-                // each exact amount onto its own lattice once. Rounding the
-                // recovery before computing net changes the net marginal.
-                let paid = layer.after_terms(j as f64 * h) / h;
-                let ceded = split(paid, last);
-                let net = split(i as f64 - share * paid, last);
-                for (c, w) in ceded {
-                    if w == 0.0 {
-                        continue;
+        let (unlimited, report) =
+            fft_bivariate_visit(frequency, &pairs, shape, 1e-15, |i, j, p| {
+                let row = i.min(last) * points;
+                if let (Some(layer), Some(gc)) = (layer, &mut gc) {
+                    // Apply the annual terms to the untruncated total. Project
+                    // each exact amount onto its own lattice once. Rounding the
+                    // recovery before computing net changes the net marginal.
+                    let paid = layer.after_terms(j as f64 * h) / h;
+                    let ceded = split(paid, last);
+                    let net = split(i as f64 - share * paid, last);
+                    for (c, w) in ceded {
+                        if w == 0.0 {
+                            continue;
+                        }
+                        gc[row + c] += w * p;
+                        for (k, v) in net {
+                            cn[c * points + k] += v * w * p;
+                        }
                     }
-                    gc[row + c] += w * p;
                     for (k, v) in net {
-                        cn[c * points + k] += v * w * p;
+                        gn[row + k] += v * p;
                     }
+                } else {
+                    let net = i.saturating_sub(j).min(last);
+                    gn[row + net] += p;
+                    cn[j.min(last) * points + net] += p;
                 }
-                for (k, v) in net {
-                    gn[row + k] += v * p;
-                }
-            } else {
-                let net = i.saturating_sub(j).min(last);
-                gn[row + net] += p;
-                cn[j.min(last) * points + net] += p;
-            }
-        })?;
+            })?;
         let grid = |steps, mut probs: Vec<f64>| {
             // Let signed roundoff cancel across every projection first.
             probs.iter_mut().for_each(|p| *p = p.max(0.0));

@@ -1,7 +1,7 @@
 """The loss pairs retain their marginals and their dependence (#1372)."""
 import pytest
 
-from prospicio.distributions import Grid, Poisson
+from prospicio.distributions import Binomial, Grid, Poisson
 from prospicio.reinsurance import JointLosses, Layer, Tower
 
 
@@ -19,3 +19,12 @@ def test_pairs_and_conditional_net():
     assert max(j.report.aliasing_mass) < 1e-12
     with pytest.raises(ValueError, match="no mass"):
         j.gross_net.conditional_mean_above(0, 63.0)
+
+
+def test_impossible_condition_inside_the_grid():
+    t = Tower([Layer("occ", 1.0, 1.0)])
+    x = Grid(1.0, [0.0, 0.5, 0.5])
+    pair = t.joint_on_grid(Binomial(2, 0.5), x, 64).gross_net
+    assert pair.conditional_mean_above(0, 3.0) == pytest.approx(2.0)
+    with pytest.raises(ValueError, match="no mass"):
+        pair.conditional_mean_above(0, 4.0)
