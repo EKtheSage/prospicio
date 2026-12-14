@@ -25,6 +25,10 @@ pub struct CompoundReport {
     pub expected_mean: f64,
     /// Mean of the aggregate grid.
     pub grid_mean: f64,
+    /// Moment and truncation checks on the grids just built. An automatic
+    /// FFT or [`crate::fft_with_source`] compares to the original severity.
+    /// With only a discrete input, that grid is the exact severity law.
+    pub validation: crate::Validation,
 }
 
 impl CompoundReport {

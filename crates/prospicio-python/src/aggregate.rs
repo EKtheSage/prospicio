@@ -90,6 +90,16 @@ pub(crate) struct PyCompoundReport {
 
 #[pymethods]
 impl PyCompoundReport {
+    /// Moment errors, flags and verdict on the grids used for this result.
+    /// An automatic FFT or an explicit ``source`` checks the original law.
+    /// A grid alone checks compounding against that discrete law.
+    #[getter]
+    fn validation(&self) -> PyValidation {
+        PyValidation {
+            inner: self.inner.validation.clone(),
+        }
+    }
+
     /// Method: ``"panjer"`` or ``"fft"``.
     #[getter]
     fn method(&self) -> &'static str {
@@ -218,6 +228,9 @@ pub(crate) fn panjer(
 /// frequency : Poisson, NegativeBinomial or Binomial
 /// severity : Grid
 /// points : int
+/// source : severity, optional
+///     Original law before discretization. With it, ``report.validation``
+///     checks the severity and aggregate against its moments.
 ///
 /// Returns
 /// -------
@@ -228,15 +241,23 @@ pub(crate) fn panjer(
 /// ValueError
 ///     If ``points`` is 0.
 #[pyfunction]
+#[pyo3(signature = (frequency, severity, points, *, source=None))]
 pub(crate) fn fft(
     py: Python<'_>,
     frequency: &Bound<'_, PyAny>,
     severity: PyRef<'_, PyGrid>,
     points: usize,
+    source: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(PyGrid, PyCompoundReport)> {
     let n = AnyCount::extract(frequency)?;
     let sev = severity.inner.clone();
-    compound(py.detach(|| prospicio_aggregate::fft(n.as_counting(), &sev, points)))
+    let reference = source
+        .map(crate::distributions::extract_severity)
+        .transpose()?;
+    compound(py.detach(|| match &reference {
+        Some(x) => prospicio_aggregate::fft_with_source(n.as_counting(), &sev, points, x),
+        None => prospicio_aggregate::fft(n.as_counting(), &sev, points),
+    }))
 }
 
 /// A recommended FFT grid, from ``recommend_grid`` or ``fft_auto``.
@@ -521,6 +542,10 @@ fn cell_dict<'py>(
     c: &prospicio_aggregate::GridCell,
 ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
     let d = pyo3::types::PyDict::new(py);
+    d.set_item(
+        "validation",
+        c.validation.clone().map(|inner| PyValidation { inner }),
+    )?;
     d.set_item("d_step", c.d_step)?;
     d.set_item("d_log2", c.d_log2)?;
     d.set_item("step", c.step)?;
@@ -547,6 +572,7 @@ fn cell_dict<'py>(
 
 #[pymethods]
 impl PyGridAudit {
+    /// Each built cell has a ``validation`` verdict, ``None`` on a failed build.
     /// Every cell built, the center first, as dicts: ``d_step`` and
     /// ``d_log2`` (the moves from the center, in doublings), ``step``,
     /// ``log2``, ``score``, the six terms (``severity_mean`` to
@@ -4915,6 +4941,12 @@ pub(crate) struct PyValidation {
 
 #[pymethods]
 impl PyValidation {
+    /// Base tolerance for the moment checks.
+    #[getter]
+    fn eps(&self) -> f64 {
+        self.inner.eps
+    }
+
     /// Whether no failure is set (``aggregate``'s ``Validation.passes``).
     #[getter]
     fn passes(&self) -> bool {

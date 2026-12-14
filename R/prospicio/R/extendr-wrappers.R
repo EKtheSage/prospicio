@@ -181,7 +181,7 @@ completed_odp_glm_rust <- function(fit, triangle, column, simulate, levels, n_si
 
 completed_paid_incurred_rust <- function(fit, triangle, column, response) rust_native_result(.Call(wrap__completed_paid_incurred_rust, fit, triangle, column, response))
 
-compound <- function(frequency, severity, points, method) rust_native_result(.Call(wrap__compound, frequency, severity, points, method))
+compound <- function(frequency, severity, points, method, source) rust_native_result(.Call(wrap__compound, frequency, severity, points, method, source))
 
 compound_auto_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star))
 

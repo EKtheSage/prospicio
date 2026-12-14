@@ -91,20 +91,31 @@ pub(crate) fn compound_list(r: &CompoundReport) -> List {
         aliasing_error = r.aliasing_error,
         expected_mean = r.expected_mean,
         grid_mean = r.grid_mean,
-        mean_error = r.mean_error()
+        mean_error = r.mean_error(),
+        validation = validation_list(&r.validation)
     )
 }
 
 /// Compound distribution of `S = X_1 + ... + X_N` on the severity grid's
 /// step; `method` is "panjer" or "fft".
 #[extendr]
-fn compound(frequency: Robj, severity: Robj, points: f64, method: &str) -> Result<Grid> {
+fn compound(
+    frequency: Robj,
+    severity: Robj,
+    points: f64,
+    method: &str,
+    source: Robj,
+) -> Result<Grid> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = <&Grid>::try_from(&severity)
         .map_err(|_| Error::Other("severity must be a grid_distribution".into()))?;
     let points = whole(points, "points")? as usize;
     let (inner, report) = match method {
         "panjer" => prospicio_aggregate::panjer(n.as_counting(), &sev.inner, points),
+        "fft" if !source.is_null() => {
+            let reference = severity_from_robj(&source)?;
+            prospicio_aggregate::fft_with_source(n.as_counting(), &sev.inner, points, &reference)
+        }
         "fft" => prospicio_aggregate::fft(n.as_counting(), &sev.inner, points),
         other => {
             return Err(Error::Other(format!(
@@ -281,6 +292,12 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
     let b = a.best();
     list!(
         cells = cells,
+        validation = List::from_values(a.cells.iter().map(|c| -> Robj {
+            match &c.validation {
+                Some(v) => validation_list(v).into(),
+                None => ().into(),
+            }
+        })),
         selected = (a.selected + 1) as f64,
         step = b.step,
         log2 = f64::from(b.log2),
@@ -324,6 +341,10 @@ fn validate_grid_rust(
     let points = whole(points, "points")? as usize;
     let v = prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
         .map_err(to_r)?;
+    Ok(validation_list(&v))
+}
+
+fn validation_list(v: &prospicio_aggregate::Validation) -> List {
     let t = &v.terms;
     let terms: Vec<f64> = [
         t.severity_mean,
@@ -337,14 +358,15 @@ fn validate_grid_rust(
     .map(|x| x.unwrap_or(f64::NAN))
     .collect();
     let flags: Vec<&str> = v.flags.iter().map(|f| f.name()).collect();
-    Ok(list!(
+    list!(
         passes = v.passes(),
         flags = flags,
         description = v.description(),
         terms = terms,
         convolution_residual = v.convolution_residual,
-        tail_mass = v.tail_mass
-    ))
+        tail_mass = v.tail_mass,
+        eps = v.eps
+    )
 }
 
 /// `c(step, residual)` of the atoms' dyadic lattice, or NULL.

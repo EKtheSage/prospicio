@@ -9,7 +9,7 @@ use prospicio_core::{Error, Result};
 use prospicio_prob::{Distribution, Grid, Poisson};
 
 use super::{EventLoss, EventLossTable};
-use crate::{CompoundReport, fft};
+use crate::CompoundReport;
 
 /// How an event loss table's severity is put on a grid of step `h` and
 /// `n` points, `0, h, …, (n − 1) h`.
@@ -261,8 +261,41 @@ impl EventLossTable {
         bucketing: EltBucketing,
     ) -> Result<(Grid, CompoundReport, EltGridReport)> {
         let (severity, sev_report) = self.severity_grid(step, points, bucketing)?;
-        let (annual, report) = fft(&self.count(), &severity, points)?;
+        let (annual, report) = self.compound_grid(&severity, points)?;
         Ok((annual, report, sev_report))
+    }
+
+    /// Compound a severity grid built from this table and compare to its
+    /// original rate-weighted moments, including secondary uncertainty.
+    /// The annual grid can be longer than the severity grid.
+    pub fn compound_grid(&self, severity: &Grid, points: usize) -> Result<(Grid, CompoundReport)> {
+        crate::fft_with_moments(&self.count(), severity, points, self.severity_moments())
+    }
+
+    /// First three raw moments of one event's occurrence recovery, at
+    /// full share before annual terms. Each row contributes its original
+    /// point or beta law, weighted by the event rate. Use these moments
+    /// with [`crate::fft_with_moments`] on a grid of the layer recoveries.
+    pub fn occurrence_moments(&self, limit: f64, attachment: f64) -> Result<[f64; 3]> {
+        let layer = crate::Layer::xol("event", limit, attachment)?;
+        let total = self.rate();
+        let mut moments = [0.0; 3];
+        for (&rate, loss) in self.rates.iter().zip(&self.losses) {
+            if rate == 0.0 {
+                continue;
+            }
+            let row = match loss {
+                EventLoss::Point(m) => {
+                    let x = layer.recovery(*m);
+                    [x, x * x, x * x * x]
+                }
+                EventLoss::Beta(b) => layer.occurrence_moments(b)?,
+            };
+            for (m, x) in moments.iter_mut().zip(row) {
+                *m += rate / total * x;
+            }
+        }
+        Ok(moments)
     }
 }
 

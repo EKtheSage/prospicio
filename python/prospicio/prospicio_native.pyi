@@ -12072,6 +12072,13 @@ class CompoundReport:
         """
         Aggregate probability above the last point, lumped onto it.
         """
+    @property
+    def validation(self, /) -> Validation:
+        """
+        Moment errors, flags and verdict on the grids used for this result.
+        An automatic FFT or an explicit ``source`` checks the original law.
+        A grid alone checks compounding against that discrete law.
+        """
 
 @final
 class Count:
@@ -21148,6 +21155,7 @@ class GridAudit:
     @property
     def cells(self, /) -> list[dict]:
         """
+        Each built cell has a ``validation`` verdict, ``None`` on a failed build.
         Every cell built, the center first, as dicts: ``d_step`` and
         ``d_log2`` (the moves from the center, in doublings), ``step``,
         ``log2``, ``score``, the six terms (``severity_mean`` to
@@ -44658,6 +44666,11 @@ class TowerGrids:
         Annual net loss, or ``None`` when it is not a single compound total.
         """
     @property
+    def net_report(self, /) -> CompoundReport |None:
+        """
+        Net loss report when the net is compounded directly.
+        """
+    @property
     def on_points(self, /) -> bool:
         """
         Whether every boundary and net loss fell on a grid point. When
@@ -44697,12 +44710,22 @@ class TowerGrids:
         several layers one of which has annual terms.
         """
     @property
+    def stage_ceded_reports(self, /) -> list[CompoundReport |None]:
+        """
+        Compound reports for stage cessions, ``None`` after nonlinear annual terms.
+        """
+    @property
     def total_ceded(self, /) -> Grid |None:
         """
         Annual ceded loss of the whole tower, every layer together, or
         ``None`` when it is not a single compound total: several layers
         with annual terms (reinstatements, aggregate limits or deductibles),
         or an aggregate cover after per-occurrence stages.
+        """
+    @property
+    def total_ceded_report(self, /) -> CompoundReport |None:
+        """
+        Total cession report when compounded directly.
         """
 
 @final
@@ -47354,6 +47377,11 @@ class Validation:
     def description(self, /) -> str:
         """
         "not unreasonable", or the failures.
+        """
+    @property
+    def eps(self, /) -> float:
+        """
+        Base tolerance for the moment checks.
         """
     @property
     def flags(self, /) -> list[str]:
@@ -50240,7 +50268,7 @@ def f_test(small: GlmFit, big: GlmFit) -> dict:
         If the models differ in rows or ``big`` has no more coefficients.
     """
 
-def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundReport]:
+def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None) -> tuple[Grid, CompoundReport]:
     """
     Aggregate loss ``S = X_1 + ... + X_N`` by fast Fourier transform.
     
@@ -50258,6 +50286,9 @@ def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundRepo
     frequency : Poisson, NegativeBinomial or Binomial
     severity : Grid
     points : int
+    source : severity, optional
+        Original law before discretization. With it, ``report.validation``
+        checks the severity and aggregate against its moments.
     
     Returns
     -------

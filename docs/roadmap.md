@@ -139,8 +139,8 @@ what it is aiming for by v1.0.
 
 - **Now:**
   - Exact rational compound probabilities on a bounded integer lattice for checking FFT and Panjer tails (#1370).
-  - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
-    audited afterwards as its `sharpen` does),
+  - Panjer and FFT with moment checks on every compound report. FFT grids
+    can be sized automatically and audited as `aggregate`'s `sharpen` does,
     Monte Carlo event sets (with sums insured and times), the collective
     model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
     and R with occurrence ids, labels, aggregate amounts and provenance.

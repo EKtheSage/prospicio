@@ -4,7 +4,13 @@
 \alias{compound_distribution}
 \title{Compound (aggregate) loss distribution}
 \usage{
-compound_distribution(frequency, severity, points, method = c("panjer", "fft"))
+compound_distribution(
+  frequency,
+  severity,
+  points,
+  method = c("panjer", "fft"),
+  source = NULL
+)
 }
 \arguments{
 \item{frequency}{A \link{poisson_count}, \link{negative_binomial_count} or \link{binomial_count}.}
@@ -15,6 +21,9 @@ compound_distribution(frequency, severity, points, method = c("panjer", "fft"))
 
 \item{method}{\code{"panjer"}, or \code{"fft"} for large claim counts where Panjer
 underflows.}
+
+\item{source}{For FFT, the severity before discretization, to also
+check the rounding error against its moments.}
 }
 \value{
 A \link{grid_distribution} whose \code{report} describes the calculation.
@@ -23,7 +32,9 @@ A \link{grid_distribution} whose \code{report} describes the calculation.
 The distribution of \code{S = X_1 + ... + X_N} on the severity grid's step, by
 Panjer's recursion or by FFT. The result's \code{report} property records the
 error: \code{tail_mass} (probability above the last point, lumped onto it),
-\code{aliasing_error} (FFT only; check it first) and \code{mean_error}.
+\code{aliasing_error} (FFT only), \code{mean_error} and \code{validation}. The last
+gives \code{\link[=validate_grid]{validate_grid()}}'s flags and description. Without a source it
+checks compounding against the supplied discrete severity.
 }
 \details{
 Both methods assume the claim count independent of the severities and the

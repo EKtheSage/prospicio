@@ -10,7 +10,9 @@ NULL
 #' The distribution of `S = X_1 + ... + X_N` on the severity grid's step, by
 #' Panjer's recursion or by FFT. The result's `report` property records the
 #' error: `tail_mass` (probability above the last point, lumped onto it),
-#' `aliasing_error` (FFT only; check it first) and `mean_error`.
+#' `aliasing_error` (FFT only), `mean_error` and `validation`. The last
+#' gives [validate_grid()]'s flags and description. Without a source it
+#' checks compounding against the supplied discrete severity.
 #'
 #' Both methods assume the claim count independent of the severities and the
 #' severities independent and identically distributed. For dependence use
@@ -24,6 +26,8 @@ NULL
 #' @param points Number of points in the aggregate grid.
 #' @param method `"panjer"`, or `"fft"` for large claim counts where Panjer
 #'   underflows.
+#' @param source For FFT, the severity before discretization, to also
+#'   check the rounding error against its moments.
 #' @returns A [grid_distribution] whose `report` describes the calculation.
 #' @export
 #' @examples
@@ -31,9 +35,12 @@ NULL
 #' agg <- compound_distribution(poisson_count(3), sev, points = 100)
 #' mean(agg)
 #' agg@report$tail_mass
-compound_distribution <- function(frequency, severity, points, method = c("panjer", "fft")) {
+compound_distribution <- function(frequency, severity, points, method = c("panjer", "fft"),
+                                  source = NULL) {
   method <- match.arg(method)
-  ptr <- rust_result(compound(frequency@ptr, severity@ptr, as.double(points), method))
+  if (!is.null(source) && method != "fft") stop("source requires method = 'fft'", call. = FALSE)
+  ptr <- rust_result(compound(frequency@ptr, severity@ptr, as.double(points), method,
+                              if (is.null(source)) NULL else source@ptr))
   grid_distribution(ptr = ptr)
 }
 
@@ -61,7 +68,8 @@ compound_distribution <- function(frequency, severity, points, method = c("panje
 #'   with an infinite variance), `jump_extent` and `tail_estimate` (roughly
 #'   the probability beyond the grid from one claim; raise `log2` when it is
 #'   not small). `compound_auto()`: a [grid_distribution] whose `report`
-#'   also holds that list as `sizing`. `round_bucket()`: a numeric vector.
+#'   also holds that list as `sizing` and checks `validation` against the
+#'   original severity. `round_bucket()`: a numeric vector.
 #' @export
 #' @examples
 #' g <- recommend_grid(poisson_count(10), gamma_distribution(1 / 0.49, 50 * 0.49))
@@ -142,7 +150,8 @@ round_bucket <- function(bs) rust_result(round_bucket_rust(as.double(bs)))
 #' @param h A lattice step.
 #' @param extent The span the grid must cover.
 #' @returns `recommend_portfolio_grid()`: a list as [recommend_grid()]'s.
-#'   `audit_grid()` and `audit_portfolio_grid()`: a list with `cells` (a
+#'   `audit_grid()` and `audit_portfolio_grid()`: a list with `validation`
+#'   (one verdict per row, `NULL` for a failed build) and `cells` (a
 #'   data frame, the center first: `d_step` and `d_log2`, the moves from the
 #'   center in doublings, `step`, `log2`, `score`, the six terms
 #'   `severity_mean` to `aggregate_skew` (`NaN` when skipped), `tail_mass`,
