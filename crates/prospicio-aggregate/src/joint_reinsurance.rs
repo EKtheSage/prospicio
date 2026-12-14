@@ -44,7 +44,9 @@ impl Tower {
     /// require more than two coordinates. As for [`crate::pnl::occurrence_source`],
     /// event times, sums insured and loss-sensitive terms are unsupported.
     ///
-    /// Net is formed before clipping the two axes. The gross and net steps
+    /// Net is formed before clipping either axis. Overlapping covers
+    /// that cede more than gross are refused on a nonnegative lattice.
+    /// The gross and net steps
     /// equal the severity step. For a layer with annual terms, the ceded
     /// step is that step times its share, as in [`Tower::on_grid`].
     /// Check `report` for insufficient window size and circular wrap.
@@ -74,7 +76,7 @@ impl Tower {
             [l] if l.has_annual_terms() || !l.reinstatement_rates.is_empty() => Some(l),
             _ => None,
         };
-        let pairs = occurrence_pairs(severity, self, layer.is_some())?;
+        let pairs = occurrence_pairs(severity, self, true)?;
         let h = severity.step();
         let share = layer.map_or(1.0, |l| l.share);
         let last = points - 1;
@@ -86,18 +88,23 @@ impl Tower {
         let (unlimited, report) = fft_bivariate_visit(frequency, &pairs, shape, |i, j, p| {
             let row = i.min(last) * points;
             if let (Some(layer), Some(gc)) = (layer, &mut gc) {
-                // The recovery is first capped at the same endpoint as the
-                // one-dimensional annual grid. The share applies last.
-                let paid = layer.after_terms(j.min(last) as f64 * h) / h;
-                for (c, w) in split(paid, last) {
+                // Apply the annual terms to the untruncated total. Project
+                // each exact amount onto its own lattice once. Rounding the
+                // recovery before computing net changes the net marginal.
+                let paid = layer.after_terms(j as f64 * h) / h;
+                let ceded = split(paid, last);
+                let net = split(i as f64 - share * paid, last);
+                for (c, w) in ceded {
                     if w == 0.0 {
                         continue;
                     }
                     gc[row + c] += w * p;
-                    for (net, v) in split(i as f64 - share * c as f64, last) {
-                        gn[row + net] += v * w * p;
-                        cn[c * points + net] += v * w * p;
+                    for (k, v) in net {
+                        cn[c * points + k] += v * w * p;
                     }
+                }
+                for (k, v) in net {
+                    gn[row + k] += v * p;
                 }
             } else {
                 let net = i.saturating_sub(j).min(last);
