@@ -245,7 +245,9 @@ impl JointGrid {
 
     /// Mean on the other axis conditional on the amount on `axis` being
     /// strictly greater than `threshold`. The axes are numbered 0 and 1.
-    /// An empty conditioning event has no mean.
+    /// An empty event has no conditional mean. Treat a probability no
+    /// larger than machine epsilon times the longer axis as unresolved.
+    /// Otherwise FFT roundoff alone could give an impossible event a mean.
     pub fn conditional_mean_above(&self, axis: usize, threshold: f64) -> Result<f64> {
         if axis > 1 {
             return Err(bad_axis(axis));
@@ -266,9 +268,9 @@ impl JointGrid {
                 }
             }
         }
-        if mass == 0.0 {
+        if mass <= f64::EPSILON * self.shape[0].max(self.shape[1]) as f64 {
             return Err(Error::Data(
-                "no mass above the conditioning threshold".into(),
+                "no mass above the conditioning threshold at grid precision".into(),
             ));
         }
         Ok(amount / mass)
@@ -423,7 +425,7 @@ pub fn fft_bivariate<N: Counting + ?Sized>(
     severity: &JointGrid,
     points: [usize; 2],
 ) -> Result<(JointGrid, BivariateReport)> {
-    fft_bivariate_visit(frequency, severity, points, |_, _, _| {})
+    fft_bivariate_visit(frequency, severity, points, 0.0, |_, _, _| {})
 }
 
 /// Visit the circular buffer before clipping either axis. In particular,
@@ -432,6 +434,7 @@ pub(crate) fn fft_bivariate_visit<N: Counting + ?Sized>(
     frequency: &N,
     severity: &JointGrid,
     points: [usize; 2],
+    relative_floor: f64,
     mut visit: impl FnMut(usize, usize, f64),
 ) -> Result<(JointGrid, BivariateReport)> {
     if points.contains(&0) {
@@ -443,6 +446,14 @@ pub(crate) fn fft_bivariate_visit<N: Counting + ?Sized>(
     }
     let len = [0, 1].map(|a| (2 * points[a].max(severity.shape[a])).next_power_of_two());
     let full = compound_2d(frequency, severity, len);
+    // A projected pair can have an identically zero coordinate. Roundoff
+    // on otherwise empty cells would give it a variance and a correlation.
+    // Leave the original bivariate FFT unchanged when no floor is requested.
+    let floor = if relative_floor > 0.0 {
+        relative_floor * full.iter().copied().fold(0.0, f64::max)
+    } else {
+        0.0
+    };
 
     // Carry the mass past the last row and column on them.
     let [na, nb] = points;
@@ -450,6 +461,9 @@ pub(crate) fn fft_bivariate_visit<N: Counting + ?Sized>(
     for (i, row) in full.chunks(len[1]).enumerate() {
         let r = i.min(na - 1);
         for (j, &p) in row.iter().enumerate() {
+            if p.abs() < floor {
+                continue;
+            }
             visit(i, j, p);
             probs[r * nb + j.min(nb - 1)] += p;
         }

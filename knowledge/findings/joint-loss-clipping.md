@@ -44,3 +44,13 @@ amount of 1.1 puts 90% of the conditional probability at one and 10%
 at two on a unit lattice. Splitting the recovery of 1.5 between one
 and two first would put some probability at zero net. Project the
 retained amount from 1.1 directly to avoid that error.
+
+## Impossible conditions inside the window
+
+With at most two claims of one or two, gross loss cannot exceed four.
+For a cover of one excess of one, gross above three fixes the net at
+two. On a grid with 64 points, an FFT residual near `1e-15` above four
+can give a spurious conditional mean larger than the whole book.
+The finite-count test checks both thresholds and checks that a layer
+paying everything or nothing leaves the corresponding correlation
+undefined.

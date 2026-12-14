@@ -207,3 +207,29 @@ fn invalid_windows_and_annual_terms_on_multiple_layers_are_refused() {
     let t = Tower::new(vec![l, Layer::xol("higher", 2.0, 2.0).unwrap()]).unwrap();
     assert!(t.joint_on_grid(&n, &x, 32).is_err());
 }
+
+#[test]
+fn empty_conditions_and_constant_axes_are_not_created_by_fft_roundoff() {
+    let x = Grid::new(1., vec![0.0, 0.5, 0.5]).unwrap();
+    let n = Binomial::new(2, 0.5).unwrap();
+    let tower = |limit, attachment| {
+        Tower::new(vec![Layer::xol("occ", limit, attachment).unwrap()]).unwrap()
+    };
+    for points in [8, 64, 128] {
+        let j = tower(1., 1.).joint_on_grid(&n, &x, points).unwrap();
+        // At most two claims of two. Gross above three forces two
+        // recoveries of one, while gross above four is impossible.
+        close(j.gross_net.conditional_mean_above(0, 3.).unwrap(), 2.);
+        assert!(j.gross_net.conditional_mean_above(0, 4.).is_err());
+        assert!(j.gross_net.conditional_mean_above(1, 2.).is_err());
+        let full = tower(10., 0.).joint_on_grid(&n, &x, points).unwrap();
+        assert!(full.gross_net.correlation().is_nan());
+        let none = tower(1., 15.).joint_on_grid(&n, &x, points).unwrap();
+        assert!(none.ceded_net.correlation().is_nan());
+    }
+    // A small but resolved conditioning event is still valid.
+    let j = JointGrid::new([1., 2.], [2, 2], vec![1. - 1e-12, 0., 0., 1e-12]).unwrap();
+    close(j.conditional_mean_above(0, 0.).unwrap(), 2.);
+    let dust = JointGrid::new([1., 2.], [2, 2], vec![1., 0., 0., 1e-17]).unwrap();
+    assert!(dust.conditional_mean_above(0, 0.).is_err());
+}
