@@ -13,9 +13,11 @@ pub struct CompoundReport {
     pub method: CompoundMethod,
     /// Number of points in the aggregate grid.
     pub points: usize,
-    /// `P(S > (n - 1)h)`, the aggregate mass above the last point, which is
-    /// lumped onto it.
+    /// Mass above the last point, lumped onto it.
     pub tail_mass: f64,
+    /// Mass below the first point, lumped onto it. The validation checks
+    /// the total mass moved at both ends.
+    pub lower_tail_mass: f64,
     /// Largest change in any returned probability when the FFT buffer is
     /// doubled: a measured bound on wrap-around (aliasing) error. Zero for
     /// Panjer, which does not alias.
@@ -25,6 +27,10 @@ pub struct CompoundReport {
     pub expected_mean: f64,
     /// Mean of the aggregate grid.
     pub grid_mean: f64,
+    /// Moment and truncation checks on the grids just built. An automatic
+    /// FFT or [`crate::fft_with_source`] compares to the original severity.
+    /// With only a discrete input, that grid is the exact severity law.
+    pub validation: crate::Validation,
 }
 
 impl CompoundReport {

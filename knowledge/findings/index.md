@@ -1,5 +1,6 @@
 # Findings
 
+* [Friedland's reported and ultimate ratios](friedland-loss-ratios.md) - For 2007 the same earned premium gives 51.3% reported and 66.3% ultimate under development (#1306).
 * [A binomial tail for checking compound probabilities](exact-binomial-tail.md) - The last probability is 2^-96. Absolute tolerance alone can miss a lost tail (#1370).
 * [The investor's premium after buying reinsurance](investor-outwards-premium.md) - With gross premium 100 and deposits of 50 and 2, a half reinstatement costs 1. The retained loss of 10 gives a loss ratio of 10/47. A commission credit of 10 brings the margin to 47 (#1384).
 * [The expected emergence of a completed triangle gives every method one actual-less-expected rule, and the CDR is the opening reserve less the actual and the closing reserve](diagonal-outcome.md) - the chain ladder's latest (f - 1) and the Bornhuetter-Ferguson method's expected loss times the change in percent developed are one rule over the completed triangle's cells (17 and 62.86 against 16 and 60 on a 4 x 4 triangle); with the actual from the opening latest value, CDR = opening reserve - actual - closing reserve exactly, restatements included (#1388)
@@ -241,4 +242,6 @@
 * [Premium and loss mixes imply different monthly shares](class-premium-patterns.md) - a two-class example with partial earning (#1394)
 * [Empty years and labels that appear only in aggregate losses survive an Arrow round trip](event-set-ipc.md) - Year offsets and shared dictionary indices keep losses aligned with their aggregate amounts (#1389).
 * [Calendar months and matching simulation paths](book-deflator-alignment.md) - discounting a later inception across a progress boundary (#1396)
+* [The net of two capped losses](joint-loss-clipping.md) - why the two-dimensional buffer must retain gross and ceded until net is formed (#1372).
 * [The zero point of a loss grid](signed-grid.md) - clipping, limited expectations and independent sums when losses can be negative (#1368).
+* [Independent branches in a reinsurance programme](inuring-graph.md) - The same four layers give net 5 or 6.25 depending on which layers inure to each other.

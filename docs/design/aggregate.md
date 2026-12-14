@@ -261,10 +261,39 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   ratio is the capped one and a sliding scale keyed on it reads it; scales
   on one grid add pointwise. Brokerage on a loss-ratio scale is not a leg
   yet (open, the user's decision).
-- **Inuring order is by stage.** `Tower::inuring(stages)` applies stages
+- **Inuring by stage.** `Tower::inuring(stages)` applies stages
   in order; layers within a stage see the same losses, and each later
   stage sees every event net of all earlier stages. `Tower::new(layers)`
   is one stage.
+- **Inuring by name (#1401).** `Tower::inuring_graph(layers, inures_to)`
+  takes a directed acyclic graph. A pair `("X", "A")` means X inures
+  to A. A sees each loss net of every direct or indirect predecessor,
+  including its placed share and annual terms. Deduct a predecessor
+  once even if two paths reach it. A layer without a path into A has
+  no effect on A. Sum all layer cessions once to obtain total ceded.
+  Independent covers can overlap, just as in a single stage.
+
+  The constructor assigns layers to depths by longest path, then uses
+  input order within a depth. Results and printed pairs follow this
+  order. The graph keeps a sorted list of predecessors for each layer.
+  If every adjacent pair of depths is fully connected, reuse the staged
+  algorithm, including its summation order. A top-and-drop layer and its
+  underlying layer need identical predecessors. Reject cycles, unknown
+  names, duplicate pairs and repeated layer names.
+
+  The event calculation reuses the existing splits for scoped layers,
+  grouped occurrences and annual exhaustion. On a compound grid,
+  members of a depth can see different amounts. A final aggregate cover
+  alone gives a net grid by subtraction from its input only if all
+  earlier layers inure to it. Annual limits in earlier stages still
+  require event simulation. On an annual grid, one input amount is
+  already a whole year.
+
+  Only graph towers use JSON version 15, with `inures_to` as a list
+  of name pairs alongside the ordered `stages`. Validate both the edges
+  and the depths. An older reader must refuse the document because
+  reading the stages alone would deduct unrelated layers. Ordinary
+  towers, with or without a panel, keep their previous versions.
 - **Annual terms are used up in event order.** Passing a net loss per event
   to the next stage needs each event's share of a layer with annual terms.
   `Layer::ceded_by_event` takes events as chronological: the AAD absorbs
@@ -1760,6 +1789,103 @@ Decisions:
   being a function of each occurrence, works everywhere.
 - (e) *JSON format version 9* is stamped only when a layer has one of them.
 
+### Compound amounts on both sides of zero (#1368)
+
+`fft` puts each probability in the FFT bin for its signed lattice index,
+modulo the buffer length. Shifting a nonnegative aggregate back by a
+single constant would give a different error at every claim count.
+`fft_on` sets the output zero index explicitly. Otherwise the relative
+position of zero follows the input grid. The result clips each side at
+its own endpoint. `lower_tail_mass` records the left tail and `tail_mass`
+the right. Validation and the grid audit use their sum. To separate
+the tails before clipping, fit the mean plus or minus eight standard
+deviations within the circular buffer. Double again while the outer
+quarters hold more than `1e-12` of probability. Automatic expansion stops
+at `2^21` entries. This controls memory on an undersized grid. A larger
+requested buffer keeps its size. When the eight standard deviation
+range still exceeds that buffer, compare the probability outside the
+dominant tail with `1e-14` using the count generating function. If this
+bound holds, clip to the corresponding endpoint and report the deficit.
+Otherwise request more points or a coarser step. Two circular transforms
+can agree while both wrap a distant total all the way back to zero.
+The usual nonnegative path retains its original floating-point operations.
+
+Panjer recursion on an all-negative book uses the magnitudes and reflects
+the resulting probabilities. A severity with both positive and negative
+jumps needs the FFT. Reinsurance layers and ruin calculations that assume
+a nonnegative grid refuse a displaced origin, even with empty padding.
+
+`recommend_signed_grid` covers zero, a central normal span of the annual
+loss at `p` and a severity jump in each direction at tail probability
+`(1 - p_star) / (2 max(E[N], 1))`, subject to the quantile floor. It includes
+each jump alone and with the expected contribution of the other claims.
+The moments supply an estimate of width, not a bound on the tails.
+`fft_signed_auto` rounds and compounds on the recommended window.
+`validate_signed_grid` and `audit_signed_grid` check a given window. The
+audit keeps the relative location of zero as the length changes.
+
+A zero mean has no coefficient of variation. On a signed grid the mean
+error and convolution residual use the larger of the absolute mean and
+standard deviation as the scale. Where the absolute mean is at most
+`eps` times the standard deviation, the spread check in the CV slot
+compares standard deviations. If the reference variance is exactly zero,
+the check instead requires one atom with probability at least `1 - 1e-12`.
+This distinguishes transform roundoff from splitting a fixed amount
+between adjacent grid points. The skewness check divides the absolute
+error by at least one, so a symmetric law is still checked. A missing
+signed third moment stays unscored. Integrating the positive part alone
+would give the wrong reference.
+
+Python and R keep the ordinary calls and accept `signed=True` or
+`signed = TRUE` for the automatic paths. An explicit `zero_index` chooses
+the number of points below zero for the FFT, validation or audit.
+
+### Joint gross, ceded and net loss (#1372)
+
+`Tower::joint_on_grid` builds one joint law of a claim and its recovery.
+The per-claim pairs are shared with `pnl::occurrence_source`. Each claim
+uses the occurrence tower's inuring order. When a cession falls between
+points, its probability is split between its two neighbours. One bivariate
+FFT compounds the pairs. The ledger keeps its own rule for filtering
+tiny atoms. The three loss pairs omit FFT residuals with absolute value
+below `1e-15` times the largest cell before projecting. This keeps an
+identically zero recovery or retention at zero. The ordinary bivariate
+FFT keeps its existing probabilities.
+
+The output contains gross with ceded, gross with net, and ceded with net.
+The annual net is formed while both amounts are still available. Each
+amount then moves to the last point if it exceeds the window. Subtracting
+the two already capped amounts would understate net losses in the tail.
+
+A single layer can have annual terms. In that case the second FFT
+coordinate is the recovery at full share. Apply the annual deductible,
+corridor and limit before clipping, then apply the share. The ceded
+step is the severity step times that share. Project the exact net
+separately, since applying the share to an already rounded recovery
+can put net in the wrong bucket. Reject covers that pay more than the
+gross claim because these axes have no negative points.
+
+The diagnostic report is for gross and recovery before annual terms.
+Check both tail and aliasing masses before using the results. With
+insufficient room for the recovery, the one-dimensional grid already
+clips its input to the annual terms. Use a wider grid to compare the
+two methods.
+
+Multiple layers with separate annual limits need more information than
+total recoveries. The same restrictions as for the occurrence ledger
+apply, including event times and sums insured. With three dense matrices
+and padded FFT buffers, memory grows quadratically. This interface
+accepts at most 2,048 points per axis and 2,048 severity points.
+
+Each `JointGrid` supplies marginal distributions, correlation and the
+mean of one amount conditional on the other strictly exceeding a
+threshold. An empty conditioning event is an error. The conditional
+mean also rejects probabilities no larger than machine epsilon times
+the longer axis. Such a denominator can come from roundoff alone.
+In Python, use
+`tower.joint_on_grid(n, x, points).gross_net.conditional_mean_above(0, u)`.
+In R, use `joint_mean_above(tower_joint_on_grid(tower, n, x, points)$gross_net, u)`.
+
 ### A validation verdict on a grid (#778)
 
 `aggregate` 2.1.0 reports on every built aggregate a `Validation` flag set
@@ -1774,16 +1900,44 @@ is more than `1e-4` beyond it. Checked on six books against `aggregate`'s
 `valid` (`validation/scripts/aggregate_validation.py`), whose verdicts sit
 well away from the tolerances.
 
-Proposed for the user's acceptance: (a) *a function of its own, not a field
-of every compound result*: `fft` and the tower grids take a severity
-already on a grid and never see the exact one, so the verdict is asked
-for with the severity, as [`audit_grid`] is; (b) *no warning is raised*:
-the result carries `passes`, the flags and a description, and the bindings
-return it, where `aggregate` warns once per failing build; (c) *the
-reinsured view, `INFEASIBLE`, `TRUNCATION` and `ANALYTIC_UNDEFINED` are not
-built*: a view of a tower is checked by the tower's own exact layer moments
-(#772's `occurrence_moments`), and the others belong to `aggregate`'s
-sizing and characteristic-function engine (0.2.0).
+**Decision (#1367).** Every `CompoundReport` carries a `validation`
+verdict. A failed check returns the grid and names the failing terms.
+`passes()` means that no available check failed. A zero or nonfinite
+reference can leave a term unscored. Check the reported tail mass and FFT
+aliasing error as well.
+
+| Input | Reference for the first three moments |
+| --- | --- |
+| `fft_auto`, `fft_with_source`, `validate_grid` | Original severity |
+| `fft_with_moments` | First three raw moments, for example those of an occurrence payment before rounding |
+| `fft` or `panjer` with only a grid | Supplied discrete severity |
+| Event loss table | Original rate-weighted loss moments, including secondary uncertainty |
+| Portfolio audit | Claim-weighted severity mixture and sum of independent compound cumulants |
+| Reinsurance | Gross grid and per-loss recovery before interpolation, where available |
+
+The same moment calculations read the two grids already in memory.
+Python and R pass the reference distribution to `fft`. The Rust helper
+`fft_with_moments` lets a native host such as Excel supply raw moments
+directly. For a layer of an event table, evaluate the payment on each
+row's point or beta law before weighting by the event rates.
+
+`validate_grid` remains available for a caller who has the law and wants
+to test a specific step, size and tolerance. An audit keeps one verdict
+per successful build at its requested tolerance. A failed build gets no
+verdict. The search still uses its original score and tail threshold.
+
+A layer's `ceded_reports` describes recovery at full share before annual
+terms. Directly compounded stages, total cession and net have reports
+in their own units. An annual transformation can leave a distribution
+available without a separate check of its transformed moments.
+
+In Python use `report.validation` and pass `source=x` to `fft` when the
+original law is available. In R use `grid@report$validation` and
+`compound_distribution(..., method = "fft", source = x)`. The JavaScript
+FFT result exposes `validationPasses`, `validationFlags` and
+`validationDescription`. The Excel aggregate statistics and event loss
+table statistics end with a `Validation` row. Existing numeric rows keep
+their order.
 
 ### The dyadic lattice bucket rule (#776)
 
@@ -2105,7 +2259,7 @@ that file alone (`TODAY`). Tested
 (`validation/tests/aggregate_tower_version_14.rs`): a pro rata layer is
 stamped 14 and round trips, with a panel too; a tower without it keeps 1,
 or 13 with a factor panel; a version 13 or 1 document with the key reads
-it; version 15 is refused. Frozen file `tower_v14_pro_rata.json`.
+it. Version 15 is reserved for inuring graphs. Frozen file `tower_v14_pro_rata.json`.
 
 (c) *A deal's flat commission is saved* (#1330). `DealScale::commission`
 is a public `Option<Commission>` whose only builder sets a sliding scale,

@@ -12049,6 +12049,11 @@ class CompoundReport:
         """
         Mean of the aggregate grid.
         """
+    @property
+    def lower_tail_mass(self, /) -> float:
+        """
+        Probability below the first output point, moved to that point.
+        """
     def mean_error(self, /) -> float:
         """
         ``grid_mean - expected_mean``.
@@ -12071,6 +12076,13 @@ class CompoundReport:
     def tail_mass(self, /) -> float:
         """
         Aggregate probability above the last point, lumped onto it.
+        """
+    @property
+    def validation(self, /) -> Validation:
+        """
+        Moment errors, flags and verdict on the grids used for this result.
+        An automatic FFT or an explicit ``source`` checks the original law.
+        A grid alone checks compounding against that discrete law.
         """
 
 @final
@@ -21158,6 +21170,7 @@ class GridAudit:
     @property
     def cells(self, /) -> list[dict]:
         """
+        Each built cell has a ``validation`` verdict, ``None`` on a failed build.
         Every cell built, the center first, as dicts: ``d_step`` and
         ``d_log2`` (the moves from the center, in doublings), ``step``,
         ``log2``, ``score``, the six terms (``severity_mean`` to
@@ -21195,6 +21208,11 @@ class GridAudit:
         """
         The chosen step.
         """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of points below zero in the selected window.
+        """
 
 @final
 class GridSize:
@@ -21223,6 +21241,11 @@ class GridSize:
         The moment extent, or ``None`` with an infinite variance.
         """
     @property
+    def origin(self, /) -> float:
+        """
+        First lattice point.
+        """
+    @property
     def points(self, /) -> int:
         """
         Number of points, a power of two.
@@ -21237,6 +21260,11 @@ class GridSize:
         """
         ``min(1, E[N] S_X(top))``: roughly the probability beyond the grid
         from one claim alone. Raise ``log2`` when it is not small.
+        """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of steps below zero.
         """
 
 @final
@@ -24215,6 +24243,21 @@ class JointGrid:
     """
     def __new__(cls, /, steps: tuple[float, float], probs: Sequence[Sequence[float]]) -> JointGrid: ...
     def __repr__(self, /) -> str: ...
+    def conditional_mean_above(self, /, axis: int, threshold: float) -> float:
+        """
+        Mean of the other coordinate given that ``axis`` (0 or 1)
+        strictly exceeds ``threshold``. Raises ValueError for an empty event
+        or a probability no larger than machine epsilon times the longer axis.
+        
+        Parameters
+        ----------
+        axis : int
+        threshold : float
+        
+        Returns
+        -------
+        float
+        """
     def correlation(self, /) -> float:
         """
         Pearson's correlation of ``A`` and ``B``; NaN if either is constant.
@@ -24340,6 +24383,35 @@ class JointGrid:
     def variance(self, /, axis: int) -> float:
         """
         The variance of line A (``axis=0``) or B (``axis=1``).
+        """
+
+@final
+class JointLosses:
+    """
+    Three pairs of annual loss amounts from a single compound calculation.
+    Each ``JointGrid`` gives its marginals, correlation and conditional means.
+    """
+    @property
+    def ceded_net(self, /) -> JointGrid:
+        """
+        Ceded and retained loss.
+        """
+    @property
+    def gross_ceded(self, /) -> JointGrid:
+        """
+        Gross and ceded loss.
+        """
+    @property
+    def gross_net(self, /) -> JointGrid:
+        """
+        Gross and retained loss. For example,
+        ``gross_net.conditional_mean_above(0, 100)`` gives mean net loss
+        over years with gross loss strictly above 100.
+        """
+    @property
+    def report(self, /) -> BivariateReport:
+        """
+        FFT diagnostics on gross and recovery before annual terms.
         """
 
 @final
@@ -44327,6 +44399,11 @@ class Tower:
         """
         Whether the tower's contracts interlock.
         """
+    @property
+    def inures_to(self, /) -> list[tuple[str, str]] |None:
+        """
+        Direct inuring pairs in tower order, or None for a staged tower.
+        """
     @staticmethod
     def inuring(stages: Sequence[Sequence[Layer]]) -> Tower:
         """
@@ -44350,6 +44427,60 @@ class Tower:
         >>> tower = Tower.inuring([[Layer.quota_share("QS", 0.5)], [Layer("5x5", 5.0, 5.0)]])
         >>> tower.ceded([30.0])
         [15.0, 5.0]
+        """
+    @staticmethod
+    def inuring_graph(layers: Sequence[Layer], inures_to: Sequence[tuple[str, str]]) -> Tower:
+        """
+        Build a tower from pairs of layer names.
+        
+        Each pair (X, A) makes X inure to A. A sees losses net of each
+        direct and indirect predecessor once. Layers are ordered by depth
+        and retain their input order within a depth. Cycles are errors.
+        
+        Parameters
+        ----------
+        layers : list of Layer
+            Layers with unique names.
+        inures_to : list of tuple of str
+            Each pair names the predecessor first and the beneficiary second.
+        
+        Returns
+        -------
+        Tower
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> q = Layer.quota_share
+        >>> t = Tower.inuring_graph([q("X", 0.5), q("A", 0.25)], [("X", "A")])
+        >>> t.ceded([100.0])
+        [50.0, 12.5]
+        """
+    def joint_on_grid(self, /, frequency: Any, severity: Grid, points: int) -> JointLosses:
+        """
+        Joint annual gross, ceded and net amounts, from one bivariate FFT.
+        Each pair has the first named amount in rows. Annual terms are
+        supported on one layer. Memory grows with the square of ``points``.
+        
+        Parameters
+        ----------
+        frequency : Poisson, NegativeBinomial or Binomial
+        severity : Grid
+        points : int
+            Size of each axis, at most 2048.
+        
+        Returns
+        -------
+        JointLosses
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> from prospicio.distributions import Grid, Poisson
+        >>> t = Tower([Layer("occ", 1.0, 1.0)])
+        >>> j = t.joint_on_grid(Poisson(2), Grid(1, [0, 0.5, 0.5]), 64)
+        >>> round(j.gross_net.mean(1), 8)
+        2.0
         """
     @property
     def layer_names(self, /) -> list[str]:
@@ -44433,7 +44564,7 @@ class Tower:
     @property
     def stages(self, /) -> list[int]:
         """
-        Stage of each layer, in order, starting at 0.
+        Stage (graph depth) of each layer, in order, starting at 0.
         """
     def to_json(self, /) -> str:
         """
@@ -44668,6 +44799,11 @@ class TowerGrids:
         Annual net loss, or ``None`` when it is not a single compound total.
         """
     @property
+    def net_report(self, /) -> CompoundReport |None:
+        """
+        Net loss report when the net is compounded directly.
+        """
+    @property
     def on_points(self, /) -> bool:
         """
         Whether every boundary and net loss fell on a grid point. When
@@ -44707,12 +44843,22 @@ class TowerGrids:
         several layers one of which has annual terms.
         """
     @property
+    def stage_ceded_reports(self, /) -> list[CompoundReport |None]:
+        """
+        Compound reports for stage cessions, ``None`` after nonlinear annual terms.
+        """
+    @property
     def total_ceded(self, /) -> Grid |None:
         """
         Annual ceded loss of the whole tower, every layer together, or
         ``None`` when it is not a single compound total: several layers
         with annual terms (reinstatements, aggregate limits or deductibles),
         or an aggregate cover after per-occurrence stages.
+        """
+    @property
+    def total_ceded_report(self, /) -> CompoundReport |None:
+        """
+        Total cession report when compounded directly.
         """
 
 @final
@@ -47366,6 +47512,11 @@ class Validation:
         "not unreasonable", or the failures.
         """
     @property
+    def eps(self, /) -> float:
+        """
+        Base tolerance for the moment checks.
+        """
+    @property
     def flags(self, /) -> list[str]:
         """
         The failures by ``aggregate``'s names (``"SEV_MEAN"``, ``"AGG_CV"``,
@@ -48375,7 +48526,7 @@ def attritional_losses(names: Sequence[str], premiums: Sequence[float], loss_rat
     True
     """
 
-def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8) -> GridAudit:
+def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8, signed: bool = False, zero_index: int |None = None) -> GridAudit:
     """
     Audits an FFT grid as ``aggregate`` 1.2.0's ``sharpen`` does: builds
     the compound distribution at the center and, unless it meets the
@@ -48408,6 +48559,11 @@ def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: in
         ``log2`` never grows past it.
     log2_floor : int, default 8
         The half-size row is tried only above it.
+    
+    signed : bool
+        Use a two-sided recommendation, or center the supplied grid on zero.
+    zero_index : int, optional
+        Override the center window's number of points below zero.
     
     Returns
     -------
@@ -50250,7 +50406,7 @@ def f_test(small: GlmFit, big: GlmFit) -> dict:
         If the models differ in rows or ``big`` has no more coefficients.
     """
 
-def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundReport]:
+def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None, zero_index: int |None = None) -> tuple[Grid, CompoundReport]:
     """
     Aggregate loss ``S = X_1 + ... + X_N`` by fast Fourier transform.
     
@@ -50268,6 +50424,12 @@ def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundRepo
     frequency : Poisson, NegativeBinomial or Binomial
     severity : Grid
     points : int
+    zero_index : int, optional
+        Points below zero in the output. By default the relative position
+        of zero follows the input grid.
+    source : severity, optional
+        Original law before discretization. With it, ``report.validation``
+        checks the severity and aggregate against its moments.
     
     Returns
     -------
@@ -50279,7 +50441,7 @@ def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundRepo
         If ``points`` is 0.
     """
 
-def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ...) -> tuple[Grid, CompoundReport, GridSize]:
+def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ..., *, signed: bool = False) -> tuple[Grid, CompoundReport, GridSize]:
     """
     The compound distribution by FFT on the grid ``recommend_grid``
     chooses, the severity discretized by rounding.
@@ -50297,6 +50459,9 @@ def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_st
     log2 : int, default 16
     p : float, default 1 - 1e-5
     p_star : float, default 1 - 1e-12
+    
+    signed : bool
+        Size a two-sided grid, including a mean near or below zero.
     
     Returns
     -------
@@ -53454,7 +53619,7 @@ def recalibrate(pred: Sequence[float], y: Sequence[float], weights: Sequence[flo
     [0.1, 1.0, 2.0]
     """
 
-def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ...) -> GridSize:
+def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ..., *, signed: bool = False) -> GridSize:
     """
     A grid for the compound distribution of ``frequency`` claims of
     ``severity``, as ``aggregate`` sizes one when no bucket is given: the
@@ -53471,6 +53636,9 @@ def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ...
         At most ``2**log2`` points.
     p : float, default 1 - 1e-5
     p_star : float, default 1 - 1e-12
+    
+    signed : bool
+        Size a two-sided grid, including a mean near or below zero.
     
     Returns
     -------
@@ -54846,7 +55014,7 @@ def ulae_kittel(paid_ulae: Sequence[float], paid: Sequence[float], incurred: Seq
     UlaeEstimate
     """
 
-def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: float = 1e-4) -> Validation:
+def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: float = 1e-4, *, zero_index: int = 0) -> Validation:
     """
     The verdict on the compound distribution of ``frequency`` claims of
     ``severity`` on the grid ``(step, points)``, as ``aggregate`` 2.1.0's
@@ -54865,6 +55033,9 @@ def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: 
     step : float
     points : int
     eps : float, default 1e-4
+    
+    zero_index : int
+        Number of points below zero. Zero keeps the nonnegative check.
     
     Returns
     -------

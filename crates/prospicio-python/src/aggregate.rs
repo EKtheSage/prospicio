@@ -90,6 +90,22 @@ pub(crate) struct PyCompoundReport {
 
 #[pymethods]
 impl PyCompoundReport {
+    /// Probability below the first output point, moved to that point.
+    #[getter]
+    fn lower_tail_mass(&self) -> f64 {
+        self.inner.lower_tail_mass
+    }
+
+    /// Moment errors, flags and verdict on the grids used for this result.
+    /// An automatic FFT or an explicit ``source`` checks the original law.
+    /// A grid alone checks compounding against that discrete law.
+    #[getter]
+    fn validation(&self) -> PyValidation {
+        PyValidation {
+            inner: self.inner.validation.clone(),
+        }
+    }
+
     /// Method: ``"panjer"`` or ``"fft"``.
     #[getter]
     fn method(&self) -> &'static str {
@@ -218,6 +234,12 @@ pub(crate) fn panjer(
 /// frequency : Poisson, NegativeBinomial or Binomial
 /// severity : Grid
 /// points : int
+/// zero_index : int, optional
+///     Points below zero in the output. By default the relative position
+///     of zero follows the input grid.
+/// source : severity, optional
+///     Original law before discretization. With it, ``report.validation``
+///     checks the severity and aggregate against its moments.
 ///
 /// Returns
 /// -------
@@ -228,15 +250,31 @@ pub(crate) fn panjer(
 /// ValueError
 ///     If ``points`` is 0.
 #[pyfunction]
+#[pyo3(signature = (frequency, severity, points, *, source=None, zero_index=None))]
 pub(crate) fn fft(
     py: Python<'_>,
     frequency: &Bound<'_, PyAny>,
     severity: PyRef<'_, PyGrid>,
     points: usize,
+    source: Option<&Bound<'_, PyAny>>,
+    zero_index: Option<usize>,
 ) -> PyResult<(PyGrid, PyCompoundReport)> {
     let n = AnyCount::extract(frequency)?;
     let sev = severity.inner.clone();
-    compound(py.detach(|| prospicio_aggregate::fft(n.as_counting(), &sev, points)))
+    let reference = source
+        .map(crate::distributions::extract_severity)
+        .transpose()?;
+    compound(py.detach(|| match (zero_index, &reference) {
+        (Some(z), x) => prospicio_aggregate::fft_on(
+            n.as_counting(),
+            &sev,
+            points,
+            z,
+            x.as_ref().map(|v| v as &dyn prospicio_prob::Severity),
+        ),
+        (None, Some(x)) => prospicio_aggregate::fft_with_source(n.as_counting(), &sev, points, x),
+        (None, None) => prospicio_aggregate::fft(n.as_counting(), &sev, points),
+    }))
 }
 
 /// A recommended FFT grid, from ``recommend_grid`` or ``fft_auto``.
@@ -247,6 +285,18 @@ pub(crate) struct PyGridSize {
 
 #[pymethods]
 impl PyGridSize {
+    /// Number of steps below zero.
+    #[getter]
+    fn zero_index(&self) -> usize {
+        self.inner.zero_index
+    }
+
+    /// First lattice point.
+    #[getter]
+    fn origin(&self) -> f64 {
+        -(self.inner.zero_index as f64) * self.inner.step
+    }
+
     /// Bucket size, a ``round_bucket`` rung.
     #[getter]
     fn step(&self) -> f64 {
@@ -357,6 +407,9 @@ pub(crate) fn round_bucket(bs: f64) -> PyResult<f64> {
 /// p : float, default 1 - 1e-5
 /// p_star : float, default 1 - 1e-12
 ///
+/// signed : bool
+///     Size a two-sided grid, including a mean near or below zero.
+///
 /// Returns
 /// -------
 /// GridSize
@@ -375,19 +428,24 @@ pub(crate) fn round_bucket(bs: f64) -> PyResult<f64> {
 /// >>> g.step, g.points, g.method
 /// (0.0625, 65536, 'moments')
 #[pyfunction]
-#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12))]
+#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12, *, signed = false))]
 pub(crate) fn recommend_grid(
     frequency: &Bound<'_, PyAny>,
     severity: &Bound<'_, PyAny>,
     log2: u32,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> PyResult<PyGridSize> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
-    let inner =
-        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &sizing(log2, p, p_star))
-            .map_err(to_py)?;
+    let settings = sizing(log2, p, p_star);
+    let inner = if signed {
+        prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, &settings)
+    } else {
+        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &settings)
+    }
+    .map_err(to_py)?;
     Ok(PyGridSize { inner })
 }
 
@@ -408,6 +466,9 @@ pub(crate) fn recommend_grid(
 /// p : float, default 1 - 1e-5
 /// p_star : float, default 1 - 1e-12
 ///
+/// signed : bool
+///     Size a two-sided grid, including a mean near or below zero.
+///
 /// Returns
 /// -------
 /// tuple of (Grid, CompoundReport, GridSize)
@@ -425,7 +486,7 @@ pub(crate) fn recommend_grid(
 /// >>> round(agg.mean()), report.aliasing_error < 1e-12
 /// (500, True)
 #[pyfunction]
-#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12))]
+#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12, *, signed = false))]
 pub(crate) fn fft_auto(
     py: Python<'_>,
     frequency: &Bound<'_, PyAny>,
@@ -433,12 +494,19 @@ pub(crate) fn fft_auto(
     log2: u32,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> PyResult<(PyGrid, PyCompoundReport, PyGridSize)> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
     let s = sizing(log2, p, p_star);
     let (grid, report, size) = py
-        .detach(|| prospicio_aggregate::fft_auto(n.as_counting(), &sev, &s))
+        .detach(|| {
+            if signed {
+                prospicio_aggregate::fft_signed_auto(n.as_counting(), &sev, &s)
+            } else {
+                prospicio_aggregate::fft_auto(n.as_counting(), &sev, &s)
+            }
+        })
         .map_err(to_py)?;
     Ok((
         PyGrid { inner: grid },
@@ -521,6 +589,11 @@ fn cell_dict<'py>(
     c: &prospicio_aggregate::GridCell,
 ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
     let d = pyo3::types::PyDict::new(py);
+    d.set_item(
+        "validation",
+        c.validation.clone().map(|inner| PyValidation { inner }),
+    )?;
+    d.set_item("zero_index", c.zero_index)?;
     d.set_item("d_step", c.d_step)?;
     d.set_item("d_log2", c.d_log2)?;
     d.set_item("step", c.step)?;
@@ -547,6 +620,13 @@ fn cell_dict<'py>(
 
 #[pymethods]
 impl PyGridAudit {
+    /// Number of points below zero in the selected window.
+    #[getter]
+    fn zero_index(&self) -> usize {
+        self.inner.best().zero_index
+    }
+
+    /// Each built cell has a ``validation`` verdict, ``None`` on a failed build.
     /// Every cell built, the center first, as dicts: ``d_step`` and
     /// ``d_log2`` (the moves from the center, in doublings), ``step``,
     /// ``log2``, ``score``, the six terms (``severity_mean`` to
@@ -667,6 +747,11 @@ fn audit_settings(
 /// log2_floor : int, default 8
 ///     The half-size row is tried only above it.
 ///
+/// signed : bool
+///     Use a two-sided recommendation, or center the supplied grid on zero.
+/// zero_index : int, optional
+///     Override the center window's number of points below zero.
+///
 /// Returns
 /// -------
 /// GridAudit
@@ -686,7 +771,7 @@ fn audit_settings(
 /// (1.0, 11, True)
 #[pyfunction]
 #[pyo3(signature = (frequency, severity, step = None, log2 = None, *, eps = 1e-4, power = 2.0,
-                    good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8))]
+                    good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8, signed = false, zero_index = None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn audit_grid(
     py: Python<'_>,
@@ -700,24 +785,47 @@ pub(crate) fn audit_grid(
     max_doublings: u32,
     log2_cap: u32,
     log2_floor: u32,
+    signed: bool,
+    zero_index: Option<usize>,
 ) -> PyResult<PyGridAudit> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
     let s = audit_settings(eps, power, good_enough, max_doublings, log2_cap, log2_floor);
     let inner = py
         .detach(|| {
-            let (step, log2) = match step {
-                Some(h) => (h, log2.unwrap_or(16)),
+            let signed = signed || zero_index.is_some_and(|z| z > 0);
+            let (step, log2, origin) = match step {
+                Some(h) => {
+                    let l = log2.unwrap_or(16);
+                    let center = if signed {
+                        (1usize.checked_shl(l).unwrap_or(0)) / 2
+                    } else {
+                        0
+                    };
+                    (h, l, center)
+                }
                 None => {
-                    let g = prospicio_aggregate::recommend_grid(
-                        n.as_counting(),
-                        &sev,
-                        &sizing(log2.unwrap_or(16), 1.0 - 1e-5, 1.0 - 1e-12),
-                    )?;
-                    (g.step, g.points.trailing_zeros())
+                    let control = sizing(log2.unwrap_or(16), 1.0 - 1e-5, 1.0 - 1e-12);
+                    let g = if signed {
+                        prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, &control)?
+                    } else {
+                        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &control)?
+                    };
+                    (g.step, g.points.trailing_zeros(), g.zero_index)
                 }
             };
-            prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s)
+            if signed {
+                prospicio_aggregate::audit_signed_grid(
+                    n.as_counting(),
+                    &sev,
+                    step,
+                    log2,
+                    zero_index.unwrap_or(origin),
+                    &s,
+                )
+            } else {
+                prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s)
+            }
         })
         .map_err(to_py)?;
     Ok(PyGridAudit { inner })
@@ -3563,7 +3671,7 @@ fn elt_grid_report<'py>(
 ///     One row per point of A, one column per point of B, summing to 1.
 #[pyclass(name = "JointGrid", module = "prospicio.aggregate", frozen)]
 pub(crate) struct PyJointGrid {
-    inner: prospicio_aggregate::JointGrid,
+    pub(crate) inner: prospicio_aggregate::JointGrid,
 }
 
 #[pymethods]
@@ -3706,6 +3814,24 @@ impl PyJointGrid {
         Ok(PyGrid {
             inner: self.inner.marginal(axis).map_err(to_py)?,
         })
+    }
+
+    /// Mean of the other coordinate given that ``axis`` (0 or 1)
+    /// strictly exceeds ``threshold``. Raises ValueError for an empty event
+    /// or a probability no larger than machine epsilon times the longer axis.
+    ///
+    /// Parameters
+    /// ----------
+    /// axis : int
+    /// threshold : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn conditional_mean_above(&self, axis: usize, threshold: f64) -> PyResult<f64> {
+        self.inner
+            .conditional_mean_above(axis, threshold)
+            .map_err(to_py)
     }
 
     /// The distribution of the total ``A + B``: exact when the steps are
@@ -4915,6 +5041,12 @@ pub(crate) struct PyValidation {
 
 #[pymethods]
 impl PyValidation {
+    /// Base tolerance for the moment checks.
+    #[getter]
+    fn eps(&self) -> f64 {
+        self.inner.eps
+    }
+
     /// Whether no failure is set (``aggregate``'s ``Validation.passes``).
     #[getter]
     fn passes(&self) -> bool {
@@ -4986,6 +5118,9 @@ impl PyValidation {
 /// points : int
 /// eps : float, default 1e-4
 ///
+/// zero_index : int
+///     Number of points below zero. Zero keeps the nonnegative check.
+///
 /// Returns
 /// -------
 /// Validation
@@ -4999,18 +5134,30 @@ impl PyValidation {
 /// >>> validate_grid(Poisson(50.0), Gamma.from_mean_cv(10.0, 0.5), 0.25, 2**10).flags
 /// ['AGG_MEAN', 'AGG_CV', 'AGG_SKEW', 'DEFECTIVE']
 #[pyfunction]
-#[pyo3(signature = (frequency, severity, step, points, eps = 1e-4))]
+#[pyo3(signature = (frequency, severity, step, points, eps = 1e-4, *, zero_index = 0))]
 pub(crate) fn validate_grid(
     frequency: &Bound<'_, PyAny>,
     severity: &Bound<'_, PyAny>,
     step: f64,
     points: usize,
     eps: f64,
+    zero_index: usize,
 ) -> PyResult<PyValidation> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
-    let inner = prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
-        .map_err(to_py)?;
+    let inner = if zero_index == 0 {
+        prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
+    } else {
+        prospicio_aggregate::validate_signed_grid(
+            n.as_counting(),
+            &sev,
+            step,
+            points,
+            zero_index,
+            eps,
+        )
+    }
+    .map_err(to_py)?;
     Ok(PyValidation { inner })
 }
 

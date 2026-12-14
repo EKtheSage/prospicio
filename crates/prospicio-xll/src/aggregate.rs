@@ -17,8 +17,8 @@
 use prospicio_aggregate::pml::occurrence_pml;
 use prospicio_aggregate::{
     AggregateLayerStatistics, CompoundMoments, Layer, LayerStatistics, Sizing, Tower, ViewPrice,
-    aggregate_layer_statistics, compound_moments, fft, fft_auto, occurrence_layer_statistics,
-    round_bucket,
+    aggregate_layer_statistics, compound_moments, fft_with_moments, fft_with_source,
+    occurrence_layer_statistics, recommend_grid, round_bucket,
 };
 use prospicio_prob::{Counting, Distortion, Distribution, Grid, PanjerClass, SeverityDist};
 
@@ -99,6 +99,7 @@ struct Total {
     moments: CompoundMoments,
     aliasing_error: f64,
     tail_mass: f64,
+    validation: String,
 }
 
 /// The severity on the grid (to the per-occurrence layer when given) and
@@ -140,7 +141,7 @@ fn severity_grid(
             }
         }
         _ => {
-            let (_, _, size) = fft_auto(n, sev, &Sizing::default()).map_err(e)?;
+            let size = recommend_grid(n, sev, &Sizing::default()).map_err(e)?;
             let (g, _) = Grid::rounding(sev, size.step, size.points).map_err(e)?;
             Ok((image(&g)?, size.points))
         }
@@ -165,12 +166,25 @@ fn total(
             .unwrap_or(on_grid),
         Some(_) => on_grid,
     };
-    let (grid, report) = fft(n, &layer_sev, points).map_err(e)?;
+    let (grid, report) = match layer {
+        None => fft_with_source(n, &layer_sev, points, sev),
+        Some((limit, attachment)) => {
+            let layer = Layer::xol("occurrence", limit, attachment).map_err(e)?;
+            fft_with_moments(
+                n,
+                &layer_sev,
+                points,
+                layer.occurrence_moments(sev).map_err(e)?,
+            )
+        }
+    }
+    .map_err(e)?;
     Ok(Total {
         grid,
         moments,
         aliasing_error: report.aliasing_error,
         tail_mass: report.tail_mass,
+        validation: report.validation.description(),
     })
 }
 
@@ -181,7 +195,8 @@ fn total(
 /// limit or attachment the total is of the per-occurrence layer's losses.
 /// Ground up the moments are exact when finite (the grid's mean is shown
 /// below them), to a layer they are the grid's; VaR and TVaR are the
-/// grid's. Probabilities default to 0.99, 0.995 and 0.999.
+/// grid's. Probabilities default to 0.99, 0.995 and 0.999. The last row
+/// checks the grid against the original loss or occurrence payment.
 pub fn stats(args: &[Range]) -> Result<Range> {
     let n = count(&args[0], &args[1])?;
     let sev = severity(&args[2], &args[3], &args[4], &args[5])?;
@@ -221,6 +236,7 @@ pub fn stats(args: &[Range]) -> Result<Range> {
         row("Points", t.grid.len() as f64),
         row("Tail mass", t.tail_mass),
         row("Aliasing error", t.aliasing_error),
+        vec![Value::from("Validation"), Value::Text(t.validation)],
     ]);
     Ok(Range::from_rows(rows))
 }

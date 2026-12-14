@@ -10,7 +10,9 @@ NULL
 #' The distribution of `S = X_1 + ... + X_N` on the severity grid's step, by
 #' Panjer's recursion or by FFT. The result's `report` property records the
 #' error: `tail_mass` (probability above the last point, lumped onto it),
-#' `aliasing_error` (FFT only; check it first) and `mean_error`.
+#' `aliasing_error` (FFT only), `mean_error` and `validation`. The last
+#' gives [validate_grid()]'s flags and description. Without a source it
+#' checks compounding against the supplied discrete severity.
 #'
 #' Both methods assume the claim count independent of the severities and the
 #' severities independent and identically distributed. For dependence use
@@ -24,6 +26,11 @@ NULL
 #' @param points Number of points in the aggregate grid.
 #' @param method `"panjer"`, or `"fft"` for large claim counts where Panjer
 #'   underflows.
+#' @param zero_index For FFT, the number of points below zero in the output.
+#'   By default the relative position of zero follows the input grid.
+#'   Panjer reflects nonpositive amounts. For mixed signs use FFT.
+#' @param source For FFT, the severity before discretization, to also
+#'   check the rounding error against its moments.
 #' @returns A [grid_distribution] whose `report` describes the calculation.
 #' @export
 #' @examples
@@ -31,9 +38,13 @@ NULL
 #' agg <- compound_distribution(poisson_count(3), sev, points = 100)
 #' mean(agg)
 #' agg@report$tail_mass
-compound_distribution <- function(frequency, severity, points, method = c("panjer", "fft")) {
+compound_distribution <- function(frequency, severity, points, method = c("panjer", "fft"),
+                                  source = NULL, zero_index = NULL) {
   method <- match.arg(method)
-  ptr <- rust_result(compound(frequency@ptr, severity@ptr, as.double(points), method))
+  if (!is.null(zero_index) && method != "fft") stop("zero_index requires FFT", call. = FALSE)
+  if (!is.null(source) && method != "fft") stop("source requires method = 'fft'", call. = FALSE)
+  ptr <- rust_result(compound(frequency@ptr, severity@ptr, as.double(points), method,
+                              if (is.null(source)) NULL else source@ptr, null_nan(zero_index)))
   grid_distribution(ptr = ptr)
 }
 
@@ -55,13 +66,17 @@ compound_distribution <- function(frequency, severity, points, method = c("panje
 #' @param log2 At most `2^log2` points.
 #' @param p Probability of the moment extent.
 #' @param p_star Aggregate probability the single big jump covers.
+#' @param signed Use a two-sided window around zero. The result reports
+#'   the `zero_index` and `origin` of the recommended grid. The compound
+#'   report separates `lower_tail_mass` and the upper `tail_mass`.
 #' @param bs Positive bucket sizes.
 #' @returns `recommend_grid()`: a list with `step`, `points`, `extent`,
 #'   `method` (`"moments"` or `"single_big_jump"`), `moment_extent` (`NaN`
 #'   with an infinite variance), `jump_extent` and `tail_estimate` (roughly
 #'   the probability beyond the grid from one claim; raise `log2` when it is
 #'   not small). `compound_auto()`: a [grid_distribution] whose `report`
-#'   also holds that list as `sizing`. `round_bucket()`: a numeric vector.
+#'   also holds that list as `sizing` and checks `validation` against the
+#'   original severity. `round_bucket()`: a numeric vector.
 #' @export
 #' @examples
 #' g <- recommend_grid(poisson_count(10), gamma_distribution(1 / 0.49, 50 * 0.49))
@@ -70,16 +85,18 @@ compound_distribution <- function(frequency, severity, points, method = c("panje
 #' mean(agg)
 #' agg@report$sizing$points
 #' round_bucket(c(3.4, 0.3))
-recommend_grid <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12) {
+recommend_grid <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12,
+                           signed = FALSE) {
   rust_result(recommend_grid_rust(frequency@ptr, severity@ptr, as.double(log2),
-                                  as.double(p), as.double(p_star)))
+                                  as.double(p), as.double(p_star), signed))
 }
 
 #' @rdname recommend_grid
 #' @export
-compound_auto <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12) {
+compound_auto <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12,
+                           signed = FALSE) {
   ptr <- rust_result(compound_auto_rust(frequency@ptr, severity@ptr, as.double(log2),
-                                        as.double(p), as.double(p_star)))
+                                        as.double(p), as.double(p_star), signed))
   grid_distribution(ptr = ptr)
 }
 
@@ -136,13 +153,17 @@ round_bucket <- function(bs) rust_result(round_bucket_rust(as.double(bs)))
 #' @param log2_cap `log2` never grows past it.
 #' @param log2_floor The half-size row is tried only above it.
 #' @param points The number of points of the grid `validate_grid()` checks.
+#' @param zero_index Number of points below zero on a signed window.
+#' @param signed Use a two-sided center for `audit_grid()`. Supply either
+#'   a positive `zero_index` or `signed = TRUE` to audit signed amounts.
 
 #' @param atoms A discrete severity's values.
 #' @param depth Binary levels searched below the largest atom.
 #' @param h A lattice step.
 #' @param extent The span the grid must cover.
 #' @returns `recommend_portfolio_grid()`: a list as [recommend_grid()]'s.
-#'   `audit_grid()` and `audit_portfolio_grid()`: a list with `cells` (a
+#'   `audit_grid()` and `audit_portfolio_grid()`: a list with `validation`
+#'   (one verdict per row, `NULL` for a failed build) and `cells` (a
 #'   data frame, the center first: `d_step` and `d_log2`, the moves from the
 #'   center in doublings, `step`, `log2`, `score`, the six terms
 #'   `severity_mean` to `aggregate_skew` (`NaN` when skipped), `tail_mass`,
@@ -166,17 +187,30 @@ round_bucket <- function(bs) rust_result(round_bucket_rust(as.double(bs)))
 #' recommend_portfolio_grid(units, log2 = 12)$points
 #' audit_portfolio_grid(units, log2 = 12)$score
 audit_grid <- function(frequency, severity, step = NULL, log2 = NULL, eps = 1e-4, power = 2,
-                       good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8) {
+                       good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8,
+                       signed = FALSE, zero_index = NULL) {
+  if (signed && is.null(zero_index)) {
+    if (is.null(log2)) log2 <- 16
+    if (is.null(step)) {
+      g <- recommend_grid(frequency, severity, log2, signed = TRUE)
+      step <- g$step
+      log2 <- base::log2(g$points)
+      zero_index <- g$zero_index
+    } else {
+      zero_index <- 2^(log2 - 1)
+    }
+  }
+  if (is.null(zero_index)) zero_index <- 0
   settings <- as.double(c(eps, power, good_enough, max_doublings, log2_cap, log2_floor))
   audit_result(rust_result(audit_grid_rust(frequency@ptr, severity@ptr, null_nan(step),
-                                           null_nan(log2), settings)))
+                                           null_nan(log2), settings, as.double(zero_index))))
 }
 
 #' @rdname audit_grid
 #' @export
-validate_grid <- function(frequency, severity, step, points, eps = 1e-4) {
+validate_grid <- function(frequency, severity, step, points, eps = 1e-4, zero_index = 0) {
   rust_result(validate_grid_rust(frequency@ptr, severity@ptr, as.double(step), as.double(points),
-                                 as.double(eps)))
+                                 as.double(eps), as.double(zero_index)))
 }
 
 #' @rdname audit_grid

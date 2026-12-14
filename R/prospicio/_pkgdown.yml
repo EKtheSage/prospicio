@@ -196,6 +196,7 @@ reference:
       - reinstatement_premium
       - reinsurance_tower
       - inuring_tower
+      - inuring_graph
       - tower_to_json
       - tower_ceded
       - apply_tower
@@ -210,6 +211,8 @@ reference:
       - deal_ratios
       - with_deal_scale
       - tower_on_grid
+      - tower_joint_on_grid
+      - joint_mean_above
       - tower_on_annual_grid
       - tower_price
       - occurrence_layer_statistics
