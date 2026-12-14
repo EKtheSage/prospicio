@@ -1820,11 +1820,17 @@ the two already capped amounts would understate net losses in the tail.
 
 A single layer can have annual terms. In that case the second FFT
 coordinate is the recovery at full share. Apply the annual deductible,
-corridor and limit to its total on the same grid as `Tower::on_grid`,
-then apply the share. The ceded step is the severity step times that
-share. Fractional amounts on a net axis split linearly. The diagnostic
-report is for gross and recovery before annual terms. Check both tail
-and aliasing masses before using the results.
+corridor and limit before clipping, then apply the share. The ceded
+step is the severity step times that share. Project the exact net
+separately, since applying the share to an already rounded recovery
+can put net in the wrong bucket. Reject covers that pay more than the
+gross claim because these axes have no negative points.
+
+The diagnostic report is for gross and recovery before annual terms.
+Check both tail and aliasing masses before using the results. With
+insufficient room for the recovery, the one-dimensional grid already
+clips its input to the annual terms. Use a wider grid to compare the
+two methods.
 
 Multiple layers with separate annual limits need more information than
 total recoveries. The same restrictions as for the occurrence ledger
