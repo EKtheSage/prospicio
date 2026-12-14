@@ -407,7 +407,7 @@ impl NegativeBinomial {
     }
 }
 
-/// A distribution on `0, step, 2 step, ...`, with the report of how it was
+/// A distribution on an evenly spaced lattice, with the report of how it was
 /// discretized when it came from `discretize()`.
 #[extendr]
 pub(crate) struct Grid {
@@ -444,6 +444,7 @@ fn discretization_list(r: &DiscretizationReport) -> List {
         step = r.step,
         points = r.points as f64,
         tail_mass = r.tail_mass,
+        lower_tail_mass = r.lower_tail_mass,
         source_mean = r.source_mean,
         grid_mean = r.grid_mean,
         mean_error = r.mean_error()
@@ -452,19 +453,29 @@ fn discretization_list(r: &DiscretizationReport) -> List {
 
 #[extendr]
 impl Grid {
-    fn new(step: f64, probs: &[f64]) -> Result<Self> {
-        let inner = GridInner::new(step, probs.to_vec()).map_err(to_r)?;
+    fn new(step: f64, probs: &[f64], zero_index: f64) -> Result<Self> {
+        let zero_index = whole(zero_index, "zero_index")? as usize;
+        let inner = GridInner::new(step, probs.to_vec())
+            .and_then(|g| g.with_zero_index(zero_index))
+            .map_err(to_r)?;
         Ok(Self::wrap(inner))
     }
 
     /// `method` is "local_moment", "rounding" or "lower".
-    fn discretize(severity: Robj, step: f64, points: f64, method: &str) -> Result<Self> {
+    fn discretize(
+        severity: Robj,
+        step: f64,
+        points: f64,
+        method: &str,
+        zero_index: f64,
+    ) -> Result<Self> {
+        let zero_index = whole(zero_index, "zero_index")? as usize;
         let sev = severity_from_robj(&severity)?;
         let points = whole(points, "points")? as usize;
         let (inner, report) = match method {
-            "local_moment" => GridInner::local_moment(&sev, step, points),
-            "rounding" => GridInner::rounding(&sev, step, points),
-            "lower" => GridInner::lower(&sev, step, points),
+            "local_moment" => GridInner::local_moment_on(&sev, step, points, zero_index),
+            "rounding" => GridInner::rounding_on(&sev, step, points, zero_index),
+            "lower" => GridInner::lower_on(&sev, step, points, zero_index),
             other => {
                 return Err(Error::Other(format!(
                     "method must be local_moment, rounding or lower, got {other}"
@@ -473,6 +484,14 @@ impl Grid {
         }
         .map_err(to_r)?;
         Ok(Self::with_report(inner, discretization_list(&report)))
+    }
+
+    fn origin(&self) -> f64 {
+        self.inner.origin()
+    }
+
+    fn zero_index(&self) -> f64 {
+        self.inner.zero_index() as f64
     }
 
     fn step(&self) -> f64 {

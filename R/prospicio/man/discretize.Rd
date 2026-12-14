@@ -4,7 +4,13 @@
 \alias{discretize}
 \title{Discretize a severity onto a grid}
 \usage{
-discretize(dist, step, points, method = c("local_moment", "rounding", "lower"))
+discretize(
+  dist,
+  step,
+  points,
+  method = c("local_moment", "rounding", "lower"),
+  zero_index = 0
+)
 }
 \arguments{
 \item{dist}{A \link{lognormal}, a \link{grid_distribution} or a Pareto-family severity.}
@@ -14,6 +20,10 @@ discretize(dist, step, points, method = c("local_moment", "rounding", "lower"))
 \item{points}{Number of grid points.}
 
 \item{method}{One of \code{"local_moment"}, \code{"rounding"}, \code{"lower"}.}
+
+\item{zero_index}{Number of grid points below zero. On a signed window, values outside
+either end move to the nearest endpoint. The report gives \code{lower_tail_mass} below
+the window and \code{tail_mass} above it.}
 }
 \value{
 A \link{grid_distribution} whose \code{report} property describes the error introduced.

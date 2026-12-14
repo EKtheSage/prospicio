@@ -7,6 +7,7 @@
 Finished items are in [done/aggregate.md](done/aggregate.md), which agents read when they need the lane's history; it is not imported into every session (#846).
 
 ## Next
+- [signed-compound] #1368 Compound a signed severity on a two-sided FFT window, support one-sided Panjer recursion and size, check and audit signed grids in Rust, Python and R. See `docs/design/distributions.md`.
 
 - #1319 saved documents for event loss tables and year loss tables
 - #1320 saved documents for payment patterns, cash flow terms and cat bonds

@@ -131,6 +131,7 @@ impl Layer {
     /// assert!((cat.expected_no_claims_bonus(5.0, &ceded).unwrap() - 0.5).abs() < 1e-12);
     /// ```
     pub fn expected_no_claims_bonus(&self, premium: f64, ceded: &Grid) -> Result<f64> {
+        crate::compound::require_zero_origin(ceded)?;
         if !(premium.is_finite() && premium > 0.0) {
             return Err(Error::InvalidParameter {
                 name: "premium",
@@ -311,6 +312,7 @@ impl Tower {
         severity: &Grid,
         points: usize,
     ) -> Result<TowerGrids> {
+        crate::compound::require_zero_origin(severity)?;
         let stages = self.stage_ranges();
         let (last_start, last_end) = *stages.last().expect("a tower has a layer");
         self.check_scales_on_ceded("a compound distribution of the ceded loss")?;
@@ -595,6 +597,7 @@ impl Tower {
     /// assert!((r.net.mean() - 39.0).abs() < 1e-12);
     /// ```
     pub fn on_annual_grid(&self, annual: &Grid) -> Result<AnnualGrids> {
+        crate::compound::require_zero_origin(annual)?;
         self.check_scales_on_ceded("a grid of the ceded loss")?;
         if let Some(l) = self.layers.iter().find(|l| l.needs_sums_insured()) {
             return Err(Error::Data(format!(
