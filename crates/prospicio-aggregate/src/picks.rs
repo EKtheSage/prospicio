@@ -85,6 +85,7 @@ pub fn layer_loss_picks(
     picks: &[f64],
     claims: f64,
 ) -> Result<Picks> {
+    crate::compound::require_zero_origin(severity)?;
     if attachments.is_empty() || attachments.len() != picks.len() {
         return Err(Error::Data(
             "give one layer loss pick per attachment".into(),

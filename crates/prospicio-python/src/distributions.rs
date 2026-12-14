@@ -926,6 +926,12 @@ impl PyDiscretizationReport {
         self.inner.tail_mass
     }
 
+    /// Probability below the first point, collected there.
+    #[getter]
+    fn lower_tail_mass(&self) -> f64 {
+        self.inner.lower_tail_mass
+    }
+
     /// Mean of the source distribution.
     #[getter]
     fn source_mean(&self) -> f64 {
@@ -958,19 +964,19 @@ impl PyDiscretizationReport {
     }
 }
 
-/// A distribution on the points ``0, step, 2*step, ...``: the discretized
-/// representation that FFT and Panjer aggregation work on.
+/// A distribution on evenly spaced points with zero on the lattice.
 ///
 /// Parameters
 /// ----------
 /// step : float
 ///     Grid step; must be positive.
 /// probs : list of float
-///     Probabilities at ``0, step, ...``; non-negative, summing to 1 within
-///     1e-9.
+///     Non-negative probabilities starting at ``origin`` and summing to 1 within 1e-9.
 /// normalize : bool, default False
 ///     Divide ``probs`` by their sum first, for hand-built or rounded
-///     probabilities; the sum must be positive.
+///     probabilities. The sum must be positive.
+/// zero_index : int, default 0
+///     Number of points below zero. The first amount is ``-zero_index * step``.
 ///
 /// Raises
 /// ------
@@ -988,6 +994,8 @@ pub(crate) struct PyGrid {
     pub(crate) inner: Grid,
 }
 
+type GridArgs = ((f64, Vec<f64>), std::collections::BTreeMap<String, usize>);
+
 fn discretized(
     py: Python<'_>,
     run: impl FnOnce() -> prospicio_core::Result<(Grid, DiscretizationReport)> + Send,
@@ -1000,13 +1008,14 @@ fn discretized(
 #[pymethods]
 impl PyGrid {
     #[new]
-    #[pyo3(signature = (step, probs, *, normalize = false))]
-    fn new(step: f64, probs: Vec<f64>, normalize: bool) -> PyResult<Self> {
+    #[pyo3(signature = (step, probs, *, normalize = false, zero_index = 0))]
+    fn new(step: f64, probs: Vec<f64>, normalize: bool, zero_index: usize) -> PyResult<Self> {
         let inner = if normalize {
             Grid::normalized(step, probs)
         } else {
             Grid::new(step, probs)
         }
+        .and_then(|g| g.with_zero_index(zero_index))
         .map_err(to_py)?;
         Ok(Self { inner })
     }
@@ -1022,7 +1031,7 @@ impl PyGrid {
     /// Parameters
     /// ----------
     /// f : callable
-    ///     Maps a loss to a finite, non-negative value.
+    ///     A finite value. A signed grid also allows negative results.
     ///
     /// Returns
     /// -------
@@ -1032,7 +1041,7 @@ impl PyGrid {
     /// Raises
     /// ------
     /// ValueError
-    ///     If ``f`` returns a negative or non-finite value.
+    ///     For a non-finite value, or a negative one on a grid starting at zero.
     ///
     /// Examples
     /// --------
@@ -1066,6 +1075,8 @@ impl PyGrid {
     /// severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
     /// step : float
     /// points : int
+    /// zero_index : int, optional
+    ///     Number of points below zero. The default starts at zero.
     ///
     /// Returns
     /// -------
@@ -1076,14 +1087,16 @@ impl PyGrid {
     /// ValueError
     ///     If ``step`` is not positive or ``points`` is 0.
     #[staticmethod]
+    #[pyo3(signature = (severity, step, points, *, zero_index = 0))]
     fn local_moment(
         py: Python<'_>,
         severity: &Bound<'_, PyAny>,
         step: f64,
         points: usize,
+        zero_index: usize,
     ) -> PyResult<(PyGrid, PyDiscretizationReport)> {
         let sev = extract_severity(severity)?;
-        discretized(py, || Grid::local_moment(&sev, step, points))
+        discretized(py, || Grid::local_moment_on(&sev, step, points, zero_index))
     }
 
     /// Discretizes a severity by rounding each loss to the nearest point.
@@ -1093,6 +1106,8 @@ impl PyGrid {
     /// severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
     /// step : float
     /// points : int
+    /// zero_index : int, optional
+    ///     Number of points below zero. The default starts at zero.
     ///
     /// Returns
     /// -------
@@ -1103,14 +1118,16 @@ impl PyGrid {
     /// ValueError
     ///     If ``step`` is not positive or ``points`` is 0.
     #[staticmethod]
+    #[pyo3(signature = (severity, step, points, *, zero_index = 0))]
     fn rounding(
         py: Python<'_>,
         severity: &Bound<'_, PyAny>,
         step: f64,
         points: usize,
+        zero_index: usize,
     ) -> PyResult<(PyGrid, PyDiscretizationReport)> {
         let sev = extract_severity(severity)?;
-        discretized(py, || Grid::rounding(&sev, step, points))
+        discretized(py, || Grid::rounding_on(&sev, step, points, zero_index))
     }
 
     /// Discretizes a severity by moving each cell's mass to its left end: a
@@ -1121,6 +1138,8 @@ impl PyGrid {
     /// severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
     /// step : float
     /// points : int
+    /// zero_index : int, optional
+    ///     Number of points below zero. The default starts at zero.
     ///
     /// Returns
     /// -------
@@ -1131,14 +1150,28 @@ impl PyGrid {
     /// ValueError
     ///     If ``step`` is not positive or ``points`` is 0.
     #[staticmethod]
+    #[pyo3(signature = (severity, step, points, *, zero_index = 0))]
     fn lower(
         py: Python<'_>,
         severity: &Bound<'_, PyAny>,
         step: f64,
         points: usize,
+        zero_index: usize,
     ) -> PyResult<(PyGrid, PyDiscretizationReport)> {
         let sev = extract_severity(severity)?;
-        discretized(py, || Grid::lower(&sev, step, points))
+        discretized(py, || Grid::lower_on(&sev, step, points, zero_index))
+    }
+
+    /// Number of points below zero.
+    #[getter]
+    fn zero_index(&self) -> usize {
+        self.inner.zero_index()
+    }
+
+    /// Amount at the first grid point.
+    #[getter]
+    fn origin(&self) -> f64 {
+        self.inner.origin()
     }
 
     /// Grid step.
@@ -1147,7 +1180,7 @@ impl PyGrid {
         self.inner.step()
     }
 
-    /// Probabilities at ``0, step, 2*step, ...``.
+    /// Probabilities in increasing order, starting at ``origin``.
     #[getter]
     fn probs(&self) -> Vec<f64> {
         self.inner.probs().to_vec()
@@ -1363,13 +1396,22 @@ impl PyGrid {
         self.inner.len()
     }
 
-    fn __getnewargs__(&self) -> (f64, Vec<f64>) {
-        (self.inner.step(), self.inner.probs().to_vec())
+    fn __getnewargs_ex__(&self) -> GridArgs {
+        let mut kwargs = std::collections::BTreeMap::new();
+        if self.zero_index() != 0 {
+            kwargs.insert("zero_index".into(), self.zero_index());
+        }
+        ((self.inner.step(), self.inner.probs().to_vec()), kwargs)
     }
 
     fn __repr__(&self) -> String {
+        let start = if self.zero_index() == 0 {
+            String::new()
+        } else {
+            format!(", zero_index={}", self.zero_index())
+        };
         format!(
-            "Grid(step={:?}, points={})",
+            "Grid(step={:?}, points={}{start})",
             self.inner.step(),
             self.inner.len()
         )

@@ -759,15 +759,15 @@ gamma to three moments, where `Severity` stops at two, so step 1 adds the
 bulk single big jump to reach as far on skewed books; its single big
 jump uses a quantile fitted to the severity's moments, prospicio the
 severity's own quantile; it refuses infinite-variance books without a
-bucket. Signed and offset windows (a grid not starting at 0) are not
-carried; the P&L ledger needs none (`pnl.md`: its rows are signed
-functions of a non-negative source, on an irregular support).
+bucket. The original one-sided grid starts at zero.
+The two-sided extension in #1368 uses an integer number of points below
+zero. See the signed grid decision in `distributions.md` for the count
+transform, reflected recursion and criteria for sizing both tails.
+The P&L ledger retains its irregular support (`pnl.md`).
 
-The grid sizing and audit functions, the grid builders under them and the
-other entry points that read a loss from zero up refuse a severity that
-can be negative, with the lower end of its support in the error
-(`distributions.md`, "Decisions for `Severity`"; the list is
-`knowledge/findings/negative-severity-entry-points.md`).
+A severity that can be negative still needs an explicit window for
+discretization on a signed grid. Operations defined on nonnegative
+insurance losses retain their lower support checks.
 
 `recommend_portfolio_grid` sizes one grid for a sum of independent units,
 as `aggregate` sizes a `Portfolio`: the moment extent at the total's mean

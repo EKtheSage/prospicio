@@ -43,6 +43,7 @@ pub fn fft<N: Counting + ?Sized>(
     severity: &Grid,
     points: usize,
 ) -> Result<(Grid, CompoundReport)> {
+    crate::compound::require_zero_origin(severity)?;
     if points == 0 {
         return Err(Error::InvalidParameter {
             name: "points",
