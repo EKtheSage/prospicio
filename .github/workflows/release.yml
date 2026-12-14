@@ -74,7 +74,7 @@ jobs:
           working-directory: python
           target: ${{ matrix.target }}
           manylinux: auto
-          args: --release --out dist
+          args: --profile wheel --out dist
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
