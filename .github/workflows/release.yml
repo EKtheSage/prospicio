@@ -74,7 +74,9 @@ jobs:
           working-directory: python
           target: ${{ matrix.target }}
           manylinux: auto
-          args: --release --out dist
+          # Thin LTO shrank the Linux and macOS wheels. On Windows the
+          # release build was smaller and faster (#1371).
+          args: ${{ runner.os == 'Windows' && '--release' || '--profile wheel' }} --out dist
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

@@ -63,3 +63,9 @@ a uniform severity on -1, 0, 1 and 2. The probability of reaching 8 is
 shares an index with -8. Clipping to -1 through 1 would assign that
 mass to the left tail. The test compares both tails and every returned
 probability with exact integer convolution on 378 combinations.
+
+A single fixed loss of -1 is a point mass. Small transform residuals
+at remote lattice points can give its computed variance a positive
+value. When the true variance is zero, check concentration at one atom
+to within `1e-12`. A fixed -0.5 split evenly over -1 and 0 preserves
+the mean and fails that check.

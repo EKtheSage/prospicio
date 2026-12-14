@@ -164,3 +164,24 @@ fn rounding_a_layer_and_bucketing_events_are_checked_against_the_original_laws()
     let (_, exact, _) = elt.aggregate_grid(1.0, 512, EltBucketing::Nearest).unwrap();
     assert!(exact.validation.passes());
 }
+
+#[test]
+fn event_layer_reference_mixes_exact_atoms_and_beta_rows_before_bucketing() {
+    use prospicio_aggregate::EventLossTable;
+    // Equal rates. A point at 8 pays 4, a uniform on [0,10] pays
+    // min((X-2)+, 4). Its kth moment is 0.4 * 4^k * (1 + 1/(k+1)).
+    let elt = EventLossTable::new(
+        &[0.2, 0.2],
+        &[8.0, 5.0],
+        &[0.0, 10.0 / 12.0_f64.sqrt()],
+        &[0.0; 2],
+        &[10.0; 2],
+    )
+    .unwrap();
+    for (k, x) in (1..=3).zip(elt.occurrence_moments(4.0, 2.0).unwrap()) {
+        let expected = 4.0_f64.powi(k) * (0.7 + 0.2 / f64::from(k + 1));
+        assert!((x - expected).abs() < 1e-9, "{k}: {x} vs {expected}");
+    }
+    assert!(elt.occurrence_moments(-1.0, 2.0).is_err());
+    assert!(elt.occurrence_moments(4.0, -1.0).is_err());
+}

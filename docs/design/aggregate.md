@@ -1824,7 +1824,10 @@ A zero mean has no coefficient of variation. On a signed grid the mean
 error and convolution residual use the larger of the absolute mean and
 standard deviation as the scale. Where the absolute mean is at most
 `eps` times the standard deviation, the spread check in the CV slot
-compares standard deviations. The skewness check divides the absolute
+compares standard deviations. If the reference variance is exactly zero,
+the check instead requires one atom with probability at least `1 - 1e-12`.
+This distinguishes transform roundoff from splitting a fixed amount
+between adjacent grid points. The skewness check divides the absolute
 error by at least one, so a symmetric law is still checked. A missing
 signed third moment stays unscored. Integrating the positive part alone
 would give the wrong reference.
@@ -1896,12 +1899,18 @@ aliasing error as well.
 | Input | Reference for the first three moments |
 | --- | --- |
 | `fft_auto`, `fft_with_source`, `validate_grid` | Original severity |
+| `fft_with_moments` | First three raw moments, for example those of an occurrence payment before rounding |
 | `fft` or `panjer` with only a grid | Supplied discrete severity |
 | Event loss table | Original rate-weighted loss moments, including secondary uncertainty |
 | Portfolio audit | Claim-weighted severity mixture and sum of independent compound cumulants |
 | Reinsurance | Gross grid and per-loss recovery before interpolation, where available |
 
 The same moment calculations read the two grids already in memory.
+Python and R pass the reference distribution to `fft`. The Rust helper
+`fft_with_moments` lets a native host such as Excel supply raw moments
+directly. For a layer of an event table, evaluate the payment on each
+row's point or beta law before weighting by the event rates.
+
 `validate_grid` remains available for a caller who has the law and wants
 to test a specific step, size and tolerance. An audit keeps one verdict
 per successful build at its requested tolerance. A failed build gets no

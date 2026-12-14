@@ -1127,7 +1127,8 @@ pub struct Validation {
     /// The six moment errors in units of their tolerance (above 1 fails).
     pub terms: ScoreTerms,
     /// `|E[A] − E[N] E[X_grid]| / |E[N] E[X_grid]|`, the error the
-    /// convolution alone added. Signed grids use the larger of the\n    /// absolute compound mean and standard deviation as the scale.
+    /// convolution alone added. Signed grids use the larger of the
+    /// absolute compound mean and standard deviation as the scale.
     pub convolution_residual: f64,
     /// Total mass moved from outside the grid to its endpoints.
     pub tail_mass: f64,
@@ -1224,12 +1225,12 @@ pub(crate) fn check_compound<N: Counting + ?Sized>(
     let predicted = frequency.mean() * sev.0;
     let model = compound_moments_from(frequency, exact);
     if severity.zero_index() > 0 || aggregate.zero_index() > 0 {
-        let (a, b, c) = signed_terms(central(sev), central(exact), eps);
+        let (a, b, c) = signed_terms(severity, central(sev), central(exact), eps);
         terms.severity_mean = a;
         terms.severity_cv = b;
         terms.severity_skew = c;
         let annual = central(raw_moments(aggregate));
-        let (a, b, c) = signed_terms(annual, model, eps);
+        let (a, b, c) = signed_terms(aggregate, annual, model, eps);
         terms.aggregate_mean = a;
         terms.aggregate_cv = b;
         terms.aggregate_skew = c;
@@ -1251,6 +1252,7 @@ fn central((m, m2, m3): (f64, f64, f64)) -> (f64, f64, f64) {
 /// The CV has no stable denominator at break-even. There the spread check
 /// uses SD directly. Compare symmetric skewness in absolute units.
 fn signed_terms(
+    grid: &Grid,
     (gm, gv, gk): (f64, f64, f64),
     (m, v, k): (f64, f64, f64),
     eps: f64,
@@ -1267,7 +1269,15 @@ fn signed_terms(
     let sd = v.max(0.0).sqrt();
     let gsd = gv.max(0.0).sqrt();
     let mean = scaled(gm - m, m.abs().max(sd), 1.0);
-    let spread = if m.abs() <= eps * sd || sd == 0.0 {
+    let spread = if !v.is_finite() {
+        None
+    } else if sd == 0.0 {
+        // A deterministic law has no CV to divide by. Check whether
+        // it stayed on one atom. Roundoff at distant FFT points can
+        // give even a point mass a small positive second moment.
+        let concentrated = grid.probs().iter().any(|&p| p >= 1.0 - NOISE);
+        Some(if concentrated { 0.0 } else { f64::INFINITY })
+    } else if m.abs() <= eps * sd {
         scaled(gsd - sd, sd, 10.0)
     } else {
         term(gsd / gm, sd / m, 10.0, eps)

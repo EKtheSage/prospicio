@@ -97,3 +97,12 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The Linux and macOS wheels use a separate profile. Keep extra link time
+# out of development, other front ends and the standard release tests.
+[profile.wheel]
+inherits = "release"
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
