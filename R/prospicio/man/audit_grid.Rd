@@ -84,7 +84,8 @@ the most points the recommended grid may use.}
 }
 \value{
 \code{recommend_portfolio_grid()}: a list as \code{\link[=recommend_grid]{recommend_grid()}}'s.
-\code{audit_grid()} and \code{audit_portfolio_grid()}: a list with \code{cells} (a
+\code{audit_grid()} and \code{audit_portfolio_grid()}: a list with \code{validation}
+(one verdict per row, \code{NULL} for a failed build) and \code{cells} (a
 data frame, the center first: \code{d_step} and \code{d_log2}, the moves from the
 center in doublings, \code{step}, \code{log2}, \code{score}, the six terms
 \code{severity_mean} to \code{aggregate_skew} (\code{NaN} when skipped), \code{tail_mass},

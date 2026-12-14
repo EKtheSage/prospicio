@@ -43,7 +43,8 @@ round_bucket(bs)
 with an infinite variance), \code{jump_extent} and \code{tail_estimate} (roughly
 the probability beyond the grid from one claim; raise \code{log2} when it is
 not small). \code{compound_auto()}: a \link{grid_distribution} whose \code{report}
-also holds that list as \code{sizing}. \code{round_bucket()}: a numeric vector.
+also holds that list as \code{sizing} and checks \code{validation} against the
+original severity. \code{round_bucket()}: a numeric vector.
 }
 \description{
 \code{recommend_grid()} chooses a grid (bucket size and number of points) for
