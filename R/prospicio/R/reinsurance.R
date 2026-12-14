@@ -819,13 +819,15 @@ S7::method(print, xol_layer) <- function(x, ...) {
 #' Reinsurance tower
 #'
 #' Layers applied to the same ground-up losses, in one stage. For inuring
-#' order, use [inuring_tower()].
+#' order, use [inuring_tower()] or [inuring_graph()].
 #'
 #' @param layers A list of [xol_layer] objects with unique names.
 #' @param ptr Internal: an existing tower to wrap.
 #' @returns A `reinsurance_tower` object; apply it with [apply_tower()]. Its
 #'   `stages` property gives each layer's stage, from 1, and `deal_names`
-#'   the deals added by [with_deal_scale()].
+#'   the deals added by [with_deal_scale()]. On a graph, `stages` gives the
+#'   depths from 1 and `inures_to` gives the direct pairs in tower order.
+#'   On an ordinary tower `inures_to` is `NULL`.
 #' @export
 #' @examples
 #' tw <- reinsurance_tower(list(xol_layer("5x5", 5e6, 5e6), xol_layer("15x10", 15e6, 10e6)))
@@ -837,6 +839,7 @@ reinsurance_tower <- S7::new_class(
     ptr = S7::new_S3_class("ReinsuranceTower"),
     layer_names = S7::new_property(S7::class_character, getter = function(self) self@ptr$layer_names()),
     stages = S7::new_property(S7::class_double, getter = function(self) self@ptr$stages()),
+    inures_to = S7::new_property(S7::class_any, getter = function(self) self@ptr$inures_to()),
     deal_names = S7::new_property(S7::class_character, getter = function(self) self@ptr$deal_names()),
     cover_basis = S7::new_property(S7::class_any, getter = function(self) self@ptr$cover_basis()),
     interlocking = S7::new_property(S7::class_logical, getter = function(self) self@ptr$interlocking())
@@ -869,10 +872,36 @@ inuring_tower <- function(stages) {
   reinsurance_tower(ptr = rust_result(ReinsuranceTower$inuring(ptrs)))
 }
 
+#' Reinsurance tower with pairwise inuring order
+#'
+#' A pair `c("X", "A")` makes X inure to A. Each layer sees the losses
+#' net of its direct and indirect predecessors, each deducted once per
+#' event. Independent layers both see gross. Cycles are errors.
+#'
+#' @param layers A list of [xol_layer] objects with unique names.
+#' @param inures_to A list of character pairs, predecessor first.
+#' @returns A [reinsurance_tower] ordered by depth and then by input order.
+#' @export
+#' @examples
+#' tw <- inuring_graph(list(quota_share("X", 0.5), quota_share("A", 0.25)),
+#'                     list(c("X", "A")))
+#' tower_ceded(tw, 100)
+inuring_graph <- function(layers, inures_to) {
+  valid <- function(p) is.character(p) && length(p) == 2L && !anyNA(p)
+  if (!is.list(inures_to) || !all(vapply(inures_to, valid, logical(1)))) {
+    stop("inures_to must be a list of pairs of layer names", call. = FALSE)
+  }
+  ptrs <- lapply(layers, function(l) l@ptr)
+  from <- vapply(inures_to, `[[`, character(1), 1L)
+  to <- vapply(inures_to, `[[`, character(1), 2L)
+  reinsurance_tower(ptr = rust_result(ReinsuranceTower$inuring_graph(ptrs, from, to)))
+}
+
 #' Save and load reinsurance towers as JSON
 #'
 #' `tower_to_json()` writes a programme as a versioned JSON document: every
-#' stage and layer with all its terms, numbers bit for bit.
+#' stage and layer with all its terms, numbers bit for bit. A tower built by
+#' [inuring_graph()] saves the direct pairs in format version 15.
 #' `tower_from_json()` reads it back to an equal tower, rebuilding each
 #' layer through the same checks as [xol_layer()], so a document with an
 #' impossible term is refused.

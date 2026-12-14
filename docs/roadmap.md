@@ -146,6 +146,8 @@ what it is aiming for by v1.0.
     reinstatements pro rata as to amount and time.
   - Compound outcomes on either side of zero, with two-sided FFT sizing
     and validation and reflected Panjer recursion for nonpositive claims.
+  - Named inuring pairs for programmes with independent branches.
+    A programme saves the graph as well as the order of its layers.
   - Joint gross, ceded and net annual losses from one bivariate FFT,
     with conditional means and correlations (#1372).
   - Inuring towers, applied to events, to aggregates, or exactly on the

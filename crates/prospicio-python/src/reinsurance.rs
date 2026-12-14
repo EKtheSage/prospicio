@@ -1702,7 +1702,52 @@ impl PyTower {
         Ok(Self { inner })
     }
 
-    /// Stage of each layer, in order, starting at 0.
+    /// Build a tower from pairs of layer names.
+    ///
+    /// Each pair (X, A) makes X inure to A. A sees losses net of each
+    /// direct and indirect predecessor once. Layers are ordered by depth
+    /// and retain their input order within a depth. Cycles are errors.
+    ///
+    /// Parameters
+    /// ----------
+    /// layers : list of Layer
+    ///     Layers with unique names.
+    /// inures_to : list of tuple of str
+    ///     Each pair names the predecessor first and the beneficiary second.
+    ///
+    /// Returns
+    /// -------
+    /// Tower
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Layer, Tower
+    /// >>> q = Layer.quota_share
+    /// >>> t = Tower.inuring_graph([q("X", 0.5), q("A", 0.25)], [("X", "A")])
+    /// >>> t.ceded([100.0])
+    /// [50.0, 12.5]
+    #[staticmethod]
+    fn inuring_graph(
+        layers: Vec<PyRef<'_, PyLayer>>,
+        inures_to: Vec<(String, String)>,
+    ) -> PyResult<Self> {
+        let layers = layers.iter().map(|l| l.inner.clone()).collect();
+        let inner = Tower::inuring_graph(layers, inures_to).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// Direct inuring pairs in tower order, or None for a staged tower.
+    #[getter]
+    fn inures_to(&self) -> Option<Vec<(String, String)>> {
+        self.inner.inures_to().map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|(x, a)| (x.to_owned(), a.to_owned()))
+                .collect()
+        })
+    }
+
+    /// Stage (graph depth) of each layer, in order, starting at 0.
     #[getter]
     fn stages(&self) -> Vec<usize> {
         self.inner.stages.clone()

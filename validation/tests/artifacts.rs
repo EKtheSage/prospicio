@@ -270,6 +270,19 @@ fn towers() -> Vec<(u64, Tower)> {
             ])
             .unwrap(),
         ),
+        (
+            15,
+            Tower::inuring_graph(
+                vec![
+                    Layer::quota_share("X", 0.25).unwrap(),
+                    Layer::quota_share("Y", 0.125).unwrap(),
+                    Layer::quota_share("A", 0.125).unwrap(),
+                    Layer::quota_share("B", 0.25).unwrap(),
+                ],
+                vec![("X".into(), "A".into()), ("Y".into(), "B".into())],
+            )
+            .unwrap(),
+        ),
     ]
 }
 
@@ -1130,7 +1143,7 @@ fn read(file: &str) -> String {
 #[test]
 fn every_frozen_tower_loads_as_it_was_written() {
     let towers = towers();
-    assert_eq!(towers.len(), 10, "one tower per format version, 1 to 10");
+    assert_eq!(towers.len(), 11, "tower versions 1 to 10 and 15");
     for (version, built) in towers {
         let file = format!("tower_v{version}.json");
         let text = read(&file);

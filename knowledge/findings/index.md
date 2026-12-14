@@ -243,3 +243,4 @@
 * [Calendar months and matching simulation paths](book-deflator-alignment.md) - discounting a later inception across a progress boundary (#1396)
 * [The net of two capped losses](joint-loss-clipping.md) - why the two-dimensional buffer must retain gross and ceded until net is formed (#1372).
 * [The zero point of a loss grid](signed-grid.md) - clipping, limited expectations and independent sums when losses can be negative (#1368).
+* [Independent branches in a reinsurance programme](inuring-graph.md) - The same four layers give net 5 or 6.25 depending on which layers inure to each other.

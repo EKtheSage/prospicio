@@ -95,11 +95,11 @@ fn a_document_of_version_13_or_older_with_the_key_still_reads_it() {
 }
 
 #[test]
-fn version_15_is_refused() {
-    let text = with_version(&pro_rata_tower().to_json(), 15);
+fn version_16_is_refused() {
+    let text = with_version(&pro_rata_tower().to_json(), 16);
     let e = Tower::from_json(&text).unwrap_err().to_string();
     assert!(
-        e.contains("format_version 15; this build reads 1 to 14"),
+        e.contains("format_version 16; this build reads 1 to 15"),
         "{e}"
     );
     assert!(Tower::from_json_with_panel(&text).is_err());

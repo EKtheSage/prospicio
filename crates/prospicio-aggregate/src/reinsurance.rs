@@ -27,6 +27,7 @@ fn check_losses(losses: &[f64]) -> Result<()> {
 }
 
 mod factor;
+mod inuring;
 mod layer;
 mod panel;
 mod terms;

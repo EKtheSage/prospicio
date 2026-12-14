@@ -131,9 +131,11 @@ fn fill_rows_observed<S: Default>(
     Ok(draws)
 }
 
-/// A reinsurance programme: layers in inuring stages.
+/// A reinsurance programme with stages or an explicit [inuring graph](Tower::inuring_graph).
+/// For a graph each depth groups layers for reporting. Only predecessors
+/// reduce the loss seen by a layer. For a tower built by stages,
 ///
-/// Layers in the same stage see the same losses: the gross losses in the
+/// layers in the same stage see the same losses: the gross losses in the
 /// first stage, and in each later stage the losses net of every earlier
 /// stage, event by event (see [`Layer::ceded_by_event`]). Within a stage,
 /// layers that overlap would both pay.
@@ -152,6 +154,7 @@ pub struct Tower {
     /// Whether the programme's contracts interlock under risks attaching
     /// ([`Tower::interlocking`]); off by default.
     pub interlocking: bool,
+    pub(super) graph: Option<super::inuring::Graph>,
 }
 
 impl Tower {
@@ -220,6 +223,7 @@ impl Tower {
             deals: Vec::new(),
             cover_basis: None,
             interlocking: false,
+            graph: None,
         })
     }
 
@@ -264,6 +268,9 @@ impl Tower {
                  no order of events",
                 l.name
             )));
+        }
+        if let Some(prior) = self.predecessors() {
+            return Ok(self.graph_occurrence(loss, prior, self.layers.len()).1);
         }
         let (mut seen, mut total, mut stage, mut stage_ceded) = (loss, 0.0, 0usize, 0.0);
         for (l, &s) in self.layers.iter().zip(&self.stages) {
@@ -478,6 +485,9 @@ impl Tower {
             occ_under_lf,
             occ_out,
         } = w;
+        let prior = self.predecessors();
+        // A graph reuses the event splits even for an unlabelled summary.
+        let by_event = by_event || prior.is_some();
         ceded.clear();
         keys.clear();
         if by_event {
@@ -528,6 +538,15 @@ impl Tower {
                 stage_by_event.resize(seen.len(), 0.0);
             }
             for (li, layer) in self.layers.iter().enumerate().take(end).skip(i) {
+                if let Some(prior) = prior {
+                    seen.clear();
+                    seen.extend(aggregate.iter().chain(losses).copied());
+                    for &ancestor in &prior[li] {
+                        for (x, c) in seen.iter_mut().zip(&by_event_out[ancestor]) {
+                            *x -= c;
+                        }
+                    }
+                }
                 let sees = n_agg > 0 && layer.sees_aggregate_part();
                 let (mut x, s, t, f) = if sees {
                     (&seen[..], None, all_times, all_lf)
@@ -714,7 +733,7 @@ impl Tower {
                     }
                 }
             }
-            if stage < last_stage {
+            if stage < last_stage && prior.is_none() {
                 for (x, c) in seen.iter_mut().zip(stage_by_event.iter()) {
                     *x -= c;
                 }
@@ -1386,11 +1405,18 @@ impl Tower {
     /// The provenance of a result: `base` with every layer's terms.
     pub(crate) fn terms_provenance(&self, base: Provenance) -> Provenance {
         let mut provenance = base;
-        for (l, stage) in self.layers.iter().zip(&self.stages) {
+        for (i, (l, stage)) in self.layers.iter().zip(&self.stages).enumerate() {
             let mut terms = format!(
                 "{} xs {}, share {}, aad {}, aal {}, stage {stage}",
                 l.limit, l.attachment, l.share, l.aggregate_deductible, l.aggregate_limit
             );
+            if let Some(prior) = self.predecessors() {
+                let sources: Vec<_> = prior[i]
+                    .iter()
+                    .map(|&j| self.layers[j].name.as_str())
+                    .collect();
+                terms += &format!(", net of {sources:?}");
+            }
             if let Basis::Surplus { retention, lines } = l.basis {
                 terms += &format!(", surplus retention {retention}, lines {lines}");
             }

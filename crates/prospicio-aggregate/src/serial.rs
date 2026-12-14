@@ -3,6 +3,11 @@
 //! reinsurer panel ([`Panel`]) on its own ([`Panel::to_json`]) or in the
 //! tower's document ([`Tower::to_json_with_panel`]).
 //!
+//! Version 15 carries the directed edges of [`Tower::inuring_graph`] in
+//! `"inures_to"` as pairs of layer names. Each stage is one depth of the
+//! graph. A reader checks both the edges and the grouping. Older readers
+//! refuse the document rather than deducting all earlier layers.
+//!
 //! The document lists the stages in inuring order, each a list of layers
 //! with every term. Loading rebuilds each layer through the same validated
 //! builders ([`Layer::xol`], [`Layer::surplus`], [`Layer::share`], ...), so
@@ -116,7 +121,7 @@
 //! other than the Gaussian, with or without a set-off, at panel version 3
 //! and tower version 13. An older reader so refuses the document rather
 //! than drop the set-off or the factor; without either they stay at 1 and
-//! 11. A tower whose own terms need version 14 is stamped 14 with any
+//! 11. A tower retains version 14 or 15 if its own terms need it with any
 //! panel. This build reads a `"factor"` at any version it reads. Loading
 //! rebuilds the panel through [`Panel::new`], [`Panel::line`],
 //! [`Panel::driver`], the [`Setoff`] builders and [`Panel::factor`], so a
@@ -140,7 +145,7 @@ use crate::timeline::CoverBasis;
 /// Value of the `format` field.
 const FORMAT: &str = "risk_rs.tower";
 /// The newest format version this build reads. A document is stamped at
-/// the oldest version that reads it: 14 when a layer allocates its limit
+/// the oldest version that reads it: 15 for a graph, 14 when a layer allocates its limit
 /// pro rata ([`Layer::allocation`]) or a deal has a flat commission
 /// ([`DealScale::commission`]), with or without a panel, 13 with a
 /// panel that has a factor
@@ -152,7 +157,7 @@ const FORMAT: &str = "risk_rs.tower";
 /// deductions or a scale read before annual terms, 2 when a layer carries
 /// deficits or credits over a term (which older readers would drop), else
 /// 1.
-const FORMAT_VERSION: u64 = 14;
+const FORMAT_VERSION: u64 = 15;
 /// Value of a panel document's `format` field.
 const PANEL_FORMAT: &str = "risk_rs.panel";
 /// The newest panel format version this build reads: a panel is stamped 3
@@ -197,7 +202,7 @@ impl Tower {
     /// The programme and its reinsurer panel as one JSON document: the
     /// tower's document ([`to_json`](Self::to_json)) with the panel under
     /// `"panel"`, at format version 11 (12 when the panel has a set-off, 13
-    /// when it has a factor other than the Gaussian), or at 14 when the
+    /// when it has a factor other than the Gaussian), or at 14 or 15 when the
     /// tower's own terms need it ([`to_json`](Self::to_json)).
     /// [`from_json_with_panel`](Self::from_json_with_panel) reads both
     /// back; [`from_json`](Self::from_json) reads the tower alone. The
@@ -241,11 +246,11 @@ impl Tower {
     /// `{panel: null}`) reads the same, as `null` reads as absent for the
     /// panel's own optional keys. The nested panel has no `format` or
     /// `format_version` of its own: the tower's version 11 (12 with a
-    /// set-off, 13 with a factor other than the Gaussian, or 14 when the
+    /// set-off, 13 with a factor other than the Gaussian, or 14 or 15 when the
     /// tower's own terms need it) covers it, and such
     /// keys inside it are ignored. Fails where
     /// [`from_json`](Self::from_json) fails (another format, a
-    /// `format_version` newer than 14), on a `"panel"` that is neither an
+    /// `format_version` newer than 15), on a `"panel"` that is neither an
     /// object nor `null` (a number, a list, text or a boolean), and on a
     /// panel that [`Panel::new`], [`Panel::line`], [`Panel::driver`], the
     /// [`Setoff`] builders or [`Panel::factor`] refuse.
@@ -286,9 +291,12 @@ impl Tower {
                 || l.scales_before_annual_terms
                 || l.brokerage_within_commission_range
         });
+        let pairs = self.inures_to();
         let mut doc = json!({
             "format": FORMAT,
-            "format_version": if self.needs_version_14() {
+            "format_version": if pairs.is_some() {
+                15
+            } else if self.needs_version_14() {
                 14
             } else if self.layers.iter().any(|l| l.disappearing.is_some()) {
                 10
@@ -313,6 +321,9 @@ impl Tower {
             },
             "stages": stages,
         });
+        if let Some(pairs) = pairs {
+            doc["inures_to"] = json!(pairs);
+        }
         if !self.deals.is_empty() {
             doc["deals"] = Value::Array(self.deals.iter().map(deal_json).collect());
         }
@@ -349,7 +360,7 @@ impl Tower {
                 )));
             }
         }
-        json::format_version(top, FORMAT_VERSION)?;
+        let version = json::format_version(top, FORMAT_VERSION)?;
         let stages = array(top, "stages")?
             .iter()
             .map(|stage| {
@@ -361,7 +372,36 @@ impl Tower {
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
-        let mut tower = Tower::inuring(stages)?;
+        let mut tower = match (version, top.get("inures_to")) {
+            (15, Some(input)) => {
+                let edges: Vec<(String, String)> =
+                    serde_json::from_value(input.clone()).map_err(|_| {
+                        Error::Data("inures_to must be a list of pairs of layer names".into())
+                    })?;
+                let levels: Vec<_> = stages.iter().map(Vec::len).collect();
+                let names: Vec<_> = stages.iter().flatten().map(|l| l.name.clone()).collect();
+                let tower = Tower::inuring_graph(stages.into_iter().flatten().collect(), edges)?;
+                if levels.contains(&0)
+                    || !tower.layers.iter().map(|l| &l.name).eq(&names)
+                    || !tower.stages.iter().copied().eq(levels
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(i, &len)| std::iter::repeat_n(i, len)))
+                {
+                    return Err(Error::Data(
+                        "stages must match inuring graph depths and order".into(),
+                    ));
+                }
+                tower
+            }
+            (15, None) => return Err(Error::Data("a version 15 tower needs inures_to".into())),
+            (_, Some(_)) => {
+                return Err(Error::Data(
+                    "inures_to requires tower format version 15".into(),
+                ));
+            }
+            (_, None) => Tower::inuring(stages)?,
+        };
         match top.get("deals") {
             None | Some(Value::Null) => {}
             Some(Value::Array(list)) => {
@@ -443,7 +483,7 @@ impl Panel {
 
 /// The oldest panel format version that reads a panel: 3 with a factor
 /// other than the Gaussian, 2 with a set-off, else 1. A tower's document
-/// carrying the panel is at 10 more (13, 12 or 11), or at 14 when the
+/// carrying the panel is at 10 more (13, 12 or 11), or at 14 or 15 when the
 /// tower's own terms need it ([`Tower::to_json_with_panel`]). A reader
 /// older than the
 /// version would drop the factor or the set-off, so it refuses the

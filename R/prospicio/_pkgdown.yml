@@ -196,6 +196,7 @@ reference:
       - reinstatement_premium
       - reinsurance_tower
       - inuring_tower
+      - inuring_graph
       - tower_to_json
       - tower_ceded
       - apply_tower
