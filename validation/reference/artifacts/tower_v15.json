@@ -1,0 +1,68 @@
+{
+  "format": "risk_rs.tower",
+  "format_version": 15,
+  "inures_to": [
+    [
+      "X",
+      "A"
+    ],
+    [
+      "Y",
+      "B"
+    ]
+  ],
+  "stages": [
+    [
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": "inf",
+        "attachment": 0.0,
+        "basis": "loss",
+        "limit": "inf",
+        "name": "X",
+        "premium": 0.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 0.25
+      },
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": "inf",
+        "attachment": 0.0,
+        "basis": "loss",
+        "limit": "inf",
+        "name": "Y",
+        "premium": 0.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 0.125
+      }
+    ],
+    [
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": "inf",
+        "attachment": 0.0,
+        "basis": "loss",
+        "limit": "inf",
+        "name": "A",
+        "premium": 0.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 0.125
+      },
+      {
+        "aggregate_deductible": 0.0,
+        "aggregate_limit": "inf",
+        "attachment": 0.0,
+        "basis": "loss",
+        "limit": "inf",
+        "name": "B",
+        "premium": 0.0,
+        "pro_rata_time": false,
+        "reinstatement_rates": [],
+        "share": 0.25
+      }
+    ]
+  ]
+}
