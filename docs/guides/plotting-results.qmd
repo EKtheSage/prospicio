@@ -1,0 +1,301 @@
+---
+title: "Plot loss development and check model results"
+format:
+  html:
+    toc: true
+    code-tools: true
+    embed-resources: true
+knitr:
+  opts_chunk:
+    results: hide
+    warning: false
+---
+
+<!-- site: execute -->
+
+How much could the loss ratio for accident year 2007 rise after the
+first year? In [Friedland's U.S. Industry Auto example](reserving-friedland.qmd),
+reported losses equal 51.3% of earned premium. The development method puts
+ultimate losses at 66.3%. The difference is 15.0 percentage points.
+
+The [R examples](https://github.com/EKtheSage/prospicio/blob/main/examples/reserving_plots.R)
+prepare data frames from public results. Only the plot functions need
+ggplot2. Each returns a ggplot object. You can add labels or change
+the theme. Run the blocks from the repository root or from `docs/guides`.
+The [Python guide](plotting-results.md) uses the same data.
+
+## Which cells support the estimate?
+
+The data file gives cumulative losses and earned premium in thousands of
+US dollars. Use one segment with annual accident years. The triangle
+supplies the valuation date and the development ages in months.
+
+```{r}
+library(prospicio)
+root <- if (file.exists("examples/reserving_plots.R")) "." else "../.."
+source(file.path(root, "examples", "reserving_plots.R"))
+auto <- read.csv(file.path(root, "validation/data/friedland_us_auto.csv"), comment.char = "#")
+us <- triangle(auto, "origin", "development", c("reported", "paid", "premium"))
+observed <- triangle_data(us, "reported")
+cat(format(us@valuation), "observed", sum(!is.na(observed$value)),
+    "blank", sum(is.na(observed$value)), "\n")
+```
+
+```text
+2007-12-31 observed 55 blank 45
+```
+
+A blank cell has no observation. A zero is an observation. Change
+`"reported"` to `"paid"` for the payment history. The chart divides
+each amount by one million to show billions. The table keeps the
+original amounts.
+
+```{r}
+#| fig-alt: "Fifty-five reported loss amounts form a triangle. The last row has only the 12-month observation."
+library(ggplot2, exclude = "layer")
+plot_triangle(observed, unit = "USD billions", divisor = 1e6)
+```
+
+Now apply the factors to ultimate from chapter 7, Exhibit I, sheet 3.
+The last observed amount for 2007 is 48,853,563. Its factor is 1.292.
+
+```{r}
+cdf <- setNames(c(1.292, 1.110, 1.051, 1.023, 1.011, 1.006, 1.003, 1.001, 1, 1), us@development)
+dev <- chain_ladder(us, "reported", ldf = cdf, ldf_kind = "cdf")
+cells <- triangle_data(us, "reported", fit = dev)
+cat("Projected cells", sum(cells$status == "projected"), "| 2007 ultimate",
+    formatC(dev@ultimate["2007"], format = "f", digits = 0, big.mark = ","), "\n")
+```
+
+```text
+Projected cells 45 | 2007 ultimate 63,118,803
+```
+
+An asterisk marks each projection. The fit supplies each cell's status.
+A gap in the history stays blank. A separate tail column, when present,
+has the label **Tail**.
+
+```{r}
+#| fig-alt: "Asterisks mark 45 projected cells. The 2007 row rises from 48.9 to 63.1 billion dollars."
+plot_triangle(cells, unit = "USD billions", divisor = 1e6)
+```
+
+## How much does the method change the ratio?
+
+Compare development with Bornhuetter-Ferguson (BF). Use Friedland's
+expected ratios of 75% through 2002 and 65% after 2002. For this example,
+assume a gross basis. The file omits the reinsurance basis. Choose
+`"gross"` or `"net"` to match both losses and premium in your data.
+
+```{r}
+prior <- setNames(ifelse(as.integer(us@origins) <= 2002, .75, .65), us@origins)
+bf <- bornhuetter_ferguson(us, "reported", "premium", apriori = prior, ldf = cdf, ldf_kind = "cdf")
+ratios <- loss_ratio_data(us, list(Development = dev, BF = bf), basis = "gross", reported = "reported")
+for (year in c("2007", "All")) {
+  row <- ratios[ratios$origin == year, ]
+  cat(year, paste(sprintf("%s %.1f%%", row$series, 100 * row$ratio), collapse = " / "), "\n")
+}
+```
+
+```text
+2007 Development ultimate 66.3% / BF ultimate 66.0% / Reported to date 51.3%
+All Development ultimate 69.3% / BF ultimate 69.3% / Reported to date 66.2%
+```
+
+The three series use the same 2007 premium of 95,176,240. **All**
+divides total losses by total premium. Count each year's premium once,
+even when the input repeats it at every age. The ratio table requires
+a positive premium and a finite loss for each year. Supply fits for the
+same book and valuation date. Omit `reported` to compare ultimates alone.
+
+```{r}
+#| fig-alt: "For 2007 the two ultimate loss ratios are near 66 percent. Reported losses use 51.3 percent of premium."
+plot_loss_ratios(ratios) + labs(y = "Share of earned premium")
+```
+
+The choice of method changes the 2007 estimate by 0.3 percentage points.
+Both methods allow for substantial development after 12 months.
+
+## What supports the selected trend?
+
+[Werner and Modlin](ratemaking-werner-modlin.qmd) give 23 quarterly
+observations of average written premium at current rates. Each observation
+covers 12 months. Use its average written date. A quarter is 0.25 years,
+so the fit gives an annual rate.
+
+```{r}
+premium <- c(103.05, 103.58, 104.15, 104.72, 105.29, 105.84, 106.39, 106.92,
+             107.42, 107.96, 108.55, 109.16, 109.75, 110.32, 110.87, 111.40,
+             111.95, 112.54, 113.10, 113.69, 114.25, 114.79, 115.35)
+dates <- seq(as.Date("2010-01-01"), by = "quarter", length.out = length(premium)) - 1
+history <- data.frame(date = dates, premium = premium)
+t <- (0:19) / 4
+trend <- trend_fit(t, tail(premium, 20))
+short <- trend_fit(t[1:4], tail(premium, 4))
+curve <- data.frame(date = tail(dates, 20),
+                    premium = exp(trend[["intercept"]] + trend[["slope"]] * t))
+selected <- .02
+future <- data.frame(
+  date = seq(tail(dates, 1) + 1, by = "quarter", length.out = 9) - 1,
+  premium = tail(premium, 1) * sapply((0:8) / 4, function(y) trend_factor(selected, y))
+)
+cat(sprintf("20 quarters %.1f%% / 4 quarters %.1f%% / selected %.1f%% / projected premium %.2f\n",
+            100 * trend[["annual_change"]], 100 * short[["annual_change"]],
+            100 * selected, tail(future$premium, 1)))
+```
+
+```text
+20 quarters 2.1% / 4 quarters 1.9% / selected 2.0% / projected premium 120.01
+```
+
+The grey points show the observations. The solid line uses the latest
+20 quarters. The dashed line starts at the last observation on
+30 June 2015. It uses the selected rate for two years through 30 June 2017.
+
+```{r}
+#| fig-alt: "Average written premium rises to 115.35 dollars. The selected trend projects 120.01 dollars by June 2017."
+ggplot(history, aes(date, premium)) +
+  geom_point(colour = "grey60") +
+  geom_line(data = curve, aes(colour = "Fit")) +
+  geom_line(data = future, aes(colour = "Selected"), linetype = "dashed") +
+  scale_colour_discrete(labels = c(sprintf("20-quarter fit %.1f%% per year", 100 * trend[["annual_change"]]),
+                                   sprintf("Selected %.1f%% per year", 100 * selected))) +
+  labs(title = "Average written premium at current rates", x = "Average written date",
+       y = "Average premium (USD)", colour = NULL) +
+  theme(legend.position = "bottom")
+```
+
+## Which regions does the model underpredict?
+
+Use the 600 synthetic policies from the [GLM validation guide](glm-ratemaking-goldburd-validation.qmd).
+Reserve the first of five folds for testing. Fit the Poisson model
+on the other four. The offset makes each prediction a claim count.
+Within each region, divide the sum of counts by total exposure.
+
+```{r}
+policies <- read.csv(file.path(root, "validation/data/glm_policies.csv"))
+fold <- k_fold(nrow(policies), 5, 2025)[[1]]
+held <- policies[fold$test, ]
+model <- glm_fit(wavy_claims ~ age + offset(log(exposure)),
+                 policies[fold$train, ], family = "poisson")
+held$predicted <- predict(model, held)
+groups <- aggregate(cbind(wavy_claims, predicted, exposure) ~ region, held, sum)
+groups$actual_rate <- groups$wavy_claims / groups$exposure
+groups$fitted_rate <- groups$predicted / groups$exposure
+groups$residual <- groups$actual_rate - groups$fitted_rate
+cat(sprintf("%d held out / %.3f policy-years / %d claims / %.2f predicted\n",
+            nrow(held), sum(groups$exposure), sum(groups$wavy_claims), sum(groups$predicted)))
+cat("Underpredicted", groups$region[groups$residual > 0], "\n")
+```
+
+```text
+120 held out / 69.989 policy-years / 119 claims / 140.41 predicted
+Underpredicted C D
+```
+
+```{r}
+#| fig-alt: "Observed frequency exceeds predictions in C and D. D has the least exposure."
+groups$label <- sprintf("%s\n%.1f", groups$region, groups$exposure)
+ggplot(groups, aes(label)) +
+  geom_point(aes(y = actual_rate, colour = "Observed"), size = 2) +
+  geom_point(aes(y = fitted_rate, colour = "Predicted"), shape = 17, size = 2) +
+  labs(title = "Held-out claim frequency", x = "Region and exposure (policy-years)",
+       y = "Claims per policy-year", colour = NULL) +
+  theme(legend.position = "bottom")
+```
+
+A positive residual means the observed frequency exceeds the prediction.
+Region D has the largest positive residual and the least exposure.
+One additional claim raises the rate by about 0.10 in D and 0.05 in A.
+
+```{r}
+#| fig-alt: "Frequency residuals are positive for C and D. B has the largest negative residual."
+ggplot(groups, aes(fitted_rate, residual)) +
+  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_point() +
+  geom_text(aes(label = region), hjust = -.6) +
+  scale_x_continuous(expand = expansion(mult = .12)) +
+  labs(title = "Held-out frequency residuals by region", x = "Predicted claims per policy-year",
+       y = "Observed minus predicted")
+```
+
+## Can we interpret the Bayesian fit?
+
+Fit [Meyers' cross-classified model](reserving-meyers.qmd) to the
+[synthetic seven-year paid triangle](reserving-methods.qmd). Amounts are in
+thousands of a synthetic currency. This small fit illustrates the checks.
+Check R-hat and both effective sample sizes (ESS) for each parameter.
+Look for R-hat close to one and enough independent draws for the bulk
+and tails of the distribution. The divergence count applies to the
+whole fit.
+
+```{r}
+paid <- list(
+  c(203, 374, 508, 583, 644, 656, 667), c(232, 432, 555, 659, 711, 754),
+  c(219, 407, 550, 664, 720), c(246, 434, 601, 678), c(267, 470, 632), c(305, 539), 323
+)
+premium <- c(1000, 1050, 1100, 1160, 1220, 1280, 1350)
+long <- data.frame(origin = rep(2018:2024, lengths(paid)), age = 12 * sequence(lengths(paid)),
+                   paid = unlist(paid), premium = rep(premium, lengths(paid)))
+tri <- triangle(long, "origin", "age", c("paid", "premium"))
+chains <- 3
+kept <- 1000
+crc <- suppressWarnings(meyers(tri, "paid", "premium", model = "crc", chains = chains,
+                               tune = 600, draws = kept, n_sims = 3000, seed = 1))
+stats <- crc@summary[, c("parameter", "rhat", "ess_bulk", "ess_tail")]
+diagnostics <- crc@diagnostics
+draws <- crc@draws
+stopifnot(nrow(draws) == chains * kept)
+cat(kept, "kept draws per chain /", chains, "chains\n")
+```
+
+```text
+1000 kept draws per chain / 3 chains
+```
+
+The fit stores draws in chain order. Keep the chain count and the
+number of draws per chain with the fit. Keep each chain separate.
+Use the parameter with the smallest bulk ESS to start the review.
+A chain that stays in one range for many draws warrants a closer look.
+
+```{r}
+#| fig-alt: "Three chains for the parameter with the smallest bulk effective sample size. The heading gives the sampler diagnostics."
+worst <- stats[which.min(stats$ess_bulk), ]
+traces <- expand.grid(draw = seq_len(kept), chain = factor(seq_len(chains)))
+traces$value <- draws[, worst$parameter]
+ggplot(traces, aes(draw, value, colour = chain)) +
+  geom_line(linewidth = .3, alpha = .75) +
+  labs(title = sprintf("%s   R-hat %.3f   ESS (bulk / tail) %.0f / %.0f",
+                       worst$parameter, worst$rhat, worst$ess_bulk, worst$ess_tail),
+       subtitle = sprintf("Fit divergences %d   Diagnostic warnings %d",
+                          diagnostics$divergences, length(diagnostics$warnings)),
+       x = "Kept draw within chain", y = "Parameter value", colour = "Chain") +
+  theme(legend.position = "bottom")
+```
+
+Read the messages in `diagnostics$warnings`. The parameter with the
+lowest ESS can vary across runs. If any diagnostic fails, investigate
+the fit before you use its estimates. Treat the intervals below as an
+illustration.
+
+The separate chart answers a different question. How much will the
+insurer pay by 84 months? The dots show predictive medians. The bars
+span the 5th to 95th percentiles for each accident year. The 2018
+amount is already known. Its interval has zero width.
+
+```{r}
+#| fig-alt: "Predictive intervals for cumulative payments at 84 months. The 2018 payment is known."
+q <- apply(draw_matrix(crc@ultimates), 2, quantile, probs = c(.05, .50, .95))
+intervals <- data.frame(origin = crc@origins, low = q[1, ], median = q[2, ], high = q[3, ])
+ggplot(intervals, aes(origin, median)) +
+  geom_linerange(aes(ymin = low, ymax = high)) +
+  geom_point() +
+  labs(title = "Paid losses at 84 months with 90% predictive intervals",
+       x = "Accident year", y = "Cumulative paid (thousands)") +
+  theme(plot.title = element_text(size = 11))
+cat("2018 paid at 84 months", intervals$median[1], "\n")
+```
+
+```text
+2018 paid at 84 months 667
+```

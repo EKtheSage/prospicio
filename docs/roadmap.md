@@ -21,6 +21,9 @@ the broker's raw files to a decision on each layer, and compares its
 estimates with the generator's true parameters. The [guides](guides/README.md) explain
 the ideas in prose for actuaries, starting with
 [what a reinsurance price is](guides/reinsurance-price.md); CI runs their code.
+The [plotting examples](guides/plotting-results.md) compare cumulative
+triangles and ultimate loss ratios in Python and R. The
+[design note](design/plotting.md) assesses trend and model diagnostics.
 Next for the guides, waiting on the user: when to price with a distortion
 and when with a capital standard, when to rate with an exposure curve and
 when from experience, and which pricing method fits which scenario.
