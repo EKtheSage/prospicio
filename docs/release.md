@@ -455,6 +455,35 @@ already released on `maintenance/0.7`.
   `prospicio_core::Error::Cancelled`. These four changes let a client
   built against 0.7.1 compile with the new exclusions (#1387) and
   progress reporting (#1385).
+- Destructure grid reports with `..` to ignore fields you do not use.
+  For example, `let CompoundReport { grid_mean, .. } = report;` keeps
+  working as the report grows. For struct literals, use the fields below
+  or take the results directly from the calculation.
+
+  | Rust type | Fields added in 0.8.0 |
+  | --- | --- |
+  | `DiscretizationReport` | `lower_tail_mass` |
+  | `CompoundReport` | `lower_tail_mass`, `validation` |
+  | `GridSize` | `zero_index` |
+  | `GridCell` | `zero_index`, `validation` |
+  | `TowerGrids` | `net_report`, `stage_ceded_reports`, `total_ceded_report` |
+
+  On a nonnegative grid starting at zero, `zero_index` is 0 and
+  `lower_tail_mass` is 0.0. A missing validation means no check was
+  possible. A failed check still returns the calculated grid (#1367,
+  #1368).
+- Replace `Tower` struct literals with `Tower::new(layers)?` for layers
+  on gross or `Tower::inuring(stages)?` for successive stages. To name
+  which layers reduce the losses seen by each later layer, use
+  `Tower::inuring_graph(layers, edges)?` (#1401).
+- Use a 0.8 reader for `signed_grid` distributions and version 15
+  towers with explicit inuring pairs. Ordinary grids and towers built
+  by stages keep their existing formats. A 0.7.1 reader rejects the
+  new formats.
+- In Excel, leave one more row free below `PRO.CAP.AGG.STATS` and
+  `PRO.CAP.ELT.AGG`. The new `Validation` row follows the aliasing error.
+  With the three default probabilities the results now use 16 and 21
+  rows respectively (#1367).
 - Age-specific estimates (#1399) build on the exclusion API. When
   sharing a Mack fit with mixed variance exponents, upgrade readers
   first. The new deterministic backtest adapters (#1392) keep the
