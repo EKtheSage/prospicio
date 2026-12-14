@@ -240,3 +240,32 @@ fn deterministic_signed_amounts_distinguish_roundoff_from_a_real_split() {
     assert!(r.validation.flags.contains(&ValidationFlag::SeverityCv));
     assert!(r.validation.flags.contains(&ValidationFlag::AggregateCv));
 }
+
+#[test]
+fn distant_totals_do_not_reappear_at_zero_or_in_the_opposite_tail() {
+    let near_period = Binomial::new(1 << 21, 1.0 - 1e-11).unwrap();
+    let past_midpoint = Poisson::new(1_101_004.8).unwrap();
+    for n in [&near_period as &dyn Counting, &past_midpoint] {
+        for (weights, end) in [
+            (vec![0.0, 0.0, 1.0], 4),
+            (vec![1.0, 0.0, 0.0], 0),
+            (vec![0.01, 0.0, 0.99], 4),
+            (vec![0.99, 0.0, 0.01], 0),
+        ] {
+            let x = Grid::new(1.0, weights).unwrap().with_zero_index(1).unwrap();
+            let (g, r) = fft_on(n, &x, 5, 2, None).unwrap();
+            close(g.probs()[end], 1.0);
+            close(r.lower_tail_mass, if end == 0 { 1.0 } else { 0.0 });
+            close(r.tail_mass, if end == 4 { 1.0 } else { 0.0 });
+            assert!(!r.validation.passes());
+        }
+    }
+    // This distribution spans many periods and neither side dominates.
+    let broad = Poisson::new(1e12).unwrap();
+    let jumps = Grid::new(1., vec![0.5, 0., 0.5])
+        .unwrap()
+        .with_zero_index(1)
+        .unwrap();
+    let err = fft_on(&broad, &jumps, 5, 2, None).unwrap_err();
+    assert!(err.to_string().contains("separate the tails"));
+}

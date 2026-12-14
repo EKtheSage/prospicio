@@ -100,7 +100,10 @@ pub fn fft_with_moments<N: Counting + ?Sized>(
 /// A narrow output window clips the left and right tails separately.
 /// The signed transform allows extra padding up to 2^21 entries to keep
 /// outlying mass on the correct side of zero. Larger explicit buffers
-/// keep their size. Check the alias and moment diagnostics for heavy tails.
+/// keep their size. If even the padded transform cannot cover the mean
+/// plus or minus eight standard deviations, a probability bound must put
+/// all but at most 1e-14 in one clipped tail. Otherwise request a wider
+/// window or a coarser step. Inspect the diagnostics for heavy tails.
 ///
 /// Give the original `source` to check discretization error too. Omit it
 /// to compare with the exact moments of the supplied discrete law.
@@ -187,26 +190,7 @@ pub(crate) fn fft_window<N: Counting + ?Sized>(
             let (probs, tail) = lump_tail(fine[..points].to_vec());
             (Grid::new(severity.step(), probs)?, tail, 0.0, alias)
         } else {
-            let fine = signed_buffer(frequency, severity, base);
-            let base = fine.len() / 2;
-            let mut probs = Vec::with_capacity(points);
-            let mut alias: f64 = 0.0;
-            // On the circular buffer, -1 is the last entry. Fold the long
-            // buffer at each requested coordinate to compare to the short FFT.
-            for j in 0..points {
-                let k = (j + fine.len() - zero) % fine.len();
-                let coarse = (fine[k % base] + fine[k % base + base]).max(0.0);
-                let p = fine[k].max(0.0);
-                alias = alias.max((coarse - p).abs());
-                probs.push(p);
-            }
-            let mass = |x: &[f64]| x.iter().sum::<f64>().max(0.0);
-            let lower = mass(&fine[base..fine.len() - zero]);
-            let upper = mass(&fine[points - zero..base]);
-            probs[0] += lower;
-            probs[points - 1] += upper;
-            let result = Grid::new(severity.step(), probs)?.with_zero_index(zero)?;
-            (result, upper, lower, alias)
+            signed_window(frequency, severity, base, points, zero)?
         };
     let report = CompoundReport {
         method: CompoundMethod::Fft,
@@ -243,11 +227,13 @@ pub(crate) fn aliasing_error(coarse: &[f64], fine: &[f64], points: usize) -> f64
 // separate the tails before clipping them. Cover the bulk even when a
 // concentrated distribution wraps through entire periods, then enlarge
 // the buffer if appreciable mass still lies in its outer quarters.
-fn signed_buffer<N: Counting + ?Sized>(
+fn signed_window<N: Counting + ?Sized>(
     frequency: &N,
     severity: &Grid,
     mut half: usize,
-) -> Vec<f64> {
+    points: usize,
+    zero: usize,
+) -> Result<(Grid, f64, f64, f64)> {
     // Bound extra work independently of an extreme frequency. Explicitly
     // requested larger grids retain their full size and usual diagnostics.
     const MAX_AUTO_HALF: usize = 1 << 20;
@@ -259,13 +245,71 @@ fn signed_buffer<N: Counting + ?Sized>(
     while half < MAX_AUTO_HALF && half as f64 <= extent {
         half *= 2;
     }
-    loop {
+    if !extent.is_finite() || half as f64 <= extent {
+        return distant_tail(frequency, severity, points, zero, mean.signum());
+    }
+    let fine = loop {
         let fine = compound_signed(frequency, severity.probs(), 2 * half, severity.zero_index());
         if half >= MAX_AUTO_HALF || fine[half / 2..half + half / 2].iter().sum::<f64>() <= 1e-12 {
-            return fine;
+            break fine;
         }
         half *= 2;
+    };
+    let base = fine.len() / 2;
+    let mut probs = Vec::with_capacity(points);
+    let mut alias: f64 = 0.0;
+    // On the circular buffer, -1 is the last entry. Fold the long
+    // buffer at each requested coordinate to compare to the short FFT.
+    for j in 0..points {
+        let k = (j + fine.len() - zero) % fine.len();
+        let coarse = (fine[k % base] + fine[k % base + base]).max(0.0);
+        let p = fine[k].max(0.0);
+        alias = alias.max((coarse - p).abs());
+        probs.push(p);
     }
+    let mass = |x: &[f64]| x.iter().sum::<f64>().max(0.0);
+    let lower = mass(&fine[base..fine.len() - zero]);
+    let upper = mass(&fine[points - zero..base]);
+    probs[0] += lower;
+    probs[points - 1] += upper;
+    let result = Grid::new(severity.step(), probs)?.with_zero_index(zero)?;
+    Ok((result, upper, lower, alias))
+}
+
+// A distant, concentrated total can wrap by an entire period, fooling
+// both transforms. For signed lattice units X and S, take d in the
+// direction of the mean and w at least the width of either window.
+// If d*S is at or below the far endpoint, exp(-d*S/w) >= 1/e.
+// Thus the probability outside the dominant tail is at most
+// e * G_N(E[exp(-d*X/w)]). Only evaluate the pgf on its real domain.
+fn distant_tail<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    points: usize,
+    zero: usize,
+    direction: f64,
+) -> Result<(Grid, f64, f64, f64)> {
+    let width = points.max(severity.len()) as f64;
+    let shift = severity.zero_index() as f64;
+    let delta = severity
+        .probs()
+        .iter()
+        .enumerate()
+        .map(|(j, &p)| p * (-direction * (j as f64 - shift) / width).exp_m1())
+        .sum::<f64>();
+    let z = 1.0 + delta;
+    if (0.0..1.0).contains(&z) && (0.0..=1e-14).contains(&(std::f64::consts::E * frequency.pgf(z)))
+    {
+        let positive = direction > 0.0;
+        let mut probs = vec![0.0; points];
+        probs[if positive { points - 1 } else { 0 }] = 1.0;
+        let grid = Grid::new(severity.step(), probs)?.with_zero_index(zero)?;
+        let (upper, lower) = if positive { (1.0, 0.0) } else { (0.0, 1.0) };
+        return Ok((grid, upper, lower, 0.0));
+    }
+    Err(Error::Data(
+        "signed FFT cannot separate the tails within its padding limit, use a coarser step or request more points".into(),
+    ))
 }
 
 /// The compound pmf on a circular buffer of `len` points, round-off left
