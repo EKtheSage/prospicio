@@ -3,7 +3,7 @@
 <!-- site: execute -->
 
 How much could the loss ratio for accident year 2007 rise after the
-first year? In [Friedland's U.S. Industry Auto example](reserving-friedland.md),
+first year? In [Friedland's U.S. Industry Auto example](https://ekthesage.github.io/prospicio/python/user-guide/reserving-friedland.html),
 reported losses equal 51.3% of earned premium. The development method puts
 ultimate losses at 66.3%. The difference is 15.0 percentage points.
 
@@ -111,7 +111,7 @@ Both methods allow for substantial development after 12 months.
 
 ## What supports the selected trend?
 
-[Werner and Modlin](ratemaking-werner-modlin.md) give 23 quarterly
+[Werner and Modlin](https://ekthesage.github.io/prospicio/python/user-guide/ratemaking-werner-modlin.html) give 23 quarterly
 observations of average written premium at current rates. Each observation
 covers 12 months. Use its average written date. A quarter is 0.25 years,
 so the fit gives an annual rate.
@@ -158,7 +158,7 @@ _ = ax.legend()
 
 ## Which regions does the model underpredict?
 
-Use the 600 synthetic policies from the [GLM validation guide](glm-ratemaking-goldburd-validation.md).
+Use the 600 synthetic policies from the [GLM validation guide](https://ekthesage.github.io/prospicio/python/user-guide/glm-ratemaking-goldburd-validation.html).
 Reserve the first of five folds for testing. Fit the Poisson model
 on the other four. The offset makes each prediction a claim count.
 Within each region, divide the sum of counts by total exposure.
@@ -217,8 +217,8 @@ ax.margins(.12)
 
 ## Can we interpret the Bayesian fit?
 
-Fit [Meyers' cross-classified model](reserving-meyers.md) to the
-[synthetic seven-year paid triangle](reserving-methods.md). Amounts are in
+Fit [Meyers' cross-classified model](https://ekthesage.github.io/prospicio/python/user-guide/reserving-meyers.html) to the
+[synthetic seven-year paid triangle](https://ekthesage.github.io/prospicio/python/user-guide/reserving-methods.html). Amounts are in
 thousands of a synthetic currency. This small fit illustrates the checks.
 Check R-hat and both effective sample sizes (ESS) for each parameter.
 Look for R-hat close to one and enough independent draws for the bulk
