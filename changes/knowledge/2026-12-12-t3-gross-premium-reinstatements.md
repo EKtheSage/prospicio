@@ -1,1 +1,0 @@
-* **Creation**: [The investor's premium after buying reinsurance](/findings/investor-outwards-premium.md) shows how a half reinstatement reduces premium from 48 to 47, with a loss ratio of 10/47 and a commission credit of 10 (#1384).

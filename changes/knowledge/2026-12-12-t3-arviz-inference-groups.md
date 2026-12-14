@@ -1,1 +1,0 @@
-* **Creation**: [Inference groups in ArviZ](/references/arviz-inference-groups.md) records why a single positional dictionary loses the group structure in 0.23.4 and how the Python comparison handles 1.3.0.

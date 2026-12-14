@@ -1,1 +1,0 @@
-* **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) records how much cancellation between paid and incurred process draws can lower the prediction errors for 2010 under the current refit conventions (#1275).
