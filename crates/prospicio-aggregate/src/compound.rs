@@ -47,3 +47,14 @@ pub(crate) fn lump_tail(mut g: Vec<f64>) -> (Vec<f64>, f64) {
     g[n - 1] = (1.0 - below_last).max(0.0);
     (g, tail_mass)
 }
+
+/// A method using array indices as loss amounts must reject a displaced
+/// origin even if every negative bucket happens to contain no mass.
+pub(crate) fn require_zero_origin(grid: &prospicio_prob::Grid) -> prospicio_core::Result<()> {
+    if grid.zero_index() != 0 {
+        return Err(prospicio_core::Error::Data(
+            "this calculation requires a loss grid starting at zero".into(),
+        ));
+    }
+    Ok(())
+}

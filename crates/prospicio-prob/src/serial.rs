@@ -196,6 +196,12 @@ fn body(d: &Dist) -> Result<Map<String, Value>> {
             put("components", Value::Array(parts));
         }
         Dist::Grid(x) => {
+            // Old readers must reject an unfamiliar family instead of
+            // silently shifting a signed lattice to the right.
+            if x.zero_index() != 0 {
+                put("family", json!("signed_grid"));
+                put("zero_index", json!(x.zero_index()));
+            }
             put("step", num(x.step()));
             put("probs", nums(x.probs()));
         }
@@ -330,6 +336,19 @@ fn from_body(m: &Map<String, Value>) -> Result<Dist> {
             Dist::Mixture(Arc::new(Mixture::from_dists(parts)?))
         }
         "grid" => Grid::new(f("step")?, floats(m, "probs")?)?.into(),
+        "signed_grid" => {
+            let zero = m
+                .get("zero_index")
+                .and_then(Value::as_u64)
+                .and_then(|x| usize::try_from(x).ok())
+                .filter(|&i| i > 0)
+                .ok_or_else(|| {
+                    Error::Data("signed_grid needs a positive integer zero_index".into())
+                })?;
+            Grid::new(f("step")?, floats(m, "probs")?)?
+                .with_zero_index(zero)?
+                .into()
+        }
         "size_of_loss" => SizeOfLoss::new(
             &floats(m, "bounds")?,
             &floats(m, "counts")?,

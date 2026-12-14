@@ -818,6 +818,7 @@ impl Book {
         face: Face,
         points: usize,
     ) -> Result<Ledger> {
+        crate::compound::require_zero_origin(severity)?;
         self.validate()?;
         if !matches!(face, Face::PeelTopDown | Face::PeelBottomUp) {
             return Err(Error::Data(
@@ -2301,7 +2302,7 @@ pub(crate) fn occurrence_pairs(
         // A single layer's deductible and limit act at full share.
         claims.layers[0].share = 1.0;
     }
-    prospicio_prob::Distribution::require_non_negative(severity, "severity")?;
+    crate::compound::require_zero_origin(severity)?;
     let h = severity.step();
     let cession: Vec<f64> = (0..severity.len())
         .map(|k| {

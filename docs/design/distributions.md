@@ -2011,10 +2011,10 @@ tail mean of the quantiles to 1e-3 and the closed form to within a bucket.
   window's, and `cdf(x)` sums the masses at grid points at or below `x`
   (`aggregate`'s `cdf(kind='previous')`), `quantile(p)` the first grid
   point whose cumulative mass reaches `p`.
-- (d) *A signed grid is its own type.* `ChfDistribution` starts anywhere
-  (a normal's window runs below 0), so it is not a `Grid`, which starts at
-  0 (open question 2 below); `to_grid` sets negative round-off to 0,
-  rescales the sum to 1 and refuses a window that starts below 0.
+- (d) *Inversion windows and probability grids.* A `ChfDistribution`
+  may start anywhere and keep unnormalized masses. A `Grid` must
+  include zero on its lattice (#1368). The original `to_grid` conversion
+  still rescales the sum to one and requires a nonnegative window.
 - (e) *A user's `φ` needs `step` and `x_min`*, as `aggregate`'s `from_chf`
   does, and is called on the real line only, at the frequencies `-t_j`
   (`aggregate`'s convention); `x_min` without `step` is an error. Python
@@ -2086,3 +2086,41 @@ All decided on 2026-10-01, following the recommendations:
 3. ~~Weights on `Sampled`~~: decided, see "Decisions for `Sampled`".
 4. ~~Frequency distributions~~: a separate `Counting` trait over integer
    support, exposing the (a, b, 0) / (a, b, 1) form Panjer needs.
+
+### Signed grids (#1368)
+
+A grid can reserve `zero_index` points below zero. Its coordinate at index
+`j` is `(j - zero_index) * step`. Requiring zero on the lattice keeps a
+zero-claim year representable even for a severity with a negative mean.
+The usual constructors keep their zero origin and reject signed sources
+as before. The explicit window constructors accept both signs. A point at
+zero is an ordinary atom, with the same CDF and quantile rules as the other
+points. Operations that require nonnegative losses still check support.
+`ChfDistribution` remains useful for Fourier inversion on an arbitrary
+window that need not contain zero.
+
+A discretization collects probability outside the window at the nearest
+endpoint. Report the two tails separately. On a window from `a` to `b` the
+local moment rule approximates the clipped variable `min(max(X,a),b)`.
+The first mass is one minus the layer mean between the first two points
+divided by the step. Each interior mass is the difference of adjacent
+layer means divided by the step and the last is the last layer mean
+divided by the step. Their first moment telescopes to the clipped mean.
+Rounding uses midpoints instead, so it also works without finite moments.
+
+For a fixed count, convolution adds the two origins. For a random count
+the shift depends on the count. Place each signed lattice index in its
+residue class modulo the transform length *before* evaluating the count
+generating function. Read the negative indices from the high end of the
+inverse transform. Compare successive buffer sizes for wrap-around and
+collect left and right overflow at their respective output endpoints.
+The forward Panjer recursion applies to nonnegative jumps and, by
+reflection, nonpositive jumps. A law with jumps in both directions
+requires the FFT.
+
+A signed window must cover both severity tails and both compound tails.
+Include zero and choose the number of steps on each side using their
+own extents. Check the resulting mass and first three moments against
+the original signed law. Use a nonzero scale for a near-zero mean or a
+symmetric third central moment. A satisfactory mean alone can hide equal
+truncation errors on opposite sides.

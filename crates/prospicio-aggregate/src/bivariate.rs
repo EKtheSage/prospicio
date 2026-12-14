@@ -32,6 +32,7 @@ use prospicio_prob::{Counting, Grid};
 #[derive(Debug, Clone, PartialEq)]
 pub struct JointGrid {
     steps: [f64; 2],
+    zero: [usize; 2],
     shape: [usize; 2],
     probs: Vec<f64>,
 }
@@ -84,6 +85,7 @@ impl JointGrid {
         }
         Ok(Self {
             steps,
+            zero: [0, 0],
             shape,
             probs,
         })
@@ -109,6 +111,7 @@ impl JointGrid {
             .collect();
         Self {
             steps: [a.step(), b.step()],
+            zero: [a.zero_index(), b.zero_index()],
             shape: [a.len(), b.len()],
             probs,
         }
@@ -194,6 +197,7 @@ impl JointGrid {
         Self::new([a.step(), b.step()], [na - 1, nb - 1], checked)?;
         Ok(Self {
             steps: [a.step(), b.step()],
+            zero: [a.zero_index(), b.zero_index()],
             shape: [na - 1, nb - 1],
             probs,
         })
@@ -202,6 +206,11 @@ impl JointGrid {
     /// The step on each axis.
     pub fn steps(&self) -> [f64; 2] {
         self.steps
+    }
+
+    /// Number of points below zero on each axis.
+    pub fn zero_indices(&self) -> [usize; 2] {
+        self.zero
     }
 
     /// The number of rows (axis 0) and columns (axis 1).
@@ -240,7 +249,7 @@ impl JointGrid {
             _ => return Err(bad_axis(axis)),
         };
         debug_assert_eq!(rows, self.shape[0]);
-        Grid::new(self.steps[axis], probs)
+        Grid::new(self.steps[axis], probs)?.with_zero_index(self.zero[axis])
     }
 
     /// Mean on the other axis conditional on the amount on `axis` being
@@ -293,34 +302,39 @@ impl JointGrid {
                     *o += p;
                 }
             }
-            return Grid::new(ha, out);
+            return Grid::new(ha, out)?.with_zero_index(self.zero[0] + self.zero[1]);
         }
         let h = ha.max(hb);
-        let top = (rows - 1) as f64 * ha + (cols - 1) as f64 * hb;
-        let n = (top / h).ceil() as usize + 1;
+        let [za, zb] = self.zero;
+        let zero = ((za as f64 * ha + zb as f64 * hb) / h).ceil() as usize;
+        let top = (rows - 1 - za) as f64 * ha + (cols - 1 - zb) as f64 * hb;
+        let n = zero + (top / h).ceil() as usize + 1;
         let mut out = vec![0.0; n];
         for (i, row) in self.probs.chunks(cols).enumerate() {
             for (j, &p) in row.iter().enumerate() {
-                let u = (i as f64 * ha + j as f64 * hb) / h;
+                let u =
+                    ((i as f64 - za as f64) * ha + (j as f64 - zb as f64) * hb) / h + zero as f64;
                 let k = (u.floor() as usize).min(n - 1);
                 let f = (u - k as f64).clamp(0.0, 1.0);
                 out[k] += p * (1.0 - f);
                 out[(k + 1).min(n - 1)] += p * f;
             }
         }
-        Grid::new(h, out)
+        Grid::new(h, out)?.with_zero_index(zero)
     }
 
     /// The raw mixed moment `E[A^p B^q]`.
     pub fn moment(&self, p: u32, q: u32) -> f64 {
         let [_, cols] = self.shape;
         let [ha, hb] = self.steps;
-        let bq: Vec<f64> = (0..cols).map(|j| (j as f64 * hb).powi(q as i32)).collect();
+        let bq: Vec<f64> = (0..cols)
+            .map(|j| ((j as f64 - self.zero[1] as f64) * hb).powi(q as i32))
+            .collect();
         self.probs
             .chunks(cols)
             .enumerate()
             .map(|(i, row)| {
-                let ap = (i as f64 * ha).powi(p as i32);
+                let ap = ((i as f64 - self.zero[0] as f64) * ha).powi(p as i32);
                 ap * row.iter().zip(&bq).map(|(x, y)| x * y).sum::<f64>()
             })
             .sum()
@@ -437,6 +451,11 @@ pub(crate) fn fft_bivariate_visit<N: Counting + ?Sized>(
     relative_floor: f64,
     mut visit: impl FnMut(usize, usize, f64),
 ) -> Result<(JointGrid, BivariateReport)> {
+    if severity.zero != [0, 0] {
+        return Err(Error::Data(
+            "bivariate compounding requires two nonnegative grids".into(),
+        ));
+    }
     if points.contains(&0) {
         return Err(Error::InvalidParameter {
             name: "points",
@@ -730,8 +749,8 @@ pub fn triggered(g: &Grid, p: f64) -> Result<Grid> {
 /// `(1 - p) δ_0 + p g`: a loss of `g` with probability `p`, else nothing.
 fn thin(g: &Grid, p: f64) -> Result<Grid> {
     let mut probs: Vec<f64> = g.probs().iter().map(|q| p * q).collect();
-    probs[0] += 1.0 - p;
-    Grid::new(g.step(), probs)
+    probs[g.zero_index()] += 1.0 - p;
+    Grid::new(g.step(), probs)?.with_zero_index(g.zero_index())
 }
 
 #[cfg(test)]

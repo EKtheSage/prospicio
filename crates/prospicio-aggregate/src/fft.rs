@@ -98,6 +98,7 @@ pub(crate) fn fft_scored<N: Counting + ?Sized>(
     reference: Option<(f64, f64, f64)>,
     eps: f64,
 ) -> Result<(Grid, CompoundReport)> {
+    crate::compound::require_zero_origin(severity)?;
     if points == 0 {
         return Err(Error::InvalidParameter {
             name: "points",

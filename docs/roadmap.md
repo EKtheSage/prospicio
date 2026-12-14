@@ -76,8 +76,8 @@ what it is aiming for by v1.0.
 ### `prospicio-prob` (Probability lane)
 
 - **Now:**
-  - Distributions in three representations (parametric, `Grid`,
-    `Sampled`), plus counts, the Pareto family, the inverse gamma,
+  - Distributions in three representations (parametric, `Grid` with a
+    zero or negative origin, `Sampled`), plus counts, the Pareto family, the inverse gamma,
     inverse Gaussian, Burr, scaled beta, Kumaraswamy and Hosking's kappa, mixtures, truncation and
     splicing, a severity under a mix of policy limits, `Custom` and the
     `Dist` enum with JSON save and load; standard errors of the Pareto

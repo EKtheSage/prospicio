@@ -9,8 +9,8 @@ map_grid(x, f)
 \arguments{
 \item{x}{A \link{grid_distribution}.}
 
-\item{f}{A function of one loss returning a finite, non-negative number;
-called once per point with mass.}
+\item{f}{A function called once per point with mass. Its result must be finite.
+A signed input grid allows negative results.}
 }
 \value{
 A list with \code{grid} (a \link{grid_distribution}) and \code{on_points}
