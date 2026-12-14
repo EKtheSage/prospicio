@@ -8,6 +8,9 @@ status: stable
 generated: { by: claude-code/t3-worktree, at: 2026-12-03T12:00:00-07:00 }
 verified: { by: process:ci, at: 2026-12-12T18:37:00Z }
 sources:
+  - id: ratios
+    resource: ../validation/scripts/reserving_munich_published_ratios.py
+    title: Interval check of the percentages on pages 134 and 135
   - id: paper
     resource: https://casact.org/sites/default/files/2021-07/Boostrap-Estimation-Liu-Verrall.pdf
     title: "Liu, H. and Verrall, R. (2010), Bootstrap Estimation of the Predictive Distributions of Reserves Using Paid and Incurred Claims, Variance 4(2), 121-135"
@@ -300,6 +303,26 @@ columns. Turning off the resampling of the factors removes about 121 of the
 rho*`); centring the pool gives 7165. The paper's own Quarg and Mack paid
 mean, 6871, sits at its point estimate.
 
+The percentage check on pp. 134-135 distinguishes an inconsistency in
+the controls from the open question about the Munich errors.[^ratios]
+Compare Table 10 with the Table 9 errors divided by the corresponding
+Table 8 reserves, using the Bootstrap columns for Munich and the CL
+columns for ordinary chain ladder. Allow half a unit in each reserve
+and error and half a percentage point in each percentage. All 20 Munich
+rows with a percentage and the ten incurred CL rows are compatible.
+Three paid CL rows are outside the resulting intervals.
+
+| Origin | Printed percentage | Range from printed reserve and error |
+|---|---:|---:|
+| 2002 | 69% | 9.68% to 17.24% |
+| 2003 | 27% | 16.54% to 18.40% |
+| 2009 | 23% | 24.17% to 24.20% |
+
+The comparison assumes the same denominator for each column across the
+two tables. Even under that assumption it gives no reason to adjust
+the simulated Munich results to the control percentages.
+
+[^ratios]: Run `python validation/scripts/reserving_munich_published_ratios.py`.
 [^history]: `validation/scripts/reserving_munich_lloyds_history.py` (opt-in) and decision 39 in the reserving design.
 [^dependence]: `validation/scripts/reserving_munich_lloyds_dependence.py` (opt-in) and decision 39 in the reserving design.
 [^last-factor]: `validation/tests/reserving_munich_terminal_draw.rs`, including comparisons to the public bootstrap and analytic Mack fit.
