@@ -20,10 +20,12 @@ audit_grid(
   good_enough = 0.5,
   max_doublings = 4,
   log2_cap = 20,
-  log2_floor = 8
+  log2_floor = 8,
+  signed = FALSE,
+  zero_index = NULL
 )
 
-validate_grid(frequency, severity, step, points, eps = 1e-04)
+validate_grid(frequency, severity, step, points, eps = 1e-04, zero_index = 0)
 
 dyadic_lattice_step(atoms, depth = 16)
 
@@ -68,6 +70,11 @@ the most points the recommended grid may use.}
 
 \item{log2_floor}{The half-size row is tried only above it.}
 
+\item{signed}{Use a two-sided center for \code{audit_grid()}. Supply either
+a positive \code{zero_index} or \code{signed = TRUE} to audit signed amounts.}
+
+\item{zero_index}{Number of points below zero on a signed window.}
+
 \item{points}{The number of points of the grid \code{validate_grid()} checks.}
 
 \item{atoms}{A discrete severity's values.}
@@ -84,7 +91,8 @@ the most points the recommended grid may use.}
 }
 \value{
 \code{recommend_portfolio_grid()}: a list as \code{\link[=recommend_grid]{recommend_grid()}}'s.
-\code{audit_grid()} and \code{audit_portfolio_grid()}: a list with \code{cells} (a
+\code{audit_grid()} and \code{audit_portfolio_grid()}: a list with \code{validation}
+(one verdict per row, \code{NULL} for a failed build) and \code{cells} (a
 data frame, the center first: \code{d_step} and \code{d_log2}, the moves from the
 center in doublings, \code{step}, \code{log2}, \code{score}, the six terms
 \code{severity_mean} to \code{aggregate_skew} (\code{NaN} when skipped), \code{tail_mass},
