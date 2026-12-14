@@ -371,11 +371,15 @@ impl Tower {
             }
         }
 
-        // The loss each stage sees from a gross loss x: x net of every
-        // earlier stage, event by event.
-        let seen = |x: f64, stage_start: usize| -> f64 {
+        // A full stage order nets whole stages in their original order.
+        // Graph siblings at the same depth may see different losses.
+        let prior = self.predecessors();
+        let seen = |x: f64, index: usize| -> f64 {
+            if let Some(prior) = prior {
+                return self.graph_occurrence(x, prior, index).0;
+            }
             let mut x = x;
-            for &(start, end) in stages.iter().take_while(|(s, _)| *s < stage_start) {
+            for &(start, end) in stages.iter().take_while(|(_, e)| *e <= index) {
                 x -= self.layers[start..end]
                     .iter()
                     .map(|l| l.share * l.recovery(x))
@@ -422,8 +426,8 @@ impl Tower {
         let mut stage_ceded = Vec::with_capacity(stages.len());
         let mut stage_ceded_reports = Vec::with_capacity(stages.len());
         for &(start, end) in &stages {
-            for layer in &self.layers[start..end] {
-                let (annual, report, exact) = compound_image(&|x| layer.recovery(seen(x, start)))?;
+            for (i, layer) in self.layers.iter().enumerate().take(end).skip(start) {
+                let (annual, report, exact) = compound_image(&|x| layer.recovery(seen(x, i)))?;
                 on_points &= exact;
                 let (after_terms, exact) = annual.map(|r| layer.after_terms(r))?;
                 on_points &= exact;
@@ -461,8 +465,16 @@ impl Tower {
                 (None, None)
             } else {
                 let (grid, report, exact) = compound_image(&|x| {
-                    let seen = seen(x, start);
-                    layers.iter().map(|l| l.share * l.recovery(seen)).sum()
+                    if prior.is_some() {
+                        layers
+                            .iter()
+                            .enumerate()
+                            .map(|(j, l)| l.share * l.recovery(seen(x, start + j)))
+                            .sum()
+                    } else {
+                        let seen = seen(x, start);
+                        layers.iter().map(|l| l.share * l.recovery(seen)).sum()
+                    }
                 })?;
                 on_points &= exact;
                 (Some(grid.remove_fuzz(f64::EPSILON)), Some(report))
@@ -474,7 +486,10 @@ impl Tower {
         let annual = self.layers.iter().any(Layer::has_annual_terms);
         let (total_ceded, total_ceded_report) = if !annual {
             let all = self.layers.len();
-            let (grid, report, exact) = compound_image(&|x| x - seen(x, all))?;
+            let (grid, report, exact) = compound_image(&|x| match prior {
+                Some(prior) => self.graph_occurrence(x, prior, all).1,
+                None => x - seen(x, all),
+            })?;
             on_points &= exact;
             (Some(grid.remove_fuzz(f64::EPSILON)), Some(report))
         } else if stages.len() == 1 {
@@ -488,7 +503,10 @@ impl Tower {
             let (grid, report, exact) = compound_image(&|x| seen(x, all))?;
             on_points &= exact;
             (Some(grid.remove_fuzz(f64::EPSILON)), Some(report))
-        } else if last_end - last_start == 1 && is_aggregate_cover(&self.layers[last_start]) {
+        } else if last_end - last_start == 1
+            && is_aggregate_cover(&self.layers[last_start])
+            && prior.is_none_or(|p| p[last_start].len() == last_start)
+        {
             let cover = &self.layers[last_start];
             let (before, exact) = severity.map(|x| seen(x, last_start))?;
             on_points &= exact;
@@ -502,13 +520,6 @@ impl Tower {
 
         // Each deal on its sections' cession compounded together, each
         // section seeing the loss net of the stages before its own.
-        let stage_of = |i: usize| {
-            stages
-                .iter()
-                .find(|(_, e)| i < *e)
-                .expect("a layer's stage")
-                .0
-        };
         let (mut deal_commission, mut deal_brokerage) = (Vec::new(), Vec::new());
         for (j, sections) in deal_sections.iter().enumerate() {
             let (recoveries, exact) = severity.map(|x| {
@@ -516,7 +527,7 @@ impl Tower {
                     .iter()
                     .map(|&i| {
                         let l = &self.layers[i];
-                        l.share * l.recovery(seen(x, stage_of(i)))
+                        l.share * l.recovery(seen(x, i))
                     })
                     .sum()
             })?;

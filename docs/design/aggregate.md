@@ -261,10 +261,39 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   ratio is the capped one and a sliding scale keyed on it reads it; scales
   on one grid add pointwise. Brokerage on a loss-ratio scale is not a leg
   yet (open, the user's decision).
-- **Inuring order is by stage.** `Tower::inuring(stages)` applies stages
+- **Inuring by stage.** `Tower::inuring(stages)` applies stages
   in order; layers within a stage see the same losses, and each later
   stage sees every event net of all earlier stages. `Tower::new(layers)`
   is one stage.
+- **Inuring by name (#1401).** `Tower::inuring_graph(layers, inures_to)`
+  takes a directed acyclic graph. A pair `("X", "A")` means X inures
+  to A. A sees each loss net of every direct or indirect predecessor,
+  including its placed share and annual terms. Deduct a predecessor
+  once even if two paths reach it. A layer without a path into A has
+  no effect on A. Sum all layer cessions once to obtain total ceded.
+  Independent covers can overlap, just as in a single stage.
+
+  The constructor assigns layers to depths by longest path, then uses
+  input order within a depth. Results and printed pairs follow this
+  order. The graph keeps a sorted list of predecessors for each layer.
+  If every adjacent pair of depths is fully connected, reuse the staged
+  algorithm, including its summation order. A top-and-drop layer and its
+  underlying layer need identical predecessors. Reject cycles, unknown
+  names, duplicate pairs and repeated layer names.
+
+  The event calculation reuses the existing splits for scoped layers,
+  grouped occurrences and annual exhaustion. On a compound grid,
+  members of a depth can see different amounts. A final aggregate cover
+  alone gives a net grid by subtraction from its input only if all
+  earlier layers inure to it. Annual limits in earlier stages still
+  require event simulation. On an annual grid, one input amount is
+  already a whole year.
+
+  Only graph towers use JSON version 15, with `inures_to` as a list
+  of name pairs alongside the ordered `stages`. Validate both the edges
+  and the depths. An older reader must refuse the document because
+  reading the stages alone would deduct unrelated layers. Ordinary
+  towers, with or without a panel, keep their previous versions.
 - **Annual terms are used up in event order.** Passing a net loss per event
   to the next stage needs each event's share of a layer with annual terms.
   `Layer::ceded_by_event` takes events as chronological: the AAD absorbs
@@ -2230,7 +2259,7 @@ that file alone (`TODAY`). Tested
 (`validation/tests/aggregate_tower_version_14.rs`): a pro rata layer is
 stamped 14 and round trips, with a panel too; a tower without it keeps 1,
 or 13 with a factor panel; a version 13 or 1 document with the key reads
-it; version 15 is refused. Frozen file `tower_v14_pro_rata.json`.
+it. Version 15 is reserved for inuring graphs. Frozen file `tower_v14_pro_rata.json`.
 
 (c) *A deal's flat commission is saved* (#1330). `DealScale::commission`
 is a public `Option<Commission>` whose only builder sets a sliding scale,

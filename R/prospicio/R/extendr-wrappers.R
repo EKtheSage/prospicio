@@ -4863,7 +4863,11 @@ ReinsuranceTower$from_json_with_panel <- function(text) rust_native_result(.Call
 
 ReinsuranceTower$interlocking <- function() .Call(wrap__ReinsuranceTower__interlocking, self)
 
+ReinsuranceTower$inures_to <- function() .Call(wrap__ReinsuranceTower__inures_to, self)
+
 ReinsuranceTower$inuring <- function(stages) rust_native_result(.Call(wrap__ReinsuranceTower__inuring, stages))
+
+ReinsuranceTower$inuring_graph <- function(layers, from, to) rust_native_result(.Call(wrap__ReinsuranceTower__inuring_graph, layers, from, to))
 
 ReinsuranceTower$joint_on_grid <- function(frequency, severity, points) rust_native_result(.Call(wrap__ReinsuranceTower__joint_on_grid, self, frequency, severity, points))
 

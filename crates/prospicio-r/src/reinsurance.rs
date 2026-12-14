@@ -579,6 +579,29 @@ impl ReinsuranceTower {
         Ok(Self { inner })
     }
 
+    fn inuring_graph(layers: List, from: Vec<String>, to: Vec<String>) -> Result<Self> {
+        if from.len() != to.len() {
+            return Err(Error::Other(
+                "inuring order needs pairs of layer names".into(),
+            ));
+        }
+        let pairs = from.into_iter().zip(to).collect();
+        let inner = Tower::inuring_graph(layer_list(layers)?, pairs).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn inures_to(&self) -> Robj {
+        match self.inner.inures_to() {
+            Some(pairs) => List::from_values(
+                pairs
+                    .into_iter()
+                    .map(|(x, y)| vec![x.to_owned(), y.to_owned()]),
+            )
+            .into(),
+            None => ().into(),
+        }
+    }
+
     fn from_json(text: &str) -> Result<Self> {
         let inner = Tower::from_json(text).map_err(to_r)?;
         Ok(Self { inner })
