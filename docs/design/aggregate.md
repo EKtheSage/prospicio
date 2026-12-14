@@ -2256,6 +2256,47 @@ function, trial statistics, the cat bond and the frontier), frozen
 `python/tests/test_aggregate_occurrence_ids.py` and
 `R/prospicio/tests/test-aggregate-occurrence-ids.R`.
 
+### Exact compound probabilities on a bounded lattice (#1370)
+
+`ExactCompound` is a Rust reference for the floating-point methods. Its
+inputs are integer weights on counts starting at zero and unit-spaced
+losses starting at any integer. Divide each vector by its common factor
+first. These weights also represent rational probabilities after clearing
+their denominators. Trim trailing zero weights. The result contains every
+point from the lowest possible sum or zero to the highest possible sum
+or zero, including interior zeros.
+
+For count weights `c[k]` with maximum count `m` and severity polynomial
+`A` of mass `S`, the integer polynomial to recover is
+
+```text
+B(z) = sum_k c[k] S^(m-k) A(z)^k
+B(1) = sum_k c[k] S^m
+```
+
+The second expression bounds every coefficient. Require it to be smaller
+than the product of two distinct 64-bit primes. Evaluate the first by a
+radix-two number-theoretic transform in each prime field, then recover the
+unique coefficient below that bound by the Chinese remainder theorem.
+Each evaluation uses `u128` intermediates. The roots have order 2^32.
+A support limit of 2^22 points bounds the workspace for this reference
+calculation. Reject larger denominators or supports before transforming.
+
+The transform length covers the whole support. A negative loss goes at its
+index modulo the transform length. Reading back in the original integer
+order preserves the zero-count atom. A deterministic loss needs only an
+index change. There is no circular overlap, truncation or normalization
+of floating-point output. The comparison methods convert each rational
+to `f64` for probabilities, natural logarithms and absolute relative errors.
+Against a true zero, report zero for a match and infinity for a discrepancy.
+
+The [aggregate reference](https://aggregate.readthedocs.io/en/latest/4_dec_Language_Reference.html)
+also uses exact lattice compounding to audit individual probabilities.
+The bounds here keep the implementation in pure Rust, including WebAssembly.
+`validation/tests/aggregate_exact_compound.rs` checks signed and unsigned
+hand sums, coefficients larger than one modulus and a binomial tail where
+a tiny absolute error can hide a large relative one.
+
 ## Validation
 
 `validation/tests/aggregate.rs` checks Panjer and FFT against a brute-force
