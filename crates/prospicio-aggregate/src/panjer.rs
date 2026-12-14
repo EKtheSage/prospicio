@@ -17,7 +17,9 @@ use crate::compound::{CompoundMethod, CompoundReport, lump_tail};
 /// holds the `(a, b, 0)` class (where `p_1 = (a + b) p_0`, so the first
 /// term vanishes) and the zero-modified and zero-truncated counts. The
 /// aggregate mass
-/// above the last point is lumped onto it and reported. Cost is
+/// above the last point is lumped onto it and reported. Nonpositive jumps
+/// are reflected and their lower tail is reported. For jumps of both signs
+/// use [`crate::fft()`]. Cost is
 /// `O(points × severity points)`.
 ///
 /// Fails if `points` is 0, or if `g_0` underflows to 0 (a Poisson mean
@@ -46,6 +48,46 @@ pub fn panjer<N: Counting + ?Sized>(
             value: 0.0,
             reason: "must be positive",
         });
+    }
+    let z = severity.zero_index();
+    if z != 0 {
+        let neg = severity.probs()[..z].iter().any(|&p| p > 0.0);
+        let pos = severity.probs()[z + 1..].iter().any(|&p| p > 0.0);
+        if neg && pos {
+            return Err(Error::Data(
+                "Panjer recursion requires one-sided jumps. Use fft for a severity with both signs"
+                    .into(),
+            ));
+        }
+        if !neg {
+            let x = Grid::new(severity.step(), severity.probs()[z..].to_vec())?;
+            return panjer(frequency, &x, points);
+        }
+        // Sums of nonpositive jumps are the reflection of the sums
+        // of their magnitudes. A frequency-dependent shift is unnecessary.
+        let x = Grid::new(
+            severity.step(),
+            severity.probs()[..=z].iter().rev().copied().collect(),
+        )?;
+        let (positive, mut report) = panjer(frequency, &x, points)?;
+        let grid = Grid::new(
+            severity.step(),
+            positive.probs().iter().rev().copied().collect(),
+        )?
+        .with_zero_index(points - 1)?;
+        report.lower_tail_mass = report.tail_mass;
+        report.tail_mass = 0.0;
+        report.expected_mean = frequency.mean() * severity.mean();
+        report.grid_mean = grid.mean();
+        report.validation = crate::sizing::check_compound(
+            frequency,
+            severity,
+            &grid,
+            report.lower_tail_mass,
+            None,
+            crate::VALIDATION_EPS,
+        );
+        return Ok((grid, report));
     }
     let f = severity.probs();
     let (a, b) = frequency.panjer_ab().ok_or_else(|| {
@@ -85,9 +127,18 @@ pub fn panjer<N: Counting + ?Sized>(
         method: CompoundMethod::Panjer,
         points,
         tail_mass,
+        lower_tail_mass: 0.0,
         aliasing_error: 0.0,
         expected_mean: frequency.mean() * severity.mean(),
         grid_mean: grid.mean(),
+        validation: crate::sizing::check_compound(
+            frequency,
+            severity,
+            &grid,
+            tail_mass,
+            None,
+            crate::AuditSettings::default().eps,
+        ),
     };
     Ok((grid, report))
 }

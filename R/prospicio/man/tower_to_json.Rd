@@ -32,7 +32,8 @@ when the document has no \code{"panel"} or its \code{"panel"} is \code{null}; a
 }
 \description{
 \code{tower_to_json()} writes a programme as a versioned JSON document: every
-stage and layer with all its terms, numbers bit for bit.
+stage and layer with all its terms, numbers bit for bit. A tower built by
+\code{\link[=inuring_graph]{inuring_graph()}} saves the direct pairs in format version 15.
 \code{tower_from_json()} reads it back to an equal tower, rebuilding each
 layer through the same checks as \code{\link[=xol_layer]{xol_layer()}}, so a document with an
 impossible term is refused.

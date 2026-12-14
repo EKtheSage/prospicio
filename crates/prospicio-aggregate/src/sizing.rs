@@ -14,7 +14,7 @@ use prospicio_core::{Error, Result};
 use prospicio_prob::{Counting, Distribution, Gamma, Grid, Lognormal, Severity};
 
 use crate::compound::CompoundReport;
-use crate::fft::{aliasing_error, compound_pair, fft};
+use crate::fft::{aliasing_error, compound_pair, fft_scored, fft_with_source};
 
 /// Rounds a bucket size *up* to a "nice" value, as `aggregate`'s
 /// `round_bucket`: at 1 and above, the smallest of `{1, 2, 4, 5, 8} × 10^k`
@@ -296,6 +296,8 @@ impl Default for Sizing {
 /// A recommended FFT grid and how it was found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridSize {
+    /// Number of points below zero. The first point is `-zero_index * step`.
+    pub zero_index: usize,
     /// Bucket size, a [`round_bucket`] rung.
     pub step: f64,
     /// Number of points, a power of two at most `2^log2`.
@@ -389,6 +391,190 @@ where
     )
 }
 
+/// Choose a two-sided window containing zero, the aggregate mean plus
+/// and minus a central normal span at `p`, and a large jump on each side
+/// at `p_star`, both alone and on top of the other claims. The span is a
+/// sizing heuristic. Inspect the returned grid's moment and tail checks.
+///
+/// `extent` is the target width. `tail_estimate` counts single jumps beyond
+/// either endpoint. A law with zero mean can have a nonzero span.
+pub fn recommend_signed_grid<N: Counting + ?Sized, X: Severity + ?Sized>(
+    frequency: &N,
+    severity: &X,
+    sizing: &Sizing,
+) -> Result<GridSize> {
+    check_sizing(sizing)?;
+    if sizing.log2 < 2 || !(sizing.tail_floor > 0.0 && sizing.tail_floor < 0.5) {
+        return Err(Error::Data(
+            "signed sizing needs log2 >= 2 and tail_floor in (0, 0.5)".into(),
+        ));
+    }
+    let n = frequency.mean();
+    let m = severity.mean();
+    let mean = n * m;
+    if !mean.is_finite() || !m.is_finite() {
+        return Err(Error::Data(
+            "signed sizing needs a finite severity and compound mean".into(),
+        ));
+    }
+    let variance = n * severity.variance() + frequency.variance() * m * m;
+    let z = -prospicio_math::special::norm_quantile(0.5 * (1.0 - sizing.p));
+    let span = z * variance.sqrt();
+    let mut lo = mean.min(0.0);
+    let mut hi = mean.max(0.0);
+    let moment_extent = if span.is_finite() {
+        lo = lo.min(mean - span);
+        hi = hi.max(mean + span);
+        Some(hi - lo)
+    } else {
+        None
+    };
+    let tail = ((1.0 - sizing.p_star) / (2.0 * n.max(1.0)))
+        .max(sizing.tail_floor)
+        .max(f64::EPSILON);
+    let left = severity.quantile(tail)?;
+    let right = severity.quantile(1.0 - tail)?;
+    if !(left.is_finite() && right.is_finite() && left <= right) {
+        return Err(Error::Data(
+            "choose the signed grid explicitly for nonfinite tail quantiles".into(),
+        ));
+    }
+    let bulk = if n >= 1.0 { mean - m } else { 0.0 };
+    let jump_lo = left.min(bulk + left).min(0.0);
+    let jump_hi = right.max(bulk + right).max(0.0);
+    let method = if jump_lo < lo || jump_hi > hi || moment_extent.is_none() {
+        SizingMethod::SingleBigJump
+    } else {
+        SizingMethod::Moments
+    };
+    lo = lo.min(jump_lo);
+    hi = hi.max(jump_hi);
+    let extent = hi - lo;
+    let cap = 1usize << sizing.log2;
+    // Leave a step for each endpoint before rounding the two lengths up.
+    let step = if extent == 0.0 {
+        1.0
+    } else {
+        round_bucket(extent / (cap - 2) as f64)?
+    };
+    if !(step.is_finite() && step > 0.0) {
+        return Err(Error::Data(
+            "no representable bucket for this signed span".into(),
+        ));
+    }
+    let below = ((-lo / step).ceil() as usize).max(1);
+    let above = ((hi / step).ceil() as usize).max(1);
+    let need = below + above + 1;
+    let points = need.next_power_of_two();
+    if points > cap {
+        return Err(Error::Data("increase log2 for this signed span".into()));
+    }
+    let zero_index = below + (points - need) / 2;
+    let bottom = -(zero_index as f64) * step;
+    let top = (points - 1 - zero_index) as f64 * step;
+    let tail_estimate = (n * (severity.cdf(bottom.next_down()) + severity.survival(top))).min(1.0);
+    Ok(GridSize {
+        step,
+        points,
+        zero_index,
+        extent,
+        method,
+        moment_extent,
+        jump_extent: Some(jump_hi - jump_lo),
+        tail_estimate,
+    })
+}
+
+/// Size, round and compound a signed severity. Both windows use the same
+/// step, length and zero point. `report.validation` checks the original law.
+pub fn fft_signed_auto<N: Counting + ?Sized, X: Severity + ?Sized>(
+    frequency: &N,
+    severity: &X,
+    sizing: &Sizing,
+) -> Result<(Grid, CompoundReport, GridSize)> {
+    let size = recommend_signed_grid(frequency, severity, sizing)?;
+    let (sev, _) = Grid::rounding_on(severity, size.step, size.points, size.zero_index)?;
+    let (grid, report) = crate::fft::fft_window(
+        frequency,
+        &sev,
+        size.points,
+        size.zero_index,
+        Some(exact_raw(severity)),
+        VALIDATION_EPS,
+    )?;
+    Ok((grid, report, size))
+}
+
+/// [`validate_grid`] on a window starting at `-step * zero_index`.
+/// Moving mass to either endpoint contributes to the deficit check.
+pub fn validate_signed_grid<N: Counting + ?Sized, X: Severity + ?Sized>(
+    frequency: &N,
+    severity: &X,
+    step: f64,
+    points: usize,
+    zero_index: usize,
+    eps: f64,
+) -> Result<Validation> {
+    if !(eps.is_finite() && eps > 0.0) {
+        return Err(Error::InvalidParameter {
+            name: "eps",
+            value: eps,
+            reason: "must be finite and positive",
+        });
+    }
+    let (sev, _) = Grid::rounding_on(severity, step, points, zero_index)?;
+    let (_, report) = crate::fft::fft_window(
+        frequency,
+        &sev,
+        points,
+        zero_index,
+        Some(exact_raw(severity)),
+        eps,
+    )?;
+    Ok(report.validation)
+}
+
+/// [`audit_grid`] keeping zero at the same relative position as the
+/// candidate length changes. Each cell reports the actual zero index.
+pub fn audit_signed_grid<N: Counting + ?Sized, X: Severity + ?Sized>(
+    frequency: &N,
+    severity: &X,
+    step: f64,
+    log2: u32,
+    zero_index: usize,
+    settings: &AuditSettings,
+) -> Result<GridAudit> {
+    if !(2..=30).contains(&log2) || zero_index == 0 || zero_index >= 1usize << log2 {
+        return Err(Error::Data("a signed audit needs log2 in 2..=30 and a zero index inside the grid after its first point".into()));
+    }
+    if !(settings.eps.is_finite() && settings.eps > 0.0) {
+        return Err(Error::InvalidParameter {
+            name: "eps",
+            value: settings.eps,
+            reason: "must be finite and positive",
+        });
+    }
+    let relative = zero_index as f64 / ((1usize << log2) - 1) as f64;
+    let exact = exact_raw(severity);
+    audit(step, log2, settings, |h, points| {
+        let zero_index = ((relative * (points - 1) as f64).round() as usize).clamp(1, points - 1);
+        let (sev, _) = Grid::rounding_on(severity, h, points, zero_index)?;
+        let (_, report) = crate::fft::fft_window(
+            frequency,
+            &sev,
+            points,
+            zero_index,
+            Some(exact),
+            settings.eps,
+        )?;
+        Ok(CellBuild {
+            zero_index,
+            validation: report.validation,
+            aliasing_error: report.aliasing_error,
+        })
+    })
+}
+
 /// The larger of the lognormal's and the gamma's `p` quantile with the
 /// given mean and variance; the mean itself for a point mass.
 fn moment_extent(mean: f64, variance: f64, p: f64) -> Result<f64> {
@@ -449,7 +635,7 @@ fn need_log2(span: f64, step: f64) -> u32 {
 
 /// The compound distribution on a grid [`recommend_grid`] chooses: the
 /// severity discretized by rounding (`aggregate`'s default) on that step
-/// and number of points, then [`fft`].
+/// and number of points, then [`crate::fft()`].
 ///
 /// ```
 /// use prospicio_aggregate::{Sizing, fft_auto};
@@ -472,7 +658,7 @@ where
 {
     let size = recommend_grid(frequency, severity, sizing)?;
     let (sev, _) = Grid::rounding(severity, size.step, size.points)?;
-    let (agg, report) = fft(frequency, &sev, size.points)?;
+    let (agg, report) = fft_with_source(frequency, &sev, size.points, severity)?;
     Ok((agg, report, size))
 }
 
@@ -607,6 +793,7 @@ fn finish(
     let points = 1usize << need.max(1);
     let tail_estimate = tail_at(points as f64 * step);
     Ok(GridSize {
+        zero_index: 0,
         step,
         points,
         extent,
@@ -699,6 +886,8 @@ impl ScoreTerms {
 /// One grid the audit built.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridCell {
+    /// Number of points below zero on this candidate window.
+    pub zero_index: usize,
     /// Doublings of the step from the center (negative halves it).
     pub d_step: i32,
     /// Change of `log2` from the center.
@@ -708,7 +897,9 @@ pub struct GridCell {
     /// The combined score, NaN when the cell failed to build.
     pub score: f64,
     pub terms: ScoreTerms,
-    /// The aggregate mass beyond the grid, lumped onto its last point.
+    /// Checks on this cell, absent only when the cell failed to build.
+    pub validation: Option<Validation>,
+    /// Total mass moved from outside the grid to its endpoints.
     pub tail_mass: f64,
     pub aliasing_error: f64,
     /// Mass beyond the grid above `1e-12`: such a cell is chosen only when
@@ -743,8 +934,8 @@ impl GridAudit {
 
 /// What one cell's build reports.
 struct CellBuild {
-    terms: ScoreTerms,
-    tail_mass: f64,
+    zero_index: usize,
+    validation: Validation,
     aliasing_error: f64,
 }
 
@@ -779,7 +970,7 @@ fn shape(m1: f64, m2: f64, m3: f64) -> (f64, f64, f64) {
 fn raw_moments(g: &Grid) -> (f64, f64, f64) {
     let (mut m1, mut m2, mut m3) = (0.0, 0.0, 0.0);
     for (j, &p) in g.probs().iter().enumerate() {
-        let x = j as f64 * g.step();
+        let x = g.x(j);
         m1 += x * p;
         m2 += x * x * p;
         m3 += x * x * x * p;
@@ -789,12 +980,18 @@ fn raw_moments(g: &Grid) -> (f64, f64, f64) {
 
 /// The exact first three raw moments of a severity: its closed-form third
 /// moment, or the quadrature of the unlimited layer's.
-fn exact_raw<X: Severity + ?Sized>(x: &X) -> (f64, f64, f64) {
+pub(crate) fn exact_raw<X: Severity + ?Sized>(x: &X) -> (f64, f64, f64) {
     let m1 = x.mean();
     let m2 = x.variance() + m1 * m1;
-    let m3 = x
-        .third_moment()
-        .unwrap_or_else(|| x.layer_third_moment(f64::INFINITY, 0.0));
+    let m3 = x.third_moment().unwrap_or_else(|| {
+        // The unlimited layer at attachment zero integrates X_+ cubed.
+        // It cannot supply a missing third moment on a signed law.
+        if x.require_non_negative("severity").is_ok() {
+            x.layer_third_moment(f64::INFINITY, 0.0)
+        } else {
+            f64::NAN
+        }
+    });
     (m1, m2, m3)
 }
 
@@ -806,20 +1003,21 @@ fn severity_terms(t: &mut ScoreTerms, grid: (f64, f64, f64), exact: (f64, f64, f
     t.severity_skew = term(gs, xs, 100.0, eps);
 }
 
-fn aggregate_terms(t: &mut ScoreTerms, agg: &Grid, exact: (f64, f64, f64), eps: f64) {
+fn aggregate_terms(t: &mut ScoreTerms, agg: &Grid, exact: (f64, f64, f64), eps: f64) -> f64 {
     let (m1, m2, m3) = raw_moments(agg);
     let (gm, gc, gs) = shape(m1, m2, m3);
     let (mean, var, k3) = exact;
     t.aggregate_mean = term(gm, mean, 1.0, eps);
     t.aggregate_cv = term(gc, var.sqrt() / mean, 10.0, eps);
     t.aggregate_skew = term(gs, k3 / var.powf(1.5), 100.0, eps);
+    m1
 }
 
 /// Audits the grid `(step, 2^log2)` for `frequency` claims of `severity`,
 /// as `aggregate`'s `sharpen` does (1.2.0 to 2.1.0; #317).
 ///
 /// Each cell discretizes the severity by rounding on its step and number
-/// of points, runs [`fft`], and is scored by six moment errors: the
+/// of points, runs [`crate::fft()`], and is scored by six moment errors: the
 /// severity's and the aggregate's mean, cv and skewness against their exact
 /// values, each divided by its tolerance (`eps`, `10 eps`, `100 eps`) and
 /// combined by a power mean ([`ScoreTerms::score`]). A score of 1 is
@@ -868,17 +1066,12 @@ where
 {
     severity.require_non_negative("severity")?;
     let exact_sev = exact_raw(severity);
-    let m = compound_moments_from(frequency, exact_sev);
-    let eps = settings.eps;
     audit(step, log2, settings, |h, points| {
         let (sev, _) = Grid::rounding(severity, h, points)?;
-        let (agg, report) = fft(frequency, &sev, points)?;
-        let mut terms = ScoreTerms::default();
-        severity_terms(&mut terms, raw_moments(&sev), exact_sev, eps);
-        aggregate_terms(&mut terms, &agg, m, eps);
+        let (_, report) = fft_scored(frequency, &sev, points, Some(exact_sev), settings.eps)?;
         Ok(CellBuild {
-            terms,
-            tail_mass: report.tail_mass,
+            zero_index: 0,
+            validation: report.validation,
             aliasing_error: report.aliasing_error,
         })
     })
@@ -934,9 +1127,10 @@ pub struct Validation {
     /// The six moment errors in units of their tolerance (above 1 fails).
     pub terms: ScoreTerms,
     /// `|E[A] − E[N] E[X_grid]| / |E[N] E[X_grid]|`, the error the
-    /// convolution alone added.
+    /// convolution alone added. Signed grids use the larger of the
+    /// absolute compound mean and standard deviation as the scale.
     pub convolution_residual: f64,
-    /// The aggregate mass beyond the grid, lumped onto its last point.
+    /// Total mass moved from outside the grid to its endpoints.
     pub tail_mass: f64,
     /// The tolerance the terms were scored with.
     pub eps: f64,
@@ -965,7 +1159,7 @@ pub const VALIDATION_EPS: f64 = 1e-4;
 /// The verdict on the compound distribution of `frequency` claims of
 /// `severity` on the grid `(step, points)`, as `aggregate` 2.1.0's
 /// `valid_aggregate` checks a built `Aggregate`: the severity is
-/// discretized by rounding and compounded by [`fft`], and
+/// discretized by rounding and compounded by [`crate::fft()`], and
 ///
 /// - the severity's and the aggregate's mean, cv and skewness on the grid
 ///   are compared with their exact values at `eps`, `10 eps` and `100 eps`
@@ -1010,17 +1204,98 @@ where
         });
     }
     severity.require_non_negative("severity")?;
-    let exact_sev = exact_raw(severity);
-    let m = compound_moments_from(frequency, exact_sev);
     let (sev, _) = Grid::rounding(severity, step, points)?;
-    let (agg, report) = fft(frequency, &sev, points)?;
+    let (_, report) = fft_scored(frequency, &sev, points, Some(exact_raw(severity)), eps)?;
+    Ok(report.validation)
+}
+
+/// Compare the two grids we already have. Without a separate severity
+/// model the supplied discrete law itself is the reference.
+pub(crate) fn check_compound<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    aggregate: &Grid,
+    tail_mass: f64,
+    reference: Option<(f64, f64, f64)>,
+    eps: f64,
+) -> Validation {
+    let sev = raw_moments(severity);
+    let exact = reference.unwrap_or(sev);
     let mut terms = ScoreTerms::default();
-    let sev_raw = raw_moments(&sev);
-    severity_terms(&mut terms, sev_raw, exact_sev, eps);
-    aggregate_terms(&mut terms, &agg, m, eps);
-    let predicted = frequency.mean() * sev_raw.0;
-    let convolution_residual = if predicted != 0.0 && predicted.is_finite() {
-        (raw_moments(&agg).0 - predicted).abs() / predicted.abs()
+    let predicted = frequency.mean() * sev.0;
+    let model = compound_moments_from(frequency, exact);
+    if severity.zero_index() > 0 || aggregate.zero_index() > 0 {
+        let (a, b, c) = signed_terms(severity, central(sev), central(exact), eps);
+        terms.severity_mean = a;
+        terms.severity_cv = b;
+        terms.severity_skew = c;
+        let annual = central(raw_moments(aggregate));
+        let (a, b, c) = signed_terms(aggregate, annual, model, eps);
+        terms.aggregate_mean = a;
+        terms.aggregate_cv = b;
+        terms.aggregate_skew = c;
+        let sd = compound_moments_from(frequency, sev).1.max(0.0).sqrt();
+        let scale = predicted.abs().max(sd);
+        return verdict(terms, annual.0 - predicted, scale, tail_mass, eps);
+    }
+    severity_terms(&mut terms, sev, exact, eps);
+    let mean = aggregate_terms(&mut terms, aggregate, model, eps);
+    verdict(terms, mean - predicted, predicted.abs(), tail_mass, eps)
+}
+
+fn central((m, m2, m3): (f64, f64, f64)) -> (f64, f64, f64) {
+    let v = (m2 - m * m).max(0.0);
+    (m, v, m3 - 3.0 * m * v - m * m * m)
+}
+
+/// Compare the signed mean on the larger of its magnitude and the SD.
+/// The CV has no stable denominator at break-even. There the spread check
+/// uses SD directly. Compare symmetric skewness in absolute units.
+fn signed_terms(
+    grid: &Grid,
+    (gm, gv, gk): (f64, f64, f64),
+    (m, v, k): (f64, f64, f64),
+    eps: f64,
+) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let scaled = |diff: f64, scale: f64, multiplier: f64| {
+        if !scale.is_finite() {
+            return None;
+        }
+        if scale == 0.0 {
+            return Some(if diff == 0.0 { 0.0 } else { f64::INFINITY });
+        }
+        Some(diff.abs() / scale / (eps * multiplier))
+    };
+    let sd = v.max(0.0).sqrt();
+    let gsd = gv.max(0.0).sqrt();
+    let mean = scaled(gm - m, m.abs().max(sd), 1.0);
+    let spread = if !v.is_finite() {
+        None
+    } else if sd == 0.0 {
+        // A deterministic law has no CV to divide by. Check whether
+        // it stayed on one atom. Roundoff at distant FFT points can
+        // give even a point mass a small positive second moment.
+        let concentrated = grid.probs().iter().any(|&p| p >= 1.0 - NOISE);
+        Some(if concentrated { 0.0 } else { f64::INFINITY })
+    } else if m.abs() <= eps * sd {
+        scaled(gsd - sd, sd, 10.0)
+    } else {
+        term(gsd / gm, sd / m, 10.0, eps)
+    };
+    let skew = k / sd.powi(3);
+    let shape = if skew.is_finite() {
+        scaled(gk / gsd.powi(3) - skew, skew.abs().max(1.0), 100.0)
+    } else {
+        None
+    };
+    (mean, spread, shape)
+}
+
+fn verdict(terms: ScoreTerms, difference: f64, scale: f64, tail_mass: f64, eps: f64) -> Validation {
+    let convolution_residual = if scale != 0.0 && scale.is_finite() {
+        difference.abs() / scale
+    } else if difference == 0.0 {
+        0.0
     } else {
         f64::NAN
     };
@@ -1038,19 +1313,19 @@ where
             flags.push(f);
         }
     }
-    if convolution_residual > 1e-5 && report.tail_mass <= NOISE {
+    if convolution_residual > 1e-5 && tail_mass <= NOISE {
         flags.push(ValidationFlag::Aliasing);
     }
-    if report.tail_mass > 1e-4 {
+    if tail_mass > 1e-4 {
         flags.push(ValidationFlag::Defective);
     }
-    Ok(Validation {
+    Validation {
         flags,
         terms,
         convolution_residual,
-        tail_mass: report.tail_mass,
+        tail_mass,
         eps,
-    })
+    }
 }
 
 /// The exact compound mean, variance and third cumulant from the
@@ -1136,11 +1411,18 @@ pub fn audit_portfolio_grid(
         let (probs, tail_mass) = crate::compound::lump_tail(fine[..points].to_vec());
         let agg = Grid::new(h, probs)?;
         let mut terms = ScoreTerms::default();
-        severity_terms(&mut terms, mix(&sev_raw), exact_mix, eps);
-        aggregate_terms(&mut terms, &agg, total, eps);
+        let mixture = mix(&sev_raw);
+        severity_terms(&mut terms, mixture, exact_mix, eps);
+        let mean = aggregate_terms(&mut terms, &agg, total, eps);
         Ok(CellBuild {
-            terms,
-            tail_mass,
+            zero_index: 0,
+            validation: verdict(
+                terms,
+                mean - claims * mixture.0,
+                (claims * mixture.0).abs(),
+                tail_mass,
+                eps,
+            ),
             aliasing_error,
         })
     })
@@ -1196,28 +1478,32 @@ fn audit(
         let l = (log2 as i32 + j) as u32;
         let c = match build(h, 1usize << l) {
             Ok(b) => {
-                let score = b.terms.score(s.power);
+                let score = b.validation.terms.score(s.power);
                 GridCell {
+                    zero_index: b.zero_index,
                     d_step: k,
                     d_log2: j,
                     step: h,
                     log2: l,
                     score,
-                    terms: b.terms,
-                    tail_mass: b.tail_mass,
+                    terms: b.validation.terms,
+                    tail_mass: b.validation.tail_mass,
                     aliasing_error: b.aliasing_error,
-                    defective: b.tail_mass > NOISE,
+                    defective: b.validation.tail_mass > NOISE,
+                    validation: Some(b.validation),
                     selected: false,
                     note: String::new(),
                 }
             }
             Err(e) => GridCell {
+                zero_index: 0,
                 d_step: k,
                 d_log2: j,
                 step: h,
                 log2: l,
                 score: f64::NAN,
                 terms: ScoreTerms::default(),
+                validation: None,
                 tail_mass: f64::NAN,
                 aliasing_error: f64::NAN,
                 defective: false,

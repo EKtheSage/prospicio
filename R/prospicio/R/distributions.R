@@ -381,7 +381,7 @@ S7::method(print, negative_binomial_count) <- function(x, ...) {
 #'
 #' Named `grid_distribution` so it does not mask `graphics::grid()`.
 #'
-#' Probabilities `probs` at `0, step, 2 * step, ...`: the discretized
+#' Probabilities `probs` at `origin, origin + step, ...` describe the discretized
 #' representation that Panjer and FFT aggregation work on. Usually made with
 #' [discretize()], which also records how much error the grid introduced in
 #' `g@report`.
@@ -391,11 +391,13 @@ S7::method(print, negative_binomial_count) <- function(x, ...) {
 #'
 #' @param step Grid step; finite and positive.
 #' @param probs Non-negative probabilities summing to 1 within 1e-9.
+#' @param zero_index Number of points below zero. The first amount is
+#'   `-zero_index * step`. By default the grid starts at zero.
 #' @param normalize Divide `probs` by their sum first, for hand-built or
 #'   rounded probabilities; the sum must be positive.
 #' @returns A `grid_distribution` object, which inherits from [distribution]. Its `report`
 #'   property is `NULL` for a grid built from probabilities, or a list with
-#'   `method`, `step`, `points`, `tail_mass`, `source_mean`, `grid_mean` and
+#'   `method`, `step`, `points`, `lower_tail_mass`, `tail_mass`, `source_mean`, `grid_mean` and
 #'   `mean_error`.
 #' @param ptr Internal: an existing object to wrap.
 #' @export
@@ -410,10 +412,12 @@ grid_distribution <- S7::new_class(
   properties = list(
     ptr = S7::new_S3_class("Grid"),
     step = S7::new_property(S7::class_double, getter = function(self) self@ptr$step()),
+    zero_index = S7::new_property(S7::class_double, getter = function(self) self@ptr$zero_index()),
+    origin = S7::new_property(S7::class_double, getter = function(self) self@ptr$origin()),
     probs = S7::new_property(S7::class_double, getter = function(self) self@ptr$probs()),
     report = S7::new_property(S7::class_any, getter = function(self) self@ptr$report())
   ),
-  constructor = function(step, probs, normalize = FALSE, ptr = NULL) {
+  constructor = function(step, probs, normalize = FALSE, ptr = NULL, zero_index = 0) {
     if (is.null(ptr)) {
       probs <- as.double(probs)
       if (isTRUE(normalize)) {
@@ -422,7 +426,7 @@ grid_distribution <- S7::new_class(
         }
         probs <- probs / sum(probs)
       }
-      ptr <- rust_result(Grid$new(as.double(step), probs))
+      ptr <- rust_result(Grid$new(as.double(step), probs, as.double(zero_index)))
     }
     S7::new_object(S7::S7_object(), ptr = ptr)
   }
@@ -440,15 +444,19 @@ grid_distribution <- S7::new_class(
 #' @param step Grid step.
 #' @param points Number of grid points.
 #' @param method One of `"local_moment"`, `"rounding"`, `"lower"`.
+#' @param zero_index Number of grid points below zero. On a signed window, values outside
+#'   either end move to the nearest endpoint. The report gives `lower_tail_mass` below
+#'   the window and `tail_mass` above it.
 #' @returns A [grid_distribution] whose `report` property describes the error introduced.
 #' @export
 #' @examples
 #' g <- discretize(lognormal(7, 0.5), step = 100, points = 200)
 #' g@report$tail_mass
 #' mean(g)
-discretize <- function(dist, step, points, method = c("local_moment", "rounding", "lower")) {
+discretize <- function(dist, step, points, method = c("local_moment", "rounding", "lower"),
+                       zero_index = 0) {
   method <- match.arg(method)
-  ptr <- rust_result(Grid$discretize(dist@ptr, as.double(step), as.double(points), method))
+  ptr <- rust_result(Grid$discretize(dist@ptr, as.double(step), as.double(points), method, as.double(zero_index)))
   grid_distribution(ptr = ptr)
 }
 
@@ -460,8 +468,8 @@ discretize <- function(dist, step, points, method = c("local_moment", "rounding"
 #' exact when every value lands on a point.
 #'
 #' @param x A [grid_distribution].
-#' @param f A function of one loss returning a finite, non-negative number;
-#'   called once per point with mass.
+#' @param f A function called once per point with mass. Its result must be finite.
+#'   A signed input grid allows negative results.
 #' @returns A list with `grid` (a [grid_distribution]) and `on_points`
 #'   (whether every value landed on a grid point).
 #' @export
@@ -723,7 +731,7 @@ S7::method(tvar_threshold, grid_distribution) <- function(x, p, ...) {
   rust_result(tvar_threshold_rust(grid_points(x), x@probs, as.double(p)), S7::S7_generic_call())
 }
 
-grid_points <- function(g) (seq_along(g@probs) - 1) * g@step
+grid_points <- function(g, p = g@probs) (seq_along(p) - 1 - g@zero_index) * g@step
 
 #' Distribution of equally weighted draws
 #'

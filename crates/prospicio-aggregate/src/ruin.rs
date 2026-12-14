@@ -129,6 +129,7 @@ pub fn pollaczeck_khinchine(
     points: usize,
     part: SeverityPart,
 ) -> Result<Ruin> {
+    crate::compound::require_zero_origin(severity)?;
     if !(rho.is_finite() && rho > 0.0) {
         return Err(Error::InvalidParameter {
             name: "rho",
@@ -338,6 +339,7 @@ pub fn wiener_hopf(
     rho: f64,
     points: usize,
 ) -> Result<RenewalRuin> {
+    crate::compound::require_zero_origin(severity)?;
     if !(rho.is_finite() && rho > 0.0) {
         return Err(Error::InvalidParameter {
             name: "rho",
@@ -663,6 +665,7 @@ fn recursion<N: Counting + ?Sized>(
     sub_periods: usize,
     points: usize,
 ) -> Result<FiniteRuin> {
+    crate::compound::require_zero_origin(severity)?;
     if periods == 0 || points == 0 {
         return Err(Error::InvalidParameter {
             name: if periods == 0 { "periods" } else { "points" },

@@ -14,11 +14,13 @@ reinsurance_tower(layers, ptr = NULL)
 \value{
 A \code{reinsurance_tower} object; apply it with \code{\link[=apply_tower]{apply_tower()}}. Its
 \code{stages} property gives each layer's stage, from 1, and \code{deal_names}
-the deals added by \code{\link[=with_deal_scale]{with_deal_scale()}}.
+the deals added by \code{\link[=with_deal_scale]{with_deal_scale()}}. On a graph, \code{stages} gives the
+depths from 1 and \code{inures_to} gives the direct pairs in tower order.
+On an ordinary tower \code{inures_to} is \code{NULL}.
 }
 \description{
 Layers applied to the same ground-up losses, in one stage. For inuring
-order, use \code{\link[=inuring_tower]{inuring_tower()}}.
+order, use \code{\link[=inuring_tower]{inuring_tower()}} or \code{\link[=inuring_graph]{inuring_graph()}}.
 }
 \examples{
 tw <- reinsurance_tower(list(xol_layer("5x5", 5e6, 5e6), xol_layer("15x10", 15e6, 10e6)))

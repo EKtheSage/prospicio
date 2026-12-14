@@ -819,13 +819,15 @@ S7::method(print, xol_layer) <- function(x, ...) {
 #' Reinsurance tower
 #'
 #' Layers applied to the same ground-up losses, in one stage. For inuring
-#' order, use [inuring_tower()].
+#' order, use [inuring_tower()] or [inuring_graph()].
 #'
 #' @param layers A list of [xol_layer] objects with unique names.
 #' @param ptr Internal: an existing tower to wrap.
 #' @returns A `reinsurance_tower` object; apply it with [apply_tower()]. Its
 #'   `stages` property gives each layer's stage, from 1, and `deal_names`
-#'   the deals added by [with_deal_scale()].
+#'   the deals added by [with_deal_scale()]. On a graph, `stages` gives the
+#'   depths from 1 and `inures_to` gives the direct pairs in tower order.
+#'   On an ordinary tower `inures_to` is `NULL`.
 #' @export
 #' @examples
 #' tw <- reinsurance_tower(list(xol_layer("5x5", 5e6, 5e6), xol_layer("15x10", 15e6, 10e6)))
@@ -837,6 +839,7 @@ reinsurance_tower <- S7::new_class(
     ptr = S7::new_S3_class("ReinsuranceTower"),
     layer_names = S7::new_property(S7::class_character, getter = function(self) self@ptr$layer_names()),
     stages = S7::new_property(S7::class_double, getter = function(self) self@ptr$stages()),
+    inures_to = S7::new_property(S7::class_any, getter = function(self) self@ptr$inures_to()),
     deal_names = S7::new_property(S7::class_character, getter = function(self) self@ptr$deal_names()),
     cover_basis = S7::new_property(S7::class_any, getter = function(self) self@ptr$cover_basis()),
     interlocking = S7::new_property(S7::class_logical, getter = function(self) self@ptr$interlocking())
@@ -869,10 +872,36 @@ inuring_tower <- function(stages) {
   reinsurance_tower(ptr = rust_result(ReinsuranceTower$inuring(ptrs)))
 }
 
+#' Reinsurance tower with pairwise inuring order
+#'
+#' A pair `c("X", "A")` makes X inure to A. Each layer sees the losses
+#' net of its direct and indirect predecessors, each deducted once per
+#' event. Independent layers both see gross. Cycles are errors.
+#'
+#' @param layers A list of [xol_layer] objects with unique names.
+#' @param inures_to A list of character pairs, predecessor first.
+#' @returns A [reinsurance_tower] ordered by depth and then by input order.
+#' @export
+#' @examples
+#' tw <- inuring_graph(list(quota_share("X", 0.5), quota_share("A", 0.25)),
+#'                     list(c("X", "A")))
+#' tower_ceded(tw, 100)
+inuring_graph <- function(layers, inures_to) {
+  valid <- function(p) is.character(p) && length(p) == 2L && !anyNA(p)
+  if (!is.list(inures_to) || !all(vapply(inures_to, valid, logical(1)))) {
+    stop("inures_to must be a list of pairs of layer names", call. = FALSE)
+  }
+  ptrs <- lapply(layers, function(l) l@ptr)
+  from <- vapply(inures_to, `[[`, character(1), 1L)
+  to <- vapply(inures_to, `[[`, character(1), 2L)
+  reinsurance_tower(ptr = rust_result(ReinsuranceTower$inuring_graph(ptrs, from, to)))
+}
+
 #' Save and load reinsurance towers as JSON
 #'
 #' `tower_to_json()` writes a programme as a versioned JSON document: every
-#' stage and layer with all its terms, numbers bit for bit.
+#' stage and layer with all its terms, numbers bit for bit. A tower built by
+#' [inuring_graph()] saves the direct pairs in format version 15.
 #' `tower_from_json()` reads it back to an equal tower, rebuilding each
 #' layer through the same checks as [xol_layer()], so a document with an
 #' impossible term is refused.
@@ -1328,6 +1357,48 @@ tower_on_grid <- function(tower, frequency, severity, points) {
     expected_deal_brokerage = stats::setNames(r$expected_deal_brokerage, r$deal_names),
     on_points = r$on_points
   )
+}
+
+#' Joint annual gross, ceded and net distributions
+#'
+#' Compound each claim and its cession together, then apply annual
+#' terms. A single layer can have annual terms. The grid uses memory
+#' proportional to the square of `points`.
+#'
+#' @param tower A [reinsurance_tower()].
+#' @param frequency A claim count.
+#' @param severity A [grid_distribution] of claim amounts.
+#' @param points Points per axis. The maximum is 2048.
+#' @returns A list with `gross_ceded`, `gross_net` and `ceded_net` as in
+#'   [fft_bivariate()], and `report` with FFT diagnostics for gross and
+#'   unlimited recovery before annual terms.
+#' @export
+#' @examples
+#' sev <- grid_distribution(1, c(0, 0.5, 0.5))
+#' tw <- reinsurance_tower(list(xol_layer("occ", 1, 1)))
+#' j <- tower_joint_on_grid(tw, poisson_count(2), sev, 64)
+#' j$ceded_net$correlation
+#' joint_mean_above(j$gross_net, 3)
+tower_joint_on_grid <- function(tower, frequency, severity, points) {
+  r <- rust_result(tower@ptr$joint_on_grid(frequency@ptr, severity@ptr, as.double(points)))
+  report <- r$gross_ceded$report
+  r$gross_ceded$report <- NULL
+  list(gross_ceded = joint_result(r$gross_ceded), gross_net = joint_result(r$gross_net),
+       ceded_net = joint_result(r$ceded_net), report = report)
+}
+
+#' Conditional mean on a joint loss grid
+#'
+#' @param joint A pair of losses from [tower_joint_on_grid()] or [fft_bivariate()].
+#' @param threshold Condition on amounts strictly above this number.
+#' @param axis Axis to condition on. Use 1 for rows and 2 for columns.
+#' @returns Mean of the other amount. An empty conditioning event gives an error,
+#'   as does a probability no larger than machine epsilon times the longer axis.
+#' @export
+joint_mean_above <- function(joint, threshold, axis = 1) {
+  m <- joint$density
+  rust_result(joint_mean_above_rust(as.double(t(m)), nrow(m), ncol(m),
+                                   as.double(joint$steps), as.double(axis), as.double(threshold)))
 }
 
 #' A tower on an annual loss distribution

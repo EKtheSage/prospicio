@@ -88,23 +88,52 @@ pub(crate) fn compound_list(r: &CompoundReport) -> List {
         method = method,
         points = r.points as f64,
         tail_mass = r.tail_mass,
+        lower_tail_mass = r.lower_tail_mass,
         aliasing_error = r.aliasing_error,
         expected_mean = r.expected_mean,
         grid_mean = r.grid_mean,
-        mean_error = r.mean_error()
+        mean_error = r.mean_error(),
+        validation = validation_list(&r.validation)
     )
 }
 
 /// Compound distribution of `S = X_1 + ... + X_N` on the severity grid's
 /// step; `method` is "panjer" or "fft".
 #[extendr]
-fn compound(frequency: Robj, severity: Robj, points: f64, method: &str) -> Result<Grid> {
+fn compound(
+    frequency: Robj,
+    severity: Robj,
+    points: f64,
+    method: &str,
+    source: Robj,
+    zero_index: f64,
+) -> Result<Grid> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = <&Grid>::try_from(&severity)
         .map_err(|_| Error::Other("severity must be a grid_distribution".into()))?;
     let points = whole(points, "points")? as usize;
     let (inner, report) = match method {
         "panjer" => prospicio_aggregate::panjer(n.as_counting(), &sev.inner, points),
+        "fft" if !zero_index.is_nan() => {
+            let reference = if source.is_null() {
+                None
+            } else {
+                Some(severity_from_robj(&source)?)
+            };
+            prospicio_aggregate::fft_on(
+                n.as_counting(),
+                &sev.inner,
+                points,
+                whole(zero_index, "zero_index")? as usize,
+                reference
+                    .as_ref()
+                    .map(|x| x as &dyn prospicio_prob::Severity),
+            )
+        }
+        "fft" if !source.is_null() => {
+            let reference = severity_from_robj(&source)?;
+            prospicio_aggregate::fft_with_source(n.as_counting(), &sev.inner, points, &reference)
+        }
         "fft" => prospicio_aggregate::fft(n.as_counting(), &sev.inner, points),
         other => {
             return Err(Error::Other(format!(
@@ -132,6 +161,8 @@ fn grid_size_list(g: &prospicio_aggregate::GridSize) -> List {
     };
     list!(
         step = g.step,
+        zero_index = g.zero_index as f64,
+        origin = -(g.zero_index as f64) * g.step,
         points = g.points as f64,
         extent = g.extent,
         method = method,
@@ -157,11 +188,17 @@ fn recommend_grid_rust(
     log2: f64,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> Result<List> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = crate::distributions::severity_from_robj(&severity)?;
-    let g = prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &sizing(log2, p, p_star)?)
-        .map_err(to_r)?;
+    let control = sizing(log2, p, p_star)?;
+    let g = if signed {
+        prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, &control)
+    } else {
+        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &control)
+    }
+    .map_err(to_r)?;
     Ok(grid_size_list(&g))
 }
 
@@ -261,6 +298,7 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
             .collect()
     };
     let cells = list!(
+        zero_index = col(&|c| c.zero_index as f64),
         d_step = col(&|c| f64::from(c.d_step)),
         d_log2 = col(&|c| f64::from(c.d_log2)),
         step = col(&|c| c.step),
@@ -281,8 +319,15 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
     let b = a.best();
     list!(
         cells = cells,
+        validation = List::from_values(a.cells.iter().map(|c| -> Robj {
+            match &c.validation {
+                Some(v) => validation_list(v).into(),
+                None => ().into(),
+            }
+        })),
         selected = (a.selected + 1) as f64,
         step = b.step,
+        zero_index = b.zero_index as f64,
         log2 = f64::from(b.log2),
         score = b.score,
         probed = a.probed,
@@ -299,14 +344,25 @@ fn audit_grid_rust(
     step: f64,
     log2: f64,
     settings: &[f64],
+    zero_index: f64,
 ) -> Result<List> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = severity_from_robj(&severity)?;
     let s = audit_settings(settings)?;
+    let zero = whole(zero_index, "zero_index")? as usize;
     let (step, log2) = audit_center(step, log2, |z| {
-        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, z)
+        if zero > 0 {
+            prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, z)
+        } else {
+            prospicio_aggregate::recommend_grid(n.as_counting(), &sev, z)
+        }
     })?;
-    let a = prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s).map_err(to_r)?;
+    let a = if zero > 0 {
+        prospicio_aggregate::audit_signed_grid(n.as_counting(), &sev, step, log2, zero, &s)
+    } else {
+        prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s)
+    }
+    .map_err(to_r)?;
     Ok(grid_audit_list(&a))
 }
 
@@ -318,12 +374,22 @@ fn validate_grid_rust(
     step: f64,
     points: f64,
     eps: f64,
+    zero_index: f64,
 ) -> Result<List> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = severity_from_robj(&severity)?;
     let points = whole(points, "points")? as usize;
-    let v = prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
-        .map_err(to_r)?;
+    let zero = whole(zero_index, "zero_index")? as usize;
+    let v = if zero > 0 {
+        prospicio_aggregate::validate_signed_grid(n.as_counting(), &sev, step, points, zero, eps)
+    } else {
+        prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
+    }
+    .map_err(to_r)?;
+    Ok(validation_list(&v))
+}
+
+fn validation_list(v: &prospicio_aggregate::Validation) -> List {
     let t = &v.terms;
     let terms: Vec<f64> = [
         t.severity_mean,
@@ -337,14 +403,15 @@ fn validate_grid_rust(
     .map(|x| x.unwrap_or(f64::NAN))
     .collect();
     let flags: Vec<&str> = v.flags.iter().map(|f| f.name()).collect();
-    Ok(list!(
+    list!(
         passes = v.passes(),
         flags = flags,
         description = v.description(),
         terms = terms,
         convolution_residual = v.convolution_residual,
-        tail_mass = v.tail_mass
-    ))
+        tail_mass = v.tail_mass,
+        eps = v.eps
+    )
 }
 
 /// `c(step, residual)` of the atoms' dyadic lattice, or NULL.
@@ -406,12 +473,17 @@ fn compound_auto_rust(
     log2: f64,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> Result<Grid> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = crate::distributions::severity_from_robj(&severity)?;
-    let (inner, report, size) =
-        prospicio_aggregate::fft_auto(n.as_counting(), &sev, &sizing(log2, p, p_star)?)
-            .map_err(to_r)?;
+    let control = sizing(log2, p, p_star)?;
+    let (inner, report, size) = if signed {
+        prospicio_aggregate::fft_signed_auto(n.as_counting(), &sev, &control)
+    } else {
+        prospicio_aggregate::fft_auto(n.as_counting(), &sev, &control)
+    }
+    .map_err(to_r)?;
     let mut rep = compound_list(&report);
     let mut names: Vec<String> = rep
         .names()
@@ -1931,7 +2003,7 @@ fn aggregate_unit_elt_simulate(
 
 /// A joint grid's results for R: the density row by row with its shape and
 /// steps, both marginals and the total as grids, and the moments.
-fn joint_list(
+pub(crate) fn joint_list(
     joint: &prospicio_aggregate::JointGrid,
     report: Option<&prospicio_aggregate::BivariateReport>,
 ) -> Result<List> {
@@ -1961,6 +2033,29 @@ fn joint_list(
         correlation = joint.correlation(),
         report = report
     ))
+}
+
+/// Conditional mean using the density returned by a joint calculation.
+#[extendr]
+fn joint_mean_above_rust(
+    probs: &[f64],
+    rows: f64,
+    cols: f64,
+    steps: &[f64],
+    axis: f64,
+    threshold: f64,
+) -> Result<f64> {
+    let steps: [f64; 2] = steps
+        .try_into()
+        .map_err(|_| Error::Other("joint grid needs two steps".into()))?;
+    let shape = [whole(rows, "rows")? as usize, whole(cols, "cols")? as usize];
+    let joint = prospicio_aggregate::JointGrid::new(steps, shape, probs.to_vec()).map_err(to_r)?;
+    let axis = match whole(axis, "axis")? {
+        1 => 0,
+        2 => 1,
+        _ => return Err(Error::Other("axis must be 1 or 2".into())),
+    };
+    joint.conditional_mean_above(axis, threshold).map_err(to_r)
 }
 
 /// The joint annual loss of two lines by a 2-D FFT; `probs` is the
@@ -2182,6 +2277,7 @@ extendr_module! {
     fn finite_horizon_ruin_rust;
     fn wiener_hopf_rust;
     fn fft_bivariate_rust;
+    fn joint_mean_above_rust;
     fn clash_rust;
     fn clash_aggregate_rust;
     fn compound_moments_rust;

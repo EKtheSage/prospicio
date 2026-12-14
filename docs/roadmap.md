@@ -76,8 +76,8 @@ what it is aiming for by v1.0.
 ### `prospicio-prob` (Probability lane)
 
 - **Now:**
-  - Distributions in three representations (parametric, `Grid`,
-    `Sampled`), plus counts, the Pareto family, the inverse gamma,
+  - Distributions in three representations (parametric, `Grid` with a
+    zero or negative origin, `Sampled`), plus counts, the Pareto family, the inverse gamma,
     inverse Gaussian, Burr, scaled beta, Kumaraswamy and Hosking's kappa, mixtures, truncation and
     splicing, a severity under a mix of policy limits, `Custom` and the
     `Dist` enum with JSON save and load; standard errors of the Pareto
@@ -136,14 +136,20 @@ what it is aiming for by v1.0.
 
 - **Now:**
   - Exact rational compound probabilities on a bounded integer lattice for checking FFT and Panjer tails (#1370).
-  - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
-    audited afterwards as its `sharpen` does),
+  - Panjer and FFT with moment checks on every compound report. FFT grids
+    can be sized automatically and audited as `aggregate`'s `sharpen` does,
     Monte Carlo event sets (with sums insured and times), the collective
     model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
     and R with occurrence ids, labels, aggregate amounts and provenance.
     R displays all digits of an imported 64-bit random number key (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
+  - Compound outcomes on either side of zero, with two-sided FFT sizing
+    and validation and reflected Panjer recursion for nonpositive claims.
+  - Named inuring pairs for programmes with independent branches.
+    A programme saves the graph as well as the order of its layers.
+  - Joint gross, ceded and net annual losses from one bivariate FFT,
+    with conditional means and correlations (#1372).
   - Inuring towers, applied to events, to aggregates, or exactly on the
     grid.
   - Contract terms on a layer, with `aggregate`'s definitions: premium

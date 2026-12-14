@@ -17,6 +17,7 @@
 # added twice makes the file invalid TOML, which fails it too.
 
 [python.prospicio_aggregate]
+"fft_with_moments" = "Rust adapter for hosts supplying raw moments, including Excel. This binding accepts the original distribution in fft (#1367, docs/design/aggregate.md)."
 "ExactCompound" = "Rust reference for validating bounded lattice calculations with u128 rational coefficients (#1370)"
 "simulate_events" = "bound through simulate_events_observed to support cancellation"
 "ValidationFlag" = "bound as its name: Validation.flags is a list of strings"
@@ -318,9 +319,9 @@
 "development::cumulative_factors" = "unbound on 2026-10-28 (seed); review"
 
 [r.prospicio_aggregate]
+"fft_with_moments" = "Rust adapter for hosts supplying raw moments, including Excel. This binding accepts the original distribution in fft (#1367, docs/design/aggregate.md)."
 "ExactCompound" = "Rust reference for validating bounded lattice calculations with u128 rational coefficients (#1370)"
 "simulate_events" = "bound through simulate_events_observed to support cancellation"
-"Validation" = "a result type: validate_grid() returns its fields as a list"
 "ValidationFlag" = "bound as its name: validate_grid()$flags is a character vector"
 "AggregateLayerStatistics" = "unbound on 2026-10-28 (seed); review"
 "AnnualGrids" = "unbound on 2026-10-28 (seed); review"

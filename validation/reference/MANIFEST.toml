@@ -223,6 +223,11 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "d6f7cdddeaf0acd13569bca0b35991c772e1a589148d24c44ab1c4ae7f624438"
 
 [[file]]
+path = "artifacts/tower_v15.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "275f5267167d0edf0b18d64007d6d1afecc07b21bffb0e5a750ad341e91fcbd3"
+
+[[file]]
 path = "artifacts/tower_v2.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "7bae295b9c13010545760aaecbb4c517482276ef695935cbcca5d34108de2040"
