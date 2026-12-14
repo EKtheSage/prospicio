@@ -500,7 +500,11 @@ reproducible simulation outputs.
    Release → Run workflow* on that same branch). Without a tag it builds and tests
    every wheel, the sdist and the crates, and publishes nothing; it also
    runs so every week on its own (#828), so the last scheduled run shows
-   whether the wheels still build on every platform. Its
+   whether the wheels still build on every platform. The Linux and macOS
+   wheels use `--profile wheel` for thin LTO and symbol stripping. Windows
+   uses `--release`. Keep panics unwinding in both profiles for PyO3.
+   See the [size and time measurements](../knowledge/environment/wheel-profile.md)
+   before changing either profile. The workflow’s
    `semver` job runs `cargo semver-checks check-release --workspace
    --release-type minor` against each crate's last version on crates.io
    (locally: `cargo install cargo-semver-checks --locked`, then the same
