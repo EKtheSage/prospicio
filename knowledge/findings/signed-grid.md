@@ -13,6 +13,9 @@ sources:
   - id: marginal
     resource: ../validation/tests/probability_signed_grid.rs
     title: Signed univariate checks, including clipping and decimal boundaries
+  - id: r_amounts
+    resource: ../R/prospicio/tests/test-probability-signed-grid.R
+    title: Tail averages and ledger results from a signed grid
   - id: joint
     resource: ../validation/tests/aggregate_signed_grid.rs
     title: Independent pairs enumerated in amount coordinates
@@ -31,6 +34,14 @@ Differences between consecutive limited expectations preserve the local
 first moment on either side of zero. The two tails outside the lattice
 move to their respective endpoints. Reporting both tails distinguishes
 a missing recovery from a missing large loss.
+
+A discrete tail average or a profit and loss ledger needs the original
+coordinates, even when empty bins are omitted. On a grid from -2 to 2
+with weights 1, 2, 2, 1, 2 the mean and TVaR at zero are both 0.125.
+Using the indices as amounts gives 2.125 and understates the seller's
+margin by 2. The R test checks both calculations.[^r_amounts]
+
+[^r_amounts]: R/prospicio/tests/test-probability-signed-grid.R
 
 With unequal steps, projecting a total to the larger step preserves the
 mean but can increase the variance. In the joint check a quarter of the

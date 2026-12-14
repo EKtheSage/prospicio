@@ -731,7 +731,7 @@ S7::method(tvar_threshold, grid_distribution) <- function(x, p, ...) {
   rust_result(tvar_threshold_rust(grid_points(x), x@probs, as.double(p)), S7::S7_generic_call())
 }
 
-grid_points <- function(g) (seq_along(g@probs) - 1) * g@step
+grid_points <- function(g, p = g@probs) (seq_along(p) - 1 - g@zero_index) * g@step
 
 #' Distribution of equally weighted draws
 #'
