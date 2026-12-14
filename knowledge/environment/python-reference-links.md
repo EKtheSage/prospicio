@@ -75,7 +75,9 @@ GitHub blob URL and directories use the tree URL.[^guides]
 GitHub keeps the number in `#4-quota-share`. Quarto renders `4. Quota
 share` with the ID `quota-share`. After rendering, shorten the fragment
 only if the target page lacks the numbered ID and has the shorter
-one. Keep a genuine numbered ID when both exist.[^render][^guide-tests]
+one. Keep a genuine numbered ID when both exist. The collected site
+checks links from R articles against the same Python sections, leaving
+links to other R articles alone.[^render][^guide-tests]
 
 [^render]: xtask/site/python_links.py
 [^tests]: python/tests/test_docs_reference_links.py

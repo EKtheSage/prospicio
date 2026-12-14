@@ -81,3 +81,24 @@ def test_numbered_links_follow_the_ids_in_the_destination(tmp_path):
         subprocess.run([sys.executable, str(SITE / "python_links.py"), str(tmp_path)], check=True)
         assert start.read_text() == links.replace("#4-quota", "#quota", 1).replace("#12-quota", "#quota")
         assert other.read_text() == links
+
+
+def test_collected_site_repairs_only_links_from_r_to_python(tmp_path):
+    articles = tmp_path / "r" / "articles"
+    guide = tmp_path / "python" / "user-guide"
+    articles.mkdir(parents=True)
+    guide.mkdir(parents=True)
+    (guide / "risk.html").write_text('<section id="quota-share"></section>')
+    page = articles / "index.html"
+    links = (
+        '<a href="../../python/user-guide/risk.html#4-quota-share">Python</a>\n'
+        '<a href="risk.html#4-quota-share">R</a>\n'
+        '<a href="../../python/user-guide/risk.html#5-other">unknown</a>\n'
+        '<a href="../reference/pricing.Price.qmd" class="sidebar-item-text sidebar-link">Price</a>\n'
+    )
+    page.write_text(links)
+    for _ in range(2):
+        subprocess.run(
+            [sys.executable, str(SITE / "python_links.py"), "--articles", str(tmp_path)], check=True
+        )
+        assert page.read_text() == links.replace("#4-quota", "#quota", 1)

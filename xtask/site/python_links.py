@@ -25,7 +25,8 @@ PRICE_SIDEBAR = re.compile(
 # GitHub keeps leading section numbers in headings. Quarto often drops
 # them. Fix only links whose destination confirms that change.
 NUMBERED = re.compile(
-    r'<a href="(?:\.\./user-guide/|\./)?([\w.-]+)\.html(?:\?[^"#]*)?#(\d+-)([^"]+)"'
+    r'<a href="(?:(?P<cross>\.\./\.\./python/user-guide/)|\.\./user-guide/|\./)?'
+    r'(?P<stem>[\w.-]+)\.html(?:\?[^"#]*)?#(?P<number>\d+-)(?P<section>[^"]+)"'
 )
 
 
@@ -59,18 +60,30 @@ class Page(HTMLParser):
             if link:
                 self.links.append(link)
 
+    def rewrite(self, path, replace):
+        chunks = []
+        start = 0
+        for link in self.links:
+            chunks.extend((self.source[start:link.start()], replace(link)))
+            start = link.end()
+        html = "".join(chunks) + self.source[start:]
+        if html != self.source:
+            path.write_bytes(html.encode())
+
+
+def section_link(link, guides, *, cross):
+    if link.re is NUMBERED and bool(link["cross"]) == cross:
+        target = guides.get(link["stem"])
+        prefix, section = link["number"], link["section"]
+        if target and prefix + section not in target.ids and section in target.ids:
+            return link[0].replace("#" + prefix, "#", 1)
+    return link[0]
+
 
 def resolve(link, page, refs, guides):
     if link.re is NUMBERED:
-        stem, prefix, section = link.groups()
-        target = guides.get(stem)
-        if (
-            posixpath.dirname(page) == "user-guide"
-            and target
-            and prefix + section not in target.ids
-            and section in target.ids
-        ):
-            return link[0].replace("#" + prefix, "#", 1)
+        if posixpath.dirname(page) == "user-guide":
+            return section_link(link, guides, cross=False)
         return link[0]
     local = refs.get(Path(page).stem) if posixpath.dirname(page) == "reference" else None
     split = "pricing.Price-class" in refs and "pricing.Price" not in refs
@@ -110,12 +123,16 @@ def resolve(link, page, refs, guides):
     return link[0].replace(href, path + fragment, 1)
 
 
+def pages(folder):
+    return {p.stem: Page(p.read_bytes().decode()) for p in folder.glob("*.html")}
+
+
 def fix_links(site):
     files = sorted(site.rglob("*.html"))
     ref_dir = site / "reference"
-    refs = {p.stem: Page(p.read_bytes().decode()) for p in files if p.parent == ref_dir}
+    refs = pages(ref_dir)
     guide_dir = site / "user-guide"
-    guides = {p.stem: Page(p.read_bytes().decode()) for p in files if p.parent == guide_dir}
+    guides = pages(guide_dir)
     if not refs:
         raise ValueError(f"No Python reference pages in {site}")
     for path in files:
@@ -126,15 +143,19 @@ def fix_links(site):
             doc = guides[path.stem]
         else:
             doc = Page(path.read_bytes().decode())
-        chunks = []
-        start = 0
-        for link in doc.links:
-            chunks.extend((doc.source[start:link.start()], resolve(link, page, refs, guides)))
-            start = link.end()
-        html = "".join(chunks) + doc.source[start:]
-        if html != doc.source:
-            path.write_bytes(html.encode())
+        doc.rewrite(path, lambda link: resolve(link, page, refs, guides))
+
+
+def fix_articles(site):
+    # Only the collected site has both the R articles and the target IDs.
+    guides = pages(site / "python" / "user-guide")
+    for path in (site / "r" / "articles").glob("*.html"):
+        doc = Page(path.read_bytes().decode())
+        doc.rewrite(path, lambda link: section_link(link, guides, cross=True))
 
 
 if __name__ == "__main__":
-    fix_links(Path(sys.argv[1]))
+    if sys.argv[1] == "--articles":
+        fix_articles(Path(sys.argv[2]))
+    else:
+        fix_links(Path(sys.argv[1]))
