@@ -1,4 +1,4 @@
-"""Resolve great-docs' automatically generated API links against the rendered site."""
+"""Resolve great-docs API links and numbered guide sections against the rendered site."""
 
 from html.parser import HTMLParser
 from pathlib import Path
@@ -8,7 +8,7 @@ import sys
 
 
 # Match only the generator's simple inline-code and API index links. Keep
-# authored links, external URLs and all other markup byte for byte.
+# external URLs and all other markup byte for byte.
 LINK = re.compile(
     r'<a href="((?:\.\./reference/|reference/)?([\w.]+)\.(?:html|qmd)#prospicio\.([\w.]+))" '
     r'class="(gdls-link gdls-code|doc-[\w-]+ doc-label doc-label-[\w-]+)">([\w.]+(?:\(\))?)</a>'
@@ -19,6 +19,13 @@ MEMBER = re.compile(
 )
 PRICE_SIDEBAR = re.compile(
     r'<a href="\.\./reference/pricing\.Price\.qmd" class="sidebar-item-text sidebar-link">'
+)
+
+
+# GitHub keeps leading section numbers in headings. Quarto often drops
+# them. Fix only links whose destination confirms that change.
+NUMBERED = re.compile(
+    r'<a href="(?:\.\./user-guide/|\./)?([\w.-]+)\.html(?:\?[^"#]*)?#(\d+-)([^"]+)"'
 )
 
 
@@ -47,12 +54,24 @@ class Page(HTMLParser):
                 LINK.match(self.source, offset)
                 or MEMBER.match(self.source, offset)
                 or PRICE_SIDEBAR.match(self.source, offset)
+                or NUMBERED.match(self.source, offset)
             )
             if link:
                 self.links.append(link)
 
 
-def resolve(link, page, refs):
+def resolve(link, page, refs, guides):
+    if link.re is NUMBERED:
+        stem, prefix, section = link.groups()
+        target = guides.get(stem)
+        if (
+            posixpath.dirname(page) == "user-guide"
+            and target
+            and prefix + section not in target.ids
+            and section in target.ids
+        ):
+            return link[0].replace("#" + prefix, "#", 1)
+        return link[0]
     local = refs.get(Path(page).stem) if posixpath.dirname(page) == "reference" else None
     split = "pricing.Price-class" in refs and "pricing.Price" not in refs
     if link.re is PRICE_SIDEBAR:
@@ -95,15 +114,22 @@ def fix_links(site):
     files = sorted(site.rglob("*.html"))
     ref_dir = site / "reference"
     refs = {p.stem: Page(p.read_bytes().decode()) for p in files if p.parent == ref_dir}
+    guide_dir = site / "user-guide"
+    guides = {p.stem: Page(p.read_bytes().decode()) for p in files if p.parent == guide_dir}
     if not refs:
         raise ValueError(f"No Python reference pages in {site}")
     for path in files:
         page = path.relative_to(site).as_posix()
-        doc = refs[path.stem] if path.parent == ref_dir else Page(path.read_bytes().decode())
+        if path.parent == ref_dir:
+            doc = refs[path.stem]
+        elif path.parent == guide_dir:
+            doc = guides[path.stem]
+        else:
+            doc = Page(path.read_bytes().decode())
         chunks = []
         start = 0
         for link in doc.links:
-            chunks.extend((doc.source[start:link.start()], resolve(link, page, refs)))
+            chunks.extend((doc.source[start:link.start()], resolve(link, page, refs, guides)))
             start = link.end()
         html = "".join(chunks) + doc.source[start:]
         if html != doc.source:

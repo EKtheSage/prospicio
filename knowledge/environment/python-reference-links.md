@@ -1,11 +1,11 @@
 ---
 type: Environment Fact
-title: Python reference links in great-docs
-description: How a qualified inventory entry maps to a rendered Python page and how to handle unqualified method names.
+title: Python reference and guide links in great-docs
+description: How API inventory entries and links in guides map to the rendered Python and R sites and to repository files.
 tags: [environment, docs, python]
 status: stable
-generated: { by: codex/local-session, at: 2026-12-13T01:44:00Z }
-verified: { by: process:pytest, at: 2026-12-13T01:44:00Z }
+generated: { by: codex/local-session, at: 2026-12-14T23:42:00Z }
+verified: { by: process:pytest, at: 2026-12-14T23:42:00Z }
 sources:
   - id: render
     resource: ../xtask/site/python_links.py
@@ -16,6 +16,12 @@ sources:
   - id: pricing
     resource: ../xtask/site/pricing_pages.py
     title: Keep the price function and Price class distinct
+  - id: guides
+    resource: ../xtask/site/guide_links.py
+    title: Resolve guide destinations before rendering
+  - id: guide-tests
+    resource: ../python/tests/test_docs_guide_links.py
+    title: Exercise staged links and numbered sections
   - id: config
     resource: ../python/great-docs.yml
     title: Python reference index
@@ -52,9 +58,28 @@ case-sensitive build keeps the original names.[^pricing]
 
 The regression test exercises the generated HTML, including a guide
 on Windows, and checks that running the step twice leaves the same
-output. Authored links keep their original markup.[^tests]
+output. The API pass leaves authored links alone.[^tests]
+
+# Links between guides
+
+A source link to a Python guide uses `.md`. On the site, great-docs stages
+an executed guide as `.qmd`. The same `.qmd` name in the source can mean
+the guide's R twin. Leaving both destinations unchanged can send a reader
+to Markdown or back to the same Python page.[^guides]
+
+The pre-render step links to the sibling HTML page for a Python guide
+and to `../../r/articles/` for an R twin. Resolve other source files from
+`docs/guides/` for a guide and `examples/` for a notebook. Files use the
+GitHub blob URL and directories use the tree URL.[^guides]
+
+GitHub keeps the number in `#4-quota-share`. Quarto renders `4. Quota
+share` with the ID `quota-share`. After rendering, shorten the fragment
+only if the target page lacks the numbered ID and has the shorter
+one. Keep a genuine numbered ID when both exist.[^render][^guide-tests]
 
 [^render]: xtask/site/python_links.py
 [^tests]: python/tests/test_docs_reference_links.py
+[^guides]: xtask/site/guide_links.py
+[^guide-tests]: python/tests/test_docs_guide_links.py
 [^config]: python/great-docs.yml
 [^pricing]: xtask/site/pricing_pages.py
