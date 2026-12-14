@@ -1363,7 +1363,8 @@ tower_joint_on_grid <- function(tower, frequency, severity, points) {
 #' @param joint A pair of losses from [tower_joint_on_grid()] or [fft_bivariate()].
 #' @param threshold Condition on amounts strictly above this number.
 #' @param axis Axis to condition on. Use 1 for rows and 2 for columns.
-#' @returns Mean of the other amount. An empty conditioning event gives an error.
+#' @returns Mean of the other amount. An empty conditioning event gives an error,
+#'   as does a probability no larger than machine epsilon times the longer axis.
 #' @export
 joint_mean_above <- function(joint, threshold, axis = 1) {
   m <- joint$density
