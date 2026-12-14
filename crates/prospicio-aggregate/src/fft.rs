@@ -77,6 +77,11 @@ pub fn fft_with_source<N: Counting + ?Sized, X: prospicio_prob::Severity + ?Size
 /// lattice coordinate. A zero claim count therefore always means zero
 /// loss, even for a random number of negative jumps.
 ///
+/// A narrow output window clips the left and right tails separately.
+/// The signed transform allows extra padding up to 2^21 entries to keep
+/// outlying mass on the correct side of zero. Larger explicit buffers
+/// keep their size. Check the alias and moment diagnostics for heavy tails.
+///
 /// Give the original `source` to check discretization error too. Omit it
 /// to compare with the exact moments of the supplied discrete law.
 ///
@@ -154,35 +159,35 @@ pub(crate) fn fft_window<N: Counting + ?Sized>(
         .and_then(usize::checked_next_power_of_two)
         .filter(|&n| n <= isize::MAX as usize / (2 * size_of::<f64>()))
         .ok_or_else(|| Error::Data("FFT window exceeds the addressable buffer".into()))?;
-    let (grid, tail_mass, lower_tail_mass, aliasing_error) = if zero == 0
-        && severity.zero_index() == 0
-    {
-        // Keep the original positive-only path and its rounding order.
-        let (coarse, fine) = compound_pair(frequency, severity.probs(), base);
-        let alias = aliasing_error(&coarse, &fine, points);
-        let (probs, tail) = lump_tail(fine[..points].to_vec());
-        (Grid::new(severity.step(), probs)?, tail, 0.0, alias)
-    } else {
-        let fine = compound_signed(frequency, severity.probs(), 2 * base, severity.zero_index());
-        let mut probs = Vec::with_capacity(points);
-        let mut alias: f64 = 0.0;
-        // On the circular buffer, -1 is the last entry. Fold the long
-        // buffer at each requested coordinate to compare to the short FFT.
-        for j in 0..points {
-            let k = (j + fine.len() - zero) % fine.len();
-            let coarse = (fine[k % base] + fine[k % base + base]).max(0.0);
-            let p = fine[k].max(0.0);
-            alias = alias.max((coarse - p).abs());
-            probs.push(p);
-        }
-        let mass = |x: &[f64]| x.iter().sum::<f64>().max(0.0);
-        let lower = mass(&fine[base..fine.len() - zero]);
-        let upper = mass(&fine[points - zero..base]);
-        probs[0] += lower;
-        probs[points - 1] += upper;
-        let result = Grid::new(severity.step(), probs)?.with_zero_index(zero)?;
-        (result, upper, lower, alias)
-    };
+    let (grid, tail_mass, lower_tail_mass, aliasing_error) =
+        if zero == 0 && severity.zero_index() == 0 {
+            // Keep the original positive-only path and its rounding order.
+            let (coarse, fine) = compound_pair(frequency, severity.probs(), base);
+            let alias = aliasing_error(&coarse, &fine, points);
+            let (probs, tail) = lump_tail(fine[..points].to_vec());
+            (Grid::new(severity.step(), probs)?, tail, 0.0, alias)
+        } else {
+            let fine = signed_buffer(frequency, severity, base);
+            let base = fine.len() / 2;
+            let mut probs = Vec::with_capacity(points);
+            let mut alias: f64 = 0.0;
+            // On the circular buffer, -1 is the last entry. Fold the long
+            // buffer at each requested coordinate to compare to the short FFT.
+            for j in 0..points {
+                let k = (j + fine.len() - zero) % fine.len();
+                let coarse = (fine[k % base] + fine[k % base + base]).max(0.0);
+                let p = fine[k].max(0.0);
+                alias = alias.max((coarse - p).abs());
+                probs.push(p);
+            }
+            let mass = |x: &[f64]| x.iter().sum::<f64>().max(0.0);
+            let lower = mass(&fine[base..fine.len() - zero]);
+            let upper = mass(&fine[points - zero..base]);
+            probs[0] += lower;
+            probs[points - 1] += upper;
+            let result = Grid::new(severity.step(), probs)?.with_zero_index(zero)?;
+            (result, upper, lower, alias)
+        };
     let report = CompoundReport {
         method: CompoundMethod::Fft,
         points,
@@ -211,6 +216,36 @@ pub(crate) fn aliasing_error(coarse: &[f64], fine: &[f64], points: usize) -> f64
         .zip(&fine[..points])
         .map(|(a, b)| (a - b).abs())
         .fold(0.0, f64::max)
+}
+
+// A positive amount at the midpoint of a circular FFT is indistinguishable
+// from a negative one there. The requested *output* window may be narrow:
+// separate the tails before clipping them. Cover the bulk even when a
+// concentrated distribution wraps through entire periods, then enlarge
+// the buffer if appreciable mass still lies in its outer quarters.
+fn signed_buffer<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    mut half: usize,
+) -> Vec<f64> {
+    // Bound extra work independently of an extreme frequency. Explicitly
+    // requested larger grids retain their full size and usual diagnostics.
+    const MAX_AUTO_HALF: usize = 1 << 20;
+    let mean = severity.mean() / severity.step();
+    let sd = severity.variance().sqrt() / severity.step();
+    let n = frequency.mean();
+    let spread = (n * sd * sd + frequency.variance() * mean * mean).sqrt();
+    let extent = (n * mean).abs() + 8.0 * spread;
+    while half < MAX_AUTO_HALF && half as f64 <= extent {
+        half *= 2;
+    }
+    loop {
+        let fine = compound_signed(frequency, severity.probs(), 2 * half, severity.zero_index());
+        if half >= MAX_AUTO_HALF || fine[half / 2..half + half / 2].iter().sum::<f64>() <= 1e-12 {
+            return fine;
+        }
+        half *= 2;
+    }
 }
 
 /// The compound pmf on a circular buffer of `len` points, round-off left

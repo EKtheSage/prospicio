@@ -43,6 +43,59 @@ fn each_count_moves_the_origin_by_its_own_number_of_jumps() {
 }
 
 #[test]
+fn narrow_windows_keep_aggregate_tails_on_their_own_side() {
+    // Four opportunities for jumps from -1 to 2 can reach +8. An FFT
+    // of length 16 would put that atom at -8. Compare with integer
+    // convolution for narrow, asymmetric, one-point and full windows.
+    for m in 1..=9u64 {
+        let n = Binomial::new(m, 0.5).unwrap();
+        let mut count = vec![1u64];
+        for k in 0..m {
+            count.push(count[k as usize] * (m - k) / (k + 1));
+        }
+        for (z, w) in [
+            (1, &[1, 0, 1][..]),
+            (1, &[1, 1, 1, 1]),
+            (3, &[2, 1, 0, 0, 1]),
+            (1, &[1, 0]),
+            (2, &[1, 1, 1]),
+            (2, &[0, 0, 1]),
+            (2, &[0, 0, 0, 0, 1]),
+        ] {
+            let sum = w.iter().sum::<u64>() as f64;
+            let x = Grid::new(1., w.iter().map(|&v| v as f64 / sum).collect())
+                .unwrap()
+                .with_zero_index(z)
+                .unwrap();
+            let oracle = ExactCompound::with_origin(&count, w, -(z as i64)).unwrap();
+            for (points, zero) in [(129, 64), (5, 2), (3, 1), (1, 0), (3, 0), (4, 3)] {
+                let (g, report) = fft_on(&n, &x, points, zero, None).unwrap();
+                let mut expected = vec![0.; points];
+                let (mut lower, mut upper) = (0., 0.);
+                for (i, p) in oracle.probabilities().into_iter().enumerate() {
+                    let at = oracle.origin() + i as i64 + zero as i64;
+                    if at < 0 {
+                        lower += p;
+                    }
+                    if at >= points as i64 {
+                        upper += p;
+                    }
+                    expected[at.clamp(0, points as i64 - 1) as usize] += p;
+                }
+                for (&actual, target) in g.probs().iter().zip(expected) {
+                    close(actual, target);
+                }
+                close(report.lower_tail_mass, lower);
+                close(report.tail_mass, upper);
+                if points == 129 {
+                    assert!(report.validation.passes(), "{:?}", report.validation);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn both_tails_clip_without_cancelling_the_deficit() {
     let x = Grid::new(1.0, vec![0.5, 0.0, 0.5])
         .unwrap()

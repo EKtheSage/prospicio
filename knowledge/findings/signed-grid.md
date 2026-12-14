@@ -41,6 +41,7 @@ At decimal steps, comparing the requested amount to the actual lattice
 points avoids losing a boundary atom when division by `h` rounds down.
 The marginal checks cover those boundaries and the joint checks enumerate
 each pair of possible losses.
+
 ## Why one shift cannot correct a random count
 
 A claim is equally likely to be -2 or 1. There are two opportunities for
@@ -54,3 +55,11 @@ On a symmetric severity of -1 or 1 with the same count, clipping to the
 three points -1, 0 and 1 moves 1/16 of probability from each side. The
 mean remains zero. The variance falls from one to 5/8. A check based on
 the mean alone misses both losses of tail mass.
+
+A narrow output window also needs a wider internal buffer. Take four
+independent opportunities for a claim, each with probability 1/2, and
+a uniform severity on -1, 0, 1 and 2. The probability of reaching 8 is
+`(1/8)^4 = 1/4096`. In a circular transform of length 16 the point 8
+shares an index with -8. Clipping to -1 through 1 would assign that
+mass to the left tail. The test compares both tails and every returned
+probability with exact integer convolution on 378 combinations.
