@@ -193,3 +193,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - [panel-streams] #1395 Keep reinsurer default draws separate from loss draws in annual, term and payout results. Independent joins now detect two panels using the same default stream (reinsurer-default decision (i)).
 - [event-keys-in-r] #1389 R shows all digits of an event set's random number key, including values imported from Rust or Python at or above 2^53. After a merge the first key and all input records remain exact (#1395).
 - [joint-grid-origin] #1368 Independent and copula pairs keep their two origins through moments, marginals and sums. Nonnegative-only models reject an unsupported signed input.
+- #1370 Compare floating-point FFT and Panjer probabilities with an exact Rust compound on a bounded integer lattice. Two prime fields recover integer numerators over a common denominator, including at negative losses. See the exact compound decision in `aggregate.md`.
