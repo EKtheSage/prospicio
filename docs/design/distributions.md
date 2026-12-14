@@ -1556,8 +1556,10 @@ Its cdf, survival function and quantile call `cdf`, `sf` and `ppf` on the
 frozen law, with the original location, scale and support. A signed law
 keeps its negative outcomes. Layers attach at zero or above and pay the
 positive excess. A consumer requiring non-negative losses checks the
-supplied lower endpoint, even if it is negative infinity. The upper
-endpoint is the law's actual bound. Pickle rebuilds the adapter from the
+supplied lower endpoint, even if it is negative infinity. A signed grid
+uses an explicit `zero_index` (#1368). Rounding reads the cdf at signed
+midpoints. The local moment rule uses differences of limited means
+below zero. The upper endpoint is the law's actual bound. Pickle rebuilds the adapter from the
 frozen law. Like any callback it has no JSON representation.
 
 `Custom::from_continuous` takes the mean, variance, skewness and excess

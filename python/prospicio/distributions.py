@@ -147,8 +147,9 @@ def from_scipy(frozen) -> Custom:
         A single-threaded severity backed by the law's ``cdf``, ``sf`` and
         ``ppf``. Its support runs from ``lower_bound`` to ``upper``, including
         infinite endpoints. A layer attaches at zero or above and pays only
-        positive excess. Calculations requiring a non-negative loss, such as
-        rounding on a grid starting at zero, reject a negative lower bound.
+        positive excess. For signed losses, pass a positive ``zero_index`` to
+        ``Grid.rounding`` to leave room below zero. A grid starting at zero
+        rejects a negative lower bound. The FFT below needs a zero origin.
 
     Notes
     -----
@@ -180,6 +181,9 @@ def from_scipy(frozen) -> Custom:
     60.0
     >>> grid, _ = Grid.rounding(severity, 5.0, 1024)
     >>> annual, _ = fft(Poisson(2.0), grid, 1024)
+    >>> signed, _ = Grid.rounding(from_scipy(stats.norm()), 0.5, 33, zero_index=16)
+    >>> signed.origin
+    -8.0
     """
     import numpy as np
 

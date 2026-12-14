@@ -136,6 +136,22 @@ def test_signed_loss_keeps_its_negative_tail():
         Grid.rounding(d, 1.0, 20)
 
 
+def test_signed_grid_keeps_both_tails_and_the_clipped_mean():
+    law = stats.norm(loc=-1, scale=2)
+    d = from_scipy(law)
+    rounded, report = Grid.rounding(d, 1.0, 9, zero_index=4)
+    expected = np.diff(np.r_[0, law.cdf(np.arange(-3.5, 4)), 1])
+    np.testing.assert_allclose(rounded.probs, expected, rtol=0, atol=1e-15)
+    assert report.lower_tail_mass == pytest.approx(law.cdf(-4))
+    assert report.tail_mass == pytest.approx(law.sf(4))
+
+    # The local moment rule uses limited means below zero and layer
+    # payments above it. Compare with the clipped density integral.
+    local, _ = Grid.local_moment(d, 2.0, 4, zero_index=1)
+    clipped = -2 * law.cdf(-2) + law.expect(lb=-2, ub=4) + 4 * law.sf(4)
+    assert local.mean() == pytest.approx(clipped, rel=1e-10)
+
+
 def test_finite_moments_pricing_and_compound():
     law = stats.betaprime(3, 6, scale=10)
     d = from_scipy(law)
