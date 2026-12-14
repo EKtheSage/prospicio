@@ -135,6 +135,7 @@ what it is aiming for by v1.0.
 ### `prospicio-aggregate` (Aggregate lane)
 
 - **Now:**
+  - Exact rational compound probabilities on a bounded integer lattice for checking FFT and Panjer tails (#1370).
   - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
     audited afterwards as its `sharpen` does),
     Monte Carlo event sets (with sums insured and times), the collective
