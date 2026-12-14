@@ -42,6 +42,14 @@ quarto render examples/ils_deal_analysis.qmd
 
 They are also pages of the docs site, under "Articles" on the R site, in the same sections: `cargo xtask r` stages them as pkgdown articles and runs them in full, and fails if `reinsurance_pricing.qmd` reports a comparison outside its tolerance. That build runs in CI's `docs` job when a pull request touches the bindings, `R/` or `xtask/`, and in the Pages run after a merge to `main`; a pull request that touches only `examples/` does not render them. Rendered `.html` is not committed.
 
+## Reserving plots
+
+[`reserving_plots.py`](reserving_plots.py) and [`reserving_plots.R`](reserving_plots.R)
+prepare cumulative triangles and loss ratios for one segment. The
+[Python](../docs/guides/plotting-results.md) and
+[R](../docs/guides/plotting-results.qmd) guides compare Friedland's methods.
+Use the tables directly or draw them with Matplotlib or ggplot2.
+
 ## Data for the guides
 
 Some guides read small synthetic data sets kept in `data/`, each written by a

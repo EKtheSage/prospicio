@@ -42,6 +42,7 @@
   pages:
     - guide: reserving-methods
     - guide: reserving-friedland
+    - guide: plotting-results
     - guide: reserving-taylor-mcguire
     - guide: reserving-meyers
     - guide: reserving-compartmental
