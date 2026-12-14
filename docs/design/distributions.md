@@ -1,6 +1,6 @@
 # Design note: distribution representations
 
-Status: **Decided; implemented** (parametric, sampled, `Severity`, `Grid`, `Counting`, `Dist` and the bindings on it, `Custom`, saving and loading) · Depends on: nothing
+Status: **Decided; implemented** (parametric, sampled, `Severity`, `Grid`, `Counting`, `Dist` and the bindings on it, `Custom`, frozen SciPy laws, saving and loading) · Depends on: nothing
 
 ## Goal
 
@@ -1096,7 +1096,8 @@ conversion reports the error it introduces.
   allowed, and it is refused only where a method needs a loss that is not
   negative. `Distribution::lower_bound()` gives the lower end of the
   support (`quantile(0)`, which the quadratures already read as that; zero
-  for a `Custom` severity, without a call to its functions; for policy
+  for a `Custom` severity unless a continuous law supplies its own lower
+  end, in either case without a call to its functions; for policy
   limits the lowest limit with a weight when it lies below the base
   severity's lower end, where `quantile(0)` still gives the base's: a
   Pareto from 100 under limits of 50 and 1000 starts at 50, and shifted by
@@ -1139,8 +1140,8 @@ conversion reports the error it introduces.
     different lower ends would need new formulas for its second and third
     layer moments; and the default `layer_third_moment` would change. A
     negative attachment is not read the same way by every family, which
-    this item found and left: the lognormal, a `SizeOfLoss`, a `Custom`
-    severity, a `Grid` and an `Ogive` take `layer` as
+    this item found and left: the lognormal, a `SizeOfLoss`, a cdf-only
+    `Custom` severity, a `Grid` and an `Ogive` take `layer` as
     `stop_loss(a) − stop_loss(a + l)` from the attachment given (a
     lognormal's `layer(inf, -1)` is its mean plus 1), the first three with
     a second moment that reads it as zero, and a `Mixture` sums whatever
@@ -1244,8 +1245,9 @@ Decided 2026-10-12:
   Burr, scaled beta, Kumaraswamy, inverse Gaussian, Pareto (truncated or not), GPD,
   kappa (from its mean, standard deviation and skewness),
   Tweedie (from its cumulants), `Grid` (`Σ x³ p`) and `Mixture` (the
-  weighted sum, `None` if a component has none). `Custom`,
-  `PiecewisePareto` and `LogAffinePareto` give `None` for now; `Truncated`
+  weighted sum, `None` if a component has none). A `Custom` with supplied
+  statistics uses the mean, variance and skewness (#1369). A cdf-only
+  `Custom`, `PiecewisePareto` and `LogAffinePareto` give `None`. `Truncated`
   and `PolicyLimits` integrate since #1339 (next section).
 - **Counts:** `Counting::third_moment() -> f64`, by default the sum of
   `k³ P(N = k)` until the probabilities past the mean run out; Poisson,
@@ -1546,6 +1548,50 @@ both bindings use, and for a mixture holding one): `simulate_events` and
 copula simulation (`PredictiveDistribution::simulate_with`) then run on
 the calling thread, which for R is its main thread, the only one R may be
 entered from. The draws are identical either way.
+
+Done (#1369): Python's `distributions.from_scipy(frozen)` accepts one
+scalar continuous law such as `scipy.stats.gengamma(2, 1.5, scale=2)`.
+SciPy is imported on demand. The result is a single-threaded `Custom`.
+Its cdf, survival function and quantile call `cdf`, `sf` and `ppf` on the
+frozen law, with the original location, scale and support. A signed law
+keeps its negative outcomes. Layers attach at zero or above and pay the
+positive excess. A consumer requiring non-negative losses checks the
+supplied lower endpoint, even if it is negative infinity. The upper
+endpoint is the law's actual bound. Pickle rebuilds the adapter from the
+frozen law. Like any callback it has no JSON representation.
+
+`Custom::from_continuous` takes the mean, variance, skewness and excess
+kurtosis directly. This preserves a small variance at a large location
+and provides raw moments three and four for compound and capped losses.
+A divergent moment does not become a finite one at a quantile cutoff.
+The adapter checks when inverse Weibull and generalized gamma moments
+exist, even where SciPy continues the gamma function beyond that range.
+It also checks the two tails of the t and Tukey lambda laws. For
+`kappa4`, the existing `Kappa` supplies statistics that SciPy leaves
+undefined. The sign matters for an infinite mean. A reflected Lévy
+keeps its infinite negative part under a cap. For a Landau, only the
+positive part diverges. To compute its limited mean, integrate the cdf
+down from the smaller of the median and the cap and the survival
+function from there up to the cap.
+The circular `vonmises` has a cdf outside [0, 1]. Use `vonmises_line`. See the
+[reference and examples](../../knowledge/references/scipy-severities.md).
+For finite layers the first three moments integrate
+`j u^(j-1) sf(attachment + u)` over the width, split at the support
+endpoints and, when available, the lower `1e-12` quantile. The latter
+puts a panel near the rise of a narrow distribution far above zero,
+without cutting off either tail. Direct integration avoids subtracting
+infinite expected excesses. Rounding uses only the cdf to find bucket
+probabilities, which costs much less than integrating a limited mean
+for each bucket.
+
+Three native follow-ups are in the Probability lane. The GB2 covers
+the beta prime, Burr III and Burr XII examples with one implementation
+of limited moments, including the paralogistic subfamilies. Fréchet
+covers the heavy-tailed maxima example and Gumbel its light-tailed
+counterpart. Each has an example in aggregate 2.1.0's severity library.
+The log-gamma name needs a parameter convention first. SciPy's
+`loggamma` takes the logarithm of a gamma variate, whereas the
+actuarial log-gamma has a gamma-distributed logarithm.
 
 Done: saving and loading (`prospicio_prob::serial`). `Dist::to_json` writes a
 versioned document (`format: "risk_rs.distribution"`, `format_version:

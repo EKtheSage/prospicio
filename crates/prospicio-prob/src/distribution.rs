@@ -66,13 +66,13 @@ pub trait Distribution {
     }
 
     /// The lower end of the support, `quantile(0)`, and zero where that
-    /// fails. It is zero or above for a loss severity, with three exceptions:
+    /// fails. It is zero or above for a loss severity, with some exceptions:
     /// an [`Affine`](crate::Affine) with a negative shift, a generalised
     /// Pareto from a negative location ([`Gpd::shifted`](crate::evt::Gpd::shifted))
     /// and a [`Kappa`](crate::Kappa) whose parameters put its lower end
-    /// below zero, and a mixture that holds one. A
-    /// [`Custom`](crate::Custom) severity answers zero without calling its
-    /// functions.
+    /// below zero, a [`Custom`](crate::Custom) law with signed support,
+    /// and a mixture that holds one. A custom severity returns its supplied
+    /// lower bound (zero by default) without calling its functions.
     ///
     /// ```
     /// use prospicio_prob::{Affine, Dist, Distribution, Lognormal, Pareto, SeverityDist};

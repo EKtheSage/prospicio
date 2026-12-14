@@ -84,6 +84,7 @@ reference:
       - distributions.SizeOfLoss
       - distributions.Mixture
       - distributions.Custom
+      - distributions.from_scipy
       - distributions.to_json
       - distributions.from_json
       - distributions.count_to_json

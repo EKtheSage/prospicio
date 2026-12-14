@@ -1106,6 +1106,11 @@ generators = ["validation/tests/aggregate_ipc.rs (aggregate_ipc::write_missing_i
 sha256 = "008409039e24cc99f5b0dc4241a0dc2e40d0e53b6b3788f8c194f9b6ec95dfdb"
 
 [[file]]
+path = "scipy_severity_aggregate.csv"
+generators = ["aggregate_scipy_severity.py"]
+sha256 = "95e83d0e6277ce6ee8ec386e0ba8297700e563ce381980b79ca3891b5bd7b5e9"
+
+[[file]]
 path = "severity_fits_scipy.csv"
 generators = ["scipy_severity_fits.py"]
 sha256 = "3473d9b0ffe75b5c8bb532299f67c925c402378ebfb7d61f41736533f123d047"

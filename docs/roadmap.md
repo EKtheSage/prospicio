@@ -79,8 +79,9 @@ what it is aiming for by v1.0.
   - Distributions in three representations (parametric, `Grid` with a
     zero or negative origin, `Sampled`), plus counts, the Pareto family, the inverse gamma,
     inverse Gaussian, Burr, scaled beta, Kumaraswamy and Hosking's kappa, mixtures, truncation and
-    splicing, a severity under a mix of policy limits, `Custom` and the
-    `Dist` enum with JSON save and load; standard errors of the Pareto
+    splicing, a severity under a mix of policy limits, `Custom`, frozen
+    continuous SciPy laws in Python (`from_scipy`, #1369) and the
+    `Dist` enum with JSON save and load for native families. Standard errors of the Pareto
     fits, and maximum likelihood fits of the lognormal, gamma, Weibull and
     Burr with reporting thresholds and censoring.
     Third raw moments on `Severity` and `Counting`; `aggregate`'s named
