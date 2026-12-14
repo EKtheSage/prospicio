@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from helpers import VALIDATION, read_csv
 from prospicio.aggregate import compound_moments, fft
-from prospicio.distributions import Custom, Grid, Poisson, from_scipy, to_json
+from prospicio.distributions import Binomial, Custom, Grid, Poisson, from_scipy, to_json
 from prospicio.pricing import ilf, layer_cv
 from scipy import stats
 
@@ -150,6 +150,24 @@ def test_signed_grid_keeps_both_tails_and_the_clipped_mean():
     local, _ = Grid.local_moment(d, 2.0, 4, zero_index=1)
     clipped = -2 * law.cdf(-2) + law.expect(lb=-2, ub=4) + 4 * law.sf(4)
     assert local.mean() == pytest.approx(clipped, rel=1e-10)
+
+
+def test_signed_annual_grid_compounds_the_scipy_law_on_both_sides_of_zero():
+    law = stats.norm(loc=-1, scale=2)
+    d = from_scipy(law)
+    grid, _ = Grid.rounding(d, 1, 9, zero_index=4)
+    n = Binomial(2, 0.5)
+    # Each of two trials contributes zero half the time. Otherwise use
+    # the rounded normal, with both tails clipped to the end buckets.
+    trial = np.diff(np.r_[0, law.cdf(np.arange(-3.5, 4)), 1]) / 2
+    trial[4] += 0.5
+    annual, discrete = fft(n, grid, 17, zero_index=8)
+    checked, continuous = fft(n, grid, 17, zero_index=8, source=d)
+    assert annual.origin == -8
+    np.testing.assert_allclose(annual.probs, np.convolve(trial, trial), rtol=0, atol=1e-14)
+    assert annual.probs == checked.probs
+    assert discrete.validation.passes
+    assert not continuous.validation.passes
 
 
 def test_finite_moments_pricing_and_compound():

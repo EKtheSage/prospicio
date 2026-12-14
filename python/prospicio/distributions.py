@@ -149,7 +149,8 @@ def from_scipy(frozen) -> Custom:
         infinite endpoints. A layer attaches at zero or above and pays only
         positive excess. For signed losses, pass a positive ``zero_index`` to
         ``Grid.rounding`` to leave room below zero. A grid starting at zero
-        rejects a negative lower bound. The FFT below needs a zero origin.
+        rejects a negative lower bound. For an annual FFT, choose the
+    annual ``zero_index`` separately to allow for several negative claims.
 
     Notes
     -----
@@ -184,6 +185,9 @@ def from_scipy(frozen) -> Custom:
     >>> signed, _ = Grid.rounding(from_scipy(stats.norm()), 0.5, 33, zero_index=16)
     >>> signed.origin
     -8.0
+    >>> annual, _ = fft(Poisson(2.0), signed, 129, zero_index=64)
+    >>> annual.origin
+    -32.0
     """
     import numpy as np
 
