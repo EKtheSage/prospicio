@@ -1,5 +1,6 @@
 # Reference implementations
 
+* [Frozen SciPy severities](scipy-severities.md) - Moment domains, the aggregate 2.1.0 severity examples and a compound generalized gamma reference.
 * [R lmom and lmomco, the four-parameter kappa distribution](r-lmom-kappa.md) - lmom 3.3 and lmomco 2.5.8 agree with forms written in logarithms to 2.4e-14 on nine parameter sets; both lose digits in the quantile as a shape tends to zero (5e-5 to 2.5e-4 at h of 1e-10 in size), lmom returns Inf for the quantile at F = 2/3 with k = h = -1, where the value is 1, and Table 1 of Hosking's report RC 20525 misprints the quantile function, so the reference file holds values from the forms in logarithms (#1338)
 * [IFRS 17's Illustrative Examples](ifrs17-illustrative-examples.md) - The IASB's worked examples, proposed as the parity targets of the IFRS 17 measurement (#982); Examples 1 to 3, 6 to 8 (its first year), 10 to 12C and 15 read, rounded to whole units at each step; the effective yield and projected crediting allocations of Example 15 are not built.
 * [ISO's general liability experience rating plan](iso-gl-experience-rating.md) - The experience ratio plan behind prospicio_pricing::emod's ExperienceRatioPlan; its tables are licensed and no free text works an exhibit through, so the tests check the formula by hand.

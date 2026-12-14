@@ -11,6 +11,10 @@
 //! above it is ignored, which is negligible unless the tail is so heavy
 //! that the mean barely exists.
 //!
+//! [`Custom::from_continuous`] takes a law with its support, survival
+//! function and statistics already known. Its layers use the shared
+//! survival quadrature over the layer itself, with no quantile cutoff.
+//!
 //! A callback may come from a language that must not be entered from
 //! several threads at once (R must only ever be called on its main thread),
 //! so a `Custom` built with `parallel_safe = false` reports so through
@@ -20,12 +24,12 @@
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use prospicio_core::{Error, Result};
+use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::integrate::gauss_legendre;
 use prospicio_math::roots::bisect_log;
 
 use crate::distribution::{Distribution, check_probability};
-use crate::severity::Severity;
+use crate::severity::{Severity, decaying_noisy, survival_moment};
 
 /// A user function of one variable. An `Err` carries the message of the
 /// failure (a Python exception, an R error).
@@ -39,8 +43,8 @@ const PANEL_PROBS: [f64; 16] = [
 /// Gauss–Legendre pieces per panel.
 const PIECES: usize = 8;
 
-/// A non-negative loss severity defined by a user's cdf (and optionally
-/// quantile) function.
+/// A loss severity defined by callbacks. [`Custom::new`] assumes a
+/// non-negative loss. [`Custom::from_continuous`] keeps the given support.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -60,12 +64,21 @@ pub struct Custom {
     cdf: Callback,
     quantile: Option<Callback>,
     parallel_safe: bool,
-    /// Panel boundaries: 0, then quantiles up to the `1 - 1e-12` one.
+    /// Integration panels for a cdf-only law, or a subdivision point for
+    /// a supplied continuous law far from the origin.
     breaks: Vec<f64>,
+    continuous: Option<Arc<Continuous>>,
     mean: f64,
-    second_moment: f64,
+    variance: f64,
     /// The first callback failure after construction.
     error: Arc<Mutex<Option<String>>>,
+}
+
+struct Continuous {
+    support: (f64, f64),
+    survival: Callback,
+    skewness: f64,
+    excess_kurtosis: f64,
 }
 
 impl fmt::Debug for Custom {
@@ -107,7 +120,8 @@ impl Custom {
             parallel_safe,
             breaks: vec![0.0],
             mean: f64::NAN,
-            second_moment: f64::NAN,
+            variance: f64::NAN,
+            continuous: None,
             error: Arc::new(Mutex::new(None)),
         };
         d.try_cdf(0.0)?;
@@ -135,8 +149,84 @@ impl Custom {
         // Both moments in one pass: E[X] = ∫ S, E[X²] = ∫ 2x S.
         let upper = d.upper();
         d.mean = d.integrate(0.0, upper, |_, s| s)?;
-        d.second_moment = d.integrate(0.0, upper, |x, s| 2.0 * x * s)?;
+        d.variance = d.integrate(0.0, upper, |x, s| 2.0 * x * s)? - d.mean * d.mean;
         Ok(d)
+    }
+
+    /// A continuous law with known support, cdf, survival function and
+    /// quantile. The statistics are the mean, variance, skewness and excess
+    /// kurtosis, in that order. Keep infinite moments and undefined (NaN)
+    /// statistics as such. The support can be signed and either end open
+    /// to infinity. Layer moments integrate the survival function directly,
+    /// so a finite layer still works under an infinite mean.
+    pub fn from_continuous(
+        name: impl Into<String>,
+        cdf: Callback,
+        survival: Callback,
+        quantile: Callback,
+        support: (f64, f64),
+        [mean, variance, skewness, excess_kurtosis]: [f64; 4],
+        parallel_safe: bool,
+    ) -> Result<Self> {
+        let name = name.into();
+        let (lo, hi) = support;
+        if lo.is_nan() || hi.is_nan() || lo >= hi {
+            return Err(Error::Data(format!(
+                "custom distribution {name:?}: invalid support [{lo}, {hi}]"
+            )));
+        }
+        if mean < lo || mean > hi || variance < 0.0 {
+            return Err(Error::Data(format!(
+                "custom distribution {name:?}: invalid mean {mean} or variance {variance} for support [{lo}, {hi}]"
+            )));
+        }
+        let mut d = Self {
+            name,
+            cdf,
+            quantile: Some(quantile),
+            parallel_safe,
+            breaks: Vec::new(),
+            continuous: Some(Arc::new(Continuous {
+                support,
+                survival,
+                skewness,
+                excess_kurtosis,
+            })),
+            mean,
+            variance,
+            error: Arc::new(Mutex::new(None)),
+        };
+        let mut previous = lo;
+        for p in [0.25, 0.5, 0.75] {
+            let q = d.try_quantile(p)?;
+            if !q.is_finite() || q < previous {
+                return Err(callback_error(
+                    &d.name,
+                    "quantile",
+                    p,
+                    "expected finite, increasing quantiles",
+                ));
+            }
+            d.try_cdf(q)?;
+            d.try_survival(q)?;
+            previous = q;
+        }
+        // A narrow law far above zero may look like a step to every
+        // integration node. Split before its rise without dropping either
+        // tail. An unavailable extreme quantile is only a missing hint.
+        if let Ok(q) = d.try_quantile(1e-12)
+            && q.is_finite()
+            && q > lo
+        {
+            d.breaks.push(q);
+        }
+        Ok(d)
+    }
+
+    pub(crate) fn shape_statistics(&self) -> Option<(f64, f64)> {
+        self.continuous
+            .as_ref()
+            .map(|c| (c.skewness, c.excess_kurtosis))
     }
 
     /// The name given at construction.
@@ -150,9 +240,12 @@ impl Custom {
         self.quantile.is_some()
     }
 
-    /// The `1 - 1e-12` quantile, where the integrals stop.
+    /// The upper support endpoint of a supplied continuous law, or the
+    /// `1 - 1e-12` quantile where the cdf-only integrals stop.
     pub fn upper(&self) -> f64 {
-        *self.breaks.last().unwrap()
+        self.continuous
+            .as_ref()
+            .map_or_else(|| *self.breaks.last().unwrap(), |c| c.support.1)
     }
 
     /// The first callback failure since construction, if any. A failure
@@ -170,11 +263,22 @@ impl Custom {
     }
 
     fn try_cdf(&self, x: f64) -> Result<f64> {
-        let v = (self.cdf)(x).map_err(|m| callback_error(&self.name, "cdf", x, &m))?;
+        self.try_probability(&self.cdf, "cdf", x)
+    }
+
+    fn try_survival(&self, x: f64) -> Result<f64> {
+        match &self.continuous {
+            Some(c) => self.try_probability(&c.survival, "survival", x),
+            None => self.try_cdf(x).map(|p| 1.0 - p),
+        }
+    }
+
+    fn try_probability(&self, f: &Callback, what: &str, x: f64) -> Result<f64> {
+        let v = f(x).map_err(|m| callback_error(&self.name, what, x, &m))?;
         if !(0.0..=1.0).contains(&v) {
             return Err(callback_error(
                 &self.name,
-                "cdf",
+                what,
                 x,
                 &format!("returned {v}, outside [0, 1]"),
             ));
@@ -186,7 +290,17 @@ impl Custom {
         check_probability(p)?;
         if let Some(q) = &self.quantile {
             let v = q(p).map_err(|m| callback_error(&self.name, "quantile", p, &m))?;
-            if v.is_nan() || v < 0.0 {
+            if let Some(c) = &self.continuous {
+                let (lo, hi) = c.support;
+                if !(lo..=hi).contains(&v) || (!v.is_finite() && p > 0.0 && p < 1.0) {
+                    return Err(callback_error(
+                        &self.name,
+                        "quantile",
+                        p,
+                        &format!("returned {v} for support [{lo}, {hi}]"),
+                    ));
+                }
+            } else if v.is_nan() || v < 0.0 {
                 return Err(callback_error(
                     &self.name,
                     "quantile",
@@ -264,14 +378,21 @@ impl Distribution for Custom {
     }
 
     fn variance(&self) -> f64 {
-        self.second_moment - self.mean * self.mean
+        self.variance
     }
 
     fn cdf(&self, x: f64) -> f64 {
-        if x < 0.0 {
+        if x < self.lower_bound() {
             return 0.0;
         }
         self.or_nan(self.try_cdf(x))
+    }
+
+    fn survival(&self, x: f64) -> f64 {
+        if x < self.lower_bound() {
+            return 1.0;
+        }
+        self.or_nan(self.try_survival(x))
     }
 
     fn quantile(&self, p: f64) -> Result<f64> {
@@ -279,28 +400,73 @@ impl Distribution for Custom {
         self.try_quantile(p).inspect_err(|e| self.record(e))
     }
 
+    fn sample_one(&self, rng: &mut StreamRng) -> f64 {
+        // A callback may fail even at a valid probability.
+        self.or_nan(self.try_quantile(rng.next_open01()))
+    }
+
     fn is_parallel_safe(&self) -> bool {
         self.parallel_safe
     }
 
-    /// Zero: the distribution function is taken as zero below it, and a
-    /// quantile function that returns a negative loss is refused. The
-    /// callbacks are not called.
+    /// No callback is needed to guard a calculation requiring non-negative losses.
     fn lower_bound(&self) -> f64 {
-        0.0
+        self.continuous.as_ref().map_or(0.0, |c| c.support.0)
     }
 }
 
 impl Severity for Custom {
+    fn breaks(&self) -> Vec<f64> {
+        if self.continuous.is_some() {
+            self.breaks.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;
         }
-        if limit <= 0.0 {
+        let lo = self.lower_bound();
+        if limit <= lo {
             return limit;
         }
         if limit == f64::INFINITY {
             return self.mean;
+        }
+        if let Some(c) = &self.continuous {
+            if limit >= c.support.1 {
+                return self.mean;
+            }
+            // A finite lower endpoint also works for an infinite mean.
+            if lo.is_finite() {
+                return lo + survival_moment(self, 1, lo, limit - lo, None);
+            }
+            // A law with an undefined mean (both tails diverge) still
+            // has an infinite negative part after a cap on the right.
+            if self.mean.is_nan() {
+                return f64::NEG_INFINITY;
+            }
+            if self.mean == f64::INFINITY {
+                // The right tail alone diverges (e.g. Landau). Integrate
+                // F downwards from the smaller of the median and limit,
+                // then S up to the limit. Neither integral crosses both
+                // tails or subtracts an infinite stop-loss.
+                let b = self.or_nan(self.try_quantile(0.5)).min(limit);
+                let p = self.cdf(b);
+                let below = if p == 0.0 {
+                    0.0
+                } else {
+                    let step = b - self.or_nan(self.try_quantile(0.5 * p));
+                    decaying_noisy(&|u| self.cdf(b - u), f64::INFINITY, step, &[], 0.0)
+                };
+                return b - below + survival_moment(self, 1, b, limit - b, None);
+            }
+            if self.mean.is_finite() && self.cdf(limit) == 0.0 {
+                return limit;
+            }
+            return self.mean - self.stop_loss(limit);
         }
         self.or_nan(self.integrate(0.0, limit, |_, s| s))
     }
@@ -311,10 +477,40 @@ impl Severity for Custom {
         if retention.is_nan() {
             return f64::NAN;
         }
-        if retention <= 0.0 {
+        if retention <= self.lower_bound() {
             return self.mean - retention;
         }
+        if let Some(c) = &self.continuous {
+            if retention >= c.support.1 {
+                return 0.0;
+            }
+            if self.mean == f64::INFINITY || self.mean.is_nan() {
+                return f64::INFINITY;
+            }
+            if self.mean.is_finite() && self.cdf(retention) == 0.0 {
+                return self.mean - retention;
+            }
+            return survival_moment(self, 1, retention, c.support.1 - retention, None);
+        }
         self.or_nan(self.integrate(retention, f64::INFINITY, |_, s| s))
+    }
+
+    fn layer(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        let a = attachment.max(0.0);
+        if let Some(c) = &self.continuous {
+            // Never subtract two infinite (or nearly equal) stop-losses.
+            if limit == f64::INFINITY {
+                return self.stop_loss(a);
+            }
+            return survival_moment(self, 1, a, limit.min(c.support.1 - a), None);
+        }
+        if let Some(m) = crate::severity::narrow_layer(self, 1, limit, a) {
+            return m;
+        }
+        self.stop_loss(attachment) - self.stop_loss(attachment + limit)
     }
 
     /// `∫_a^{a+l} 2 (x - a) S(x) dx`.
@@ -323,10 +519,49 @@ impl Severity for Custom {
             return f64::NAN;
         }
         let a = attachment.max(0.0);
+        if let Some(c) = &self.continuous {
+            if limit == f64::INFINITY {
+                if a <= c.support.0 {
+                    return self.variance + (self.mean - a).powi(2);
+                }
+                if self.mean.is_nan()
+                    || self.mean == f64::INFINITY
+                    || (c.support.0.is_finite() && self.variance.is_infinite())
+                {
+                    return f64::INFINITY;
+                }
+            }
+            return survival_moment(self, 2, a, limit.min(c.support.1 - a), None);
+        }
         if let Some(m) = crate::severity::narrow_layer(self, 2, limit, a) {
             return m;
         }
         self.or_nan(self.integrate(a, a + limit, |x, s| 2.0 * (x - a) * s))
+    }
+
+    fn third_moment(&self) -> Option<f64> {
+        let c = self.continuous.as_ref()?;
+        if !c.skewness.is_finite() {
+            return (c.support.0.is_finite() && c.support.1 == f64::INFINITY)
+                .then_some(f64::INFINITY);
+        }
+        let (m, v) = (self.mean, self.variance);
+        Some(m.powi(3) + v * (3.0 * m + v.sqrt() * c.skewness))
+    }
+
+    fn fourth_moment(&self) -> Option<f64> {
+        let c = self.continuous.as_ref()?;
+        if !c.excess_kurtosis.is_finite() {
+            return (c.support.0.is_infinite() || c.support.1.is_infinite())
+                .then_some(f64::INFINITY);
+        }
+        let (m, v) = (self.mean, self.variance);
+        Some(
+            m.powi(4)
+                + v * (6.0 * m * m
+                    + 4.0 * m * v.sqrt() * c.skewness
+                    + v * (c.excess_kurtosis + 3.0)),
+        )
     }
 }
 
