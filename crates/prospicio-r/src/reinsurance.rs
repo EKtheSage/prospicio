@@ -770,6 +770,24 @@ impl ReinsuranceTower {
         ))
     }
 
+    /// The three pairs of annual gross, ceded and net amounts.
+    fn joint_on_grid(&self, frequency: Robj, severity: Robj, points: f64) -> Result<List> {
+        use crate::aggregate::joint_list;
+        let n = AnyCount::from_robj(&frequency)?;
+        let sev = <&Grid>::try_from(&severity)
+            .map_err(|_| Error::Other("severity must be a grid_distribution".into()))?;
+        let points = whole(points, "points")? as usize;
+        let r: prospicio_aggregate::JointLosses = self
+            .inner
+            .joint_on_grid(n.as_counting(), &sev.inner, points)
+            .map_err(to_r)?;
+        Ok(list!(
+            gross_ceded = joint_list(&r.gross_ceded, Some(&r.report))?,
+            gross_net = joint_list(&r.gross_net, None)?,
+            ceded_net = joint_list(&r.ceded_net, None)?
+        ))
+    }
+
     /// The tower on an annual loss grid, each year's total as one loss:
     /// `list(gross, ceded, net, expected_reinstatement_premium,
     /// expected_premium, expected_ceding_commission,

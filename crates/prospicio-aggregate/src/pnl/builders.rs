@@ -2287,6 +2287,50 @@ fn check_occurrence(tower: &Tower) -> Result<()> {
     Ok(())
 }
 
+/// Joint amounts for one event, before annual terms. The ledger books
+/// placed amounts. The distribution applies annual terms before the share.
+pub(crate) fn occurrence_pairs(
+    severity: &Grid,
+    occurrence: &Tower,
+    full_share: bool,
+) -> Result<JointGrid> {
+    check_events(occurrence)?;
+    check_occurrence(occurrence)?;
+    let mut claims = per_claim(occurrence)?;
+    if full_share {
+        // A single layer's deductible and limit act at full share.
+        claims.layers[0].share = 1.0;
+    }
+    prospicio_prob::Distribution::require_non_negative(severity, "severity")?;
+    let h = severity.step();
+    let cession: Vec<f64> = (0..severity.len())
+        .map(|k| {
+            claims
+                .year(&[severity.x(k)], None, None)
+                .iter()
+                .map(|(c, _)| c)
+                .sum()
+        })
+        .collect();
+    let cols = cession
+        .iter()
+        .map(|c| (c / h).floor() as usize + 2)
+        .max()
+        .unwrap_or(1);
+    let mut probs = vec![0.0; severity.len() * cols];
+    for (k, (&p, &c)) in severity.probs().iter().zip(&cession).enumerate() {
+        let u = c / h;
+        let j = u.floor();
+        let w = u - j;
+        let j = j as usize;
+        probs[k * cols + j] += p * (1.0 - w);
+        if w > 0.0 {
+            probs[k * cols + j + 1] += p * w;
+        }
+    }
+    JointGrid::new([h, h], [severity.len(), cols], probs)
+}
+
 /// The joint source of the annual gross loss and the annual loss ceded by
 /// the per-occurrence covers of `occurrence`, `aggregate`'s
 /// `occ_bivariate(views=('gross', 'ceded'))`: each claim `X` on the
@@ -2326,36 +2370,8 @@ pub fn occurrence_source<N: Counting + ?Sized>(
     occurrence: &Tower,
     points: [usize; 2],
 ) -> Result<(Source, BivariateReport)> {
-    check_events(occurrence)?;
-    check_occurrence(occurrence)?;
-    let claims = per_claim(occurrence)?;
     let h = severity.step();
-    let cession: Vec<f64> = (0..severity.len())
-        .map(|k| {
-            claims
-                .year(&[k as f64 * h], None, None)
-                .iter()
-                .map(|(c, _)| c)
-                .sum()
-        })
-        .collect();
-    let cols = cession
-        .iter()
-        .map(|c| (c / h).floor() as usize + 2)
-        .max()
-        .unwrap_or(1);
-    let mut probs = vec![0.0; severity.len() * cols];
-    for (k, (&p, &c)) in severity.probs().iter().zip(&cession).enumerate() {
-        let u = c / h;
-        let j = u.floor();
-        let w = u - j;
-        let j = j as usize;
-        probs[k * cols + j] += p * (1.0 - w);
-        if w > 0.0 {
-            probs[k * cols + j + 1] += p * w;
-        }
-    }
-    let pairs = JointGrid::new([h, h], [severity.len(), cols], probs)?;
+    let pairs = occurrence_pairs(severity, occurrence, false)?;
     let (joint, report) = fft_bivariate(frequency, &pairs, points)?;
     let total: f64 = joint.probs().iter().map(|p| p.abs()).sum();
     let floor = 1e-15 * total;

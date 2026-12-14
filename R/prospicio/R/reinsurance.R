@@ -1330,6 +1330,47 @@ tower_on_grid <- function(tower, frequency, severity, points) {
   )
 }
 
+#' Joint annual gross, ceded and net distributions
+#'
+#' Compound each claim and its cession together, then apply annual
+#' terms. A single layer can have annual terms. The grid uses memory
+#' proportional to the square of `points`.
+#'
+#' @param tower A [reinsurance_tower()].
+#' @param frequency A claim count.
+#' @param severity A [grid_distribution] of claim amounts.
+#' @param points Points per axis. The maximum is 2048.
+#' @returns A list with `gross_ceded`, `gross_net` and `ceded_net` as in
+#'   [fft_bivariate()], and `report` with FFT diagnostics for gross and
+#'   unlimited recovery before annual terms.
+#' @export
+#' @examples
+#' sev <- grid_distribution(1, c(0, 0.5, 0.5))
+#' tw <- reinsurance_tower(list(xol_layer("occ", 1, 1)))
+#' j <- tower_joint_on_grid(tw, poisson_count(2), sev, 64)
+#' j$ceded_net$correlation
+#' joint_mean_above(j$gross_net, 3)
+tower_joint_on_grid <- function(tower, frequency, severity, points) {
+  r <- rust_result(tower@ptr$joint_on_grid(frequency@ptr, severity@ptr, as.double(points)))
+  report <- r$gross_ceded$report
+  r$gross_ceded$report <- NULL
+  list(gross_ceded = joint_result(r$gross_ceded), gross_net = joint_result(r$gross_net),
+       ceded_net = joint_result(r$ceded_net), report = report)
+}
+
+#' Conditional mean on a joint loss grid
+#'
+#' @param joint A pair of losses from [tower_joint_on_grid()] or [fft_bivariate()].
+#' @param threshold Condition on amounts strictly above this number.
+#' @param axis Axis to condition on. Use 1 for rows and 2 for columns.
+#' @returns Mean of the other amount. An empty conditioning event gives an error.
+#' @export
+joint_mean_above <- function(joint, threshold, axis = 1) {
+  m <- joint$density
+  rust_result(joint_mean_above_rust(as.double(t(m)), nrow(m), ncol(m),
+                                   as.double(joint$steps), as.double(axis), as.double(threshold)))
+}
+
 #' A tower on an annual loss distribution
 #'
 #' Applies a tower to an annual loss on a grid, each year's total treated as

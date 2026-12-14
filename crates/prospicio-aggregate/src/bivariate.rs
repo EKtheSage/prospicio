@@ -243,6 +243,37 @@ impl JointGrid {
         Grid::new(self.steps[axis], probs)
     }
 
+    /// Mean on the other axis conditional on the amount on `axis` being
+    /// strictly greater than `threshold`. The axes are numbered 0 and 1.
+    /// An empty conditioning event has no mean.
+    pub fn conditional_mean_above(&self, axis: usize, threshold: f64) -> Result<f64> {
+        if axis > 1 {
+            return Err(bad_axis(axis));
+        }
+        if !threshold.is_finite() {
+            return Err(Error::Data(
+                "the conditioning threshold must be finite".into(),
+            ));
+        }
+        let [a, b] = [self.marginal(0)?, self.marginal(1)?];
+        let (mut mass, mut amount) = (0.0, 0.0);
+        for (i, row) in self.probs.chunks(self.shape[1]).enumerate() {
+            for (j, &p) in row.iter().enumerate() {
+                let values = [a.x(i), b.x(j)];
+                if values[axis] > threshold {
+                    mass += p;
+                    amount += p * values[1 - axis];
+                }
+            }
+        }
+        if mass == 0.0 {
+            return Err(Error::Data(
+                "no mass above the conditioning threshold".into(),
+            ));
+        }
+        Ok(amount / mass)
+    }
+
     /// The distribution of the total `A + B`.
     ///
     /// When the axes share a step, the total is exact on that step (the sum
@@ -392,6 +423,17 @@ pub fn fft_bivariate<N: Counting + ?Sized>(
     severity: &JointGrid,
     points: [usize; 2],
 ) -> Result<(JointGrid, BivariateReport)> {
+    fft_bivariate_visit(frequency, severity, points, |_, _, _| {})
+}
+
+/// Visit the circular buffer before clipping either axis. In particular,
+/// `min(gross, cap) - min(ceded, cap)` would lose recoverable net amounts.
+pub(crate) fn fft_bivariate_visit<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &JointGrid,
+    points: [usize; 2],
+    mut visit: impl FnMut(usize, usize, f64),
+) -> Result<(JointGrid, BivariateReport)> {
     if points.contains(&0) {
         return Err(Error::InvalidParameter {
             name: "points",
@@ -408,6 +450,7 @@ pub fn fft_bivariate<N: Counting + ?Sized>(
     for (i, row) in full.chunks(len[1]).enumerate() {
         let r = i.min(na - 1);
         for (j, &p) in row.iter().enumerate() {
+            visit(i, j, p);
             probs[r * nb + j.min(nb - 1)] += p;
         }
     }

@@ -179,6 +179,7 @@ reference:
       - reinsurance.LossSensitivePremium
       - reinsurance.Tower
       - reinsurance.TowerGrids
+      - reinsurance.JointLosses
       - reinsurance.AnnualGrids
       - reinsurance.TowerPrice
       - reinsurance.ViewPrice
