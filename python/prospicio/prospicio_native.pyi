@@ -12049,6 +12049,11 @@ class CompoundReport:
         """
         Mean of the aggregate grid.
         """
+    @property
+    def lower_tail_mass(self, /) -> float:
+        """
+        Probability below the first output point, moved to that point.
+        """
     def mean_error(self, /) -> float:
         """
         ``grid_mean - expected_mean``.
@@ -21193,6 +21198,11 @@ class GridAudit:
         """
         The chosen step.
         """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of points below zero in the selected window.
+        """
 
 @final
 class GridSize:
@@ -21221,6 +21231,11 @@ class GridSize:
         The moment extent, or ``None`` with an infinite variance.
         """
     @property
+    def origin(self, /) -> float:
+        """
+        First lattice point.
+        """
+    @property
     def points(self, /) -> int:
         """
         Number of points, a power of two.
@@ -21235,6 +21250,11 @@ class GridSize:
         """
         ``min(1, E[N] S_X(top))``: roughly the probability beyond the grid
         from one claim alone. Raise ``log2`` when it is not small.
+        """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of steps below zero.
         """
 
 @final
@@ -48463,7 +48483,7 @@ def attritional_losses(names: Sequence[str], premiums: Sequence[float], loss_rat
     True
     """
 
-def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8) -> GridAudit:
+def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8, signed: bool = False, zero_index: int |None = None) -> GridAudit:
     """
     Audits an FFT grid as ``aggregate`` 1.2.0's ``sharpen`` does: builds
     the compound distribution at the center and, unless it meets the
@@ -48496,6 +48516,11 @@ def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: in
         ``log2`` never grows past it.
     log2_floor : int, default 8
         The half-size row is tried only above it.
+    
+    signed : bool
+        Use a two-sided recommendation, or center the supplied grid on zero.
+    zero_index : int, optional
+        Override the center window's number of points below zero.
     
     Returns
     -------
@@ -50338,7 +50363,7 @@ def f_test(small: GlmFit, big: GlmFit) -> dict:
         If the models differ in rows or ``big`` has no more coefficients.
     """
 
-def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None) -> tuple[Grid, CompoundReport]:
+def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None, zero_index: int |None = None) -> tuple[Grid, CompoundReport]:
     """
     Aggregate loss ``S = X_1 + ... + X_N`` by fast Fourier transform.
     
@@ -50356,6 +50381,9 @@ def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None
     frequency : Poisson, NegativeBinomial or Binomial
     severity : Grid
     points : int
+    zero_index : int, optional
+        Points below zero in the output. By default the relative position
+        of zero follows the input grid.
     source : severity, optional
         Original law before discretization. With it, ``report.validation``
         checks the severity and aggregate against its moments.
@@ -50370,7 +50398,7 @@ def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None
         If ``points`` is 0.
     """
 
-def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ...) -> tuple[Grid, CompoundReport, GridSize]:
+def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ..., *, signed: bool = False) -> tuple[Grid, CompoundReport, GridSize]:
     """
     The compound distribution by FFT on the grid ``recommend_grid``
     chooses, the severity discretized by rounding.
@@ -50388,6 +50416,9 @@ def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_st
     log2 : int, default 16
     p : float, default 1 - 1e-5
     p_star : float, default 1 - 1e-12
+    
+    signed : bool
+        Size a two-sided grid, including a mean near or below zero.
     
     Returns
     -------
@@ -53545,7 +53576,7 @@ def recalibrate(pred: Sequence[float], y: Sequence[float], weights: Sequence[flo
     [0.1, 1.0, 2.0]
     """
 
-def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ...) -> GridSize:
+def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ..., *, signed: bool = False) -> GridSize:
     """
     A grid for the compound distribution of ``frequency`` claims of
     ``severity``, as ``aggregate`` sizes one when no bucket is given: the
@@ -53562,6 +53593,9 @@ def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ...
         At most ``2**log2`` points.
     p : float, default 1 - 1e-5
     p_star : float, default 1 - 1e-12
+    
+    signed : bool
+        Size a two-sided grid, including a mean near or below zero.
     
     Returns
     -------
@@ -54937,7 +54971,7 @@ def ulae_kittel(paid_ulae: Sequence[float], paid: Sequence[float], incurred: Seq
     UlaeEstimate
     """
 
-def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: float = 1e-4) -> Validation:
+def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: float = 1e-4, *, zero_index: int = 0) -> Validation:
     """
     The verdict on the compound distribution of ``frequency`` claims of
     ``severity`` on the grid ``(step, points)``, as ``aggregate`` 2.1.0's
@@ -54956,6 +54990,9 @@ def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: 
     step : float
     points : int
     eps : float, default 1e-4
+    
+    zero_index : int
+        Number of points below zero. Zero keeps the nonnegative check.
     
     Returns
     -------

@@ -59,7 +59,7 @@ attention_cann_fit_design <- function(x, names, y, offset, weights, family_name,
 
 attritional_losses_rust <- function(names, premiums, loss_ratios, n_sims, seed, copula) rust_native_result(.Call(wrap__attritional_losses_rust, names, premiums, loss_ratios, n_sims, seed, copula))
 
-audit_grid_rust <- function(frequency, severity, step, log2, settings) rust_native_result(.Call(wrap__audit_grid_rust, frequency, severity, step, log2, settings))
+audit_grid_rust <- function(frequency, severity, step, log2, settings, zero_index) rust_native_result(.Call(wrap__audit_grid_rust, frequency, severity, step, log2, settings, zero_index))
 
 audit_portfolio_grid_rust <- function(frequencies, severities, step, log2, settings) rust_native_result(.Call(wrap__audit_portfolio_grid_rust, frequencies, severities, step, log2, settings))
 
@@ -181,9 +181,9 @@ completed_odp_glm_rust <- function(fit, triangle, column, simulate, levels, n_si
 
 completed_paid_incurred_rust <- function(fit, triangle, column, response) rust_native_result(.Call(wrap__completed_paid_incurred_rust, fit, triangle, column, response))
 
-compound <- function(frequency, severity, points, method, source) rust_native_result(.Call(wrap__compound, frequency, severity, points, method, source))
+compound <- function(frequency, severity, points, method, source, zero_index) rust_native_result(.Call(wrap__compound, frequency, severity, points, method, source, zero_index))
 
-compound_auto_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star))
+compound_auto_rust <- function(frequency, severity, log2, p, p_star, signed) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star, signed))
 
 compound_moments_rust <- function(frequency, severity) rust_native_result(.Call(wrap__compound_moments_rust, frequency, severity))
 
@@ -635,7 +635,7 @@ read_stan_csv_rust <- function(paths) rust_native_result(.Call(wrap__read_stan_c
 
 rearrange_rust <- function(x, ncol, rotate, seed, tolerance) rust_native_result(.Call(wrap__rearrange_rust, x, ncol, rotate, seed, tolerance))
 
-recommend_grid_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__recommend_grid_rust, frequency, severity, log2, p, p_star))
+recommend_grid_rust <- function(frequency, severity, log2, p, p_star, signed) rust_native_result(.Call(wrap__recommend_grid_rust, frequency, severity, log2, p, p_star, signed))
 
 recommend_portfolio_grid_rust <- function(frequencies, severities, log2, p, p_star) rust_native_result(.Call(wrap__recommend_portfolio_grid_rust, frequencies, severities, log2, p, p_star))
 
@@ -745,7 +745,7 @@ ulae_rust <- function(method, paid_ulae, paid, reported, closed, case_outstandin
 
 underwriting_exposure_rust <- function(writing, policy_months) rust_native_result(.Call(wrap__underwriting_exposure_rust, writing, policy_months))
 
-validate_grid_rust <- function(frequency, severity, step, points, eps) rust_native_result(.Call(wrap__validate_grid_rust, frequency, severity, step, points, eps))
+validate_grid_rust <- function(frequency, severity, step, points, eps, zero_index) rust_native_result(.Call(wrap__validate_grid_rust, frequency, severity, step, points, eps, zero_index))
 
 vif_rust <- function(x, names) rust_native_result(.Call(wrap__vif_rust, x, names))
 

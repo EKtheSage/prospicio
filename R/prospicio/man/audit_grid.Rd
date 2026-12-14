@@ -20,10 +20,12 @@ audit_grid(
   good_enough = 0.5,
   max_doublings = 4,
   log2_cap = 20,
-  log2_floor = 8
+  log2_floor = 8,
+  signed = FALSE,
+  zero_index = NULL
 )
 
-validate_grid(frequency, severity, step, points, eps = 1e-04)
+validate_grid(frequency, severity, step, points, eps = 1e-04, zero_index = 0)
 
 dyadic_lattice_step(atoms, depth = 16)
 
@@ -67,6 +69,11 @@ the most points the recommended grid may use.}
 \item{log2_cap}{\code{log2} never grows past it.}
 
 \item{log2_floor}{The half-size row is tried only above it.}
+
+\item{signed}{Use a two-sided center for \code{audit_grid()}. Supply either
+a positive \code{zero_index} or \code{signed = TRUE} to audit signed amounts.}
+
+\item{zero_index}{Number of points below zero on a signed window.}
 
 \item{points}{The number of points of the grid \code{validate_grid()} checks.}
 

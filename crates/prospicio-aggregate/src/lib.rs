@@ -62,7 +62,7 @@ pub use collective::CollectiveModel;
 pub use compound::{CompoundMethod, CompoundReport};
 pub use deal::{DealColumn, DealColumns, DealScale, Deduction};
 pub use exact::ExactCompound;
-pub use fft::{fft, fft_with_moments, fft_with_source};
+pub use fft::{fft, fft_on, fft_with_moments, fft_with_source};
 pub use grid_reinsurance::{AnnualGrids, TowerGrids, TowerPrice, ViewPrice};
 pub use hawkes::{Hawkes, HawkesFit};
 pub use joint_reinsurance::JointLosses;
@@ -94,8 +94,9 @@ pub use ruin::{
 pub use sizing::{
     AuditSettings, GridAudit, GridCell, GridSize, LatticeBucket, ScoreTerms, Sizing, SizingMethod,
     VALIDATION_EPS, Validation, ValidationFlag, audit_grid, audit_portfolio_grid,
-    dyadic_lattice_step, fft_auto, lattice_bucket, lattice_candidates, recommend_grid,
-    recommend_portfolio_grid, round_bucket, validate_grid,
+    audit_signed_grid, dyadic_lattice_step, fft_auto, fft_signed_auto, lattice_bucket,
+    lattice_candidates, recommend_grid, recommend_portfolio_grid, recommend_signed_grid,
+    round_bucket, validate_grid, validate_signed_grid,
 };
 pub use structural::{StructuralPanel, StructuralReinsurer};
 pub use trials::TrialStatistics;

@@ -9,7 +9,8 @@ compound_distribution(
   severity,
   points,
   method = c("panjer", "fft"),
-  source = NULL
+  source = NULL,
+  zero_index = NULL
 )
 }
 \arguments{
@@ -24,6 +25,10 @@ underflows.}
 
 \item{source}{For FFT, the severity before discretization, to also
 check the rounding error against its moments.}
+
+\item{zero_index}{For FFT, the number of points below zero in the output.
+By default the relative position of zero follows the input grid.
+Panjer reflects nonpositive amounts. For mixed signs use FFT.}
 }
 \value{
 A \link{grid_distribution} whose \code{report} describes the calculation.
