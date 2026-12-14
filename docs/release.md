@@ -549,6 +549,12 @@ reproducible simulation outputs.
    `cran` job and its four logs before tagging. Registry publication can
    proceed independently of either job.
 
+   When repeating `cargo publish --workspace --dry-run` locally for the
+   same version, use fresh `CARGO_HOME` and `CARGO_TARGET_DIR` directories
+   for that command. Cargo can otherwise compile an earlier copy from
+   its [temporary registry](../knowledge/environment/publishing.md).
+   Keep the normal Cargo cache intact.
+
    Licences, RustSec advisories and crate sources are checked on every
    pull request that changes the dependencies and on the nightly run
    (`cargo deny check`, `deny.toml`). An advisory found by the nightly run
