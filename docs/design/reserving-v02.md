@@ -6789,6 +6789,14 @@ incurred residuals of one draw come from the same cell.
      tuned to the published values. The conditional SD of 1885 describes
      this fixed fit only. It gives no lower bound for the SD of a full
      bootstrap under a different convention.
+   - **Published percentages** (#1275). The independent arithmetic
+     check in `validation/scripts/reserving_munich_published_ratios.py`
+     reads Table 10 as a percentage of the corresponding reserve.
+     Allowing for rounding in all three inputs, the 20 Munich entries
+     agree with the intervals from Tables 8 and 9. Three ordinary
+     chain ladder paid entries do not (2002, 2003 and 2009). See
+     `knowledge/references/liu-verrall-2010-munich-bootstrap.md`.
+     Those controls cannot explain the gap in the Munich totals.
    - **The rerunnable Lloyd's diagnostic** (#1275 follow-up, opt-in, not in
      CI): `cargo test --release -p prospicio-validation --test validation
      reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`

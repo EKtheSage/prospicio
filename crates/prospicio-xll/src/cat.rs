@@ -20,7 +20,7 @@
 
 use prospicio_aggregate::cat::{EltBucketing, EventLossTable};
 use prospicio_aggregate::ylt::{Expansion, YearLossTable};
-use prospicio_aggregate::{EventSet, compound_moments, fft, round_bucket};
+use prospicio_aggregate::{EventSet, compound_moments, fft_with_moments, round_bucket};
 use prospicio_prob::statistics::{QuantileMethod, TvarMethod, sample_moments};
 use prospicio_prob::{Distribution, Grid as Lattice};
 
@@ -613,7 +613,8 @@ fn bucketing(g: &Grid, elt: &EventLossTable) -> Result<EltBucketing> {
 /// and 0.999 if omitted), then how the grid was built: its mean, the
 /// events a year, one event's ground-up mean in the table and on the
 /// grid, the rate of events above the grid, the bucketing, the step, the
-/// points, the tail mass and the aliasing error. Without `step` and
+/// points, the tail mass, the aliasing error and a validation against
+/// the original event losses or layer recoveries. Without `step` and
 /// `points` the step puts about 2^16 buckets under the largest exposure
 /// (or the layer's top, if lower), as `aggregate`'s default `log2 = 16`,
 /// and the points reach the total's mean plus 12 SDs.
@@ -655,7 +656,12 @@ pub fn elt_agg(args: &[Grid]) -> Result<Grid> {
     let m = compound_moments(&count, &severity).map_err(e)?;
     let (total, compound) = match layer {
         None => elt.compound_grid(&severity, points),
-        Some(_) => fft(&count, &severity, points),
+        Some((limit, attachment)) => fft_with_moments(
+            &count,
+            &severity,
+            points,
+            elt.occurrence_moments(limit, attachment).map_err(e)?,
+        ),
     }
     .map_err(e)?;
     let mut rows = vec![

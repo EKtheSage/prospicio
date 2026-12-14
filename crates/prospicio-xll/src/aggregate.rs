@@ -17,7 +17,7 @@
 use prospicio_aggregate::pml::occurrence_pml;
 use prospicio_aggregate::{
     AggregateLayerStatistics, CompoundMoments, Layer, LayerStatistics, Sizing, Tower, ViewPrice,
-    aggregate_layer_statistics, compound_moments, fft, fft_with_source,
+    aggregate_layer_statistics, compound_moments, fft_with_moments, fft_with_source,
     occurrence_layer_statistics, recommend_grid, round_bucket,
 };
 use prospicio_prob::{Counting, Distortion, Distribution, Grid, PanjerClass, SeverityDist};
@@ -168,7 +168,15 @@ fn total(
     };
     let (grid, report) = match layer {
         None => fft_with_source(n, &layer_sev, points, sev),
-        Some(_) => fft(n, &layer_sev, points),
+        Some((limit, attachment)) => {
+            let layer = Layer::xol("occurrence", limit, attachment).map_err(e)?;
+            fft_with_moments(
+                n,
+                &layer_sev,
+                points,
+                layer.occurrence_moments(sev).map_err(e)?,
+            )
+        }
     }
     .map_err(e)?;
     Ok(Total {
@@ -187,7 +195,8 @@ fn total(
 /// limit or attachment the total is of the per-occurrence layer's losses.
 /// Ground up the moments are exact when finite (the grid's mean is shown
 /// below them), to a layer they are the grid's; VaR and TVaR are the
-/// grid's. Probabilities default to 0.99, 0.995 and 0.999.
+/// grid's. Probabilities default to 0.99, 0.995 and 0.999. The last row
+/// checks the grid against the original loss or occurrence payment.
 pub fn stats(args: &[Range]) -> Result<Range> {
     let n = count(&args[0], &args[1])?;
     let sev = severity(&args[2], &args[3], &args[4], &args[5])?;

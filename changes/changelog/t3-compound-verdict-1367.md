@@ -6,3 +6,6 @@
   available for inspection (#1367).
 - **Breaking (Rust)**. Struct literals for `CompoundReport`, `GridCell` and
   `TowerGrids` need the new validation or compound report fields.
+- **Breaking (Excel)**. Leave one more row free under `PRO.CAP.AGG.STATS`
+  and `PRO.CAP.ELT.AGG` for the validation. The existing rows keep their
+  positions.

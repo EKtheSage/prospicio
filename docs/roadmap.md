@@ -643,8 +643,9 @@ what it is aiming for by v1.0.
     small triangles, a numpy port of the paper, its Table 8 Munich
     reserves and conditional variance bounds for all projected Lloyd's
     cells and both totals. A fixed pair of final link sigmas reproduces
-    the numeric R reference on both examples. Table 9's prediction
-    errors remain unexplained.
+    the numeric R reference on both examples. Table 10's Munich
+    percentages are consistent with Tables 8 and 9 after rounding.
+    The simulated prediction errors still differ from Table 9.
   - Friedland's exhibits and a weighted selection of ultimates
     (`reserving-v02.md`, decision 34; branch `claude/friedland-exhibits`,
     issue #557, in Rust, Python and R): `DevelopmentExhibit` (link ratios,
