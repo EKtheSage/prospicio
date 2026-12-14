@@ -55,4 +55,9 @@ between points, the original recovery amounts supply the reference for
 that compound. An annual deductible changes the law after compounding.
 A pre-deductible verdict only applies to that earlier law.
 
+For event losses of 11 and 23, a layer of 50 excess of 5 pays 6 and
+18. Rounding the losses first to multiples of 10 changes the layer
+payments to 5 and 15. Checking the original point or beta law for each
+row exposes the difference even if the annual convolution is accurate.
+
 [^reports]: validation/tests/aggregate_compound_report.rs, including the event table and layer cases.

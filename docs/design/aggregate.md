@@ -1823,12 +1823,18 @@ aliasing error as well.
 | Input | Reference for the first three moments |
 | --- | --- |
 | `fft_auto`, `fft_with_source`, `validate_grid` | Original severity |
+| `fft_with_moments` | First three raw moments, for example those of an occurrence payment before rounding |
 | `fft` or `panjer` with only a grid | Supplied discrete severity |
 | Event loss table | Original rate-weighted loss moments, including secondary uncertainty |
 | Portfolio audit | Claim-weighted severity mixture and sum of independent compound cumulants |
 | Reinsurance | Gross grid and per-loss recovery before interpolation, where available |
 
 The same moment calculations read the two grids already in memory.
+Python and R pass the reference distribution to `fft`. The Rust helper
+`fft_with_moments` lets a native host such as Excel supply raw moments
+directly. For a layer of an event table, evaluate the payment on each
+row's point or beta law before weighting by the event rates.
+
 `validate_grid` remains available for a caller who has the law and wants
 to test a specific step, size and tolerance. An audit keeps one verdict
 per successful build at its requested tolerance. A failed build gets no

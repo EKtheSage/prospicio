@@ -62,7 +62,7 @@ pub use collective::CollectiveModel;
 pub use compound::{CompoundMethod, CompoundReport};
 pub use deal::{DealColumn, DealColumns, DealScale, Deduction};
 pub use exact::ExactCompound;
-pub use fft::{fft, fft_with_source};
+pub use fft::{fft, fft_with_moments, fft_with_source};
 pub use grid_reinsurance::{AnnualGrids, TowerGrids, TowerPrice, ViewPrice};
 pub use hawkes::{Hawkes, HawkesFit};
 pub use joint_reinsurance::JointLosses;
