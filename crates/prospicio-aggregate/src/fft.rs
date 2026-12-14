@@ -71,6 +71,26 @@ pub fn fft_with_source<N: Counting + ?Sized, X: prospicio_prob::Severity + ?Size
     )
 }
 
+/// Compound a discretized severity and check the result against the first
+/// three raw moments of the original severity, `[E[X], E[X²], E[X³]]`.
+/// For instance, use [`crate::Layer::occurrence_moments`] before rounding
+/// a layer payment to neighbouring points. The reference affects only
+/// the validation, never the probabilities.
+pub fn fft_with_moments<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    points: usize,
+    [m1, m2, m3]: [f64; 3],
+) -> Result<(Grid, CompoundReport)> {
+    fft_scored(
+        frequency,
+        severity,
+        points,
+        Some((m1, m2, m3)),
+        crate::AuditSettings::default().eps,
+    )
+}
+
 pub(crate) fn fft_scored<N: Counting + ?Sized>(
     frequency: &N,
     severity: &Grid,
