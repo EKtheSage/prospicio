@@ -5,11 +5,10 @@ crates to crates.io and the JavaScript package `prospicio` to npm from one
 version tag. `.github/workflows/release.yml`
 does the work; this note is the checklist around it.
 
-> **0.7.1 release hold (2026-12-12).** Wait for the Azure DevOps
-> integration before tagging or publishing 0.7.1. Pull requests and
-> non-publishing checks can proceed while the release is on hold.
-> Prepare the patch on `maintenance/0.7` from `v0.7.0`. Keep `main` for
-> the full feature set.
+> **0.7.1 was tagged on the maintenance branch.** Azure DevOps
+> integration is complete. The [0.7.1 tag](https://github.com/EKtheSage/prospicio/tree/v0.7.1)
+> points to `f997aecf` on `maintenance/0.7`. The next minor release
+> tracks the remaining reserving API changes in [milestone 0.8.0](https://github.com/EKtheSage/prospicio/milestone/15).
 
 ## What is published
 
@@ -396,12 +395,12 @@ design notes) stays in milestone 0.7.1.
 
 ### 0.7.1 maintenance branch
 
-The user chose a compatible subset on 2026-12-12. The release remains
-on hold pending Azure DevOps integration. Base the version PR and the
-non-publishing dry run on `maintenance/0.7`. A tag on `main` would include
-the required `exclude` fields on `Development` and `OdpBootstrap` and two
-new variants of exhaustive error enums (#1410, #1412). Existing Rust
-clients can fail to compile with those changes.
+The owner chose a compatible patch. [PR #1453](https://github.com/EKtheSage/prospicio/pull/1453)
+set the version on `maintenance/0.7`. Both [full CI](https://github.com/EKtheSage/prospicio/actions/runs/49095398991)
+and the [release rehearsal](https://github.com/EKtheSage/prospicio/actions/runs/49095389599)
+passed on the tagged commit. A Rust client that compiled on 0.7.0 failed
+on `main` because two public structs gained required fields and two
+exhaustive error enums gained variants (#1410, #1412).
 
 The subset includes occurrence ids (#1383), investor premium netting
 (#1384), triangle intake and checks (#1386, #1398), diagonal outcomes
@@ -413,14 +412,20 @@ the Munich bootstrap option and reference checks (#1275) and CRAN
 packaging fixes (#1276). Replicating the paper's prediction errors
 and submitting the R package remain separate tasks.
 
-Keep the following changes on `main` for a later minor release.
+### 0.8.0 reserving scope
 
-- Cancellation (#1385) and link exclusions (#1387) change exhaustive
-  Rust matches or struct literals. Age-specific settings (#1399)
-  depend on the new exclusion API.
-- Partial backtest results (#1392) change how a failed fit is reported.
-  Component provenance (#1395) tightens the rules for joining runs.
-- The model writer in #1404 emits a format the 0.7.0 reader cannot open.
+Four changes already on `main` target 0.8.0. Progress and cancellation
+(#1385) and exclusions of individual link ratios (#1387) change Rust
+matches or struct literals. Age-specific development estimates (#1399)
+use the exclusion API. The chain ladder, Bornhuetter-Ferguson and Cape
+Cod backtest adapters (#1392) also change how failed fits are reported.
+Keep the 0.7 branch compatible with existing callers.
+
+Two other changes on `main` stayed out of 0.7.1. Component provenance
+(#1395) tightens the rules for joining runs. The model writer in #1404
+emits a format the 0.7.0 reader cannot open.
+
+### Checking another maintenance patch
 
 For existing calls, keep the 0.7.0 per-risk arithmetic and the original
 year loss table fields. Shared occurrences require an explicit identifier
@@ -432,11 +437,11 @@ Compare the patch with the actual 0.7.0 tag using
 Check binding signatures, saved documents and reproducible simulation
 outputs separately. A green build of `main` does not cover the subset.
 
-The [CRAN rehearsal on the full feature branch](https://github.com/EKtheSage/prospicio/actions/runs/49017504279)
-on `57703cba` checked one development archive on Linux, Windows, macOS
-and Linux with R-devel without errors or warnings (#1276). Repeat the
-checks for the patch. The maintainer submits the archive from the
-eventual release tag.
+The [0.7.1 tag run](https://github.com/EKtheSage/prospicio/actions/runs/49192392033)
+built the R source archive. It passed on Linux, Windows, macOS and Linux
+with R-devel with no errors or warnings. Read the NOTEs in all four
+logs before a submission. The maintainer submits the tagged archive
+separately (#1276).
 
 ## Each release
 
