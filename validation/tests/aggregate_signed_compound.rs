@@ -199,3 +199,44 @@ fn the_grid_matches_independent_compound_draws() {
         assert!((cdf[k] as f64 / runs as f64 - law.cdf(cut)).abs() < 0.007);
     }
 }
+
+#[test]
+fn deterministic_signed_amounts_distinguish_roundoff_from_a_real_split() {
+    use prospicio_prob::count_families::EmpiricalCount;
+
+    for count in [1, 2, 3, 5, 10, 21] {
+        let mut probabilities = vec![0.0; count + 1];
+        probabilities[count] = 1.0;
+        let n = EmpiricalCount::new(probabilities).unwrap();
+        for step in [0.1, 1.0, 2000.0] {
+            for at in 0..3 {
+                let mut weights = vec![0.0; 3];
+                weights[at] = 1.0;
+                let g = Grid::new(step, weights)
+                    .unwrap()
+                    .with_zero_index(1)
+                    .unwrap();
+                let (a, r) = fft_on(&n, &g, 64, 32, None).unwrap();
+                assert!(
+                    r.validation.passes(),
+                    "{count} {step} {at} {:?}",
+                    r.validation
+                );
+                let k = (32 + count * at) - count;
+                close(a.probs()[k], 1.0);
+            }
+        }
+    }
+    // A fixed -0.5 between adjacent lattice points has the right
+    // discretized mean but the wrong variance. Both checks must catch it.
+    let n = EmpiricalCount::new(vec![0.0, 1.0]).unwrap();
+    let x = Grid::new(0.5, vec![1.0, 0.0])
+        .unwrap()
+        .with_zero_index(1)
+        .unwrap();
+    let (g, _) = Grid::local_moment_on(&x, 1.0, 3, 1).unwrap();
+    let (a, r) = fft_on(&n, &g, 64, 32, Some(&x)).unwrap();
+    close(a.mean(), -0.5);
+    assert!(r.validation.flags.contains(&ValidationFlag::SeverityCv));
+    assert!(r.validation.flags.contains(&ValidationFlag::AggregateCv));
+}

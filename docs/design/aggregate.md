@@ -1795,7 +1795,10 @@ A zero mean has no coefficient of variation. On a signed grid the mean
 error and convolution residual use the larger of the absolute mean and
 standard deviation as the scale. Where the absolute mean is at most
 `eps` times the standard deviation, the spread check in the CV slot
-compares standard deviations. The skewness check divides the absolute
+compares standard deviations. If the reference variance is exactly zero,
+the check instead requires one atom with probability at least `1 - 1e-12`.
+This distinguishes transform roundoff from splitting a fixed amount
+between adjacent grid points. The skewness check divides the absolute
 error by at least one, so a symmetric law is still checked. A missing
 signed third moment stays unscored. Integrating the positive part alone
 would give the wrong reference.
