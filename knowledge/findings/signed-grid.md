@@ -7,6 +7,9 @@ status: stable
 generated: { by: codex/local-session, at: 2026-12-14T09:00:00Z }
 verified: { by: process:ci, at: 2026-12-14T09:00:00Z }
 sources:
+  - id: compound
+    resource: ../validation/tests/aggregate_signed_compound.rs
+    title: Signed compound results against exact probabilities and 100,000 simulated years
   - id: marginal
     resource: ../validation/tests/probability_signed_grid.rs
     title: Signed univariate checks, including clipping and decimal boundaries
@@ -38,3 +41,16 @@ At decimal steps, comparing the requested amount to the actual lattice
 points avoids losing a boundary atom when division by `h` rounds down.
 The marginal checks cover those boundaries and the joint checks enumerate
 each pair of possible losses.
+## Why one shift cannot correct a random count
+
+A claim is equally likely to be -2 or 1. There are two opportunities for
+a claim, each with probability one half. The annual probabilities from
+-4 through 2 are (1, 0, 4, 2, 4, 4, 1) / 16. At zero the probability is
+1/4 because no claims occurred. Treating the two severity amounts as
+indices 0 and 3 loses the distinction between no claims and claims of -2.
+Each claim has to enter the FFT at its own signed coordinate.
+
+On a symmetric severity of -1 or 1 with the same count, clipping to the
+three points -1, 0 and 1 moves 1/16 of probability from each side. The
+mean remains zero. The variance falls from one to 5/8. A check based on
+the mean alone misses both losses of tail mass.

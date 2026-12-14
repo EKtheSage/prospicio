@@ -1,0 +1,148 @@
+//! Compound signed probability mass in amount coordinates (#1368).
+use prospicio_aggregate::{
+    AuditSettings, ExactCompound, Sizing, ValidationFlag, audit_signed_grid, fft, fft_on,
+    fft_signed_auto, panjer, recommend_signed_grid, validate_signed_grid,
+};
+use prospicio_prob::{
+    Affine, Binomial, Counting, Dist, Distribution, Gamma, Grid, Poisson, SeverityDist,
+};
+
+fn close(x: f64, y: f64) {
+    assert!((x - y).abs() < 1e-10, "{x} vs {y}");
+}
+fn signed() -> Grid {
+    Grid::new(1.0, vec![0.5, 0.0, 0.0, 0.5])
+        .unwrap()
+        .with_zero_index(2)
+        .unwrap()
+}
+
+#[test]
+fn each_count_moves_the_origin_by_its_own_number_of_jumps() {
+    // N ~ Binomial(2,1/2). Losses -2 and 1 are equally likely.
+    // The two-claim convolution puts 1/16, 2/16, 1/16 at -4,-1,2.
+    let n = Binomial::new(2, 0.5).unwrap();
+    let (g, r) = fft_on(&n, &signed(), 7, 4, None).unwrap();
+    let oracle = ExactCompound::with_origin(&[1, 2, 1], &[1, 0, 0, 1], -2).unwrap();
+    assert_eq!(g.origin(), oracle.origin() as f64);
+    for ((&p, q), w) in g
+        .probs()
+        .iter()
+        .zip(oracle.probabilities())
+        .zip([1, 0, 4, 2, 4, 4, 1])
+    {
+        close(p, w as f64 / 16.0);
+        close(p, q);
+    }
+    close(g.mean(), -0.5);
+    close(g.variance(), 2.375);
+    assert!(r.validation.passes(), "{:?}", r.validation);
+    assert!(r.aliasing_error < 1e-13);
+    let (automatic, _) = fft(&n, &signed(), 7).unwrap();
+    assert_eq!(g.probs(), automatic.probs());
+}
+
+#[test]
+fn both_tails_clip_without_cancelling_the_deficit() {
+    let x = Grid::new(1.0, vec![0.5, 0.0, 0.5])
+        .unwrap()
+        .with_zero_index(1)
+        .unwrap();
+    let n = Binomial::new(2, 0.5).unwrap();
+    let (g, r) = fft_on(&n, &x, 3, 1, None).unwrap();
+    close(g.mean(), 0.0);
+    close(r.lower_tail_mass, 1.0 / 16.0);
+    close(r.tail_mass, 1.0 / 16.0);
+    close(r.validation.tail_mass, 1.0 / 8.0);
+    assert!(r.validation.flags.contains(&ValidationFlag::Defective));
+    assert!(r.validation.flags.contains(&ValidationFlag::AggregateCv));
+    let (full, ok) = fft_on(&n, &x, 5, 2, None).unwrap();
+    close(full.variance(), 1.0);
+    assert!(ok.validation.passes(), "{:?}", ok.validation);
+    assert!(ok.validation.terms.aggregate_mean.is_some());
+    assert!(ok.validation.terms.aggregate_skew.is_some());
+    assert!(fft_on(&n, &x, 5, 5, None).is_err());
+    assert!(fft_on(&n, &x, 0, 0, None).is_err());
+}
+
+#[test]
+fn panjer_reflects_a_one_sided_book_and_rejects_mixed_signs() {
+    let n = Poisson::new(2.0).unwrap();
+    let x = Grid::new(1.0, vec![0.25, 0.5, 0.25])
+        .unwrap()
+        .with_zero_index(2)
+        .unwrap();
+    let (p, r) = panjer(&n, &x, 64).unwrap();
+    let (f, _) = fft(&n, &x, 64).unwrap();
+    assert_eq!(p.origin(), -63.0);
+    for (&a, &b) in p.probs().iter().zip(f.probs()) {
+        close(a, b);
+    }
+    close(p.mean(), -2.0);
+    assert!(r.validation.passes(), "{:?}", r.validation);
+    let (_, short) = panjer(&n, &x, 3).unwrap();
+    assert!(short.lower_tail_mass > 0.0);
+    close(short.tail_mass, 0.0);
+    assert!(panjer(&n, &signed(), 64).is_err());
+}
+
+#[test]
+fn a_shifted_severity_at_break_even_has_a_two_sided_auditable_size() {
+    let x = Affine::new(
+        SeverityDist::try_from(Dist::from(Gamma::new(4.0, 2.5).unwrap())).unwrap(),
+        1.0,
+        -10.0,
+    )
+    .unwrap();
+    let n = Poisson::new(5.0).unwrap();
+    let control = Sizing {
+        log2: 13,
+        ..Sizing::default()
+    };
+    let size = recommend_signed_grid(&n, &x, &control).unwrap();
+    assert!(size.points <= 8192 && size.zero_index > 0 && size.zero_index + 1 < size.points);
+    let (annual, report, actual) = fft_signed_auto(&n, &x, &control).unwrap();
+    assert_eq!(size, actual);
+    assert_eq!(annual.zero_index(), size.zero_index);
+    assert!(annual.mean().abs() < 1e-4);
+    assert!((annual.variance() - 125.0).abs() < 0.02);
+    let v = validate_signed_grid(&n, &x, size.step, size.points, size.zero_index, 1e-4).unwrap();
+    assert_eq!(report.validation, v);
+    assert!(v.passes(), "{v:?}");
+    let audit = audit_signed_grid(
+        &n,
+        &x,
+        size.step,
+        size.points.trailing_zeros(),
+        size.zero_index,
+        &AuditSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(audit.cells[0].validation.as_ref(), Some(&v));
+    assert!(audit.best().zero_index > 0);
+    assert!(validate_signed_grid(&n, &x, 1.0, 8, 8, 1e-4).is_err());
+}
+
+#[test]
+fn the_grid_matches_independent_compound_draws() {
+    let (n, x) = (Poisson::new(3.0).unwrap(), signed());
+    let (law, r) = fft_on(&n, &x, 97, 64, None).unwrap();
+    assert!(r.validation.passes());
+    // Independently sample from the count and amount laws.
+    let runs = 100_000;
+    let mut cdf = [0usize; 5];
+    let cuts = [-5.0, -2.0, 0.0, 1.0, 3.0];
+    let mut rng = prospicio_core::StreamRng::new(932, 0);
+    for _ in 0..runs {
+        let count = n.quantile(rng.next_open01()).unwrap() as usize;
+        let total: f64 = (0..count)
+            .map(|_| x.quantile(rng.next_open01()).unwrap())
+            .sum();
+        for (k, &cut) in cuts.iter().enumerate() {
+            cdf[k] += usize::from(total <= cut);
+        }
+    }
+    for (k, &cut) in cuts.iter().enumerate() {
+        assert!((cdf[k] as f64 / runs as f64 - law.cdf(cut)).abs() < 0.007);
+    }
+}

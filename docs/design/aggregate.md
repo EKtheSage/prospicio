@@ -1760,6 +1760,44 @@ Decisions:
   being a function of each occurrence, works everywhere.
 - (e) *JSON format version 9* is stamped only when a layer has one of them.
 
+### Compound amounts on both sides of zero (#1368)
+
+`fft` puts each probability in the FFT bin for its signed lattice index,
+modulo the buffer length. Shifting a nonnegative aggregate back by a
+single constant would give a different error at every claim count.
+`fft_on` sets the output zero index explicitly. Otherwise the relative
+position of zero follows the input grid. The result clips each side at
+its own endpoint. `lower_tail_mass` records the left tail and `tail_mass`
+the right. Validation and the grid audit use their sum. The usual
+nonnegative path retains its original floating-point operations.
+
+Panjer recursion on an all-negative book uses the magnitudes and reflects
+the resulting probabilities. A severity with both positive and negative
+jumps needs the FFT. Reinsurance layers and ruin calculations that assume
+a nonnegative grid refuse a displaced origin, even with empty padding.
+
+`recommend_signed_grid` covers zero, a central normal span of the annual
+loss at `p` and a severity jump in each direction at tail probability
+`(1 - p_star) / (2 max(E[N], 1))`, subject to the quantile floor. It includes
+each jump alone and with the expected contribution of the other claims.
+The moments supply an estimate of width, not a bound on the tails.
+`fft_signed_auto` rounds and compounds on the recommended window.
+`validate_signed_grid` and `audit_signed_grid` check a given window. The
+audit keeps the relative location of zero as the length changes.
+
+A zero mean has no coefficient of variation. On a signed grid the mean
+error and convolution residual use the larger of the absolute mean and
+standard deviation as the scale. Where the absolute mean is at most
+`eps` times the standard deviation, the spread check in the CV slot
+compares standard deviations. The skewness check divides the absolute
+error by at least one, so a symmetric law is still checked. A missing
+signed third moment stays unscored. Integrating the positive part alone
+would give the wrong reference.
+
+Python and R keep the ordinary calls and accept `signed=True` or
+`signed = TRUE` for the automatic paths. An explicit `zero_index` chooses
+the number of points below zero for the FFT, validation or audit.
+
 ### Joint gross, ceded and net loss (#1372)
 
 `Tower::joint_on_grid` builds one joint law of a claim and its recovery.

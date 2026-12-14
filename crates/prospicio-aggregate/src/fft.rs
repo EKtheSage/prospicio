@@ -7,7 +7,8 @@ use prospicio_prob::{Counting, Distribution, Grid};
 use crate::compound::{CompoundMethod, CompoundReport, lump_tail};
 
 /// The distribution of `S = X_1 + … + X_N` by FFT, on the severity grid's
-/// step with `points` points.
+/// step with `points` points. A signed severity keeps the relative
+/// position of zero. [`fft_on`] chooses a specific output window.
 ///
 /// The severity grid is padded to a power-of-two buffer `L`, transformed,
 /// passed through the claim-count pgf, and transformed back. A finite FFT
@@ -71,6 +72,39 @@ pub fn fft_with_source<N: Counting + ?Sized, X: prospicio_prob::Severity + ?Size
     )
 }
 
+/// Compound a lattice severity on the output window with `zero_index`
+/// points below zero. Each claim enters the frequency pgf at its signed
+/// lattice coordinate. A zero claim count therefore always means zero
+/// loss, even for a random number of negative jumps.
+///
+/// Give the original `source` to check discretization error too. Omit it
+/// to compare with the exact moments of the supplied discrete law.
+///
+/// ```
+/// use prospicio_aggregate::fft_on;
+/// use prospicio_prob::{Binomial, Grid};
+/// let x = Grid::new(1.0, vec![0.5, 0.0, 0.5]).unwrap().with_zero_index(1).unwrap();
+/// let (annual, r) = fft_on(&Binomial::new(2, 0.5).unwrap(), &x, 5, 2, None).unwrap();
+/// assert!((annual.probs()[2] - 0.375).abs() < 1e-13);
+/// assert!(r.validation.passes());
+/// ```
+pub fn fft_on<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    points: usize,
+    zero_index: usize,
+    source: Option<&dyn prospicio_prob::Severity>,
+) -> Result<(Grid, CompoundReport)> {
+    fft_window(
+        frequency,
+        severity,
+        points,
+        zero_index,
+        source.map(crate::sizing::exact_raw),
+        crate::VALIDATION_EPS,
+    )
+}
+
 pub(crate) fn fft_scored<N: Counting + ?Sized>(
     frequency: &N,
     severity: &Grid,
@@ -78,7 +112,28 @@ pub(crate) fn fft_scored<N: Counting + ?Sized>(
     reference: Option<(f64, f64, f64)>,
     eps: f64,
 ) -> Result<(Grid, CompoundReport)> {
-    crate::compound::require_zero_origin(severity)?;
+    let zero = if severity.zero_index() == 0 || points < 2 {
+        0
+    } else {
+        let relative = severity.zero_index() as f64 / (severity.len() - 1) as f64;
+        let j = (relative * (points - 1) as f64).round() as usize;
+        if points >= 3 && severity.zero_index() + 1 < severity.len() {
+            j.clamp(1, points - 2)
+        } else {
+            j
+        }
+    };
+    fft_window(frequency, severity, points, zero, reference, eps)
+}
+
+pub(crate) fn fft_window<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    points: usize,
+    zero: usize,
+    reference: Option<(f64, f64, f64)>,
+    eps: f64,
+) -> Result<(Grid, CompoundReport)> {
     if points == 0 {
         return Err(Error::InvalidParameter {
             name: "points",
@@ -86,21 +141,63 @@ pub(crate) fn fft_scored<N: Counting + ?Sized>(
             reason: "must be positive",
         });
     }
-    let base = (2 * points.max(severity.len())).next_power_of_two();
-    let (coarse, fine) = compound_pair(frequency, severity.probs(), base);
-    let aliasing_error = aliasing_error(&coarse, &fine, points);
-
-    let (probs, tail_mass) = lump_tail(fine[..points].to_vec());
-    let grid = Grid::new(severity.step(), probs)?;
+    if zero >= points {
+        return Err(Error::InvalidParameter {
+            name: "zero_index",
+            value: zero as f64,
+            reason: "must lie inside the output grid",
+        });
+    }
+    let base = points
+        .max(severity.len())
+        .checked_mul(2)
+        .and_then(usize::checked_next_power_of_two)
+        .filter(|&n| n <= isize::MAX as usize / (2 * size_of::<f64>()))
+        .ok_or_else(|| Error::Data("FFT window exceeds the addressable buffer".into()))?;
+    let (grid, tail_mass, lower_tail_mass, aliasing_error) = if zero == 0
+        && severity.zero_index() == 0
+    {
+        // Keep the original positive-only path and its rounding order.
+        let (coarse, fine) = compound_pair(frequency, severity.probs(), base);
+        let alias = aliasing_error(&coarse, &fine, points);
+        let (probs, tail) = lump_tail(fine[..points].to_vec());
+        (Grid::new(severity.step(), probs)?, tail, 0.0, alias)
+    } else {
+        let fine = compound_signed(frequency, severity.probs(), 2 * base, severity.zero_index());
+        let mut probs = Vec::with_capacity(points);
+        let mut alias: f64 = 0.0;
+        // On the circular buffer, -1 is the last entry. Fold the long
+        // buffer at each requested coordinate to compare to the short FFT.
+        for j in 0..points {
+            let k = (j + fine.len() - zero) % fine.len();
+            let coarse = (fine[k % base] + fine[k % base + base]).max(0.0);
+            let p = fine[k].max(0.0);
+            alias = alias.max((coarse - p).abs());
+            probs.push(p);
+        }
+        let mass = |x: &[f64]| x.iter().sum::<f64>().max(0.0);
+        let lower = mass(&fine[base..fine.len() - zero]);
+        let upper = mass(&fine[points - zero..base]);
+        probs[0] += lower;
+        probs[points - 1] += upper;
+        let result = Grid::new(severity.step(), probs)?.with_zero_index(zero)?;
+        (result, upper, lower, alias)
+    };
     let report = CompoundReport {
         method: CompoundMethod::Fft,
         points,
         tail_mass,
+        lower_tail_mass,
         aliasing_error,
         expected_mean: frequency.mean() * severity.mean(),
         grid_mean: grid.mean(),
         validation: crate::sizing::check_compound(
-            frequency, severity, &grid, tail_mass, reference, eps,
+            frequency,
+            severity,
+            &grid,
+            tail_mass + lower_tail_mass,
+            reference,
+            eps,
         ),
     };
     Ok((grid, report))
@@ -123,11 +220,16 @@ pub(crate) fn aliasing_error(coarse: &[f64], fine: &[f64], points: usize) -> f64
 /// coefficients, and half the pgf evaluations. That takes the pgf of a
 /// conjugate to be the conjugate of the pgf, which holds for any power
 /// series with real coefficients.
-fn compound_signed<N: Counting + ?Sized>(frequency: &N, severity: &[f64], len: usize) -> Vec<f64> {
+fn compound_signed<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &[f64],
+    len: usize,
+    zero: usize,
+) -> Vec<f64> {
     let mut signal = vec![0.0; len];
     // A severity longer than the buffer wraps around, like the aggregate.
     for (j, &p) in severity.iter().enumerate() {
-        signal[j % len] += p;
+        signal[(j + len - zero) % len] += p;
     }
     let mut spectrum = vec![Complex64::new(0.0, 0.0); spectrum_len(len)];
     real_forward(&mut signal, &mut spectrum);
@@ -148,7 +250,7 @@ pub(crate) fn compound_buffer<N: Counting + ?Sized>(
     severity: &[f64],
     len: usize,
 ) -> Vec<f64> {
-    let mut buffer = compound_signed(frequency, severity, len);
+    let mut buffer = compound_signed(frequency, severity, len, 0);
     // Round-off can leave tiny negatives.
     buffer.iter_mut().for_each(|p| *p = p.max(0.0));
     buffer
@@ -167,7 +269,7 @@ pub(crate) fn compound_pair<N: Counting + ?Sized>(
     severity: &[f64],
     base: usize,
 ) -> (Vec<f64>, Vec<f64>) {
-    let mut fine = compound_signed(frequency, severity, 2 * base);
+    let mut fine = compound_signed(frequency, severity, 2 * base, 0);
     let coarse = (0..base)
         .map(|k| (fine[k] + fine[k + base]).max(0.0))
         .collect();
