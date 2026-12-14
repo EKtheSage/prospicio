@@ -445,9 +445,14 @@ separately (#1276).
 ### 0.8.0 upgrade from 0.7.1
 
 The [0.8.0 milestone](https://github.com/EKtheSage/prospicio/milestone/15)
-includes the four reserving changes and the wider engineering backlog.
-The [changelog](../CHANGELOG.md) separates this work from the features
-already released on `maintenance/0.7`.
+covers reserving (#1385, #1387, #1392, #1399), grid validation and
+signed amounts (#1367, #1368), SciPy severities (#1369), an exact
+compound reference (#1370), smaller wheels (#1371), joint loss
+distributions (#1372), inuring pairs (#1401) and examples of actuarial
+plots (#1306). Some of these additions could ship on their own in a
+patch. A release containing all of them needs the new minor version
+because of the changes below. The [changelog](../CHANGELOG.md) lists
+the differences from 0.7.1.
 
 - For a Rust client that lists every field, add `exclude: Vec::new()`
   to `Development` and `OdpBootstrap`. In exhaustive error matches,
