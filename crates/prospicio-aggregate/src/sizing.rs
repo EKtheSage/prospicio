@@ -14,7 +14,7 @@ use prospicio_core::{Error, Result};
 use prospicio_prob::{Counting, Distribution, Gamma, Grid, Lognormal, Severity};
 
 use crate::compound::CompoundReport;
-use crate::fft::{aliasing_error, compound_pair, fft};
+use crate::fft::{aliasing_error, compound_pair, fft_scored, fft_with_source};
 
 /// Rounds a bucket size *up* to a "nice" value, as `aggregate`'s
 /// `round_bucket`: at 1 and above, the smallest of `{1, 2, 4, 5, 8} × 10^k`
@@ -449,7 +449,7 @@ fn need_log2(span: f64, step: f64) -> u32 {
 
 /// The compound distribution on a grid [`recommend_grid`] chooses: the
 /// severity discretized by rounding (`aggregate`'s default) on that step
-/// and number of points, then [`fft`].
+/// and number of points, then [`crate::fft()`].
 ///
 /// ```
 /// use prospicio_aggregate::{Sizing, fft_auto};
@@ -472,7 +472,7 @@ where
 {
     let size = recommend_grid(frequency, severity, sizing)?;
     let (sev, _) = Grid::rounding(severity, size.step, size.points)?;
-    let (agg, report) = fft(frequency, &sev, size.points)?;
+    let (agg, report) = fft_with_source(frequency, &sev, size.points, severity)?;
     Ok((agg, report, size))
 }
 
@@ -708,6 +708,8 @@ pub struct GridCell {
     /// The combined score, NaN when the cell failed to build.
     pub score: f64,
     pub terms: ScoreTerms,
+    /// Checks on this cell, absent only when the cell failed to build.
+    pub validation: Option<Validation>,
     /// The aggregate mass beyond the grid, lumped onto its last point.
     pub tail_mass: f64,
     pub aliasing_error: f64,
@@ -743,8 +745,7 @@ impl GridAudit {
 
 /// What one cell's build reports.
 struct CellBuild {
-    terms: ScoreTerms,
-    tail_mass: f64,
+    validation: Validation,
     aliasing_error: f64,
 }
 
@@ -789,7 +790,7 @@ fn raw_moments(g: &Grid) -> (f64, f64, f64) {
 
 /// The exact first three raw moments of a severity: its closed-form third
 /// moment, or the quadrature of the unlimited layer's.
-fn exact_raw<X: Severity + ?Sized>(x: &X) -> (f64, f64, f64) {
+pub(crate) fn exact_raw<X: Severity + ?Sized>(x: &X) -> (f64, f64, f64) {
     let m1 = x.mean();
     let m2 = x.variance() + m1 * m1;
     let m3 = x
@@ -806,20 +807,21 @@ fn severity_terms(t: &mut ScoreTerms, grid: (f64, f64, f64), exact: (f64, f64, f
     t.severity_skew = term(gs, xs, 100.0, eps);
 }
 
-fn aggregate_terms(t: &mut ScoreTerms, agg: &Grid, exact: (f64, f64, f64), eps: f64) {
+fn aggregate_terms(t: &mut ScoreTerms, agg: &Grid, exact: (f64, f64, f64), eps: f64) -> f64 {
     let (m1, m2, m3) = raw_moments(agg);
     let (gm, gc, gs) = shape(m1, m2, m3);
     let (mean, var, k3) = exact;
     t.aggregate_mean = term(gm, mean, 1.0, eps);
     t.aggregate_cv = term(gc, var.sqrt() / mean, 10.0, eps);
     t.aggregate_skew = term(gs, k3 / var.powf(1.5), 100.0, eps);
+    m1
 }
 
 /// Audits the grid `(step, 2^log2)` for `frequency` claims of `severity`,
 /// as `aggregate`'s `sharpen` does (1.2.0 to 2.1.0; #317).
 ///
 /// Each cell discretizes the severity by rounding on its step and number
-/// of points, runs [`fft`], and is scored by six moment errors: the
+/// of points, runs [`crate::fft()`], and is scored by six moment errors: the
 /// severity's and the aggregate's mean, cv and skewness against their exact
 /// values, each divided by its tolerance (`eps`, `10 eps`, `100 eps`) and
 /// combined by a power mean ([`ScoreTerms::score`]). A score of 1 is
@@ -868,17 +870,11 @@ where
 {
     severity.require_non_negative("severity")?;
     let exact_sev = exact_raw(severity);
-    let m = compound_moments_from(frequency, exact_sev);
-    let eps = settings.eps;
     audit(step, log2, settings, |h, points| {
         let (sev, _) = Grid::rounding(severity, h, points)?;
-        let (agg, report) = fft(frequency, &sev, points)?;
-        let mut terms = ScoreTerms::default();
-        severity_terms(&mut terms, raw_moments(&sev), exact_sev, eps);
-        aggregate_terms(&mut terms, &agg, m, eps);
+        let (_, report) = fft_scored(frequency, &sev, points, Some(exact_sev), settings.eps)?;
         Ok(CellBuild {
-            terms,
-            tail_mass: report.tail_mass,
+            validation: report.validation,
             aliasing_error: report.aliasing_error,
         })
     })
@@ -965,7 +961,7 @@ pub const VALIDATION_EPS: f64 = 1e-4;
 /// The verdict on the compound distribution of `frequency` claims of
 /// `severity` on the grid `(step, points)`, as `aggregate` 2.1.0's
 /// `valid_aggregate` checks a built `Aggregate`: the severity is
-/// discretized by rounding and compounded by [`fft`], and
+/// discretized by rounding and compounded by [`crate::fft()`], and
 ///
 /// - the severity's and the aggregate's mean, cv and skewness on the grid
 ///   are compared with their exact values at `eps`, `10 eps` and `100 eps`
@@ -1010,17 +1006,45 @@ where
         });
     }
     severity.require_non_negative("severity")?;
-    let exact_sev = exact_raw(severity);
-    let m = compound_moments_from(frequency, exact_sev);
     let (sev, _) = Grid::rounding(severity, step, points)?;
-    let (agg, report) = fft(frequency, &sev, points)?;
+    let (_, report) = fft_scored(frequency, &sev, points, Some(exact_raw(severity)), eps)?;
+    Ok(report.validation)
+}
+
+/// Compare the two grids we already have. Without a separate severity
+/// model the supplied discrete law itself is the reference.
+pub(crate) fn check_compound<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    aggregate: &Grid,
+    tail_mass: f64,
+    reference: Option<(f64, f64, f64)>,
+    eps: f64,
+) -> Validation {
+    let sev = raw_moments(severity);
+    let exact = reference.unwrap_or(sev);
     let mut terms = ScoreTerms::default();
-    let sev_raw = raw_moments(&sev);
-    severity_terms(&mut terms, sev_raw, exact_sev, eps);
-    aggregate_terms(&mut terms, &agg, m, eps);
-    let predicted = frequency.mean() * sev_raw.0;
+    severity_terms(&mut terms, sev, exact, eps);
+    let mean = aggregate_terms(
+        &mut terms,
+        aggregate,
+        compound_moments_from(frequency, exact),
+        eps,
+    );
+    verdict(terms, frequency.mean() * sev.0, mean, tail_mass, eps)
+}
+
+fn verdict(
+    terms: ScoreTerms,
+    predicted: f64,
+    measured: f64,
+    tail_mass: f64,
+    eps: f64,
+) -> Validation {
     let convolution_residual = if predicted != 0.0 && predicted.is_finite() {
-        (raw_moments(&agg).0 - predicted).abs() / predicted.abs()
+        (measured - predicted).abs() / predicted.abs()
+    } else if predicted == 0.0 && measured == 0.0 {
+        0.0
     } else {
         f64::NAN
     };
@@ -1038,19 +1062,19 @@ where
             flags.push(f);
         }
     }
-    if convolution_residual > 1e-5 && report.tail_mass <= NOISE {
+    if convolution_residual > 1e-5 && tail_mass <= NOISE {
         flags.push(ValidationFlag::Aliasing);
     }
-    if report.tail_mass > 1e-4 {
+    if tail_mass > 1e-4 {
         flags.push(ValidationFlag::Defective);
     }
-    Ok(Validation {
+    Validation {
         flags,
         terms,
         convolution_residual,
-        tail_mass: report.tail_mass,
+        tail_mass,
         eps,
-    })
+    }
 }
 
 /// The exact compound mean, variance and third cumulant from the
@@ -1136,11 +1160,11 @@ pub fn audit_portfolio_grid(
         let (probs, tail_mass) = crate::compound::lump_tail(fine[..points].to_vec());
         let agg = Grid::new(h, probs)?;
         let mut terms = ScoreTerms::default();
-        severity_terms(&mut terms, mix(&sev_raw), exact_mix, eps);
-        aggregate_terms(&mut terms, &agg, total, eps);
+        let mixture = mix(&sev_raw);
+        severity_terms(&mut terms, mixture, exact_mix, eps);
+        let mean = aggregate_terms(&mut terms, &agg, total, eps);
         Ok(CellBuild {
-            terms,
-            tail_mass,
+            validation: verdict(terms, claims * mixture.0, mean, tail_mass, eps),
             aliasing_error,
         })
     })
@@ -1196,17 +1220,18 @@ fn audit(
         let l = (log2 as i32 + j) as u32;
         let c = match build(h, 1usize << l) {
             Ok(b) => {
-                let score = b.terms.score(s.power);
+                let score = b.validation.terms.score(s.power);
                 GridCell {
                     d_step: k,
                     d_log2: j,
                     step: h,
                     log2: l,
                     score,
-                    terms: b.terms,
-                    tail_mass: b.tail_mass,
+                    terms: b.validation.terms,
+                    tail_mass: b.validation.tail_mass,
                     aliasing_error: b.aliasing_error,
-                    defective: b.tail_mass > NOISE,
+                    defective: b.validation.tail_mass > NOISE,
+                    validation: Some(b.validation),
                     selected: false,
                     note: String::new(),
                 }
@@ -1218,6 +1243,7 @@ fn audit(
                 log2: l,
                 score: f64::NAN,
                 terms: ScoreTerms::default(),
+                validation: None,
                 tail_mass: f64::NAN,
                 aliasing_error: f64::NAN,
                 defective: false,

@@ -9,7 +9,7 @@ use prospicio_core::{Error, Result};
 use prospicio_prob::{Distribution, Grid, Poisson};
 
 use super::{EventLoss, EventLossTable};
-use crate::{CompoundReport, fft};
+use crate::CompoundReport;
 
 /// How an event loss table's severity is put on a grid of step `h` and
 /// `n` points, `0, h, …, (n − 1) h`.
@@ -261,8 +261,22 @@ impl EventLossTable {
         bucketing: EltBucketing,
     ) -> Result<(Grid, CompoundReport, EltGridReport)> {
         let (severity, sev_report) = self.severity_grid(step, points, bucketing)?;
-        let (annual, report) = fft(&self.count(), &severity, points)?;
+        let (annual, report) = self.compound_grid(&severity, points)?;
         Ok((annual, report, sev_report))
+    }
+
+    /// Compound a severity grid built from this table and compare to its
+    /// original rate-weighted moments, including secondary uncertainty.
+    /// The annual grid can be longer than the severity grid.
+    pub fn compound_grid(&self, severity: &Grid, points: usize) -> Result<(Grid, CompoundReport)> {
+        let [m1, m2, m3] = self.severity_moments();
+        crate::fft::fft_scored(
+            &self.count(),
+            severity,
+            points,
+            Some((m1, m2, m3)),
+            crate::AuditSettings::default().eps,
+        )
     }
 }
 

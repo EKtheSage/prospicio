@@ -32,10 +32,15 @@ pub struct TowerGrids {
     /// terms: the layers' annual totals are then dependent, and their sum
     /// is not one compound. A one-layer stage repeats its layer's grid.
     pub stage_ceded: Vec<Option<Grid>>,
+    /// Reports for stages compounded directly. No verdict for a nonlinear
+    /// annual transformation or a missing grid.
+    pub stage_ceded_reports: Vec<Option<CompoundReport>>,
     /// Annual net loss, gross less every layer's ceded loss, when it is a
     /// function of a single compound total; `None` otherwise (see
     /// [`Tower::on_grid`]).
     pub net: Option<Grid>,
+    /// The net compound when it is a sum of per-loss amounts.
+    pub net_report: Option<CompoundReport>,
     /// Annual ceded loss of the whole tower, every layer together, gross
     /// less net, when it is a function of a single compound total: when no
     /// layer has annual terms (the cession is a function of each loss), or
@@ -44,6 +49,9 @@ pub struct TowerGrids {
     /// cover after per-occurrence stages, say, the total is the sum of
     /// dependent cessions.
     pub total_ceded: Option<Grid>,
+    /// The total cession compound before any annual transformation.
+    /// Absent when annual terms prevent that direct comparison.
+    pub total_ceded_report: Option<CompoundReport>,
     /// Expected reinstatement premium of each layer; zero without paid
     /// reinstatements.
     pub expected_reinstatement_premium: Vec<f64>,
@@ -374,6 +382,32 @@ impl Tower {
             x
         };
 
+        // Interpolation preserves a recovery's mean, but may change its
+        // variance and skew. For an off-grid recovery, compare with the
+        // unrounded values on the original loss grid.
+        let compound_image = |pay: &dyn Fn(f64) -> f64| -> Result<(Grid, CompoundReport, bool)> {
+            let (image, exact) = severity.map(pay)?;
+            let raw = (!exact).then(|| {
+                severity
+                    .probs()
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &p)| p > 0.0)
+                    .fold((0.0, 0.0, 0.0), |(a, b, c), (j, &p)| {
+                        let y = pay(severity.x(j));
+                        (a + y * p, b + y * y * p, c + y * y * y * p)
+                    })
+            });
+            let (grid, report) = crate::fft::fft_scored(
+                frequency,
+                &image,
+                points,
+                raw,
+                crate::AuditSettings::default().eps,
+            )?;
+            Ok((grid, report, exact))
+        };
+
         let mut on_points = true;
         let (gross, gross_report) = fft(frequency, severity, points)?;
         let mut ceded = Vec::with_capacity(self.layers.len());
@@ -384,11 +418,11 @@ impl Tower {
         let mut profit = Vec::with_capacity(self.layers.len());
         let mut bonus = Vec::with_capacity(self.layers.len());
         let mut stage_ceded = Vec::with_capacity(stages.len());
+        let mut stage_ceded_reports = Vec::with_capacity(stages.len());
         for &(start, end) in &stages {
             for layer in &self.layers[start..end] {
-                let (recoveries, exact) = severity.map(|x| layer.recovery(seen(x, start)))?;
+                let (annual, report, exact) = compound_image(&|x| layer.recovery(seen(x, start)))?;
                 on_points &= exact;
-                let (annual, report) = fft(frequency, &recoveries, points)?;
                 let (after_terms, exact) = annual.map(|r| layer.after_terms(r))?;
                 on_points &= exact;
                 premiums.push(expected_reinstatement_premium(layer, &after_terms));
@@ -408,50 +442,50 @@ impl Tower {
                 ceded_reports.push(report);
             }
             let layers = &self.layers[start..end];
-            stage_ceded.push(if layers.len() == 1 {
-                ceded.last().cloned()
+            let (grid, report) = if layers.len() == 1 {
+                // A share scales the step only. The dimensionless verdict
+                // is unchanged but the reported amounts must be scaled.
+                let report = if layers[0].has_annual_terms() {
+                    None
+                } else {
+                    ceded_reports.last().cloned().map(|mut r| {
+                        r.expected_mean *= layers[0].share;
+                        r.grid_mean *= layers[0].share;
+                        r
+                    })
+                };
+                (ceded.last().cloned(), report)
             } else if layers.iter().any(Layer::has_annual_terms) {
-                None
+                (None, None)
             } else {
-                // Without annual terms the stage's cession is a function of
-                // each loss: compound it once.
-                let (recoveries, exact) = severity.map(|x| {
+                let (grid, report, exact) = compound_image(&|x| {
                     let seen = seen(x, start);
                     layers.iter().map(|l| l.share * l.recovery(seen)).sum()
                 })?;
                 on_points &= exact;
-                Some(
-                    fft(frequency, &recoveries, points)?
-                        .0
-                        .remove_fuzz(f64::EPSILON),
-                )
-            });
+                (Some(grid.remove_fuzz(f64::EPSILON)), Some(report))
+            };
+            stage_ceded.push(grid);
+            stage_ceded_reports.push(report);
         }
 
-        let total_ceded = if !self.layers.iter().any(Layer::has_annual_terms) {
+        let annual = self.layers.iter().any(Layer::has_annual_terms);
+        let (total_ceded, total_ceded_report) = if !annual {
             let all = self.layers.len();
-            let (cession, exact) = severity.map(|x| x - seen(x, all))?;
+            let (grid, report, exact) = compound_image(&|x| x - seen(x, all))?;
             on_points &= exact;
-            Some(
-                fft(frequency, &cession, points)?
-                    .0
-                    .remove_fuzz(f64::EPSILON),
-            )
+            (Some(grid.remove_fuzz(f64::EPSILON)), Some(report))
         } else if stages.len() == 1 {
-            stage_ceded[0].clone()
+            (stage_ceded[0].clone(), None)
         } else {
-            None
+            (None, None)
         };
 
-        let net = if !self.layers.iter().any(Layer::has_annual_terms) {
+        let (net, net_report) = if !annual {
             let all = self.layers.len();
-            let (net_severity, exact) = severity.map(|x| seen(x, all))?;
+            let (grid, report, exact) = compound_image(&|x| seen(x, all))?;
             on_points &= exact;
-            Some(
-                fft(frequency, &net_severity, points)?
-                    .0
-                    .remove_fuzz(f64::EPSILON),
-            )
+            (Some(grid.remove_fuzz(f64::EPSILON)), Some(report))
         } else if last_end - last_start == 1 && is_aggregate_cover(&self.layers[last_start]) {
             let cover = &self.layers[last_start];
             let (before, exact) = severity.map(|x| seen(x, last_start))?;
@@ -459,9 +493,9 @@ impl Tower {
             let (total, _) = fft(frequency, &before, points)?;
             let (net, exact) = total.map(|s| s - cover.share * cover.after_terms(s))?;
             on_points &= exact;
-            Some(net.remove_fuzz(f64::EPSILON))
+            (Some(net.remove_fuzz(f64::EPSILON)), None)
         } else {
-            None
+            (None, None)
         };
 
         // Each deal on its sections' cession compounded together, each
@@ -500,8 +534,11 @@ impl Tower {
             ceded,
             ceded_reports,
             stage_ceded,
+            stage_ceded_reports,
             net,
+            net_report,
             total_ceded,
+            total_ceded_report,
             expected_reinstatement_premium: premiums,
             expected_premium: premium,
             expected_ceding_commission: commission,

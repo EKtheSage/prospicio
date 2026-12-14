@@ -87,6 +87,30 @@ impl Grid {
         self.report.as_ref().map(|r| r.aliasing_error)
     }
 
+    /// Whether every available moment and tail check passed.
+    #[wasm_bindgen(getter, js_name = validationPasses)]
+    pub fn validation_passes(&self) -> Option<bool> {
+        self.report.as_ref().map(|r| r.validation.passes())
+    }
+
+    /// Failed checks by name, in order. An empty array means no flags.
+    #[wasm_bindgen(getter, js_name = validationFlags)]
+    pub fn validation_flags(&self) -> Option<Vec<String>> {
+        self.report.as_ref().map(|r| {
+            r.validation
+                .flags
+                .iter()
+                .map(|f| f.name().to_owned())
+                .collect()
+        })
+    }
+
+    /// One-line verdict on this FFT result.
+    #[wasm_bindgen(getter, js_name = validationDescription)]
+    pub fn validation_description(&self) -> Option<String> {
+        self.report.as_ref().map(|r| r.validation.description())
+    }
+
     pub fn mean(&self) -> f64 {
         self.inner.mean()
     }
@@ -148,7 +172,7 @@ pub fn fft(count: &Count, severity: &Dist, options: JsValue) -> Result<Grid, JsE
     let (inner, report) = match (o.step, o.points) {
         (Some(step), Some(points)) => {
             let (grid, _) = prospicio_prob::Grid::rounding(&sev, step, points).map_err(err)?;
-            core::fft(count.inner.as_ref(), &grid, points).map_err(err)?
+            core::fft_with_source(count.inner.as_ref(), &grid, points, &sev).map_err(err)?
         }
         (None, None) => {
             let sizing = Sizing {

@@ -88,6 +88,14 @@ pub fn panjer<N: Counting + ?Sized>(
         aliasing_error: 0.0,
         expected_mean: frequency.mean() * severity.mean(),
         grid_mean: grid.mean(),
+        validation: crate::sizing::check_compound(
+            frequency,
+            severity,
+            &grid,
+            tail_mass,
+            None,
+            crate::AuditSettings::default().eps,
+        ),
     };
     Ok((grid, report))
 }

@@ -2411,6 +2411,34 @@ pub(crate) struct PyTowerGrids {
 
 #[pymethods]
 impl PyTowerGrids {
+    /// Compound reports for stage cessions, ``None`` after nonlinear annual terms.
+    #[getter]
+    fn stage_ceded_reports(&self) -> Vec<Option<PyCompoundReport>> {
+        self.inner
+            .stage_ceded_reports
+            .iter()
+            .map(|r| r.clone().map(|inner| PyCompoundReport { inner }))
+            .collect()
+    }
+
+    /// Net loss report when the net is compounded directly.
+    #[getter]
+    fn net_report(&self) -> Option<PyCompoundReport> {
+        self.inner
+            .net_report
+            .clone()
+            .map(|inner| PyCompoundReport { inner })
+    }
+
+    /// Total cession report when compounded directly.
+    #[getter]
+    fn total_ceded_report(&self) -> Option<PyCompoundReport> {
+        self.inner
+            .total_ceded_report
+            .clone()
+            .map(|inner| PyCompoundReport { inner })
+    }
+
     /// Annual gross loss.
     #[getter]
     fn gross(&self) -> PyGrid {

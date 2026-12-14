@@ -17,8 +17,8 @@
 use prospicio_aggregate::pml::occurrence_pml;
 use prospicio_aggregate::{
     AggregateLayerStatistics, CompoundMoments, Layer, LayerStatistics, Sizing, Tower, ViewPrice,
-    aggregate_layer_statistics, compound_moments, fft, fft_auto, occurrence_layer_statistics,
-    round_bucket,
+    aggregate_layer_statistics, compound_moments, fft, fft_with_source,
+    occurrence_layer_statistics, recommend_grid, round_bucket,
 };
 use prospicio_prob::{Counting, Distortion, Distribution, Grid, PanjerClass, SeverityDist};
 
@@ -99,6 +99,7 @@ struct Total {
     moments: CompoundMoments,
     aliasing_error: f64,
     tail_mass: f64,
+    validation: String,
 }
 
 /// The severity on the grid (to the per-occurrence layer when given) and
@@ -140,7 +141,7 @@ fn severity_grid(
             }
         }
         _ => {
-            let (_, _, size) = fft_auto(n, sev, &Sizing::default()).map_err(e)?;
+            let size = recommend_grid(n, sev, &Sizing::default()).map_err(e)?;
             let (g, _) = Grid::rounding(sev, size.step, size.points).map_err(e)?;
             Ok((image(&g)?, size.points))
         }
@@ -165,12 +166,17 @@ fn total(
             .unwrap_or(on_grid),
         Some(_) => on_grid,
     };
-    let (grid, report) = fft(n, &layer_sev, points).map_err(e)?;
+    let (grid, report) = match layer {
+        None => fft_with_source(n, &layer_sev, points, sev),
+        Some(_) => fft(n, &layer_sev, points),
+    }
+    .map_err(e)?;
     Ok(Total {
         grid,
         moments,
         aliasing_error: report.aliasing_error,
         tail_mass: report.tail_mass,
+        validation: report.validation.description(),
     })
 }
 
@@ -221,6 +227,7 @@ pub fn stats(args: &[Range]) -> Result<Range> {
         row("Points", t.grid.len() as f64),
         row("Tail mass", t.tail_mass),
         row("Aliasing error", t.aliasing_error),
+        vec![Value::from("Validation"), Value::Text(t.validation)],
     ]);
     Ok(Range::from_rows(rows))
 }

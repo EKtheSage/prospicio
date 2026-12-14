@@ -722,14 +722,17 @@ impl ReinsuranceTower {
             .zip(&r.ceded_reports)
             .map(|(g, report)| Grid::with_report(g, compound_list(report)).into())
             .collect();
-        let net: Robj = match r.net {
-            Some(g) => Grid::wrap(g).into(),
-            None => ().into(),
+        let with_report = |g: Option<prospicio_prob::Grid>,
+                           report: Option<prospicio_aggregate::CompoundReport>|
+         -> Robj {
+            match (g, report) {
+                (Some(g), Some(rep)) => Grid::with_report(g, compound_list(&rep)).into(),
+                (Some(g), None) => Grid::wrap(g).into(),
+                (None, _) => ().into(),
+            }
         };
-        let total_ceded: Robj = match r.total_ceded {
-            Some(g) => Grid::wrap(g).into(),
-            None => ().into(),
-        };
+        let net = with_report(r.net, r.net_report);
+        let total_ceded = with_report(r.total_ceded, r.total_ceded_report);
         let mut stage_sizes: Vec<f64> = Vec::new();
         for (i, &s) in self.inner.stages.iter().enumerate() {
             if i == 0 || s != self.inner.stages[i - 1] {
@@ -737,12 +740,12 @@ impl ReinsuranceTower {
             }
             *stage_sizes.last_mut().expect("pushed above") += 1.0;
         }
-        let stage_ceded = List::from_values(r.stage_ceded.into_iter().map(|g| -> Robj {
-            match g {
-                Some(g) => Grid::wrap(g).into(),
-                None => ().into(),
-            }
-        }));
+        let stage_ceded = List::from_values(
+            r.stage_ceded
+                .into_iter()
+                .zip(r.stage_ceded_reports)
+                .map(|(g, report)| with_report(g, report)),
+        );
         Ok(list!(
             gross = Grid::with_report(r.gross, compound_list(&r.gross_report)),
             ceded = List::from_values(ceded),

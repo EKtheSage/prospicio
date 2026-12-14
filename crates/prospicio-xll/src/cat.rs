@@ -653,7 +653,11 @@ pub fn elt_agg(args: &[Grid]) -> Result<Grid> {
     };
     let severity = image(severity)?;
     let m = compound_moments(&count, &severity).map_err(e)?;
-    let (total, compound) = fft(&count, &severity, points).map_err(e)?;
+    let (total, compound) = match layer {
+        None => elt.compound_grid(&severity, points),
+        Some(_) => fft(&count, &severity, points),
+    }
+    .map_err(e)?;
     let mut rows = vec![
         row("Mean", m.mean),
         row("SD", m.variance.sqrt()),
@@ -689,6 +693,10 @@ pub fn elt_agg(args: &[Grid]) -> Result<Grid> {
         row("Points", total.len() as f64),
         row("Tail mass", compound.tail_mass),
         row("Aliasing error", compound.aliasing_error),
+        vec![
+            Value::from("Validation"),
+            Value::Text(compound.validation.description()),
+        ],
     ]);
     Ok(Grid::from_rows(rows))
 }

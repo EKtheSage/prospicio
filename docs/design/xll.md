@@ -1793,8 +1793,11 @@ real Excel.
     probability (the FFT grid's), then the grid mean, the events a year,
     one event's ground-up mean in the table and on the grid, the rate of
     events above the grid (`EltGridReport::rate_above`), the bucketing,
-    the step, the points, the tail mass and the aliasing error. The
-    aggregate PML at a return period `T` is the VaR at `1 - 1/T`.
+    the step, the points, the tail mass and the aliasing error.
+    Both `PRO.CAP.AGG.STATS` and `PRO.CAP.ELT.AGG` end with a `Validation`
+    row (#1367). The verdict compares the ground-up calculation with the
+    original law or event table. With an occurrence layer the reference
+    is the layer severity on its grid. The aggregate PML at a return period `T` is the VaR at `1 - 1/T`.
     - **Bucketing by the table if omitted.** `"nearest"` when some row has
       a standard deviation, `"linear"` when none has, as `aggregate`
       lowers an ELT6 and an ELT3; the core's own default is `Nearest`

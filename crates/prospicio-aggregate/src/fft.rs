@@ -43,6 +43,41 @@ pub fn fft<N: Counting + ?Sized>(
     severity: &Grid,
     points: usize,
 ) -> Result<(Grid, CompoundReport)> {
+    fft_scored(
+        frequency,
+        severity,
+        points,
+        None,
+        crate::AuditSettings::default().eps,
+    )
+}
+
+/// [`fft()`] with the severity the input grid approximates. Use this for
+/// a discretization of `source`, in the same units, by any method. The
+/// supplied probabilities are compounded unchanged. The report separately
+/// checks discretization and compounding against the source's moments.
+pub fn fft_with_source<N: Counting + ?Sized, X: prospicio_prob::Severity + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    points: usize,
+    source: &X,
+) -> Result<(Grid, CompoundReport)> {
+    fft_scored(
+        frequency,
+        severity,
+        points,
+        Some(crate::sizing::exact_raw(source)),
+        crate::AuditSettings::default().eps,
+    )
+}
+
+pub(crate) fn fft_scored<N: Counting + ?Sized>(
+    frequency: &N,
+    severity: &Grid,
+    points: usize,
+    reference: Option<(f64, f64, f64)>,
+    eps: f64,
+) -> Result<(Grid, CompoundReport)> {
     if points == 0 {
         return Err(Error::InvalidParameter {
             name: "points",
@@ -63,6 +98,9 @@ pub fn fft<N: Counting + ?Sized>(
         aliasing_error,
         expected_mean: frequency.mean() * severity.mean(),
         grid_mean: grid.mean(),
+        validation: crate::sizing::check_compound(
+            frequency, severity, &grid, tail_mass, reference, eps,
+        ),
     };
     Ok((grid, report))
 }

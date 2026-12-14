@@ -1774,16 +1774,38 @@ is more than `1e-4` beyond it. Checked on six books against `aggregate`'s
 `valid` (`validation/scripts/aggregate_validation.py`), whose verdicts sit
 well away from the tolerances.
 
-Proposed for the user's acceptance: (a) *a function of its own, not a field
-of every compound result*: `fft` and the tower grids take a severity
-already on a grid and never see the exact one, so the verdict is asked
-for with the severity, as [`audit_grid`] is; (b) *no warning is raised*:
-the result carries `passes`, the flags and a description, and the bindings
-return it, where `aggregate` warns once per failing build; (c) *the
-reinsured view, `INFEASIBLE`, `TRUNCATION` and `ANALYTIC_UNDEFINED` are not
-built*: a view of a tower is checked by the tower's own exact layer moments
-(#772's `occurrence_moments`), and the others belong to `aggregate`'s
-sizing and characteristic-function engine (0.2.0).
+**Decision (#1367).** Every `CompoundReport` carries a `validation`
+verdict. A failed check returns the grid and names the failing terms.
+`passes()` means that no available check failed. A zero or nonfinite
+reference can leave a term unscored. Check the reported tail mass and FFT
+aliasing error as well.
+
+| Input | Reference for the first three moments |
+| --- | --- |
+| `fft_auto`, `fft_with_source`, `validate_grid` | Original severity |
+| `fft` or `panjer` with only a grid | Supplied discrete severity |
+| Event loss table | Original rate-weighted loss moments, including secondary uncertainty |
+| Portfolio audit | Claim-weighted severity mixture and sum of independent compound cumulants |
+| Reinsurance | Gross grid and per-loss recovery before interpolation, where available |
+
+The same moment calculations read the two grids already in memory.
+`validate_grid` remains available for a caller who has the law and wants
+to test a specific step, size and tolerance. An audit keeps one verdict
+per successful build at its requested tolerance. A failed build gets no
+verdict. The search still uses its original score and tail threshold.
+
+A layer's `ceded_reports` describes recovery at full share before annual
+terms. Directly compounded stages, total cession and net have reports
+in their own units. An annual transformation can leave a distribution
+available without a separate check of its transformed moments.
+
+In Python use `report.validation` and pass `source=x` to `fft` when the
+original law is available. In R use `grid@report$validation` and
+`compound_distribution(..., method = "fft", source = x)`. The JavaScript
+FFT result exposes `validationPasses`, `validationFlags` and
+`validationDescription`. The Excel aggregate statistics and event loss
+table statistics end with a `Validation` row. Existing numeric rows keep
+their order.
 
 ### The dyadic lattice bucket rule (#776)
 
