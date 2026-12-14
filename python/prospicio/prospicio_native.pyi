@@ -14651,6 +14651,11 @@ class DiscretizationReport:
         """
         Mean of the grid.
         """
+    @property
+    def lower_tail_mass(self, /) -> float:
+        """
+        Probability below the first point, collected there.
+        """
     def mean_error(self, /) -> float:
         """
         ``grid_mean - source_mean``.
@@ -20786,19 +20791,19 @@ class Gpd:
 @final
 class Grid:
     """
-    A distribution on the points ``0, step, 2*step, ...``: the discretized
-    representation that FFT and Panjer aggregation work on.
+    A distribution on evenly spaced points with zero on the lattice.
     
     Parameters
     ----------
     step : float
         Grid step; must be positive.
     probs : list of float
-        Probabilities at ``0, step, ...``; non-negative, summing to 1 within
-        1e-9.
+        Non-negative probabilities starting at ``origin`` and summing to 1 within 1e-9.
     normalize : bool, default False
         Divide ``probs`` by their sum first, for hand-built or rounded
-        probabilities; the sum must be positive.
+        probabilities. The sum must be positive.
+    zero_index : int, default 0
+        Number of points below zero. The first amount is ``-zero_index * step``.
     
     Raises
     ------
@@ -20812,9 +20817,9 @@ class Grid:
     >>> report.tail_mass < 1e-8
     True
     """
-    def __getnewargs__(self, /) -> tuple[float, list[float]]: ...
+    def __getnewargs_ex__(self, /) -> tuple[tuple[float, list[float]], dict[str, int]]: ...
     def __len__(self, /) -> int: ...
-    def __new__(cls, /, step: float, probs: Sequence[float], *, normalize: bool = False) -> Grid: ...
+    def __new__(cls, /, step: float, probs: Sequence[float], *, normalize: bool = False, zero_index: int = 0) -> Grid: ...
     def __repr__(self, /) -> str: ...
     def cdf(self, /, x: float) -> float:
         """
@@ -20864,7 +20869,7 @@ class Grid:
         float
         """
     @staticmethod
-    def local_moment(severity: Any, step: float, points: int) -> tuple[Grid, DiscretizationReport]:
+    def local_moment(severity: Any, step: float, points: int, *, zero_index: int = 0) -> tuple[Grid, DiscretizationReport]:
         """
         Discretizes a severity by local moment matching on the mean.
         
@@ -20873,6 +20878,8 @@ class Grid:
         severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
         step : float
         points : int
+        zero_index : int, optional
+            Number of points below zero. The default starts at zero.
         
         Returns
         -------
@@ -20884,7 +20891,7 @@ class Grid:
             If ``step`` is not positive or ``points`` is 0.
         """
     @staticmethod
-    def lower(severity: Any, step: float, points: int) -> tuple[Grid, DiscretizationReport]:
+    def lower(severity: Any, step: float, points: int, *, zero_index: int = 0) -> tuple[Grid, DiscretizationReport]:
         """
         Discretizes a severity by moving each cell's mass to its left end: a
         stochastic lower bound.
@@ -20894,6 +20901,8 @@ class Grid:
         severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
         step : float
         points : int
+        zero_index : int, optional
+            Number of points below zero. The default starts at zero.
         
         Returns
         -------
@@ -20917,7 +20926,7 @@ class Grid:
         Parameters
         ----------
         f : callable
-            Maps a loss to a finite, non-negative value.
+            A finite value. A signed grid also allows negative results.
         
         Returns
         -------
@@ -20927,7 +20936,7 @@ class Grid:
         Raises
         ------
         ValueError
-            If ``f`` returns a negative or non-finite value.
+            For a non-finite value, or a negative one on a grid starting at zero.
         
         Examples
         --------
@@ -20946,9 +20955,14 @@ class Grid:
         float
         """
     @property
+    def origin(self, /) -> float:
+        """
+        Amount at the first grid point.
+        """
+    @property
     def probs(self, /) -> list[float]:
         """
-        Probabilities at ``0, step, 2*step, ...``.
+        Probabilities in increasing order, starting at ``origin``.
         """
     def quantile(self, /, p: float) -> float:
         """
@@ -20989,7 +21003,7 @@ class Grid:
         0.0
         """
     @staticmethod
-    def rounding(severity: Any, step: float, points: int) -> tuple[Grid, DiscretizationReport]:
+    def rounding(severity: Any, step: float, points: int, *, zero_index: int = 0) -> tuple[Grid, DiscretizationReport]:
         """
         Discretizes a severity by rounding each loss to the nearest point.
         
@@ -20998,6 +21012,8 @@ class Grid:
         severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
         step : float
         points : int
+        zero_index : int, optional
+            Number of points below zero. The default starts at zero.
         
         Returns
         -------
@@ -21109,6 +21125,11 @@ class Grid:
         >>> g = Grid(1.0, [0.5, 0.3, 0.2])
         >>> round(g.window_tvar(0.6, 0.9), 12)
         1.333333333333
+        """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of points below zero.
         """
 
 @final
