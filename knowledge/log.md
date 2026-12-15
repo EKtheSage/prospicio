@@ -2,7 +2,7 @@
 
 ## 2026-12-15
 
-* **Update**: [The CRAN tarball](/environment/cran-tarball.md) records the 0.7.1 incoming failures, the pricing notation that compiles with pdfLaTeX the check for S7 arguments without usage and a Windows R startup warning that affected the local check (#1276).
+* **Update**: [The CRAN tarball](/environment/cran-tarball.md) explains why the 0.7.1 PDF failed, how to check S7 help pages for missing usage and how a Windows locale warning affected the local check (#1276).
 
 ## 2026-12-13
 
